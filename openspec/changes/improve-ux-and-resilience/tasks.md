@@ -1,6 +1,6 @@
 # Tasks
 
-Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/selector/unavailable_test.go`, `internal/core/run/progress_test.go`, `internal/core/run/resilience_test.go`, `internal/core/run/select_test.go`, `cmd/fibe/main_test.go`.
+Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/selector/unavailable_test.go`, `internal/core/run/progress_test.go`, `internal/core/run/resilience_test.go`, `internal/core/run/select_test.go`, `cmd/fibe/main_test.go`; правки по ревью — `internal/core/run/select_fix_test.go`, `internal/core/selector/reason_utf8_test.go`, `internal/core/run/select_fix2_test.go`.
 
 ## 1. Распознавание отказа платного агента (`selector`)
 
@@ -32,6 +32,10 @@
 
 - [x] 7.1 `SelectTask`: `report.RunDir` = каталог, из которого прочитан отчёт; запись только `report.json` и `judge.json` (патчи, логи гейта и `task.md` не трогаются); матрица `probes` и `wall_sec` исходного прогона сохраняются; при `report.Repair != nil` судья получает только repair-кандидата; проверить замороженным `internal/core/run/select_fix_test.go`.
 - [x] 7.2 `selector`: причина отказа обрезается по рунам, а не по байтам (валидный UTF-8); `RunTask`: событие `task_done` при `JUDGE_UNAVAILABLE` несёт причину отказа; проверить замороженными `internal/core/selector/reason_utf8_test.go` и `select_fix_test.go`.
+
+## 8. Правки по повторному ревью (голова `cb46a60`)
+
+- [ ] 8.1 `SelectTask`: после ответа судьи любой сбой (победитель не найден, сборка ветки, некорректный вердикт) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`; при `report.Repair != nil` и красном/DQ repair или нечитаемом `repair1.patch` — ошибка с упоминанием `repair` до вызова судьи; проверить замороженным `internal/core/run/select_fix2_test.go`.
 
 ## Workflow follow-up
 
