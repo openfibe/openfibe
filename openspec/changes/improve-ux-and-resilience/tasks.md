@@ -30,8 +30,8 @@
 
 ## 7. Правки по ревью двумя моделями (голова `8497b30`)
 
-- [ ] 7.1 `SelectTask`: `report.RunDir` = каталог, из которого прочитан отчёт; запись только `report.json` и `judge.json` (патчи, логи гейта и `task.md` не трогаются); матрица `probes` и `wall_sec` исходного прогона сохраняются; при `report.Repair != nil` судья получает только repair-кандидата; проверить замороженным `internal/core/run/select_fix_test.go`.
-- [ ] 7.2 `selector`: причина отказа обрезается по рунам, а не по байтам (валидный UTF-8); `RunTask`: событие `task_done` при `JUDGE_UNAVAILABLE` несёт причину отказа; проверить замороженными `internal/core/selector/reason_utf8_test.go` и `select_fix_test.go`.
+- [x] 7.1 `SelectTask`: `report.RunDir` = каталог, из которого прочитан отчёт; запись только `report.json` и `judge.json` (патчи, логи гейта и `task.md` не трогаются); матрица `probes` и `wall_sec` исходного прогона сохраняются; при `report.Repair != nil` судья получает только repair-кандидата; проверить замороженным `internal/core/run/select_fix_test.go`.
+- [x] 7.2 `selector`: причина отказа обрезается по рунам, а не по байтам (валидный UTF-8); `RunTask`: событие `task_done` при `JUDGE_UNAVAILABLE` несёт причину отказа; проверить замороженными `internal/core/selector/reason_utf8_test.go` и `select_fix_test.go`.
 
 ## Workflow follow-up
 

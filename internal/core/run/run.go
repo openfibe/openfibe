@@ -177,8 +177,12 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
 		reason := ""
-		if err != nil {
+		switch {
+		case err != nil:
 			reason = err.Error()
+		case report.Status == StatusJudgeUnavailable:
+			// Штатный исход без ошибки: task_done несёт причину отказа судьи (design §1).
+			reason = report.JudgeUnavailable
 		}
 		em.taskDone(report.Status, reason)
 	}

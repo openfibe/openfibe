@@ -42,9 +42,11 @@ func agentUnavailableReason(res executor.ExecResult) string {
 			reason = "флаг ошибки исполнителя"
 		}
 	}
+	// Обрезаем по рунам, а не по байтам: кириллический текст не должен
+	// превращаться в невалидный UTF-8.
 	const limit = 300
-	if len(reason) > limit {
-		reason = reason[:limit] + "…"
+	if rs := []rune(reason); len(rs) > limit {
+		reason = string(rs[:limit]) + "…"
 	}
 	return reason
 }

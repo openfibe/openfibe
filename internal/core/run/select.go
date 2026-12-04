@@ -32,7 +32,6 @@ type SelectSpec struct {
 // и при winner собирает ветку fibe/<task-id> без зондов, repair(1) и эскалации.
 // Потолок MaxPaidCalls прогона не повышается (D-009 без исключений).
 func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, error) {
-	t0 := time.Now()
 	if spec.RepoRoot == "" {
 		return nil, errors.New("RepoRoot обязателен")
 	}
@@ -53,6 +52,9 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if err := json.Unmarshal(data, report); err != nil {
 		return nil, fmt.Errorf("разбор %s: %w", reportPath, err)
 	}
+	// Каталог записи — тот, из которого прочитан отчёт: иначе после переноса
+	// репозитория отчёт уходил бы по старому пути и потолок MaxPaidCalls обходился.
+	report.RunDir = runDir
 
 	// 1. fibe select не перевешивает вынесенный all_incomplete и не пересобирает готовую ветку.
 	if report.Status != StatusJudgeUnavailable {
@@ -116,8 +118,14 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, xErr)
 	}
 
-	set := append(append([]swarm.CandidateResult{}, candidates...), repairCands...)
-	groups := selector.Deduplicate(set)
+	// Набор для судьи: если repair существует, судится только repair-кандидат
+	// (повторный судья не должен перевешивать уже вынесенный all_incomplete по кандидатам роя);
+	// иначе — кандидаты роя.
+	judgeSet := candidates
+	if report.Repair != nil {
+		judgeSet = repairCands
+	}
+	groups := selector.Deduplicate(judgeSet)
 	if len(groups) == 0 {
 		return nil, fmt.Errorf("fibe select %s: нет зелёных кандидатов — ни один недисквалифицированный патч не подгружен из %s", spec.TaskID, reportPath)
 	}
@@ -141,25 +149,23 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			report.Status = StatusJudgeUnavailable
 			report.JudgeUnavailable = err.Error()
 			report.Error = ""
-			report.WallSeconds = time.Since(t0).Seconds()
-			if sErr := saveArtifacts(report); sErr != nil {
+			if sErr := saveSelectArtifacts(report); sErr != nil {
 				return report, fmt.Errorf("сохранение артефактов прогона: %w", sErr)
 			}
 			em.taskDone(report.Status, report.JudgeUnavailable)
 			return report, nil
 		}
 		report.Error = err.Error()
-		report.WallSeconds = time.Since(t0).Seconds()
-		_ = saveArtifacts(report)
+		_ = saveSelectArtifacts(report)
 		em.taskDone(report.Status, err.Error())
 		return report, err
 	}
 
 	// Судья ответил: причина недоступности больше неактуальна.
+	// Данные исходного прогона (матрица зондов probes и wall_sec) сохраняются.
 	report.JudgeUnavailable = ""
 	report.Error = ""
 	report.Judge = verdict
-	report.Probes = nil
 
 	switch verdict.Verdict {
 	case "winner":
@@ -171,8 +177,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		if !ok {
 			wErr := fmt.Errorf("кандидат-победитель #%d не найден среди сохранённых патчей", verdict.WinnerIndex)
 			report.Error = wErr.Error()
-			report.WallSeconds = time.Since(t0).Seconds()
-			_ = saveArtifacts(report)
+			_ = saveSelectArtifacts(report)
 			em.taskDone(report.Status, wErr.Error())
 			return report, wErr
 		}
@@ -185,8 +190,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		})
 		if bErr != nil {
 			report.Error = bErr.Error()
-			report.WallSeconds = time.Since(t0).Seconds()
-			_ = saveArtifacts(report)
+			_ = saveSelectArtifacts(report)
 			em.taskDone(report.Status, bErr.Error())
 			return report, bErr
 		}
@@ -200,23 +204,44 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	default:
 		vErr := fmt.Errorf("некорректный verdict судьи: %q", verdict.Verdict)
 		report.Error = vErr.Error()
-		report.WallSeconds = time.Since(t0).Seconds()
-		_ = saveArtifacts(report)
+		_ = saveSelectArtifacts(report)
 		em.taskDone(report.Status, vErr.Error())
 		return report, vErr
 	}
 
-	report.WallSeconds = time.Since(t0).Seconds()
-	if err := saveArtifacts(report); err != nil {
+	if err := saveSelectArtifacts(report); err != nil {
 		return report, fmt.Errorf("сохранение артефактов прогона: %w", err)
 	}
 	em.taskDone(report.Status, "")
 	return report, nil
 }
 
+// saveSelectArtifacts записывает в каталог прогона только report.json и judge.json
+// (если вердикт есть): патчи, логи гейта, raw-выводы и task.md fibe select не трогает
+// ни при каком исходе (design.md §6).
+func saveSelectArtifacts(rep *RunReport) error {
+	if rep.RunDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(rep.RunDir, 0o755); err != nil {
+		return err
+	}
+	if rep.Judge != nil {
+		jBytes, err := json.MarshalIndent(rep.Judge, "", "  ")
+		if err == nil {
+			_ = os.WriteFile(filepath.Join(rep.RunDir, "judge.json"), jBytes, 0o644)
+		}
+	}
+	rBytes, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644)
+}
+
 // loadCandidates подгружает патчи и выводы гейта in-place в кандидатов отчёта
-// (иначе saveArtifacts затёр бы c*.patch пустыми строками) и возвращает
-// зелёных недисквалифицированных кандидатов.
+// (Patch у CandidateResult не сериализуется, для судьи и сборки ветки нужен текст патча)
+// и возвращает зелёных недисквалифицированных кандидатов.
 func loadCandidates(report *RunReport, runDir string) []swarm.CandidateResult {
 	out := make([]swarm.CandidateResult, 0, len(report.Candidates))
 	for i := range report.Candidates {
