@@ -176,13 +176,26 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 			if s.profile.Lane != config.LanePaid {
 				sem <- struct{}{}
 				defer func() { <-sem }()
+				// Кандидат, дождавшийся слота уже после отмены, не стартует: следов не оставляет.
+				if ctx.Err() != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = ctx.Err()
+					}
+					errMu.Unlock()
+					return
+				}
 			}
 			if opts.OnCandidateStart != nil {
 				opts.OnCandidateStart(s.index, s.lens)
 			}
 			res, err := r.runOne(ctx, opts, s.index, s.name, s.lens, s.profile, "")
-			if opts.OnCandidateDone != nil {
-				opts.OnCandidateDone(res)
+			// На отменённом контексте прерванный кандидат не сообщает итог:
+			// иначе в прогрессе появился бы ложный gate=red.
+			if err == nil || ctx.Err() == nil {
+				if opts.OnCandidateDone != nil {
+					opts.OnCandidateDone(res)
+				}
 			}
 			if err != nil {
 				errMu.Lock()

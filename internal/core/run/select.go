@@ -148,6 +148,18 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		Timeout:      spec.AgentTimeout,
 	})
 	report.PaidCalls++
+	// Прерывание до ответа судьи не меняет состояние прогона (D-012): статус остаётся
+	// JUDGE_UNAVAILABLE, начатый платный вызов учтён, повторный fibe select возможен.
+	if err != nil && ctx.Err() != nil {
+		report.Status = StatusJudgeUnavailable
+		report.JudgeUnavailable = fmt.Sprintf("прервано: вызов судьи не завершён (%v)", ctx.Err())
+		report.Error = ""
+		if sErr := saveSelectArtifacts(report); sErr != nil {
+			return report, fmt.Errorf("сохранение артефактов прогона: %w", sErr)
+		}
+		em.taskDone(report.Status, report.JudgeUnavailable)
+		return report, fmt.Errorf("fibe select %s прерван: %w", spec.TaskID, ctx.Err())
+	}
 	if err != nil {
 		if errors.Is(err, selector.ErrAgentUnavailable) {
 			// Судья снова недоступен: статус не меняется, сохранённые патчи остаются нетронутыми.
