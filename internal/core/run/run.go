@@ -57,6 +57,7 @@ type RunSpec struct {
 	FrozenTests      []string
 	Slider           Slider
 	N                int
+	MaxPaidCalls     int // жёсткий потолок платных вызовов (<= 0 — дефолт по ползунку)
 	ForceProbes      bool
 	KeepProbes       *bool
 	IsolatedSnapshot bool
@@ -79,6 +80,10 @@ type RunReport struct {
 	Repair         *swarm.CandidateResult  `json:"repair,omitempty"`
 	Probes         *selector.ProbeMatrix   `json:"probes,omitempty"`
 	Judge          *selector.JudgeVerdict  `json:"judge,omitempty"`
+	Escalated      bool                    `json:"escalated,omitempty"`
+	Escalation     *swarm.CandidateResult  `json:"escalation,omitempty"`
+	AuthorFamily   string                  `json:"author_family,omitempty"`
+	AdvisoryCritic string                  `json:"advisory_critic,omitempty"`
 	WinnerIndex    int                     `json:"winner_index,omitempty"`
 	PaidCalls      int                     `json:"paid_calls"`
 	LocalInTokens  int                     `json:"local_in_tokens"`
@@ -136,6 +141,16 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 			spec.N = 2
 		} else {
 			spec.N = 3
+		}
+	}
+	if spec.MaxPaidCalls <= 0 {
+		switch spec.Slider {
+		case SliderCheap:
+			spec.MaxPaidCalls = 0 // платные вызовы запрещены
+		case SliderQuality:
+			spec.MaxPaidCalls = 7
+		default:
+			spec.MaxPaidCalls = 4
 		}
 	}
 	if spec.GateTimeout <= 0 {
@@ -227,7 +242,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		AgentTimeout:     spec.AgentTimeout,
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 	}
-	if spec.Slider == SliderQuality {
+	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
 		swarmOpts.ExtraPaidProfile = &p
 		report.PaidCalls++
@@ -268,7 +283,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 			for _, g := range groups {
 				greenList = append(greenList, g.Representative)
 			}
-			if selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList) {
+			if selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList) && report.PaidCalls < spec.MaxPaidCalls {
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
@@ -289,22 +304,24 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 				report.Probes = probes
 			}
 
-			verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
-				TaskID:       spec.TaskID,
-				TaskPrompt:   spec.TaskPrompt,
-				FrozenBase:   frozenSHA,
-				AuthorFamily: localProf.Family,
-				JudgeProfile: paidProf,
-				Groups:       groups,
-				Probes:       probes,
-				Timeout:      spec.AgentTimeout,
-			})
-			report.PaidCalls++
-			if err != nil {
-				report.Error = err.Error()
-				report.WallSeconds = time.Since(t0).Seconds()
-				_ = saveArtifacts(report)
-				return report, err
+			if report.PaidCalls < spec.MaxPaidCalls {
+				verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
+					TaskID:       spec.TaskID,
+					TaskPrompt:   spec.TaskPrompt,
+					FrozenBase:   frozenSHA,
+					AuthorFamily: localProf.Family,
+					JudgeProfile: paidProf,
+					Groups:       groups,
+					Probes:       probes,
+					Timeout:      spec.AgentTimeout,
+				})
+				report.PaidCalls++
+				if err != nil {
+					report.Error = err.Error()
+					report.WallSeconds = time.Since(t0).Seconds()
+					_ = saveArtifacts(report)
+					return report, err
+				}
 			}
 		}
 	}
@@ -331,7 +348,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 						Unjudged:    true,
 						Summary:     "режим --cheap (UNJUDGED): repair(1) прошёл гейт",
 					}
-				} else {
+				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
 					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 						TaskID:       spec.TaskID + "-repair",
@@ -356,9 +373,45 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 
 	report.Judge = verdict
 
+	// 6.5 Платная эскалация escalate(1): только --balanced/--quality, ровно одна попытка,
+	// если после best_of_n и repair(1) нет принятого победителя и бюджет PaidCalls позволяет.
+	if spec.Slider != SliderCheap && !winnerAccepted(verdict) {
+		if report.PaidCalls < spec.MaxPaidCalls {
+			_, feedback := buildRepairInput(candidates, verdict)
+			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
+				Base:        swarmOpts,
+				PaidProfile: paidProf,
+				Feedback:    feedback,
+			})
+			report.PaidCalls++
+			report.Escalated = true
+			if eErr != nil {
+				report.Error = eErr.Error()
+				report.WallSeconds = time.Since(t0).Seconds()
+				_ = saveArtifacts(report)
+				return report, fmt.Errorf("платная эскалация escalate(1): %w", eErr)
+			}
+			report.Escalation = &esc
+			if esc.GatePassed && esc.DQ == "" {
+				verdict = &selector.JudgeVerdict{
+					Verdict:     "winner",
+					WinnerLabel: "E",
+					WinnerIndex: esc.Index,
+					Summary:     "эскалация escalate(1): платная модель прошла гейт",
+				}
+				report.Judge = verdict
+				// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
+				if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
+					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot)
+				}
+			}
+		}
+		// При исчерпании MaxPaidCalls эскалация не запускается: статус остаётся NEEDS_HUMAN.
+	}
+
 	// 7. Сборка результирующей ветки fibe/<task-id>, если выбран победитель.
 	if verdict != nil && verdict.Verdict == "winner" && verdict.WinnerIndex > 0 {
-		winner, ok := findCandidateByIndex(candidates, report.Repair, verdict.WinnerIndex)
+		winner, ok := findCandidateByIndex(candidates, report.Repair, report.Escalation, verdict.WinnerIndex)
 		if !ok {
 			report.Error = fmt.Sprintf("кандидат-победитель #%d не найден", verdict.WinnerIndex)
 		} else {
@@ -390,6 +443,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 			report.Branch = branch
 			report.BranchCommits = commits
 			report.WinnerIndex = winner.Index
+			report.AuthorFamily = winner.Family
 			if verdict.Unjudged {
 				report.Status = StatusReadyForReviewUnjudged
 			} else {
@@ -528,9 +582,12 @@ func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.Judg
 	return "", "Все предыдущие попытки не прошли гейт."
 }
 
-func findCandidateByIndex(candidates []swarm.CandidateResult, repair *swarm.CandidateResult, idx int) (swarm.CandidateResult, bool) {
+func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation *swarm.CandidateResult, idx int) (swarm.CandidateResult, bool) {
 	if repair != nil && repair.Index == idx {
 		return *repair, true
+	}
+	if escalation != nil && escalation.Index == idx {
+		return *escalation, true
 	}
 	for _, c := range candidates {
 		if c.Index == idx {
@@ -538,6 +595,43 @@ func findCandidateByIndex(candidates []swarm.CandidateResult, repair *swarm.Cand
 		}
 	}
 	return swarm.CandidateResult{}, false
+}
+
+// winnerAccepted определяет, что после судьи/repair уже есть принятое решение
+// и платная эскалация не требуется.
+func winnerAccepted(v *selector.JudgeVerdict) bool {
+	return v != nil && v.Verdict == "winner" && v.WinnerIndex > 0
+}
+
+// runAdvisoryCritic запускает бесплатного локального критика-консультанта
+// (ModeReadOnly, без права veto) по эскалированному патчу. Ошибка критика не валит
+// зелёную эскалацию: фиксируется как предупреждение в AdvisoryCritic.
+func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Executor, prof config.Profile, taskID, frozenSHA, patch string, timeout time.Duration, isolated bool) string {
+	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:           taskID,
+		Name:             "advisory-critic",
+		BaseCommit:       frozenSHA,
+		IsolatedSnapshot: isolated,
+	})
+	if err != nil {
+		return fmt.Sprintf("критик-консультант (advisory, без veto): не удалось создать рабочую копию: %v", err)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	prompt := "Ты — независимый кросс-семейный критик-консультант кода. У тебя нет права вето: " +
+		"итоговое решение принимает человек. Проведи ревью эскалированного патча и напиши краткие замечания "
+	prompt += "по корректности, граничным случаям и риску регрессий.\n\nЭскалированный патч:\n" + patch
+	res, err := exec.Run(ctx, executor.ExecRequest{
+		WorkDir: ws.Path,
+		Prompt:  prompt,
+		Profile: prof,
+		Mode:    executor.ModeReadOnly,
+		Timeout: timeout,
+	})
+	if err != nil {
+		return fmt.Sprintf("критик-консультант (advisory, без veto): ошибка выполнения: %v", err)
+	}
+	return res.ResultText
 }
 
 func saveArtifacts(rep *RunReport) error {
@@ -562,6 +656,13 @@ func saveArtifacts(rep *RunReport) error {
 	if rep.Repair != nil {
 		_ = os.WriteFile(filepath.Join(rep.RunDir, "repair1.patch"), []byte(rep.Repair.Patch), 0o644)
 		_ = os.WriteFile(filepath.Join(rep.RunDir, "repair1.gate.log"), []byte(rep.Repair.GateOutput), 0o644)
+	}
+	if rep.Escalation != nil {
+		_ = os.WriteFile(filepath.Join(rep.RunDir, "escalate.patch"), []byte(rep.Escalation.Patch), 0o644)
+		_ = os.WriteFile(filepath.Join(rep.RunDir, "escalate.gate.log"), []byte(rep.Escalation.GateOutput), 0o644)
+	}
+	if rep.AdvisoryCritic != "" {
+		_ = os.WriteFile(filepath.Join(rep.RunDir, "advisory_critic.txt"), []byte(rep.AdvisoryCritic), 0o644)
 	}
 	if rep.Judge != nil {
 		jBytes, err := json.MarshalIndent(rep.Judge, "", "  ")

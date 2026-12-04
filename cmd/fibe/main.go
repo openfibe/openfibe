@@ -181,8 +181,21 @@ func printRunSummary(rep *run.RunReport) {
 	if rep.Repair != nil {
 		fmt.Printf("  repair1: gate=%v dq=%q lines=%d\n", rep.Repair.GatePassed, rep.Repair.DQ, rep.Repair.DiffLines)
 	}
+	if rep.Escalated {
+		if rep.Escalation != nil {
+			fmt.Printf("  escalate(1) [%s]: gate=%v dq=%q lines=%d\n", rep.Escalation.Model, rep.Escalation.GatePassed, rep.Escalation.DQ, rep.Escalation.DiffLines)
+		} else {
+			fmt.Printf("  escalate(1): не выполнена (исчерпан бюджет платных вызовов)\n")
+		}
+	}
 	if rep.Judge != nil {
 		fmt.Printf("Судья: verdict=%s winner=#%d (%s)\n", rep.Judge.Verdict, rep.Judge.WinnerIndex, rep.Judge.Summary)
+	}
+	if rep.AuthorFamily != "" {
+		fmt.Printf("Автор победителя: family=%s\n", rep.AuthorFamily)
+	}
+	if rep.AdvisoryCritic != "" {
+		fmt.Printf("Критик-консультант (advisory, без veto): %s\n", rep.AdvisoryCritic)
 	}
 	if rep.Branch != "" {
 		fmt.Printf("Ветка: %s (коммитов: %d) | Платных вызовов: %d | Артефакты: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)

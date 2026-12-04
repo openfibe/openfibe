@@ -210,6 +210,25 @@ func (r *Runner) RunRepair(ctx context.Context, opts RepairOptions) (CandidateRe
 	return r.runOne(ctx, opts.Base, idx, "repair1", LensContract, opts.Base.LocalProfile, opts.SeedPatch, opts.Feedback)
 }
 
+// EscalateOptions задаёт параметры ровно одной платной эскалации escalate(1).
+type EscalateOptions struct {
+	Base          BestOfNOptions
+	PaidProfile   config.Profile // платный профиль эскалации (например, claude-sonnet)
+	Feedback      string         // сводка предыдущих отказов для промпта
+	EscalateIndex int            // индекс кандидата-эскалации (0 = авто)
+}
+
+// RunEscalate выполняет ровно одну платную эскалацию: чистый worktree от FrozenBase
+// (сломанный локальный патч не накладывается — модель чинит с чистого листа, получая
+// сводку предыдущих отказов в промпте), с проверкой Hash Lock (gate.VerifyManifest) и прогоном гейта.
+func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (CandidateResult, error) {
+	idx := opts.EscalateIndex
+	if idx <= 0 {
+		idx = opts.Base.N + 20
+	}
+	return r.runOne(ctx, opts.Base, idx, "escalate", LensContract, opts.PaidProfile, "", opts.Feedback)
+}
+
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
 	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:           opts.TaskID,
