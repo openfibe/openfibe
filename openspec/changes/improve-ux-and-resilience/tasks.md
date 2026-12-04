@@ -35,7 +35,7 @@
 
 ## 8. Правки по повторному ревью (голова `cb46a60`)
 
-- [ ] 8.1 `SelectTask`: после ответа судьи любой сбой (победитель не найден, сборка ветки, некорректный вердикт) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`; при `report.Repair != nil` и красном/DQ repair или нечитаемом `repair1.patch` — ошибка с упоминанием `repair` до вызова судьи; проверить замороженным `internal/core/run/select_fix2_test.go`.
+- [x] 8.1 `SelectTask`: после ответа судьи любой сбой (победитель не найден, сборка ветки, некорректный вердикт) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`; при `report.Repair != nil` и красном/DQ repair или нечитаемом `repair1.patch` — ошибка с упоминанием `repair` до вызова судьи; проверить замороженным `internal/core/run/select_fix2_test.go`.
 
 ## Workflow follow-up
 

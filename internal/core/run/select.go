@@ -95,7 +95,12 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	// 6. Кандидаты: только те, на которые ссылается текущий report.json; патчи подгружаем с диска.
 	candidates := loadCandidates(report, runDir)
-	repairCands := candidateWithPatch(report, runDir)
+	// Непригодный repair-кандидат — отдельная ошибка с упоминанием repair до вызова
+	// судьи, а не общий отказ «нет зелёных кандидатов» (design.md §6, «Исходы»).
+	repairCands, repErr := candidateWithPatch(report, runDir)
+	if repErr != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, repErr)
+	}
 
 	// 7. Cross-Family: семейство автора патчей и платный судья из разных семейств.
 	_, paidProf, pErr := resolveProfiles(spec.Config, SliderBalanced)
@@ -166,6 +171,11 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	report.JudgeUnavailable = ""
 	report.Error = ""
 	report.Judge = verdict
+	// Любой сбой после ответа судьи (победитель не найден, сборка ветки упала,
+	// некорректный вердикт) выводит прогон в NEEDS_HUMAN: оплаченный ответ судьи
+	// не должен вести к повторным платным fibe select (design.md §6, «Исходы»).
+	// Успешный winner ниже перезаписывает статус на READY_FOR_REVIEW.
+	report.Status = StatusNeedsHuman
 
 	switch verdict.Verdict {
 	case "winner":
@@ -265,21 +275,27 @@ func loadCandidates(report *RunReport, runDir string) []swarm.CandidateResult {
 
 // candidateWithPatch возвращает repair-кандидата с подгруженным патчем, но только
 // если на него ссылается текущий report.json (устаревший repair1.patch не подхватывается).
-func candidateWithPatch(report *RunReport, runDir string) []swarm.CandidateResult {
+// При report.Repair != nil и непригодном repair-кандидате (гейт не зелёный,
+// дисквалификация или нечитаемый repair1.patch) возвращает ошибку с упоминанием
+// repair — до вызова судьи (design.md §6, «Исходы»).
+func candidateWithPatch(report *RunReport, runDir string) ([]swarm.CandidateResult, error) {
 	if report.Repair == nil {
-		return nil
+		return nil, nil
 	}
 	rep := report.Repair
-	if !rep.GatePassed || rep.DQ != "" {
-		return nil
+	if !rep.GatePassed {
+		return nil, errors.New("repair-кандидат не зелёный (гейт repair не пройден), повторный выбор по нему невозможен")
+	}
+	if rep.DQ != "" {
+		return nil, fmt.Errorf("repair-кандидат дисквалифицирован: %s", rep.DQ)
 	}
 	patch, rErr := os.ReadFile(filepath.Join(runDir, "repair1.patch"))
 	if rErr != nil {
-		return nil
+		return nil, fmt.Errorf("патч repair1.patch не читается: %w", rErr)
 	}
 	rep.Patch = string(patch)
 	if log, lErr := os.ReadFile(filepath.Join(runDir, "repair1.gate.log")); lErr == nil {
 		rep.GateOutput = string(log)
 	}
-	return []swarm.CandidateResult{*rep}
+	return []swarm.CandidateResult{*rep}, nil
 }
