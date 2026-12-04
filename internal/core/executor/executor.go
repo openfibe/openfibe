@@ -5,6 +5,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -126,6 +127,11 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		return res, nil
 	}
 	if err != nil {
+		// Отмена контекста важнее кода выхода: агент, вышедший по SIGTERM,
+		// не должен превращаться в «результат агента».
+		if errors.Is(err, context.Canceled) {
+			return res, fmt.Errorf("выполнение агента %s прервано: %w", bin, err)
+		}
 		// Ненулевой exit code процесса возвращаем в ExecResult, системную ошибку — только если запуск не удался.
 		if pr.ExitCode > 0 {
 			return res, nil

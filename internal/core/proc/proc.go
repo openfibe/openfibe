@@ -29,6 +29,10 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
+	// На уже отменённом контексте процесс не запускается вовсе: отмена видна вызывающему сразу.
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	if len(env) > 0 {
@@ -83,10 +87,12 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 		} else {
 			res.ExitCode = -1
 		}
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		return res, waitErr
 	}
-	return res, nil
+	// Если процесс завершён веткой ctx.Done(), отмена видна вызывающему всегда,
+	// независимо от кода выхода: процесс, вышедший по SIGTERM с кодом 0, не скрывает отмену.
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	// Без отмены прежний контракт: ошибка завершения процесса (например, ненулевой код) видна вызывающему.
+	return res, waitErr
 }

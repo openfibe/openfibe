@@ -162,11 +162,15 @@ func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Resul
 		Output:   combined,
 		Duration: pr.Duration,
 	}
-	// Ненулевой код возврата команды гейта — штатный красный результат, не системная ошибка.
-	if err != nil && !pr.TimedOut && pr.ExitCode > 0 {
+	if pr.TimedOut {
 		return res, nil
 	}
-	if pr.TimedOut {
+	// Отмена контекста важнее кода выхода: прерванный гейт — ошибка отмены, а не красный результат.
+	if err != nil && errors.Is(err, context.Canceled) {
+		return res, fmt.Errorf("выполнение гейта прервано: %w", err)
+	}
+	// Ненулевой код возврата команды гейта — штатный красный результат, не системная ошибка.
+	if err != nil && pr.ExitCode > 0 {
 		return res, nil
 	}
 	return res, err

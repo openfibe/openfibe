@@ -33,6 +33,9 @@ const (
 	// StatusJudgeUnavailable — штатный исход: платный судья вернул отказ (лимит/таймаут).
 	// Артефакты и зелёные патчи сохранены, выбор можно допрогнать fibe select.
 	StatusJudgeUnavailable Status = "JUDGE_UNAVAILABLE"
+	// StatusInterrupted — конечный статус прерванного сигналом прогона (D-012):
+	// артефакты сохранены, начатые платные вызовы учтены, fibe select не допрогоняется.
+	StatusInterrupted Status = "INTERRUPTED"
 )
 
 // Slider задаёт позицию ползунка «цена <-> качество».
@@ -191,6 +194,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 
 // runTask выполняет прогон после нормализации spec и создаёт отчёт после предполётной проверки.
 func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunReport, error) {
+	if err := interruptCheck(ctx); err != nil {
+		return nil, err
+	}
 	t0 := time.Now()
 	em.start(StagePreflight)
 
@@ -205,6 +211,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if localProf.Kind == config.KindLocalStand {
 		probeRes, err = e.prober.Probe(ctx, localProf)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("прогон прерван: %w", ctxErr)
+			}
 			return nil, fmt.Errorf("опрос локального стенда: %w", err)
 		}
 		localProf.Model = probeRes.ModelID
@@ -212,6 +221,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			localProf.Family = probeRes.Family
 		}
 		optimalJobs = probeRes.OptimalJobs
+	}
+	if err := interruptCheck(ctx); err != nil {
+		return nil, err
 	}
 	if optimalJobs <= 0 {
 		optimalJobs = 1
@@ -227,7 +239,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	repo := gitx.NewRepo(spec.RepoRoot)
 	baseSHA, frozenSHA, err := repo.PrepareFrozenBase(ctx, spec.TaskID, spec.BaseRef, spec.FrozenTests)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("прогон прерван: %w", ctxErr)
+		}
 		return nil, fmt.Errorf("подготовка frozenBase: %w", err)
+	}
+	if err := interruptCheck(ctx); err != nil {
+		return nil, err
 	}
 
 	// 3. Предполётная проверка гейта (RED для red_green, GREEN для regression) и SHA-256 манифест.
@@ -250,6 +268,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		return nil, fmt.Errorf("предполётная проверка гейта: %w", pErr)
 	}
 	_ = preWS.Cleanup(context.Background())
+
+	if err := interruptCheck(ctx); err != nil {
+		return nil, err
+	}
 
 	report := &RunReport{
 		TaskID:       spec.TaskID,
@@ -297,6 +319,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	em.start(StageSwarm)
 	candidates, err := runner.RunBestOfN(ctx, swarmOpts)
 	report.Candidates = candidates
+	// Проверка отмены — первая: до классификации ошибки роя и до любых новых шагов.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return interruptedReport(report, ctxErr, t0)
+	}
 	for _, c := range candidates {
 		if c.Lane != config.LanePaid {
 			report.LocalInTokens += c.InputTokens
@@ -343,6 +369,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				report.PaidCalls++
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return interruptedReport(report, ctxErr, t0)
+				}
 				if err != nil {
 					if errors.Is(err, selector.ErrAgentUnavailable) {
 						// probe_author недоступен — продолжаем выбор без зондов.
@@ -372,6 +401,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Timeout:      spec.AgentTimeout,
 				})
 				report.PaidCalls++
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return interruptedReport(report, ctxErr, t0)
+				}
 				if err != nil {
 					if errors.Is(err, selector.ErrAgentUnavailable) {
 						// Недоступность судьи — штатный исход: патчи сохранены, выбор допрогонит fibe select.
@@ -396,6 +428,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			SeedPatch: seedPatch,
 			Feedback:  feedback,
 		})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return interruptedReport(report, ctxErr, t0)
+		}
 		em.candDone(rep)
 		if rErr == nil {
 			report.Repair = &rep
@@ -423,6 +458,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						Timeout:      spec.AgentTimeout,
 					})
 					report.PaidCalls++
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return interruptedReport(report, ctxErr, t0)
+					}
 					if err != nil {
 						if errors.Is(err, selector.ErrAgentUnavailable) {
 							return e.judgeUnavailable(report, err, t0)
@@ -450,9 +488,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
-			em.candDone(esc)
 			report.PaidCalls++
 			report.Escalated = true
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return interruptedReport(report, ctxErr, t0)
+			}
+			em.candDone(esc)
 			if eErr != nil {
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
@@ -471,6 +512,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
 				if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
 					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot)
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return interruptedReport(report, ctxErr, t0)
+					}
 				}
 			}
 		}
@@ -503,6 +547,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				WinnerPatch: winner.Patch,
 				ProbeFiles:  probeFiles,
 			})
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return interruptedReport(report, ctxErr, t0)
+			}
 			if bErr != nil {
 				report.Error = bErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
@@ -664,6 +711,37 @@ func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation
 		}
 	}
 	return swarm.CandidateResult{}, false
+}
+
+// interruptCheck — проверка отмены до создания отчёта (опрос стенда, PrepareFrozenBase,
+// предполётный гейт): прерванный прогон отчёта не имеет и возвращает ошибку прерывания.
+// Гарантия для вызывающего: errors.Is(err, context.Canceled) истинно.
+func interruptCheck(ctx context.Context) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("прогон прерван: %w", ctxErr)
+	}
+	return nil
+}
+
+// interruptedReport оформляет отчёт прерванного прогона (D-012): статус INTERRUPTED,
+// прерывание не записывается как отказ агента (judge_unavailable/probes_unavailable пусты),
+// пустые записи незавершённых кандидатов убираются, артефакты сохраняются;
+// возвращается ошибка, оборачивающая ошибку контекста.
+func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunReport, error) {
+	report.Status = StatusInterrupted
+	report.Error = fmt.Sprintf("прогон прерван: %v", ctxErr)
+	report.JudgeUnavailable = ""
+	report.ProbesUnavailable = ""
+	kept := make([]swarm.CandidateResult, 0, len(report.Candidates))
+	for _, c := range report.Candidates {
+		if c.Index != 0 {
+			kept = append(kept, c)
+		}
+	}
+	report.Candidates = kept
+	report.WallSeconds = time.Since(t0).Seconds()
+	_ = saveArtifacts(report)
+	return report, fmt.Errorf("прогон прерван: %w", ctxErr)
 }
 
 // judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,

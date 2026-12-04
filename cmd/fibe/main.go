@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -79,16 +81,76 @@ func formatEvent(ev run.Event) string {
 	}
 }
 
-// exitCodeFor сопоставляет статус прогона коду выхода: 0 — успех, 1 — NEEDS_HUMAN/ошибка, 3 — JUDGE_UNAVAILABLE.
+// exitCodeFor сопоставляет статус прогона коду выхода: 0 — успех, 1 — NEEDS_HUMAN/ошибка,
+// 3 — JUDGE_UNAVAILABLE, 130 — INTERRUPTED.
 func exitCodeFor(st run.Status) int {
 	switch st {
 	case run.StatusReadyForReview, run.StatusReadyForReviewUnjudged:
 		return 0
 	case run.StatusJudgeUnavailable:
 		return 3
+	case run.StatusInterrupted:
+		return 130
 	default:
 		return 1
 	}
+}
+
+// runExitCode возвращает код выхода команды: 130 при прерывании сигналом (признак
+// «сигнал был» надёжнее цепочки ошибок: прерванный fibe select после ответа судьи
+// завершается NEEDS_HUMAN с ошибкой, не несущей context.Canceled), иначе 1 при ошибке,
+// иначе код по статусу отчёта.
+func runExitCode(rep *run.RunReport, err error, interrupted bool) int {
+	if interrupted {
+		return 130
+	}
+	if err != nil {
+		return 1
+	}
+	return exitCodeFor(rep.Status)
+}
+
+// interruptSignals возвращает перехватываемые сигналы: SIGINT, SIGTERM и SIGHUP,
+// если hupIgnored == false. Условность SIGHUP нужна, потому что signal.Notify
+// снимает игнорирование, и nohup fibe … не должен умирать при закрытии терминала.
+func interruptSignals(hupIgnored bool) []os.Signal {
+	sigs := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	if !hupIgnored {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return sigs
+}
+
+// signalContext возвращает контекст, отменяемый первым из сигналов interruptSignals(...).
+// onSignal (может быть nil) вызывается ровно один раз — на первом сигнале, до отмены.
+// Сигналы перехватываются до вызова stop: повторные поглощаются и не убивают процесс.
+// Без signal.NotifyContext: он не даёт напечатать строку в момент сигнала
+// и не отличает «пришёл сигнал» от внешнего вызова stop.
+func signalContext(parent context.Context, onSignal func(os.Signal)) (context.Context, context.CancelFunc) {
+	ctx, stop := context.WithCancel(parent)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, interruptSignals(signal.Ignored(syscall.SIGHUP))...)
+	go func() {
+		select {
+		case sig := <-ch:
+			if onSignal != nil {
+				onSignal(sig)
+			}
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		// Перехват снимаем только на выходе из команды: до этого повторный сигнал поглощается.
+		signal.Stop(ch)
+		stop()
+	}
+}
+
+// onSignalNotice печатает в stderr единственную строку о первом сигнале
+// (stdout остаётся чистым для --json).
+func onSignalNotice(os.Signal) {
+	fmt.Fprintln(os.Stderr, "fibe: получен сигнал, останавливаю дочерние процессы…")
 }
 
 // selectHint возвращает подсказку о повторном выборе для статуса JUDGE_UNAVAILABLE
@@ -198,8 +260,13 @@ func cmdRun(args []string) int {
 		keepProbes = &f
 	}
 
+	// Контекст с сигналами: stop вызываем на выходе команды, повторный Ctrl-C во
+	// время остановки дочерних процессов поглощается.
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
+
 	eng := run.NewEngine(nil, nil)
-	rep, err := eng.RunTask(context.Background(), run.RunSpec{
+	rep, err := eng.RunTask(ctx, run.RunSpec{
 		TaskID:           *taskID,
 		RepoRoot:         absRepo,
 		TaskPrompt:       prompt,
@@ -229,11 +296,12 @@ func cmdRun(args []string) int {
 			fmt.Fprintln(os.Stderr, h)
 		}
 	}
+	interrupted := ctx.Err() != nil
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fibe run: %v\n", err)
-		return 1
+		return runExitCode(rep, err, interrupted)
 	}
-	return exitCodeFor(rep.Status)
+	return runExitCode(rep, nil, interrupted)
 }
 
 // cmdSelect реализует подкоманду fibe select [флаги] <task-id> (либо --id):
@@ -283,8 +351,11 @@ func cmdSelect(args []string) int {
 		return 1
 	}
 
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
+
 	eng := run.NewEngine(nil, nil)
-	rep, err := eng.SelectTask(context.Background(), run.SelectSpec{
+	rep, err := eng.SelectTask(ctx, run.SelectSpec{
 		RepoRoot:     absRepo,
 		TaskID:       id,
 		TaskPrompt:   prompt,
@@ -305,11 +376,12 @@ func cmdSelect(args []string) int {
 			fmt.Fprintln(os.Stderr, h)
 		}
 	}
+	interrupted := ctx.Err() != nil
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fibe select: %v\n", err)
-		return 1
+		return runExitCode(rep, err, interrupted)
 	}
-	return exitCodeFor(rep.Status)
+	return runExitCode(rep, nil, interrupted)
 }
 
 func printRunSummary(rep *run.RunReport) {
@@ -367,8 +439,11 @@ func cmdDoctor(args []string) int {
 		fmt.Fprintf(os.Stderr, "fibe doctor: загрузка конфига: %v\n", err)
 		return 1
 	}
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
+
 	eng := run.NewEngine(nil, nil)
-	rep := eng.Doctor(context.Background(), absRepo, cfg, *gateCmd)
+	rep := eng.Doctor(ctx, absRepo, cfg, *gateCmd)
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -381,6 +456,9 @@ func cmdDoctor(args []string) int {
 			}
 			fmt.Printf("[%s] %-12s %s\n", mark, c.Name, c.Details)
 		}
+	}
+	if ctx.Err() != nil {
+		return 130
 	}
 	if !rep.OK {
 		return 1
