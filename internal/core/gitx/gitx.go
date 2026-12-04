@@ -284,6 +284,59 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	}, nil
 }
 
+// WorkspaceChanges — пути (через «/», каждый список отсортирован), изменённые
+// в рабочей копии относительно коммита.
+type WorkspaceChanges struct {
+	Added    []string // нет в коммите, есть в рабочей копии (включая неотслеживаемые)
+	Modified []string // есть в коммите, содержимое отличается
+	Deleted  []string // есть в коммите, нет в рабочей копии
+}
+
+// ChangesSince сравнивает текущее состояние рабочей копии с коммитом base
+// (а не с HEAD копии): файлы, закоммиченные агентом в рабочей копии,
+// остаются в Added. Переименование файла базы (с --no-renames) — это Deleted
+// старого пути и Added нового. Файлы под .gitignore в перечень не попадают.
+// Для снимка без git (IsolatedSnapshot) возвращается ошибка.
+func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceChanges, error) {
+	if w.IsolatedSnapshot {
+		return WorkspaceChanges{}, errors.New("ChangesSince недоступен для изолированного снимка: зонды в таком режиме не запускаются")
+	}
+	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
+		return WorkspaceChanges{}, fmt.Errorf("git add в рабочей копии: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--name-status", "--no-renames", "-z", base)
+	if err != nil {
+		return WorkspaceChanges{}, fmt.Errorf("перечень изменений относительно %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
+	}
+
+	// Формат -z: записи «status\0path\0status\0path\0...» (с --no-renames — по одному пути на запись).
+	var ch WorkspaceChanges
+	fields := strings.Split(string(diffRes.Stdout), "\x00")
+	for i := 0; i < len(fields); i++ {
+		status := fields[i]
+		if status == "" {
+			continue
+		}
+		if i+1 >= len(fields) {
+			return WorkspaceChanges{}, errors.New("некорректный вывод git diff --name-status -z")
+		}
+		path := fields[i+1]
+		i++
+		switch status[0] {
+		case 'A':
+			ch.Added = append(ch.Added, path)
+		case 'M', 'T':
+			ch.Modified = append(ch.Modified, path)
+		case 'D':
+			ch.Deleted = append(ch.Deleted, path)
+		}
+	}
+	sort.Strings(ch.Added)
+	sort.Strings(ch.Modified)
+	sort.Strings(ch.Deleted)
+	return ch, nil
+}
+
 func isTestPath(p string) bool {
 	slashed := filepath.ToSlash(p)
 	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
