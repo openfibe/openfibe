@@ -160,6 +160,12 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			em.taskDone(report.Status, report.JudgeUnavailable)
 			return report, nil
 		}
+		// Некорректный ответ доступного судьи (не JSON, неизвестная метка,
+		// неизвестный вердикт) — ошибка выполнения и NEEDS_HUMAN, как в RunTask:
+		// оплаченный ответ не должен вести к повторным платным fibe select
+		// (design.md §6, «Исходы»; specs/cli-run, «Сбой после ответа судьи»).
+		report.Status = StatusNeedsHuman
+		report.JudgeUnavailable = ""
 		report.Error = err.Error()
 		_ = saveSelectArtifacts(report)
 		em.taskDone(report.Status, err.Error())

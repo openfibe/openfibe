@@ -39,7 +39,7 @@
 
 ## 9. Правки по третьему ревью (голова `9dc0ad8`)
 
-- [ ] 9.1 `SelectTask`: некорректный ответ доступного судьи (ошибка `selector.Judge` без `ErrAgentUnavailable`) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`, как в `RunTask`; проверить замороженным `internal/core/run/select_fix3_test.go`.
+- [x] 9.1 `SelectTask`: некорректный ответ доступного судьи (ошибка `selector.Judge` без `ErrAgentUnavailable`) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`, как в `RunTask`; проверить замороженным `internal/core/run/select_fix3_test.go`.
 
 ## Workflow follow-up
 
