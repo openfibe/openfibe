@@ -28,6 +28,29 @@ type AgentExecutor interface {
 	Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error)
 }
 
+// ErrAgentUnavailable — сентинел: платный агент вернул отказ (флаг ошибки, в том числе
+// лимит подписки) либо таймаут вместо ответа. Вызывающий различает это через errors.Is.
+var ErrAgentUnavailable = errors.New("агент недоступен")
+
+// agentUnavailableReason возвращает причину отказа платного агента: обрезанный текст
+// ответа либо «таймаут». Используется только при IsError || TimedOut.
+func agentUnavailableReason(res executor.ExecResult) string {
+	reason := strings.TrimSpace(res.ResultText)
+	if reason == "" {
+		reason = "таймаут"
+		if !res.TimedOut {
+			reason = "флаг ошибки исполнителя"
+		}
+	}
+	// Обрезаем по рунам, а не по байтам: кириллический текст не должен
+	// превращаться в невалидный UTF-8.
+	const limit = 300
+	if rs := []rune(reason); len(rs) > limit {
+		reason = string(rs[:limit]) + "…"
+	}
+	return reason
+}
+
 // UniqueGroup объединяет зелёных кандидатов с идентичным нормализованным диффом.
 type UniqueGroup struct {
 	Label          string                `json:"label"`
@@ -222,6 +245,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 	})
 	if err != nil {
 		return nil, fmt.Errorf("запуск probe_author: %w", err)
+	}
+
+	// Отказ платного агента распознаём до разбора и до сбора файлов зондов.
+	if execRes.IsError || execRes.TimedOut {
+		return nil, fmt.Errorf("probe_author недоступен: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
 	}
 
 	rawProbes, err := collectProbeFiles(probeWS.Path)
@@ -476,6 +504,11 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 	})
 	if err != nil {
 		return nil, fmt.Errorf("вызов судьи: %w", err)
+	}
+
+	// Отказ платного агента (в том числе лимит подписки) — недоступность судьи, а не разбор JSON.
+	if execRes.IsError || execRes.TimedOut {
+		return nil, fmt.Errorf("судья недоступен: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
 	}
 
 	raw := execRes.StructuredOutput

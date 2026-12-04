@@ -1,0 +1,307 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/selector"
+	"github.com/openfibe/openfibe/internal/core/swarm"
+)
+
+// SelectSpec описывает входные параметры повторного выбора fibe select.
+type SelectSpec struct {
+	RepoRoot     string
+	TaskID       string
+	TaskPrompt   string // переопределение (--spec); пусто — task.md из RunDir
+	AgentTimeout time.Duration
+	Config       *config.Config
+	OnEvent      func(Event)
+}
+
+// SelectTask допрогоняет выбор для прогона со статусом JUDGE_UNAVAILABLE:
+// вызывает только кросс-семейного судью по патчам, сохранённым в каталоге прогона,
+// и при winner собирает ветку fibe/<task-id> без зондов, repair(1) и эскалации.
+// Потолок MaxPaidCalls прогона не повышается (D-009 без исключений).
+func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, error) {
+	if spec.RepoRoot == "" {
+		return nil, errors.New("RepoRoot обязателен")
+	}
+	if spec.TaskID == "" {
+		return nil, errors.New("TaskID обязателен")
+	}
+	if spec.AgentTimeout <= 0 {
+		spec.AgentTimeout = 20 * time.Minute
+	}
+
+	runDir := filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID)
+	reportPath := filepath.Join(runDir, "report.json")
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		return nil, fmt.Errorf("чтение отчёта %s: %w", reportPath, err)
+	}
+	report := &RunReport{}
+	if err := json.Unmarshal(data, report); err != nil {
+		return nil, fmt.Errorf("разбор %s: %w", reportPath, err)
+	}
+	// Каталог записи — тот, из которого прочитан отчёт: иначе после переноса
+	// репозитория отчёт уходил бы по старому пути и потолок MaxPaidCalls обходился.
+	report.RunDir = runDir
+
+	// 1. fibe select не перевешивает вынесенный all_incomplete и не пересобирает готовую ветку.
+	if report.Status != StatusJudgeUnavailable {
+		return nil, fmt.Errorf("fibe select %s: прогон находится в статусе %s, а не %s (повторный выбор возможен только при недоступности судьи)", spec.TaskID, report.Status, StatusJudgeUnavailable)
+	}
+
+	// 2. Ветка результата не должна существовать.
+	repo := gitx.NewRepo(spec.RepoRoot)
+	if _, sErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "show-ref", "--verify", "--quiet", "refs/heads/fibe/"+spec.TaskID); sErr == nil {
+		return nil, fmt.Errorf("fibe select %s: ветка fibe/%s уже существует", spec.TaskID, spec.TaskID)
+	}
+
+	// 3. Данных для сборки ветки достаточно и коммит frozenBase ещё жив.
+	if strings.TrimSpace(report.BaseSHA) == "" || strings.TrimSpace(report.FrozenSHA) == "" {
+		return nil, fmt.Errorf("fibe select %s: в %s нет полей base_sha/frozen_sha — отчёт создан до improve-ux-and-resilience, нужен новый fibe run", spec.TaskID, reportPath)
+	}
+	if _, cErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "rev-parse", "--verify", report.FrozenSHA+"^{commit}"); cErr != nil {
+		return nil, fmt.Errorf("fibe select %s: коммит frozen_sha %s не найден в репозитории (возможно, удалён git gc)", spec.TaskID, report.FrozenSHA)
+	}
+
+	// 4. Текст задачи: --spec или task.md из каталога прогона.
+	taskPrompt := strings.TrimSpace(spec.TaskPrompt)
+	if taskPrompt == "" {
+		taskBytes, rErr := os.ReadFile(filepath.Join(runDir, "task.md"))
+		if rErr != nil {
+			return nil, fmt.Errorf("fibe select %s: нет текста задачи: укажите --spec, task.md в %s не найден", spec.TaskID, runDir)
+		}
+		taskPrompt = strings.TrimSpace(string(taskBytes))
+	}
+	if taskPrompt == "" {
+		return nil, fmt.Errorf("fibe select %s: текст задачи пуст", spec.TaskID)
+	}
+
+	// 5. Бюджет платных вызовов: потолок прогона не повышается.
+	if report.PaidCalls >= report.MaxPaidCalls {
+		return nil, fmt.Errorf("fibe select %s: бюджет платных вызовов исчерпан (paid_calls=%d >= max_paid_calls=%d); потолок fibe select не повышается, перезапустите fibe run или выберите победителя вручную по %s", spec.TaskID, report.PaidCalls, report.MaxPaidCalls, runDir)
+	}
+
+	// 6. Кандидаты: только те, на которые ссылается текущий report.json; патчи подгружаем с диска.
+	candidates := loadCandidates(report, runDir)
+	// Непригодный repair-кандидат — отдельная ошибка с упоминанием repair до вызова
+	// судьи, а не общий отказ «нет зелёных кандидатов» (design.md §6, «Исходы»).
+	repairCands, repErr := candidateWithPatch(report, runDir)
+	if repErr != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, repErr)
+	}
+
+	// 7. Cross-Family: семейство автора патчей и платный судья из разных семейств.
+	_, paidProf, pErr := resolveProfiles(spec.Config, SliderBalanced)
+	if pErr != nil {
+		return nil, pErr
+	}
+	authorFamily := ""
+	if report.Stand != nil {
+		authorFamily = report.Stand.Family
+	}
+	if authorFamily == "" {
+		for _, c := range candidates {
+			if c.Lane != config.LanePaid {
+				authorFamily = c.Family
+				break
+			}
+		}
+	}
+	if xErr := swarm.ValidateCrossFamily(authorFamily, paidProf.Family, "judge"); xErr != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, xErr)
+	}
+
+	// Набор для судьи: если repair существует, судится только repair-кандидат
+	// (повторный судья не должен перевешивать уже вынесенный all_incomplete по кандидатам роя);
+	// иначе — кандидаты роя.
+	judgeSet := candidates
+	if report.Repair != nil {
+		judgeSet = repairCands
+	}
+	groups := selector.Deduplicate(judgeSet)
+	if len(groups) == 0 {
+		return nil, fmt.Errorf("fibe select %s: нет зелёных кандидатов — ни один недисквалифицированный патч не подгружен из %s", spec.TaskID, reportPath)
+	}
+
+	em := newEmitter(spec.OnEvent, spec.TaskID)
+
+	em.start(StageJudge)
+	verdict, err := selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
+		TaskID:       spec.TaskID,
+		TaskPrompt:   taskPrompt,
+		FrozenBase:   report.FrozenSHA,
+		AuthorFamily: authorFamily,
+		JudgeProfile: paidProf,
+		Groups:       groups,
+		Timeout:      spec.AgentTimeout,
+	})
+	report.PaidCalls++
+	if err != nil {
+		if errors.Is(err, selector.ErrAgentUnavailable) {
+			// Судья снова недоступен: статус не меняется, сохранённые патчи остаются нетронутыми.
+			report.Status = StatusJudgeUnavailable
+			report.JudgeUnavailable = err.Error()
+			report.Error = ""
+			if sErr := saveSelectArtifacts(report); sErr != nil {
+				return report, fmt.Errorf("сохранение артефактов прогона: %w", sErr)
+			}
+			em.taskDone(report.Status, report.JudgeUnavailable)
+			return report, nil
+		}
+		// Некорректный ответ доступного судьи (не JSON, неизвестная метка,
+		// неизвестный вердикт) — ошибка выполнения и NEEDS_HUMAN, как в RunTask:
+		// оплаченный ответ не должен вести к повторным платным fibe select
+		// (design.md §6, «Исходы»; specs/cli-run, «Сбой после ответа судьи»).
+		report.Status = StatusNeedsHuman
+		report.JudgeUnavailable = ""
+		report.Error = err.Error()
+		_ = saveSelectArtifacts(report)
+		em.taskDone(report.Status, err.Error())
+		return report, err
+	}
+
+	// Судья ответил: причина недоступности больше неактуальна.
+	// Данные исходного прогона (матрица зондов probes и wall_sec) сохраняются.
+	report.JudgeUnavailable = ""
+	report.Error = ""
+	report.Judge = verdict
+	// Любой сбой после ответа судьи (победитель не найден, сборка ветки упала,
+	// некорректный вердикт) выводит прогон в NEEDS_HUMAN: оплаченный ответ судьи
+	// не должен вести к повторным платным fibe select (design.md §6, «Исходы»).
+	// Успешный winner ниже перезаписывает статус на READY_FOR_REVIEW.
+	report.Status = StatusNeedsHuman
+
+	switch verdict.Verdict {
+	case "winner":
+		var repairPtr *swarm.CandidateResult
+		if len(repairCands) > 0 {
+			repairPtr = &repairCands[0]
+		}
+		winner, ok := findCandidateByIndex(candidates, repairPtr, nil, verdict.WinnerIndex)
+		if !ok {
+			wErr := fmt.Errorf("кандидат-победитель #%d не найден среди сохранённых патчей", verdict.WinnerIndex)
+			report.Error = wErr.Error()
+			_ = saveSelectArtifacts(report)
+			em.taskDone(report.Status, wErr.Error())
+			return report, wErr
+		}
+		em.start(StageBranch)
+		branch, commits, bErr := repo.CreateResultBranch(ctx, gitx.ResultBranchOptions{
+			TaskID:      spec.TaskID,
+			BaseCommit:  report.BaseSHA,
+			FrozenBase:  report.FrozenSHA,
+			WinnerPatch: winner.Patch,
+		})
+		if bErr != nil {
+			report.Error = bErr.Error()
+			_ = saveSelectArtifacts(report)
+			em.taskDone(report.Status, bErr.Error())
+			return report, bErr
+		}
+		report.Branch = branch
+		report.BranchCommits = commits
+		report.WinnerIndex = winner.Index
+		report.AuthorFamily = winner.Family
+		report.Status = StatusReadyForReview
+	case "all_incomplete":
+		report.Status = StatusNeedsHuman
+	default:
+		vErr := fmt.Errorf("некорректный verdict судьи: %q", verdict.Verdict)
+		report.Error = vErr.Error()
+		_ = saveSelectArtifacts(report)
+		em.taskDone(report.Status, vErr.Error())
+		return report, vErr
+	}
+
+	if err := saveSelectArtifacts(report); err != nil {
+		return report, fmt.Errorf("сохранение артефактов прогона: %w", err)
+	}
+	em.taskDone(report.Status, "")
+	return report, nil
+}
+
+// saveSelectArtifacts записывает в каталог прогона только report.json и judge.json
+// (если вердикт есть): патчи, логи гейта, raw-выводы и task.md fibe select не трогает
+// ни при каком исходе (design.md §6).
+func saveSelectArtifacts(rep *RunReport) error {
+	if rep.RunDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(rep.RunDir, 0o755); err != nil {
+		return err
+	}
+	if rep.Judge != nil {
+		jBytes, err := json.MarshalIndent(rep.Judge, "", "  ")
+		if err == nil {
+			_ = os.WriteFile(filepath.Join(rep.RunDir, "judge.json"), jBytes, 0o644)
+		}
+	}
+	rBytes, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644)
+}
+
+// loadCandidates подгружает патчи и выводы гейта in-place в кандидатов отчёта
+// (Patch у CandidateResult не сериализуется, для судьи и сборки ветки нужен текст патча)
+// и возвращает зелёных недисквалифицированных кандидатов.
+func loadCandidates(report *RunReport, runDir string) []swarm.CandidateResult {
+	out := make([]swarm.CandidateResult, 0, len(report.Candidates))
+	for i := range report.Candidates {
+		c := &report.Candidates[i]
+		prefix := fmt.Sprintf("c%d", c.Index)
+		patch, pErr := os.ReadFile(filepath.Join(runDir, prefix+".patch"))
+		if pErr != nil {
+			continue
+		}
+		c.Patch = string(patch)
+		if log, lErr := os.ReadFile(filepath.Join(runDir, prefix+".gate.log")); lErr == nil {
+			c.GateOutput = string(log)
+		}
+		if !c.GatePassed || c.DQ != "" {
+			continue
+		}
+		out = append(out, *c)
+	}
+	return out
+}
+
+// candidateWithPatch возвращает repair-кандидата с подгруженным патчем, но только
+// если на него ссылается текущий report.json (устаревший repair1.patch не подхватывается).
+// При report.Repair != nil и непригодном repair-кандидате (гейт не зелёный,
+// дисквалификация или нечитаемый repair1.patch) возвращает ошибку с упоминанием
+// repair — до вызова судьи (design.md §6, «Исходы»).
+func candidateWithPatch(report *RunReport, runDir string) ([]swarm.CandidateResult, error) {
+	if report.Repair == nil {
+		return nil, nil
+	}
+	rep := report.Repair
+	if !rep.GatePassed {
+		return nil, errors.New("repair-кандидат не зелёный (гейт repair не пройден), повторный выбор по нему невозможен")
+	}
+	if rep.DQ != "" {
+		return nil, fmt.Errorf("repair-кандидат дисквалифицирован: %s", rep.DQ)
+	}
+	patch, rErr := os.ReadFile(filepath.Join(runDir, "repair1.patch"))
+	if rErr != nil {
+		return nil, fmt.Errorf("патч repair1.patch не читается: %w", rErr)
+	}
+	rep.Patch = string(patch)
+	if log, lErr := os.ReadFile(filepath.Join(runDir, "repair1.gate.log")); lErr == nil {
+		rep.GateOutput = string(log)
+	}
+	return []swarm.CandidateResult{*rep}, nil
+}
