@@ -21,7 +21,7 @@
 
 ## 5. CLI (`cmd/fibe`)
 
-- [ ] 5.1 Добавить чистые функции `formatEvent(run.Event) string` и `exitCodeFor(run.Status) int`, печать прогресса в `stderr` из `fibe run`, подсказку `fibe select <task-id>` при `JUDGE_UNAVAILABLE`; проверить замороженным `cmd/fibe/main_test.go`.
+- [ ] 5.1 Добавить чистые функции `formatEvent(run.Event) string`, `exitCodeFor(run.Status) int` и `selectHint(*run.RunReport) string`, печать прогресса в `stderr` из `fibe run`, подсказку `fibe select <task-id>` при `JUDGE_UNAVAILABLE`; проверить замороженным `cmd/fibe/main_test.go`.
 - [ ] 5.2 Добавить подкоманду `fibe select [флаги] <task-id>` (`--repo`, `--spec`, `--timeout`, `--json`, либо `--id`) и строку в `printUsage`; проверить `go build ./... && go vet ./...` и `./fibe select` без аргументов (ошибка с кодом `2`).
 
 ## 6. Контракт и итоговая проверка
