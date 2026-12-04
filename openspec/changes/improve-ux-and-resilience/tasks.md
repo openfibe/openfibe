@@ -1,6 +1,6 @@
 # Tasks
 
-Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/selector/unavailable_test.go`, `internal/core/run/progress_test.go`, `internal/core/run/resilience_test.go`, `internal/core/run/select_test.go`, `cmd/fibe/main_test.go`; правки по ревью — `internal/core/run/select_fix_test.go`, `internal/core/selector/reason_utf8_test.go`, `internal/core/run/select_fix2_test.go`.
+Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/selector/unavailable_test.go`, `internal/core/run/progress_test.go`, `internal/core/run/resilience_test.go`, `internal/core/run/select_test.go`, `cmd/fibe/main_test.go`; правки по ревью — `internal/core/run/select_fix_test.go`, `internal/core/selector/reason_utf8_test.go`, `internal/core/run/select_fix2_test.go`, `internal/core/run/select_fix3_test.go`.
 
 ## 1. Распознавание отказа платного агента (`selector`)
 
@@ -35,7 +35,11 @@
 
 ## 8. Правки по повторному ревью (голова `cb46a60`)
 
-- [x] 8.1 `SelectTask`: после ответа судьи любой сбой (победитель не найден, сборка ветки, некорректный вердикт) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`; при `report.Repair != nil` и красном/DQ repair или нечитаемом `repair1.patch` — ошибка с упоминанием `repair` до вызова судьи; проверить замороженным `internal/core/run/select_fix2_test.go`.
+- [x] 8.1 `SelectTask`: после ответа судьи любой сбой (победитель не найден, сборка ветки, некорректный вердикт) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`; при `report.Repair != nil` и красном/DQ repair или нечитаемом `repair1.patch` — ошибка с упоминанием `repair` до вызова судьи; проверить замороженным `internal/core/run/select_fix2_test.go`, `internal/core/run/select_fix3_test.go`.
+
+## 9. Правки по третьему ревью (голова `9dc0ad8`)
+
+- [ ] 9.1 `SelectTask`: некорректный ответ доступного судьи (ошибка `selector.Judge` без `ErrAgentUnavailable`) — статус `NEEDS_HUMAN`, пустой `judge_unavailable`, ошибка в `error`, как в `RunTask`; проверить замороженным `internal/core/run/select_fix3_test.go`.
 
 ## Workflow follow-up
 
