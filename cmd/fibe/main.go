@@ -384,6 +384,15 @@ func cmdSelect(args []string) int {
 	return runExitCode(rep, nil, interrupted)
 }
 
+// probeTamperNote возвращает строку сводки о проигнорированных изменениях probe_author
+// в файлах базы (пустая строка, если их нет или зонды не запускались).
+func probeTamperNote(rep *run.RunReport) string {
+	if rep == nil || rep.Probes == nil || len(rep.Probes.TamperedFiles) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Изменения probe_author в файлах базы проигнорированы: %s", strings.Join(rep.Probes.TamperedFiles, ", "))
+}
+
 func printRunSummary(rep *run.RunReport) {
 	fmt.Printf("Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
 	if rep.Stand != nil {
@@ -417,6 +426,9 @@ func printRunSummary(rep *run.RunReport) {
 	}
 	if rep.Branch != "" {
 		fmt.Printf("Ветка: %s (коммитов: %d) | Платных вызовов: %d | Артефакты: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)
+	}
+	if note := probeTamperNote(rep); note != "" {
+		fmt.Println(note)
 	}
 }
 

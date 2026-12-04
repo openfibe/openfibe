@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -172,11 +172,12 @@ func ShouldRunProbes(slider string, forceProbes bool, green []swarm.CandidateRes
 
 // ProbeMatrix содержит сгенерированные слепые файлы зондов и результаты их прогона.
 type ProbeMatrix struct {
-	Files        map[string][]byte         `json:"-"`
-	FileNames    []string                  `json:"file_names,omitempty"`
-	SkippedFiles []string                  `json:"skipped_files,omitempty"`
-	Results      map[string]map[int]string `json:"results,omitempty"` // probeFile -> candidateIndex -> pass|fail|compile_error
-	ExecResult   executor.ExecResult       `json:"exec_result"`
+	Files         map[string][]byte         `json:"-"`
+	FileNames     []string                  `json:"file_names,omitempty"`
+	SkippedFiles  []string                  `json:"skipped_files,omitempty"`
+	TamperedFiles []string                  `json:"tampered_files,omitempty"` // Modified ∪ Deleted относительно FrozenBase, отсортированы
+	Results       map[string]map[int]string `json:"results,omitempty"`        // probeFile -> candidateIndex -> pass|fail|compile_error
+	ExecResult    executor.ExecResult       `json:"exec_result"`
 }
 
 // PassingFilesFor возвращает только те файлы зондов, которые прошли (status=="pass") на candidateIndex.
@@ -232,6 +233,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 
 Правила:
 - Существующие файлы кода и *_test.go НЕ изменяй.
+- Существующие файлы fibe_probe_*_test.go — зонды прошлых задач: их нельзя изменять и удалять; новым файлам давай свободные номера (в пределах каталога).
 - Создай от 2 до 5 отдельных файлов — строго ПО ОДНОМУ ЗОНДУ НА ФАЙЛ с именами вида fibe_probe_01_test.go, fibe_probe_02_test.go в целевом пакете.
 - Предпочитай внешний пакет (package <pkg>_test), опирайся только на публичный API пакета и требования задачи.
 - Не запускай git commit.`, opts.TaskPrompt)
@@ -252,15 +254,35 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		return nil, fmt.Errorf("probe_author недоступен: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
 	}
 
-	rawProbes, err := collectProbeFiles(probeWS.Path)
+	// Зондами прогона считаются только новые относительно FrozenBase файлы;
+	// правки probe_author в файлах базы игнорируются, но фиксируются в отчёте.
+	changes, err := probeWS.ChangesSince(ctx, opts.FrozenBase)
 	if err != nil {
-		return nil, fmt.Errorf("сбор файлов зондов: %w", err)
+		return nil, fmt.Errorf("перечень изменений probe_author: %w", err)
 	}
 
 	pm := &ProbeMatrix{
 		Files:      make(map[string][]byte),
 		Results:    make(map[string]map[int]string),
 		ExecResult: execRes,
+	}
+	if tampered := append(append([]string{}, changes.Modified...), changes.Deleted...); len(tampered) > 0 {
+		sort.Strings(tampered)
+		pm.TamperedFiles = tampered
+	}
+
+	// Читаем с диска только Added-пути по шаблону имени зонда; прочие новые
+	// файлы (в том числе под .gitignore — их git и так не показывает) игнорируются.
+	rawProbes := make(map[string][]byte)
+	for _, rel := range changes.Added {
+		if !isProbeFileName(rel) {
+			continue
+		}
+		data, rErr := os.ReadFile(filepath.Join(probeWS.Path, filepath.FromSlash(rel)))
+		if rErr != nil {
+			return nil, fmt.Errorf("чтение нового зонда %s: %w", rel, rErr)
+		}
+		rawProbes[rel] = data
 	}
 	if len(rawProbes) == 0 {
 		return pm, nil
@@ -356,33 +378,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 	return pm, nil
 }
 
-func collectProbeFiles(root string) (map[string][]byte, error) {
-	found := make(map[string][]byte)
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == ".fibe" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		base := d.Name()
-		if strings.HasPrefix(base, "fibe_probe_") && strings.HasSuffix(base, "_test.go") {
-			rel, rErr := filepath.Rel(root, path)
-			if rErr != nil {
-				return rErr
-			}
-			data, rErr := os.ReadFile(path)
-			if rErr != nil {
-				return rErr
-			}
-			found[filepath.ToSlash(rel)] = data
-		}
-		return nil
-	})
-	return found, err
+// isProbeFileName определяет, что последний компонент пути (через «/»)
+// подходит под шаблон имени зонда fibe_probe_*_test.go.
+func isProbeFileName(rel string) bool {
+	base := path.Base(filepath.ToSlash(rel))
+	return strings.HasPrefix(base, "fibe_probe_") && strings.HasSuffix(base, "_test.go")
 }
 
 func isBuildFailure(output string) bool {
