@@ -1,0 +1,20 @@
+schema: spec-driven
+
+context: |
+  Language: ru
+  All artifacts must be written in ru.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Project: OpenFibe (`fibe`) — Go swarm orchestrator (`github.com/openfibe/openfibe`).
+  Architecture: library-first `internal/core` (typed artifacts, zero CLI/ANSI deps) + thin `cmd/fibe`.
+  Core invariants (see AGENTS.md & 2026-12-03-openfibe-design.md):
+  - RED -> GREEN gate with SHA-256 frozen test lock (`DQ_TEST_TAMPERED` on tamper)
+  - No `min(diff_lines)` winner selection; cross-family `judge` (+ blind `probe_author` on complex tasks)
+  - Universal Cross-Family Rule: `checker.family != author.family`
+  - Auto-detect active local stand model via `/v1/models` and use empirical `optimal_jobs`
+  - Two-phase v1: v1a on `CLIExecutor` (`claude -p --bare` / `claude -p`), v1b adds `NativeExecutor`
+
+rules:
+  tasks:
+    - Каждая задача реализации должна быть проверяема быстрым `go test` на `t.TempDir()` и стабах `Executor` без GPU и сети.
+    - При любом изменении контракта обновлять спеки и `DECISIONS.md`.
