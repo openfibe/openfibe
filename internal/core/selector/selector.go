@@ -1,0 +1,505 @@
+// Package selector реализует отбор победителя среди зелёных кандидатов:
+// дедупликацию диффов, детерминированный выбор по приоритету ракурсов в --cheap,
+// слепые тесты-зонды (probe_author) и кросс-семейного судью-компаратора (judge).
+package selector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/swarm"
+)
+
+// AgentExecutor — узкий интерфейс исполнителя на стороне selector.
+type AgentExecutor interface {
+	Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error)
+}
+
+// UniqueGroup объединяет зелёных кандидатов с идентичным нормализованным диффом.
+type UniqueGroup struct {
+	Label          string                `json:"label"`
+	Representative swarm.CandidateResult `json:"representative"`
+	MemberIndices  []int                 `json:"member_indices"`
+}
+
+// NormalizePatch нормализует unified-дифф для дедупликации (убирает хэши index,
+// номера строк @@, пустые строки и чисто комментариевые строки //).
+func NormalizePatch(patch string) string {
+	var out []string
+	for _, raw := range strings.Split(patch, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "@@ ") {
+			continue
+		}
+		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+			trimmed := strings.TrimSpace(strings.TrimPrefix(line, "+"))
+			if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+				continue
+			}
+			out = append(out, "+"+trimmed)
+			continue
+		}
+		if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+			trimmed := strings.TrimSpace(strings.TrimPrefix(line, "-"))
+			if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+				continue
+			}
+			out = append(out, "-"+trimmed)
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// Deduplicate отбирает только зелёных недисквалифицированных кандидатов и схлопывает
+// семантически идентичные диффы, присваивая уникальным группам анонимные метки A, B, C...
+func Deduplicate(candidates []swarm.CandidateResult) []UniqueGroup {
+	byKey := make(map[string]int)
+	var groups []UniqueGroup
+	for _, c := range candidates {
+		if !c.GatePassed || c.DQ != "" {
+			continue
+		}
+		key := NormalizePatch(c.Patch)
+		if idx, ok := byKey[key]; ok {
+			groups[idx].MemberIndices = append(groups[idx].MemberIndices, c.Index)
+			continue
+		}
+		label := string(rune('A' + len(groups)))
+		byKey[key] = len(groups)
+		groups = append(groups, UniqueGroup{
+			Label:          label,
+			Representative: c,
+			MemberIndices:  []int{c.Index},
+		})
+	}
+	return groups
+}
+
+// SelectCheap выбирает победителя в режиме --cheap без вызова судьи и БЕЗ min(diff_lines):
+// используется фиксированный приоритет ракурсов contract -> boundary -> surgical.
+func SelectCheap(candidates []swarm.CandidateResult) (*JudgeVerdict, error) {
+	groups := Deduplicate(candidates)
+	if len(groups) == 0 {
+		return nil, errors.New("нет ни одного зелёного кандидата")
+	}
+	rank := func(l swarm.Lens) int {
+		switch l {
+		case swarm.LensContract:
+			return 0
+		case swarm.LensBoundary:
+			return 1
+		case swarm.LensSurgical:
+			return 2
+		default:
+			return 3
+		}
+	}
+	best := groups[0]
+	for _, g := range groups[1:] {
+		if rank(g.Representative.Lens) < rank(best.Representative.Lens) {
+			best = g
+		}
+	}
+	return &JudgeVerdict{
+		Verdict:     "winner",
+		WinnerLabel: best.Label,
+		WinnerIndex: best.Representative.Index,
+		Unjudged:    true,
+		Summary:     fmt.Sprintf("режим --cheap (UNJUDGED): выбран ракурс %s без вызова судьи", best.Representative.Lens),
+	}, nil
+}
+
+// ShouldRunProbes определяет, нужно ли запускать слепой probe_author.
+func ShouldRunProbes(slider string, forceProbes bool, green []swarm.CandidateResult) bool {
+	if forceProbes || slider == "quality" {
+		return true
+	}
+	if slider == "cheap" || len(green) == 0 {
+		return false
+	}
+	lines := make([]int, 0, len(green))
+	for _, c := range green {
+		if len(c.SourceFiles) >= 3 {
+			return true
+		}
+		lines = append(lines, c.DiffLines)
+	}
+	sort.Ints(lines)
+	median := lines[len(lines)/2]
+	return median > 150
+}
+
+// ProbeMatrix содержит сгенерированные слепые файлы зондов и результаты их прогона.
+type ProbeMatrix struct {
+	Files        map[string][]byte         `json:"-"`
+	FileNames    []string                  `json:"file_names,omitempty"`
+	SkippedFiles []string                  `json:"skipped_files,omitempty"`
+	Results      map[string]map[int]string `json:"results,omitempty"` // probeFile -> candidateIndex -> pass|fail|compile_error
+	ExecResult   executor.ExecResult       `json:"exec_result"`
+}
+
+// PassingFilesFor возвращает только те файлы зондов, которые прошли (status=="pass") на candidateIndex.
+func (pm *ProbeMatrix) PassingFilesFor(candidateIndex int) map[string][]byte {
+	if pm == nil {
+		return nil
+	}
+	out := make(map[string][]byte)
+	for file, resByCand := range pm.Results {
+		if resByCand[candidateIndex] == "pass" {
+			if content, ok := pm.Files[file]; ok {
+				out[file] = content
+			}
+		}
+	}
+	return out
+}
+
+// ProbeOptions задаёт параметры генерации и прогона слепых тестов-зондов.
+type ProbeOptions struct {
+	TaskID       string
+	TaskPrompt   string
+	FrozenBase   string
+	AuthorFamily string
+	ProbeProfile config.Profile
+	Groups       []UniqueGroup
+	Timeout      time.Duration
+	GateTimeout  time.Duration
+}
+
+// RunBlindProbes запускает probe_author на чистой базе (без патчей кандидатов),
+// собирает файлы fibe_probe_*_test.go и проверяет каждый файл отдельно на каждом зелёном кандидате.
+func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts ProbeOptions) (*ProbeMatrix, error) {
+	if err := swarm.ValidateCrossFamily(opts.AuthorFamily, opts.ProbeProfile.Family, "probe_author"); err != nil {
+		return nil, err
+	}
+
+	probeWS, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     opts.TaskID,
+		Name:       "probe-author",
+		BaseCommit: opts.FrozenBase,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("создание worktree для probe_author: %w", err)
+	}
+	defer func() { _ = probeWS.Cleanup(context.Background()) }()
+
+	prompt := fmt.Sprintf(`Ты независимый автор проверочных тестов-зондов (probe_author).
+Напиши дополнительные граничные тесты по условию задачи, не видя реализаций кандидатов.
+
+Задача:
+%s
+
+Правила:
+- Существующие файлы кода и *_test.go НЕ изменяй.
+- Создай от 2 до 5 отдельных файлов — строго ПО ОДНОМУ ЗОНДУ НА ФАЙЛ с именами вида fibe_probe_01_test.go, fibe_probe_02_test.go в целевом пакете.
+- Предпочитай внешний пакет (package <pkg>_test), опирайся только на публичный API пакета и требования задачи.
+- Не запускай git commit.`, opts.TaskPrompt)
+
+	execRes, err := exec.Run(ctx, executor.ExecRequest{
+		WorkDir: probeWS.Path,
+		Prompt:  prompt,
+		Profile: opts.ProbeProfile,
+		Mode:    executor.ModeTestOnly,
+		Timeout: opts.Timeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("запуск probe_author: %w", err)
+	}
+
+	rawProbes, err := collectProbeFiles(probeWS.Path)
+	if err != nil {
+		return nil, fmt.Errorf("сбор файлов зондов: %w", err)
+	}
+
+	pm := &ProbeMatrix{
+		Files:      make(map[string][]byte),
+		Results:    make(map[string]map[int]string),
+		ExecResult: execRes,
+	}
+	if len(rawProbes) == 0 {
+		return pm, nil
+	}
+
+	probeNames := make([]string, 0, len(rawProbes))
+	for name := range rawProbes {
+		probeNames = append(probeNames, name)
+	}
+	sort.Strings(probeNames)
+
+	// Подготавливаем по одному временному worktree на каждого уникального зелёного кандидата.
+	candWS := make(map[int]*gitx.Workspace, len(opts.Groups))
+	defer func() {
+		for _, ws := range candWS {
+			_ = ws.Cleanup(context.Background())
+		}
+	}()
+
+	for _, g := range opts.Groups {
+		idx := g.Representative.Index
+		ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+			TaskID:     opts.TaskID,
+			Name:       fmt.Sprintf("probe-eval-c%d", idx),
+			BaseCommit: opts.FrozenBase,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("worktree оценки зондов для c%d: %w", idx, err)
+		}
+		candWS[idx] = ws
+		if strings.TrimSpace(g.Representative.Patch) != "" {
+			if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(g.Representative.Patch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
+				return nil, fmt.Errorf("применение патча c%d для оценки зондов: %w", idx, applyErr)
+			}
+		}
+	}
+
+	gateTimeout := opts.GateTimeout
+	if gateTimeout <= 0 {
+		gateTimeout = 2 * time.Minute
+	}
+
+	// Проверяем каждый файл зонда отдельно, чтобы ошибка компиляции одного файла не ломала остальные.
+	for _, rel := range probeNames {
+		content := rawProbes[rel]
+		resByCand := make(map[int]string, len(opts.Groups))
+		allCompileErr := true
+
+		pkgDir := filepath.ToSlash(filepath.Dir(rel))
+		pkgArg := "."
+		if pkgDir != "." && pkgDir != "" {
+			pkgArg = "./" + pkgDir
+		}
+
+		for _, g := range opts.Groups {
+			idx := g.Representative.Index
+			ws := candWS[idx]
+			target := filepath.Join(ws.Path, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(target, content, 0o644); err != nil {
+				return nil, err
+			}
+
+			gRes, runErr := gate.Run(ctx, ws.Path, "go test -count=1 "+pkgArg, gateTimeout)
+			_ = os.Remove(target)
+
+			if runErr != nil {
+				resByCand[idx] = "compile_error"
+				continue
+			}
+			if gRes.Passed {
+				resByCand[idx] = "pass"
+				allCompileErr = false
+			} else if isBuildFailure(gRes.Output) {
+				resByCand[idx] = "compile_error"
+			} else {
+				resByCand[idx] = "fail"
+				allCompileErr = false
+			}
+		}
+
+		if allCompileErr {
+			pm.SkippedFiles = append(pm.SkippedFiles, rel)
+			continue
+		}
+		pm.Files[rel] = content
+		pm.FileNames = append(pm.FileNames, rel)
+		pm.Results[rel] = resByCand
+	}
+
+	return pm, nil
+}
+
+func collectProbeFiles(root string) (map[string][]byte, error) {
+	found := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == ".fibe" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		base := d.Name()
+		if strings.HasPrefix(base, "fibe_probe_") && strings.HasSuffix(base, "_test.go") {
+			rel, rErr := filepath.Rel(root, path)
+			if rErr != nil {
+				return rErr
+			}
+			data, rErr := os.ReadFile(path)
+			if rErr != nil {
+				return rErr
+			}
+			found[filepath.ToSlash(rel)] = data
+		}
+		return nil
+	})
+	return found, err
+}
+
+func isBuildFailure(output string) bool {
+	return strings.Contains(output, "[build failed]") || strings.Contains(output, "build failed")
+}
+
+// JudgeJSONSchema задаёт строгую JSON-схему ответа судьи-компаратора.
+const JudgeJSONSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["winner","all_incomplete"]},"winner":{"type":"string"},"candidates":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["complete","incomplete","buggy"]},"defects":{"type":"array","items":{"type":"string"}}},"required":["id","status","defects"]}},"summary":{"type":"string"}},"required":["verdict","winner","candidates","summary"]}`
+
+// JudgeCandidateReview хранит разбор одного кандидата от судьи.
+type JudgeCandidateReview struct {
+	ID      string   `json:"id"`
+	Status  string   `json:"status"`
+	Defects []string `json:"defects"`
+}
+
+// JudgeVerdict хранит итоговый вердикт кросс-семейного судьи.
+type JudgeVerdict struct {
+	Verdict     string                 `json:"verdict"`
+	WinnerLabel string                 `json:"winner"`
+	WinnerIndex int                    `json:"winner_index,omitempty"`
+	Unjudged    bool                   `json:"unjudged,omitempty"`
+	Candidates  []JudgeCandidateReview `json:"candidates,omitempty"`
+	Summary     string                 `json:"summary"`
+	ExecResult  executor.ExecResult    `json:"exec_result,omitempty"`
+}
+
+// AllDefectsSummary собирает список всех найденных судьёй дефектов для передачи в repair(1).
+func (v *JudgeVerdict) AllDefectsSummary() string {
+	if v == nil {
+		return ""
+	}
+	var parts []string
+	for _, c := range v.Candidates {
+		for _, d := range c.Defects {
+			parts = append(parts, fmt.Sprintf("- [%s/%s] %s", c.ID, c.Status, d))
+		}
+	}
+	if len(parts) == 0 && v.Summary != "" {
+		return v.Summary
+	}
+	return strings.Join(parts, "\n")
+}
+
+// JudgeOptions задаёт параметры вызова судьи-компаратора.
+type JudgeOptions struct {
+	TaskID       string
+	TaskPrompt   string
+	FrozenBase   string
+	AuthorFamily string
+	JudgeProfile config.Profile
+	Groups       []UniqueGroup
+	Probes       *ProbeMatrix
+	Timeout      time.Duration
+}
+
+// Judge запускает кросс-семейного судью в ModeReadOnly внутри чистого базового worktree
+// со всеми анонимизированными диффами бок о бок и возвращает структурированный вердикт.
+func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeOptions) (*JudgeVerdict, error) {
+	if len(opts.Groups) == 0 {
+		return nil, errors.New("нет зелёных кандидатов для судьи")
+	}
+	if err := swarm.ValidateCrossFamily(opts.AuthorFamily, opts.JudgeProfile.Family, "judge"); err != nil {
+		return nil, err
+	}
+
+	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     opts.TaskID,
+		Name:       "judge",
+		BaseCommit: opts.FrozenBase,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("создание базового worktree для judge: %w", err)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	var sb strings.Builder
+	sb.WriteString("Ты независимый судья-компаратор решений в Go-репозитории.\n")
+	sb.WriteString("Тесты гейта уже зелёные у всех кандидатов ниже. Твоя задача — сравнить кандидатов бок о бок против условия задачи и правил репозитория (при необходимости читай окружающий код через Read/Grep/Glob в текущем базовом каталоге).\n")
+	sb.WriteString("НЕ предпочитай короткий дифф только за длину: часто короткий дифф срезает проверки границ или каналов.\n\n")
+	sb.WriteString("Задача:\n")
+	sb.WriteString(opts.TaskPrompt)
+	sb.WriteString("\n\n")
+
+	if agentsBytes, rErr := os.ReadFile(filepath.Join(ws.Path, "AGENTS.md")); rErr == nil && len(agentsBytes) > 0 {
+		sb.WriteString("Правила репозитория (AGENTS.md):\n")
+		sb.Write(agentsBytes)
+		sb.WriteString("\n\n")
+	}
+
+	if opts.Probes != nil && len(opts.Probes.FileNames) > 0 {
+		sb.WriteString("Результаты слепых тестов-зондов (матрица кандидат × зонд):\n")
+		for _, pf := range opts.Probes.FileNames {
+			sb.WriteString("  " + pf + ":")
+			for _, g := range opts.Groups {
+				status := opts.Probes.Results[pf][g.Representative.Index]
+				sb.WriteString(fmt.Sprintf(" %s=%s", g.Label, status))
+			}
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\n")
+	}
+
+	labelToIndex := make(map[string]int, len(opts.Groups))
+	for _, g := range opts.Groups {
+		labelToIndex[g.Label] = g.Representative.Index
+		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, g.Representative.Patch))
+	}
+
+	sb.WriteString("Если есть хотя бы один кандидат, полностью и корректно решающий задачу без существенных дефектов — верни verdict=\"winner\" и его метку в winner. Если у каждого кандидата есть существенный пропуск или баг — верни verdict=\"all_incomplete\", winner=\"\" и конкретный список дефектов.\n")
+
+	execRes, err := exec.Run(ctx, executor.ExecRequest{
+		WorkDir:    ws.Path,
+		Prompt:     sb.String(),
+		Profile:    opts.JudgeProfile,
+		Mode:       executor.ModeReadOnly,
+		JSONSchema: JudgeJSONSchema,
+		Timeout:    opts.Timeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("вызов судьи: %w", err)
+	}
+
+	raw := execRes.StructuredOutput
+	if len(raw) == 0 && strings.TrimSpace(execRes.ResultText) != "" {
+		raw = []byte(execRes.ResultText)
+	}
+	var v JudgeVerdict
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("разбор JSON-вердикта судьи: %w (сырой ответ: %s)", err, string(raw))
+	}
+	v.ExecResult = execRes
+
+	switch v.Verdict {
+	case "winner":
+		idx, ok := labelToIndex[v.WinnerLabel]
+		if !ok {
+			return nil, fmt.Errorf("судья вернул неизвестную метку победителя %q", v.WinnerLabel)
+		}
+		v.WinnerIndex = idx
+	case "all_incomplete":
+		v.WinnerIndex = 0
+	default:
+		return nil, fmt.Errorf("некорректный verdict судьи: %q", v.Verdict)
+	}
+
+	return &v, nil
+}

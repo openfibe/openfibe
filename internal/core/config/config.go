@@ -1,0 +1,146 @@
+// Package config загружает профили моделей и настройки OpenFibe слоями
+// (~/.config/fibe/ -> .fibe/ репозитория).
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Kind определяет способ обращения к модели профиля.
+type Kind string
+
+const (
+	KindLocalStand  Kind = "local_stand"
+	KindClaudeSub   Kind = "claude_sub"
+	KindAPI         Kind = "api"
+	KindCLITemplate Kind = "cli_template"
+)
+
+// Lane разделяет бесплатную локальную и платную/подписочную полосы.
+type Lane string
+
+const (
+	LaneFree Lane = "free"
+	LanePaid Lane = "paid"
+)
+
+// StandModel описывает известную локальную модель стенда и её кривую слотов.
+type StandModel struct {
+	Family        string          `yaml:"family" json:"family"`
+	ContextWindow int             `yaml:"context_window,omitempty" json:"context_window,omitempty"`
+	OptimalJobs   int             `yaml:"optimal_jobs" json:"optimal_jobs"`
+	Throughput    map[int]float64 `yaml:"throughput_long_ctx,omitempty" json:"throughput_long_ctx,omitempty"`
+}
+
+// Profile описывает модельный профиль OpenFibe.
+type Profile struct {
+	Name          string                `yaml:"name,omitempty" json:"name"`
+	Kind          Kind                  `yaml:"kind" json:"kind"`
+	Family        string                `yaml:"family" json:"family"`
+	Lane          Lane                  `yaml:"lane" json:"lane"`
+	BaseURL       string                `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	Model         string                `yaml:"model,omitempty" json:"model,omitempty"`
+	Program       string                `yaml:"program,omitempty" json:"program,omitempty"`
+	ContextWindow int                   `yaml:"context_window,omitempty" json:"context_window,omitempty"`
+	OptimalJobs   int                   `yaml:"optimal_jobs,omitempty" json:"optimal_jobs,omitempty"`
+	TimeoutMin    int                   `yaml:"timeout_min,omitempty" json:"timeout_min,omitempty"`
+	Models        map[string]StandModel `yaml:"models,omitempty" json:"models,omitempty"`
+}
+
+// Config содержит объединённые профили и базовые настройки запуска.
+type Config struct {
+	DefaultLocal string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
+	DefaultPaid  string             `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
+	GateCmd      string             `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
+	KeepProbes   *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
+	Profiles     map[string]Profile `yaml:"profiles" json:"profiles"`
+}
+
+// ShouldKeepProbes возвращает true, если сохранение прошедших зондов вторым коммитом включено.
+func (c *Config) ShouldKeepProbes() bool {
+	if c == nil || c.KeepProbes == nil {
+		return true
+	}
+	return *c.KeepProbes
+}
+
+// GlobalDir возвращает стандартный каталог глобальной конфигурации ~/.config/fibe.
+func GlobalDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("определение домашнего каталога: %w", err)
+	}
+	return filepath.Join(home, ".config", "fibe"), nil
+}
+
+// Load загружает profiles.yaml из globalDir, затем переопределяет ключи из repoDir/.fibe/profiles.yaml.
+// Отсутствие одного или обоих файлов не считается ошибкой — возвращается пустая конфигурация.
+func Load(globalDir, repoDir string) (*Config, error) {
+	merged := &Config{
+		Profiles: make(map[string]Profile),
+	}
+
+	paths := make([]string, 0, 2)
+	if globalDir != "" {
+		paths = append(paths, filepath.Join(globalDir, "profiles.yaml"))
+	}
+	if repoDir != "" {
+		paths = append(paths, filepath.Join(repoDir, ".fibe", "profiles.yaml"))
+	}
+
+	for _, p := range paths {
+		layer, err := readLayer(p)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("загрузка конфига %s: %w", p, err)
+		}
+		mergeConfig(merged, layer)
+	}
+
+	for name, prof := range merged.Profiles {
+		if prof.Name == "" {
+			prof.Name = name
+			merged.Profiles[name] = prof
+		}
+	}
+	return merged, nil
+}
+
+func readLayer(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var cfg Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("разбор YAML: %w", err)
+	}
+	return &cfg, nil
+}
+
+func mergeConfig(dst, src *Config) {
+	if src.DefaultLocal != "" {
+		dst.DefaultLocal = src.DefaultLocal
+	}
+	if src.DefaultPaid != "" {
+		dst.DefaultPaid = src.DefaultPaid
+	}
+	if src.GateCmd != "" {
+		dst.GateCmd = src.GateCmd
+	}
+	if src.KeepProbes != nil {
+		v := *src.KeepProbes
+		dst.KeepProbes = &v
+	}
+	for name, prof := range src.Profiles {
+		prof.Name = name
+		dst.Profiles[name] = prof
+	}
+}

@@ -1,0 +1,200 @@
+// Package executor определяет единый интерфейс Executor для v1a (CLIExecutor)
+// и будущего v1b (NativeExecutor), а также реализацию поверх claude -p.
+package executor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/proc"
+)
+
+// Mode ограничивает набор инструментов запускаемого агента.
+type Mode string
+
+const (
+	ModeImplement Mode = "implement"
+	ModeReadOnly  Mode = "readonly"
+	ModeTestOnly  Mode = "test_only"
+)
+
+// ExecRequest описывает единый запрос на запуск агента (общий контракт для CLI и Native).
+type ExecRequest struct {
+	WorkDir      string
+	Prompt       string
+	SystemAppend string
+	Profile      config.Profile
+	Mode         Mode
+	JSONSchema   string
+	Timeout      time.Duration
+}
+
+// ExecResult содержит нормализованный результат работы агента.
+type ExecResult struct {
+	ExitCode         int             `json:"exit_code"`
+	TimedOut         bool            `json:"timed_out"`
+	Duration         time.Duration   `json:"duration"`
+	RawOutput        []byte          `json:"-"`
+	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
+	ResultText       string          `json:"result_text,omitempty"`
+	Turns            int             `json:"turns"`
+	InputTokens      int             `json:"input_tokens"`
+	OutputTokens     int             `json:"output_tokens"`
+	IsError          bool            `json:"is_error"`
+}
+
+// Executor — граница между ядром OpenFibe и конкретным агентным циклом.
+type Executor interface {
+	Run(ctx context.Context, req ExecRequest) (ExecResult, error)
+}
+
+// CLIExecutor запускает агентов через claude -p (локальный стенд через --bare
+// и подписочный Claude через --setting-sources project,local).
+type CLIExecutor struct {
+	Binary      string
+	GracePeriod time.Duration
+}
+
+// NewCLIExecutor создаёт CLIExecutor с бинарником claude по умолчанию.
+func NewCLIExecutor(binary string) *CLIExecutor {
+	if binary == "" {
+		binary = "claude"
+	}
+	return &CLIExecutor{
+		Binary:      binary,
+		GracePeriod: proc.DefaultGracePeriod,
+	}
+}
+
+type claudeEnvelope struct {
+	Result           string          `json:"result"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	NumTurns         int             `json:"num_turns"`
+	IsError          bool            `json:"is_error"`
+	Usage            struct {
+		InputTokens              int `json:"input_tokens"`
+		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+		OutputTokens             int `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+// Run запускает claude -p в req.WorkDir с нужными флагами, окружением и таймаутом.
+func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, error) {
+	bin := e.Binary
+	if req.Profile.Program != "" {
+		bin = req.Profile.Program
+	}
+
+	args, env := e.buildInvocation(req)
+
+	runCtx := ctx
+	var cancel context.CancelFunc
+	timeout := req.Timeout
+	if timeout <= 0 && req.Profile.TimeoutMin > 0 {
+		timeout = time.Duration(req.Profile.TimeoutMin) * time.Minute
+	}
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	pr, err := proc.Run(runCtx, req.WorkDir, env, []byte(req.Prompt), e.GracePeriod, bin, args...)
+	res := ExecResult{
+		ExitCode:  pr.ExitCode,
+		TimedOut:  pr.TimedOut,
+		Duration:  pr.Duration,
+		RawOutput: pr.Stdout,
+	}
+
+	var envOut claudeEnvelope
+	if len(pr.Stdout) > 0 && json.Unmarshal(pr.Stdout, &envOut) == nil {
+		res.ResultText = envOut.Result
+		res.StructuredOutput = envOut.StructuredOutput
+		res.Turns = envOut.NumTurns
+		res.IsError = envOut.IsError
+		res.InputTokens = envOut.Usage.InputTokens + envOut.Usage.CacheReadInputTokens + envOut.Usage.CacheCreationInputTokens
+		res.OutputTokens = envOut.Usage.OutputTokens
+	}
+
+	if pr.TimedOut {
+		return res, nil
+	}
+	if err != nil {
+		// Ненулевой exit code процесса возвращаем в ExecResult, системную ошибку — только если запуск не удался.
+		if pr.ExitCode > 0 {
+			return res, nil
+		}
+		return res, fmt.Errorf("запуск %s: %w (%s)", bin, err, strings.TrimSpace(string(pr.Stderr)))
+	}
+	return res, nil
+}
+
+func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
+	args := []string{"-p"}
+	env := append([]string{}, os.Environ()...)
+	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+
+	if req.Profile.Kind == config.KindLocalStand {
+		model := req.Profile.Model
+		args = append(args, "--bare", "--model", model)
+		maxCtx := req.Profile.ContextWindow
+		if maxCtx <= 0 {
+			maxCtx = 600000
+		}
+		env = append(env,
+			"ANTHROPIC_BASE_URL="+strings.TrimRight(req.Profile.BaseURL, "/"),
+			"ANTHROPIC_API_KEY=local",
+			"ANTHROPIC_MODEL="+model,
+			"ANTHROPIC_DEFAULT_OPUS_MODEL="+model,
+			"ANTHROPIC_DEFAULT_SONNET_MODEL="+model,
+			"ANTHROPIC_DEFAULT_HAIKU_MODEL="+model,
+			"CLAUDE_CODE_SUBAGENT_MODEL="+model,
+			fmt.Sprintf("CLAUDE_CODE_MAX_CONTEXT_TOKENS=%d", maxCtx),
+		)
+	} else {
+		model := req.Profile.Model
+		if model == "" {
+			model = "sonnet"
+		}
+		args = append(args, "--setting-sources", "project,local", "--model", model)
+	}
+
+	args = append(args, "--output-format", "json")
+	if req.JSONSchema != "" {
+		args = append(args, "--json-schema", req.JSONSchema)
+	}
+	if req.SystemAppend != "" {
+		args = append(args, "--append-system-prompt", req.SystemAppend)
+	}
+
+	switch req.Mode {
+	case ModeReadOnly:
+		args = append(args,
+			"--allowedTools",
+			"Read", "Grep", "Glob",
+			"Bash(git diff*)", "Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
+			"--disallowedTools",
+			"Edit", "Write", "NotebookEdit",
+			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
+		)
+	default:
+		args = append(args,
+			"--permission-mode", "acceptEdits",
+			"--allowedTools",
+			"Bash(go *)", "Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
+			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
+			"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
+			"--disallowedTools",
+			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)",
+			"Bash(git reset*)", "Bash(git stash*)", "Bash(git switch*)", "Bash(git clean*)",
+		)
+	}
+
+	return args, env
+}

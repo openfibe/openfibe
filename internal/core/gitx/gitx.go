@@ -1,0 +1,433 @@
+// Package gitx управляет изолированными рабочими копиями (worktree и
+// однокоммитными git-archive снимками), подготовкой frozenBase и сборкой
+// результирующей ветки fibe/<task-id>.
+package gitx
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/openfibe/openfibe/internal/core/proc"
+)
+
+// Repo представляет целевой git-репозиторий.
+type Repo struct {
+	Root string
+}
+
+// NewRepo создаёт обёртку над git-репозиторием в root.
+func NewRepo(root string) *Repo {
+	return &Repo{Root: root}
+}
+
+// ResolveRef возвращает полный SHA коммита для git-ссылки (по умолчанию HEAD).
+func (r *Repo) ResolveRef(ctx context.Context, ref string) (string, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	res, err := r.git(ctx, r.Root, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse %s: %w (%s)", ref, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return strings.TrimSpace(string(res.Stdout)), nil
+}
+
+// PrepareFrozenBase формирует базовый коммит frozenBase поверх baseRef с учётом
+// незакоммиченных или новых файлов frozenPaths из рабочего дерева репозитория.
+// Текущая ветка и HEAD пользователя не изменяются.
+func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, frozenPaths []string) (baseSHA, frozenSHA string, err error) {
+	baseSHA, err = r.ResolveRef(ctx, baseRef)
+	if err != nil {
+		return "", "", err
+	}
+	if len(frozenPaths) == 0 {
+		return baseSHA, baseSHA, nil
+	}
+
+	wtDir := filepath.Join(r.Root, ".fibe", "wt", taskID+"-frozenbase")
+	_ = os.RemoveAll(wtDir)
+	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
+		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
+	}
+	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wtDir, baseSHA); err != nil {
+		return "", "", fmt.Errorf("создание frozenbase worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	defer func() {
+		_, _ = r.git(context.Background(), r.Root, "worktree", "remove", "--force", wtDir)
+		_ = os.RemoveAll(wtDir)
+		_, _ = r.git(context.Background(), r.Root, "worktree", "prune")
+	}()
+
+	for _, rel := range frozenPaths {
+		clean := filepath.Clean(rel)
+		if filepath.IsAbs(clean) {
+			rRel, rErr := filepath.Rel(r.Root, clean)
+			if rErr != nil {
+				return "", "", fmt.Errorf("путь замороженного теста %s вне репозитория: %w", rel, rErr)
+			}
+			clean = rRel
+		}
+		src := filepath.Join(r.Root, clean)
+		dst := filepath.Join(wtDir, clean)
+		data, rErr := os.ReadFile(src)
+		if rErr != nil {
+			return "", "", fmt.Errorf("чтение замороженного теста %s: %w", clean, rErr)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", "", fmt.Errorf("создание каталога для %s: %w", clean, err)
+		}
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			return "", "", fmt.Errorf("запись замороженного теста %s: %w", clean, err)
+		}
+	}
+
+	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+		return "", "", fmt.Errorf("git add frozenbase: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	statusRes, err := r.git(ctx, wtDir, "status", "--porcelain")
+	if err != nil {
+		return "", "", fmt.Errorf("git status frozenbase: %w", err)
+	}
+	if len(bytes.TrimSpace(statusRes.Stdout)) == 0 {
+		return baseSHA, baseSHA, nil
+	}
+
+	if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "fibe: frozen tests "+taskID); err != nil {
+		return "", "", fmt.Errorf("git commit frozenbase: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	shaRes, err := r.git(ctx, wtDir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", fmt.Errorf("git rev-parse frozenbase: %w", err)
+	}
+	return baseSHA, strings.TrimSpace(string(shaRes.Stdout)), nil
+}
+
+// WorkspaceOptions задаёт параметры изолированной рабочей копии.
+type WorkspaceOptions struct {
+	TaskID           string
+	Name             string
+	BaseCommit       string
+	IsolatedSnapshot bool // true: однокоммитный git archive без будущей истории
+}
+
+// Workspace представляет изолированную директорию кандидата или шага.
+type Workspace struct {
+	repo             *Repo
+	Path             string
+	BaseCommit       string
+	IsolatedSnapshot bool
+}
+
+// DiffInfo содержит дифф и статистику изменений кандидата относительно базы.
+type DiffInfo struct {
+	Patch       string
+	DiffLines   int
+	SourceFiles []string
+}
+
+// CreateWorkspace создаёт изолированный каталог (worktree либо однокоммитный снимок).
+func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, error) {
+	if opts.TaskID == "" || opts.Name == "" {
+		return nil, errors.New("TaskID и Name обязательны для создания рабочей копии")
+	}
+	baseSHA, err := r.ResolveRef(ctx, opts.BaseCommit)
+	if err != nil {
+		return nil, err
+	}
+
+	wsPath := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-"+opts.Name)
+	_ = os.RemoveAll(wsPath)
+	if err := os.MkdirAll(filepath.Dir(wsPath), 0o755); err != nil {
+		return nil, fmt.Errorf("создание каталога .fibe/wt: %w", err)
+	}
+
+	ws := &Workspace{
+		repo:             r,
+		Path:             wsPath,
+		BaseCommit:       baseSHA,
+		IsolatedSnapshot: opts.IsolatedSnapshot,
+	}
+
+	if opts.IsolatedSnapshot {
+		if err := r.createIsolatedSnapshot(ctx, wsPath, baseSHA); err != nil {
+			_ = os.RemoveAll(wsPath)
+			return nil, err
+		}
+		return ws, nil
+	}
+
+	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wsPath, baseSHA); err != nil {
+		return nil, fmt.Errorf("git worktree add: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return ws, nil
+}
+
+func (r *Repo) createIsolatedSnapshot(ctx context.Context, dstDir, commitSHA string) error {
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return fmt.Errorf("создание каталога снимка: %w", err)
+	}
+	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", commitSHA)
+	if err != nil {
+		return fmt.Errorf("git archive %s: %w (%s)", commitSHA, err, strings.TrimSpace(string(archRes.Stderr)))
+	}
+	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
+		return fmt.Errorf("распаковка снимка: %w", err)
+	}
+	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
+		return fmt.Errorf("git init снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
+		return fmt.Errorf("git add снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
+		return fmt.Errorf("git commit снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return nil
+}
+
+func extractTar(r io.Reader, dstDir string) error {
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		clean := filepath.Clean(hdr.Name)
+		if clean == "." || strings.HasPrefix(clean, "..") {
+			continue
+		}
+		target := filepath.Join(dstDir, clean)
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0o777); err != nil {
+				return err
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(f, tr)
+			closeErr := f.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(hdr.Linkname, target); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Diff индексирует все изменения в рабочей копии и возвращает патч, число изменённых
+// строк в исходниках (без *_test.go и testdata/) и список затронутых исходных файлов.
+func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
+	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
+		return DiffInfo{}, fmt.Errorf("git add в рабочей копии: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "HEAD")
+	if err != nil {
+		return DiffInfo{}, fmt.Errorf("git diff в рабочей копии: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
+	}
+	numRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--numstat", "HEAD")
+	if err != nil {
+		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
+	}
+
+	var lines int
+	var srcs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(numRes.Stdout)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) < 3 {
+			continue
+		}
+		path := fields[2]
+		if isTestPath(path) {
+			continue
+		}
+		srcs = append(srcs, path)
+		add, _ := strconv.Atoi(fields[0])
+		del, _ := strconv.Atoi(fields[1])
+		lines += add + del
+	}
+	sort.Strings(srcs)
+	return DiffInfo{
+		Patch:       string(diffRes.Stdout),
+		DiffLines:   lines,
+		SourceFiles: srcs,
+	}, nil
+}
+
+func isTestPath(p string) bool {
+	slashed := filepath.ToSlash(p)
+	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
+}
+
+// Cleanup удаляет изолированную рабочую копию.
+func (w *Workspace) Cleanup(ctx context.Context) error {
+	if w == nil || w.Path == "" {
+		return nil
+	}
+	if !w.IsolatedSnapshot {
+		_, _ = w.repo.git(ctx, w.repo.Root, "worktree", "remove", "--force", w.Path)
+		_, _ = w.repo.git(ctx, w.repo.Root, "worktree", "prune")
+	}
+	if err := os.RemoveAll(w.Path); err != nil {
+		return fmt.Errorf("удаление рабочей копии %s: %w", w.Path, err)
+	}
+	return nil
+}
+
+// ResultBranchOptions задаёт параметры сборки результирующей ветки fibe/<task-id>.
+type ResultBranchOptions struct {
+	TaskID          string
+	BaseCommit      string
+	FrozenBase      string
+	WinnerPatch     string
+	ProbeFiles      map[string][]byte // относительный путь -> содержимое (только прошедшие зонды)
+	CommitMsg       string
+	ProbesCommitMsg string
+}
+
+// CreateResultBranch создаёт ветку fibe/<task-id> от BaseCommit без переключения HEAD пользователя.
+// Коммит 1 содержит замороженные тесты (если FrozenBase != BaseCommit) и дифф победителя;
+// коммит 2 (если ProbeFiles не пуст) содержит прошедшие файлы зондов.
+func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions) (branchName string, commits int, err error) {
+	if opts.TaskID == "" {
+		return "", 0, errors.New("TaskID обязателен для создания ветки результата")
+	}
+	branchName = "fibe/" + opts.TaskID
+
+	if _, checkErr := r.git(ctx, r.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName); checkErr == nil {
+		return "", 0, fmt.Errorf("ветка %s уже существует", branchName)
+	}
+
+	baseSHA, err := r.ResolveRef(ctx, opts.BaseCommit)
+	if err != nil {
+		return "", 0, err
+	}
+	frozenSHA := baseSHA
+	if opts.FrozenBase != "" {
+		frozenSHA, err = r.ResolveRef(ctx, opts.FrozenBase)
+		if err != nil {
+			return "", 0, err
+		}
+	}
+
+	wtDir := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-result")
+	_ = os.RemoveAll(wtDir)
+	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
+		return "", 0, fmt.Errorf("создание каталога result worktree: %w", err)
+	}
+	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wtDir, baseSHA); err != nil {
+		return "", 0, fmt.Errorf("создание result worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	defer func() {
+		_, _ = r.git(context.Background(), r.Root, "worktree", "remove", "--force", wtDir)
+		_ = os.RemoveAll(wtDir)
+		_, _ = r.git(context.Background(), r.Root, "worktree", "prune")
+	}()
+
+	// Накладываем замороженные тесты из frozenBase, если они были незакоммичены.
+	if frozenSHA != baseSHA {
+		fDiff, err := r.git(ctx, r.Root, "diff", "--binary", baseSHA, frozenSHA)
+		if err != nil {
+			return "", 0, fmt.Errorf("получение диффа frozenBase: %w", err)
+		}
+		if len(fDiff.Stdout) > 0 {
+			if res, err := r.gitWithStdin(ctx, wtDir, fDiff.Stdout, "apply", "--whitespace=nowarn"); err != nil {
+				return "", 0, fmt.Errorf("применение замороженных тестов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+			}
+		}
+	}
+
+	if strings.TrimSpace(opts.WinnerPatch) != "" {
+		if res, err := r.gitWithStdin(ctx, wtDir, []byte(opts.WinnerPatch), "apply", "--whitespace=nowarn"); err != nil {
+			return "", 0, fmt.Errorf("применение патча победителя: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		}
+	}
+
+	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+		return "", 0, fmt.Errorf("git add коммита 1: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	msg1 := opts.CommitMsg
+	if msg1 == "" {
+		msg1 = "fibe: solution for " + opts.TaskID
+	}
+	if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", msg1); err != nil {
+		return "", 0, fmt.Errorf("git commit 1: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	commits = 1
+
+	if len(opts.ProbeFiles) > 0 {
+		keys := make([]string, 0, len(opts.ProbeFiles))
+		for k := range opts.ProbeFiles {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, rel := range keys {
+			dst := filepath.Join(wtDir, filepath.Clean(rel))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return "", 0, fmt.Errorf("создание каталога для зонда %s: %w", rel, err)
+			}
+			if err := os.WriteFile(dst, opts.ProbeFiles[rel], 0o644); err != nil {
+				return "", 0, fmt.Errorf("запись зонда %s: %w", rel, err)
+			}
+		}
+		if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+			return "", 0, fmt.Errorf("git add коммита зондов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		}
+		msg2 := opts.ProbesCommitMsg
+		if msg2 == "" {
+			msg2 = "test(fibe): edge-case probes for " + opts.TaskID
+		}
+		if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", msg2); err != nil {
+			return "", 0, fmt.Errorf("git commit зондов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		}
+		commits = 2
+	}
+
+	headRes, err := r.git(ctx, wtDir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", 0, fmt.Errorf("чтение SHA итогового коммита: %w", err)
+	}
+	finalSHA := strings.TrimSpace(string(headRes.Stdout))
+	if res, err := r.git(ctx, r.Root, "branch", branchName, finalSHA); err != nil {
+		return "", 0, fmt.Errorf("создание ветки %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return branchName, commits, nil
+}
+
+func (r *Repo) git(ctx context.Context, dir string, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, dir, nil, nil, proc.DefaultGracePeriod, "git", args...)
+}
+
+func (r *Repo) gitWithStdin(ctx context.Context, dir string, stdin []byte, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, dir, nil, stdin, proc.DefaultGracePeriod, "git", args...)
+}

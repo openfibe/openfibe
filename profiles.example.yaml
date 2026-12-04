@@ -1,0 +1,41 @@
+# Пример конфигурации профилей OpenFibe (копируется в ~/.config/fibe/profiles.yaml или .fibe/profiles.yaml).
+default_local: basalt
+default_paid: claude-sonnet
+gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
+keep_probes: true
+
+profiles:
+  basalt:
+    kind: local_stand
+    family: qwen
+    lane: free
+    base_url: http://127.0.0.1:8004
+    context_window: 600000
+    timeout_min: 20
+    models:
+      qwen/qwen4-35b-a3b:
+        family: qwen
+        optimal_jobs: 3
+      qwen/qwen3.8-27b:
+        family: qwen
+        optimal_jobs: 3
+      thinkingmachines/inkling-2-mini:
+        family: inkling
+        optimal_jobs: 3
+      qwen/qwen3.8-flash-next:
+        family: qwen
+        optimal_jobs: 1
+
+  claude-sonnet:
+    kind: claude_sub
+    family: claude
+    lane: paid
+    model: sonnet
+    timeout_min: 10
+
+  claude-opus:
+    kind: claude_sub
+    family: claude
+    lane: paid
+    model: opus
+    timeout_min: 15

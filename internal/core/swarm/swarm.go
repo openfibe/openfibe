@@ -1,0 +1,294 @@
+// Package swarm реализует валидацию Cross-Family Rule, параллельный прогон
+// кандидатов best_of_n с учётом optimal_jobs и ракурсов диверсификации,
+// а также локальный дожим repair(1).
+package swarm
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/proc"
+)
+
+// Lens задаёт инженерный ракурс кандидата при диверсификации контекста.
+type Lens string
+
+const (
+	LensSurgical Lens = "surgical"
+	LensContract Lens = "contract"
+	LensBoundary Lens = "boundary"
+)
+
+// LensesFor возвращает ракурсы для N кандидатов по порядку surgical -> contract -> boundary.
+func LensesFor(n int) []Lens {
+	order := []Lens{LensSurgical, LensContract, LensBoundary}
+	out := make([]Lens, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, order[i%len(order)])
+	}
+	return out
+}
+
+// LensInstruction возвращает текст рамки для указанного ракурса.
+func LensInstruction(l Lens) string {
+	switch l {
+	case LensSurgical:
+		return "Ракурс surgical: внеси минимальную, хирургически точную правку строго в точке дефекта без лишней перестройки окружающего кода."
+	case LensContract:
+		return "Ракурс contract: сначала прочитай вызывающий код, соседние пакеты, AGENTS.md и доменные инварианты состояния/каналов; проверь все точки входа в меняемую сущность, и только затем вноси правку."
+	case LensBoundary:
+		return "Ракурс boundary: проверь граничные режимы и отказы — порядок context.WithTimeout/cancel, независимость от порядка элементов в коллекциях, переполнения, пустые и неподтверждённые состояния."
+	default:
+		return ""
+	}
+}
+
+// ValidateCrossFamily проверяет универсальный инвариант: проверяющая роль
+// не может принадлежать тому же модельному семейству, что автор кода.
+func ValidateCrossFamily(authorFamily, checkerFamily, checkerRole string) error {
+	a := strings.ToLower(strings.TrimSpace(authorFamily))
+	c := strings.ToLower(strings.TrimSpace(checkerFamily))
+	if a == "" || c == "" {
+		return fmt.Errorf("Cross-Family Rule: не задано семейство модели (author=%q, %s=%q)", authorFamily, checkerRole, checkerFamily)
+	}
+	if a == c {
+		return fmt.Errorf("нарушение Cross-Family Rule: роль %s (family=%q) не может проверять код того же семейства (family=%q)", checkerRole, c, a)
+	}
+	return nil
+}
+
+// AgentExecutor — узкий интерфейс исполнителя на стороне потребителя swarm.
+type AgentExecutor interface {
+	Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error)
+}
+
+// CandidateResult хранит итог прогона одного кандидата.
+type CandidateResult struct {
+	Index         int           `json:"index"`
+	Lens          Lens          `json:"lens"`
+	ProfileName   string        `json:"profile_name"`
+	Model         string        `json:"model"`
+	Family        string        `json:"family"`
+	Lane          config.Lane   `json:"lane"`
+	GatePassed    bool          `json:"gate_passed"`
+	DQ            gate.DQReason `json:"dq,omitempty"`
+	TamperedFiles []string      `json:"tampered_files,omitempty"`
+	TimedOut      bool          `json:"timed_out"`
+	ExitCode      int           `json:"exit_code"`
+	Duration      time.Duration `json:"duration"`
+	Patch         string        `json:"-"`
+	DiffLines     int           `json:"diff_lines"`
+	SourceFiles   []string      `json:"source_files,omitempty"`
+	GateOutput    string        `json:"-"`
+	RawOutput     []byte        `json:"-"`
+	Turns         int           `json:"turns"`
+	InputTokens   int           `json:"input_tokens"`
+	OutputTokens  int           `json:"output_tokens"`
+}
+
+// BestOfNOptions задаёт параметры прогона роя best_of_n.
+type BestOfNOptions struct {
+	TaskID           string
+	TaskPrompt       string
+	FrozenBase       string
+	Manifest         *gate.Manifest
+	GateMode         gate.Mode
+	GateCmd          string
+	GateTimeout      time.Duration
+	LocalProfile     config.Profile
+	ExtraPaidProfile *config.Profile // опциональный +1 облачный кандидат для --quality
+	N                int
+	OptimalJobs      int
+	AgentTimeout     time.Duration
+	IsolatedSnapshot bool
+}
+
+// Runner оркестрирует параллельный прогон кандидатов в изолированных рабочих копиях.
+type Runner struct {
+	repo *gitx.Repo
+	exec AgentExecutor
+}
+
+// NewRunner создаёт Runner с явной передачей зависимостей.
+func NewRunner(repo *gitx.Repo, exec AgentExecutor) *Runner {
+	return &Runner{repo: repo, exec: exec}
+}
+
+// RunBestOfN запускает N локальных кандидатов (плюс опциональный платный кандидат в --quality),
+// соблюдая лимит параллельности OptimalJobs, проверяет заморозку тестов и прогоняет гейт.
+func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]CandidateResult, error) {
+	if opts.N <= 0 {
+		return nil, fmt.Errorf("число кандидатов N должно быть > 0, получили %d", opts.N)
+	}
+	maxJobs := opts.OptimalJobs
+	if maxJobs <= 0 {
+		maxJobs = 1
+	}
+
+	type jobSpec struct {
+		index   int
+		lens    Lens
+		profile config.Profile
+		name    string
+	}
+
+	lenses := LensesFor(opts.N)
+	specs := make([]jobSpec, 0, opts.N+1)
+	for i := 0; i < opts.N; i++ {
+		specs = append(specs, jobSpec{
+			index:   i + 1,
+			lens:    lenses[i],
+			profile: opts.LocalProfile,
+			name:    fmt.Sprintf("c%d", i+1),
+		})
+	}
+	if opts.ExtraPaidProfile != nil {
+		specs = append(specs, jobSpec{
+			index:   opts.N + 1,
+			lens:    LensContract,
+			profile: *opts.ExtraPaidProfile,
+			name:    fmt.Sprintf("c%d-paid", opts.N+1),
+		})
+	}
+
+	results := make([]CandidateResult, len(specs))
+	sem := make(chan struct{}, maxJobs)
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
+	var firstErr error
+
+	for idx, sp := range specs {
+		wg.Add(1)
+		go func(pos int, s jobSpec) {
+			defer wg.Done()
+			// Локальные слоты ограничиваем по optimal_jobs; платный кандидат идёт вне локального GPU-слота.
+			if s.profile.Lane != config.LanePaid {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+			}
+			res, err := r.runOne(ctx, opts, s.index, s.name, s.lens, s.profile, "")
+			if err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+				return
+			}
+			results[pos] = res
+		}(idx, sp)
+	}
+
+	wg.Wait()
+	if firstErr != nil {
+		return results, firstErr
+	}
+	return results, nil
+}
+
+// RepairOptions задаёт параметры одной локальной итерации дожима repair(1).
+type RepairOptions struct {
+	Base             BestOfNOptions
+	SeedPatch        string
+	Feedback         string
+	RepairIndex      int
+}
+
+// RunRepair выполняет ровно одну локальную итерацию доработки поверх SeedPatch с учётом Feedback.
+func (r *Runner) RunRepair(ctx context.Context, opts RepairOptions) (CandidateResult, error) {
+	idx := opts.RepairIndex
+	if idx <= 0 {
+		idx = opts.Base.N + 10
+	}
+	return r.runOne(ctx, opts.Base, idx, "repair1", LensContract, opts.Base.LocalProfile, opts.SeedPatch, opts.Feedback)
+}
+
+func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
+	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:           opts.TaskID,
+		Name:             name,
+		BaseCommit:       opts.FrozenBase,
+		IsolatedSnapshot: opts.IsolatedSnapshot,
+	})
+	if err != nil {
+		return CandidateResult{}, fmt.Errorf("создание рабочей копии %s: %w", name, err)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	if strings.TrimSpace(seedPatch) != "" {
+		if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(seedPatch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
+			return CandidateResult{}, fmt.Errorf("применение seed-патча для %s: %w", name, applyErr)
+		}
+	}
+
+	prompt := opts.TaskPrompt
+	if len(feedback) > 0 && strings.TrimSpace(feedback[0]) != "" {
+		prompt += "\n\nЗамечания предыдущей проверки (исправь все указанные дефекты):\n" + feedback[0]
+	}
+
+	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
+		WorkDir:      ws.Path,
+		Prompt:       prompt,
+		SystemAppend: LensInstruction(lens),
+		Profile:      profile,
+		Mode:         executor.ModeImplement,
+		Timeout:      opts.AgentTimeout,
+	})
+	if err != nil {
+		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
+	}
+
+	cand := CandidateResult{
+		Index:        index,
+		Lens:         lens,
+		ProfileName:  profile.Name,
+		Model:        profile.Model,
+		Family:       profile.Family,
+		Lane:         profile.Lane,
+		TimedOut:     execRes.TimedOut,
+		ExitCode:     execRes.ExitCode,
+		Duration:     execRes.Duration,
+		RawOutput:    execRes.RawOutput,
+		Turns:        execRes.Turns,
+		InputTokens:  execRes.InputTokens,
+		OutputTokens: execRes.OutputTokens,
+	}
+
+	diff, err := ws.Diff(ctx)
+	if err != nil {
+		return cand, fmt.Errorf("снятие диффа %s: %w", name, err)
+	}
+	cand.Patch = diff.Patch
+	cand.DiffLines = diff.DiffLines
+	cand.SourceFiles = diff.SourceFiles
+
+	tampered, err := gate.VerifyManifest(ws.Path, opts.Manifest)
+	if err != nil {
+		return cand, fmt.Errorf("проверка замороженных тестов %s: %w", name, err)
+	}
+	if len(tampered) > 0 {
+		cand.DQ = gate.DQTestTampered
+		cand.TamperedFiles = tampered
+		return cand, nil
+	}
+
+	if opts.GateMode == gate.ModeRegression && cand.DiffLines == 0 {
+		cand.DQ = gate.DQEmptyDiff
+		return cand, nil
+	}
+
+	gRes, err := gate.Run(ctx, ws.Path, opts.GateCmd, opts.GateTimeout)
+	if err != nil {
+		return cand, fmt.Errorf("запуск гейта %s: %w", name, err)
+	}
+	cand.GatePassed = gRes.Passed
+	cand.GateOutput = gRes.Output
+	return cand, nil
+}
