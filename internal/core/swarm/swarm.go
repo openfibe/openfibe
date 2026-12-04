@@ -108,6 +108,10 @@ type BestOfNOptions struct {
 	OptimalJobs      int
 	AgentTimeout     time.Duration
 	IsolatedSnapshot bool
+	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
+	OnCandidateStart func(index int, lens Lens)
+	// OnCandidateDone вызывается после runOne, в том числе при ошибке — с тем, что есть.
+	OnCandidateDone func(CandidateResult)
 }
 
 // Runner оркестрирует параллельный прогон кандидатов в изолированных рабочих копиях.
@@ -173,7 +177,13 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				sem <- struct{}{}
 				defer func() { <-sem }()
 			}
+			if opts.OnCandidateStart != nil {
+				opts.OnCandidateStart(s.index, s.lens)
+			}
 			res, err := r.runOne(ctx, opts, s.index, s.name, s.lens, s.profile, "")
+			if opts.OnCandidateDone != nil {
+				opts.OnCandidateDone(res)
+			}
 			if err != nil {
 				errMu.Lock()
 				if firstErr == nil {
@@ -195,10 +205,10 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 
 // RepairOptions задаёт параметры одной локальной итерации дожима repair(1).
 type RepairOptions struct {
-	Base             BestOfNOptions
-	SeedPatch        string
-	Feedback         string
-	RepairIndex      int
+	Base        BestOfNOptions
+	SeedPatch   string
+	Feedback    string
+	RepairIndex int
 }
 
 // RunRepair выполняет ровно одну локальную итерацию доработки поверх SeedPatch с учётом Feedback.

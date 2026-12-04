@@ -25,6 +25,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		os.Exit(cmdRun(os.Args[2:]))
+	case "select":
+		os.Exit(cmdSelect(os.Args[2:]))
 	case "doctor":
 		os.Exit(cmdDoctor(os.Args[2:]))
 	case "-h", "--help", "help":
@@ -38,8 +40,75 @@ func main() {
 
 func printUsage() {
 	fmt.Fprintln(os.Stderr, `Использование:
-  fibe run    [флаги]  — прямой запуск роя без LLM-планера
-  fibe doctor [флаги]  — проверка стенда (/v1/models), CLI и гейта`)
+  fibe run    [флаги]           — прямой запуск роя без LLM-планера
+  fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
+  fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта`)
+}
+
+// formatEvent рендерит одно событие прогресса в одну строку для stderr (локальное время ЧЧ:ММ:СС).
+func formatEvent(ev run.Event) string {
+	ts := ev.Time.Local().Format("15:04:05")
+	switch ev.Kind {
+	case run.EventStageStart:
+		return fmt.Sprintf("[%s] шаг: %s", ts, ev.Stage)
+	case run.EventCandidateStart:
+		return fmt.Sprintf("[%s] c%d [%s] старт", ts, ev.Index, ev.Lens)
+	case run.EventCandidateDone:
+		if ev.Candidate == nil {
+			return fmt.Sprintf("[%s] c%d [%s] итог: нет данных", ts, ev.Index, ev.Lens)
+		}
+		line := fmt.Sprintf("[%s] c%d [%s] ", ts, ev.Index, ev.Lens)
+		if ev.Candidate.GatePassed {
+			line += "gate=green"
+		} else {
+			line += "gate=red"
+		}
+		if ev.Candidate.DQ != "" {
+			line += " dq=" + string(ev.Candidate.DQ)
+		}
+		line += " " + ev.Candidate.Duration.Round(time.Second).String()
+		return line
+	case run.EventTaskDone:
+		line := fmt.Sprintf("[%s] задача завершена: %s", ts, ev.Status)
+		if ev.Reason != "" {
+			line += ": " + strings.ReplaceAll(strings.TrimSpace(ev.Reason), "\n", " ")
+		}
+		return line
+	default:
+		return fmt.Sprintf("[%s] %s", ts, ev.Kind)
+	}
+}
+
+// exitCodeFor сопоставляет статус прогона коду выхода: 0 — успех, 1 — NEEDS_HUMAN/ошибка, 3 — JUDGE_UNAVAILABLE.
+func exitCodeFor(st run.Status) int {
+	switch st {
+	case run.StatusReadyForReview, run.StatusReadyForReviewUnjudged:
+		return 0
+	case run.StatusJudgeUnavailable:
+		return 3
+	default:
+		return 1
+	}
+}
+
+// selectHint возвращает подсказку о повторном выборе для статуса JUDGE_UNAVAILABLE
+// (для остальных статусов — пустая строка).
+func selectHint(rep *run.RunReport) string {
+	if rep == nil || rep.Status != run.StatusJudgeUnavailable {
+		return ""
+	}
+	reason := rep.JudgeUnavailable
+	if strings.TrimSpace(reason) == "" {
+		reason = "судья вернул отказ"
+	}
+	return fmt.Sprintf("Судья недоступен: %s\nПовторный выбор по сохранённым патчам: fibe select %s", reason, rep.TaskID)
+}
+
+// printEventProgress печатает события прогресса в stderr (stdout остаётся чистым для --json).
+func printEventProgress() func(run.Event) {
+	return func(ev run.Event) {
+		fmt.Fprintln(os.Stderr, formatEvent(ev))
+	}
 }
 
 type multiFlag []string
@@ -145,6 +214,7 @@ func cmdRun(args []string) int {
 		IsolatedSnapshot: *isolated,
 		AgentTimeout:     time.Duration(*timeoutMin) * time.Minute,
 		Config:           cfg,
+		OnEvent:          printEventProgress(),
 	})
 
 	if rep != nil {
@@ -155,15 +225,91 @@ func cmdRun(args []string) int {
 		} else {
 			printRunSummary(rep)
 		}
+		if h := selectHint(rep); h != "" {
+			fmt.Fprintln(os.Stderr, h)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fibe run: %v\n", err)
 		return 1
 	}
-	if rep.Status == run.StatusNeedsHuman {
+	return exitCodeFor(rep.Status)
+}
+
+// cmdSelect реализует подкоманду fibe select [флаги] <task-id> (либо --id):
+// повторный выбор судьи по артефактам .fibe/runs/<task-id> без локального роя.
+func cmdSelect(args []string) int {
+	fs := flag.NewFlagSet("select", flag.ContinueOnError)
+	var (
+		repoDir    = fs.String("repo", ".", "корень git-репозитория")
+		specPath   = fs.String("spec", "", "путь к файлу спецификации задачи (переопределяет task.md прогона)")
+		timeoutMin = fs.Int("timeout", 20, "таймаут вызова судьи в минутах")
+		jsonOut    = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		taskID     = fs.String("id", "", "идентификатор задачи (альтернатива позиционному аргументу)")
+	)
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	id := strings.TrimSpace(*taskID)
+	if id == "" && fs.NArg() > 0 {
+		id = strings.TrimSpace(fs.Arg(0))
+	}
+	if id == "" {
+		fmt.Fprintln(os.Stderr, "fibe select: укажите <task-id> позиционным аргументом или через --id")
+		return 2
+	}
+
+	absRepo, err := filepath.Abs(*repoDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fibe select: %v\n", err)
 		return 1
 	}
-	return 0
+
+	prompt := ""
+	if *specPath != "" {
+		data, rErr := os.ReadFile(*specPath)
+		if rErr != nil {
+			fmt.Fprintf(os.Stderr, "fibe select: чтение --spec %s: %v\n", *specPath, rErr)
+			return 1
+		}
+		prompt = string(data)
+	}
+
+	globalDir, _ := config.GlobalDir()
+	cfg, err := config.Load(globalDir, absRepo)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fibe select: загрузка конфига: %v\n", err)
+		return 1
+	}
+
+	eng := run.NewEngine(nil, nil)
+	rep, err := eng.SelectTask(context.Background(), run.SelectSpec{
+		RepoRoot:     absRepo,
+		TaskID:       id,
+		TaskPrompt:   prompt,
+		AgentTimeout: time.Duration(*timeoutMin) * time.Minute,
+		Config:       cfg,
+		OnEvent:      printEventProgress(),
+	})
+
+	if rep != nil {
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			printRunSummary(rep)
+		}
+		if h := selectHint(rep); h != "" {
+			fmt.Fprintln(os.Stderr, h)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fibe select: %v\n", err)
+		return 1
+	}
+	return exitCodeFor(rep.Status)
 }
 
 func printRunSummary(rep *run.RunReport) {

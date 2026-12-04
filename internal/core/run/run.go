@@ -30,6 +30,9 @@ const (
 	StatusReadyForReview         Status = "READY_FOR_REVIEW"
 	StatusReadyForReviewUnjudged Status = "READY_FOR_REVIEW_UNJUDGED"
 	StatusNeedsHuman             Status = "NEEDS_HUMAN"
+	// StatusJudgeUnavailable — штатный исход: платный судья вернул отказ (лимит/таймаут).
+	// Артефакты и зелёные патчи сохранены, выбор можно допрогнать fibe select.
+	StatusJudgeUnavailable Status = "JUDGE_UNAVAILABLE"
 )
 
 // Slider задаёт позицию ползунка «цена <-> качество».
@@ -64,6 +67,8 @@ type RunSpec struct {
 	AgentTimeout     time.Duration
 	GateTimeout      time.Duration
 	Config           *config.Config
+	// OnEvent — колбэк прогресса; вызывается последовательно, nil — no-op.
+	OnEvent func(Event)
 }
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
@@ -72,7 +77,10 @@ type RunReport struct {
 	Status         Status                  `json:"status"`
 	Branch         string                  `json:"branch,omitempty"`
 	BranchCommits  int                     `json:"branch_commits,omitempty"`
+	BaseSHA        string                  `json:"base_sha,omitempty"`
+	FrozenSHA      string                  `json:"frozen_sha,omitempty"`
 	Slider         Slider                  `json:"slider"`
+	MaxPaidCalls   int                     `json:"max_paid_calls"`
 	GateMode       gate.Mode               `json:"gate_mode"`
 	GateCmd        string                  `json:"gate_cmd"`
 	Stand          *stand.ProbeResult      `json:"stand,omitempty"`
@@ -91,6 +99,10 @@ type RunReport struct {
 	WallSeconds    float64                 `json:"wall_sec"`
 	RunDir         string                  `json:"run_dir"`
 	Error          string                  `json:"error,omitempty"`
+	// JudgeUnavailable — текст отказа судьи при статусе JUDGE_UNAVAILABLE.
+	JudgeUnavailable string `json:"judge_unavailable,omitempty"`
+	// ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
+	ProbesUnavailable string `json:"probes_unavailable,omitempty"`
 }
 
 // Engine объединяет зависимости через явный ручной DI (композиционный корень).
@@ -113,8 +125,9 @@ func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 // RunTask выполняет полный цикл fibe run:
 // preflight стенда -> валидация Cross-Family -> frozenBase + RED гейт -> best_of_n ->
 // селектор (зонды + judge) -> repair(1) при необходимости -> ветка fibe/<id> + артефакты.
+// Прогресс сообщается типизированными событиями через spec.OnEvent; task_done эмитится
+// на каждом возврате после создания отчёта (в том числе на ошибке).
 func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) {
-	t0 := time.Now()
 	if spec.RepoRoot == "" {
 		return nil, errors.New("RepoRoot обязателен")
 	}
@@ -159,6 +172,23 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.AgentTimeout <= 0 {
 		spec.AgentTimeout = 20 * time.Minute
 	}
+
+	em := newEmitter(spec.OnEvent, spec.TaskID)
+	report, err := e.runTask(ctx, spec, em)
+	if report != nil {
+		reason := ""
+		if err != nil {
+			reason = err.Error()
+		}
+		em.taskDone(report.Status, reason)
+	}
+	return report, err
+}
+
+// runTask выполняет прогон после нормализации spec и создаёт отчёт после предполётной проверки.
+func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunReport, error) {
+	t0 := time.Now()
+	em.start(StagePreflight)
 
 	localProf, paidProf, err := resolveProfiles(spec.Config, spec.Slider)
 	if err != nil {
@@ -218,13 +248,22 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	_ = preWS.Cleanup(context.Background())
 
 	report := &RunReport{
-		TaskID:   spec.TaskID,
-		Status:   StatusNeedsHuman,
-		Slider:   spec.Slider,
-		GateMode: spec.GateMode,
-		GateCmd:  spec.GateCmd,
-		Stand:    probeRes,
-		RunDir:   filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
+		TaskID:       spec.TaskID,
+		Status:       StatusNeedsHuman,
+		Slider:       spec.Slider,
+		GateMode:     spec.GateMode,
+		GateCmd:      spec.GateCmd,
+		Stand:        probeRes,
+		RunDir:       filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
+		BaseSHA:      baseSHA,
+		FrozenSHA:    frozenSHA,
+		MaxPaidCalls: spec.MaxPaidCalls,
+	}
+
+	// Текст задачи пишем в каталог прогона сразу, чтобы пережить падение посреди прогона
+	// и обеспечить повторный выбор fibe select.
+	if mkErr := os.MkdirAll(report.RunDir, 0o755); mkErr == nil {
+		_ = os.WriteFile(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt), 0o644)
 	}
 
 	// 4. Прогон роя best_of_n.
@@ -241,6 +280,8 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		OptimalJobs:      optimalJobs,
 		AgentTimeout:     spec.AgentTimeout,
 		IsolatedSnapshot: spec.IsolatedSnapshot,
+		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
+		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
@@ -249,6 +290,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	}
 
 	runner := swarm.NewRunner(repo, e.exec)
+	em.start(StageSwarm)
 	candidates, err := runner.RunBestOfN(ctx, swarmOpts)
 	report.Candidates = candidates
 	for _, c := range candidates {
@@ -284,6 +326,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 				greenList = append(greenList, g.Representative)
 			}
 			if selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList) && report.PaidCalls < spec.MaxPaidCalls {
+				em.start(StageProbes)
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
@@ -294,17 +337,26 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 					Timeout:      spec.AgentTimeout,
 					GateTimeout:  spec.GateTimeout,
 				})
+				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				report.PaidCalls++
 				if err != nil {
-					report.Error = err.Error()
-					report.WallSeconds = time.Since(t0).Seconds()
-					_ = saveArtifacts(report)
-					return report, err
+					if errors.Is(err, selector.ErrAgentUnavailable) {
+						// probe_author недоступен — продолжаем выбор без зондов.
+						report.ProbesUnavailable = err.Error()
+						probes = nil
+					} else {
+						report.Error = err.Error()
+						report.WallSeconds = time.Since(t0).Seconds()
+						_ = saveArtifacts(report)
+						return report, err
+					}
+				} else {
+					report.Probes = probes
 				}
-				report.Probes = probes
 			}
 
 			if report.PaidCalls < spec.MaxPaidCalls {
+				em.start(StageJudge)
 				verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
@@ -317,6 +369,10 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 				})
 				report.PaidCalls++
 				if err != nil {
+					if errors.Is(err, selector.ErrAgentUnavailable) {
+						// Недоступность судьи — штатный исход: патчи сохранены, выбор допрогонит fibe select.
+						return e.judgeUnavailable(report, err, t0)
+					}
 					report.Error = err.Error()
 					report.WallSeconds = time.Since(t0).Seconds()
 					_ = saveArtifacts(report)
@@ -330,11 +386,13 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	needRepair := len(groups) == 0 || (verdict != nil && verdict.Verdict == "all_incomplete")
 	if needRepair {
 		seedPatch, feedback := buildRepairInput(candidates, verdict)
+		em.start(StageRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
 			Base:      swarmOpts,
 			SeedPatch: seedPatch,
 			Feedback:  feedback,
 		})
+		em.candDone(rep)
 		if rErr == nil {
 			report.Repair = &rep
 			report.LocalInTokens += rep.InputTokens
@@ -350,6 +408,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 					}
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
+					em.start(StageJudge)
 					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 						TaskID:       spec.TaskID + "-repair",
 						TaskPrompt:   spec.TaskPrompt,
@@ -361,6 +420,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 					})
 					report.PaidCalls++
 					if err != nil {
+						if errors.Is(err, selector.ErrAgentUnavailable) {
+							return e.judgeUnavailable(report, err, t0)
+						}
 						report.Error = err.Error()
 						report.WallSeconds = time.Since(t0).Seconds()
 						_ = saveArtifacts(report)
@@ -378,11 +440,13 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.Slider != SliderCheap && !winnerAccepted(verdict) {
 		if report.PaidCalls < spec.MaxPaidCalls {
 			_, feedback := buildRepairInput(candidates, verdict)
+			em.start(StageEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
 				Base:        swarmOpts,
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
+			em.candDone(esc)
 			report.PaidCalls++
 			report.Escalated = true
 			if eErr != nil {
@@ -427,6 +491,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 				probeFiles = probes.PassingFilesFor(winner.Index)
 			}
 
+			em.start(StageBranch)
 			branch, commits, bErr := repo.CreateResultBranch(ctx, gitx.ResultBranchOptions{
 				TaskID:      spec.TaskID,
 				BaseCommit:  baseSHA,
@@ -595,6 +660,18 @@ func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation
 		}
 	}
 	return swarm.CandidateResult{}, false
+}
+
+// judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,
+// причина в отчёте, артефакты сохранены; repair(1) и эскалация не запускаются.
+func (e *Engine) judgeUnavailable(report *RunReport, err error, t0 time.Time) (*RunReport, error) {
+	report.Status = StatusJudgeUnavailable
+	report.JudgeUnavailable = err.Error()
+	report.Error = ""
+	report.Judge = nil
+	report.WallSeconds = time.Since(t0).Seconds()
+	_ = saveArtifacts(report)
+	return report, nil
 }
 
 // winnerAccepted определяет, что после судьи/repair уже есть принятое решение
