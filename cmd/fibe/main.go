@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -166,6 +168,30 @@ func selectHint(rep *run.RunReport) string {
 	return fmt.Sprintf("Судья недоступен: %s\nПовторный выбор по сохранённым патчам: fibe select %s", reason, rep.TaskID)
 }
 
+// unsavedReportNote возвращает предупреждение для статуса JUDGE_UNAVAILABLE,
+// когда ошибка включает сбой сохранения артефактов; иначе — пустую строку.
+// Решение о повторном выборе остаётся за человеком (D-015).
+func unsavedReportNote(rep *run.RunReport, err error) string {
+	if rep == nil || rep.Status != run.StatusJudgeUnavailable || !errors.Is(err, run.ErrSaveArtifacts) {
+		return ""
+	}
+	return fmt.Sprintf("Внимание: артефакты прогона сохранены не полностью. Фактически платных вызовов: %d из %d; перед повторным выбором сверьте paid_calls в %s",
+		rep.PaidCalls, rep.MaxPaidCalls, filepath.Join(rep.RunDir, "report.json"))
+}
+
+// writeSelectHint печатает в w подсказку о повторном выборе (selectHint);
+// при сбое сохранения артефактов — с предупреждением перед ней.
+func writeSelectHint(w io.Writer, rep *run.RunReport, err error) {
+	h := selectHint(rep)
+	if h == "" {
+		return
+	}
+	if note := unsavedReportNote(rep, err); note != "" {
+		fmt.Fprintln(w, note)
+	}
+	fmt.Fprintln(w, h)
+}
+
 // printEventProgress печатает события прогресса в stderr (stdout остаётся чистым для --json).
 func printEventProgress() func(run.Event) {
 	return func(ev run.Event) {
@@ -292,9 +318,7 @@ func cmdRun(args []string) int {
 		} else {
 			printRunSummary(rep)
 		}
-		if h := selectHint(rep); h != "" {
-			fmt.Fprintln(os.Stderr, h)
-		}
+		writeSelectHint(os.Stderr, rep, err)
 	}
 	interrupted := ctx.Err() != nil
 	if err != nil {
@@ -372,9 +396,7 @@ func cmdSelect(args []string) int {
 		} else {
 			printRunSummary(rep)
 		}
-		if h := selectHint(rep); h != "" {
-			fmt.Fprintln(os.Stderr, h)
-		}
+		writeSelectHint(os.Stderr, rep, err)
 	}
 	interrupted := ctx.Err() != nil
 	if err != nil {
