@@ -154,11 +154,14 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.Status = StatusJudgeUnavailable
 		report.JudgeUnavailable = fmt.Sprintf("прервано: вызов судьи не завершён (%v)", ctx.Err())
 		report.Error = ""
-		if sErr := saveSelectArtifacts(report); sErr != nil {
-			return report, fmt.Errorf("сохранение артефактов прогона: %w", sErr)
+		interrupted := fmt.Errorf("fibe select %s прерван: %w", spec.TaskID, ctx.Err())
+		if ret := saveJoin(saveSelectArtifacts, report, interrupted); ret != interrupted {
+			// Сбой записи: task_done несёт текст возвращённой ошибки (прерывание + сбой сохранения).
+			em.taskDone(report.Status, ret.Error())
+			return report, ret
 		}
 		em.taskDone(report.Status, report.JudgeUnavailable)
-		return report, fmt.Errorf("fibe select %s прерван: %w", spec.TaskID, ctx.Err())
+		return report, interrupted
 	}
 	if err != nil {
 		if errors.Is(err, selector.ErrAgentUnavailable) {
@@ -166,8 +169,10 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			report.Status = StatusJudgeUnavailable
 			report.JudgeUnavailable = err.Error()
 			report.Error = ""
-			if sErr := saveSelectArtifacts(report); sErr != nil {
-				return report, fmt.Errorf("сохранение артефактов прогона: %w", sErr)
+			if ret := saveJoin(saveSelectArtifacts, report, nil); ret != nil {
+				// Сбой записи делает штатный исход ошибкой: task_done несёт ошибку сохранения.
+				em.taskDone(report.Status, ret.Error())
+				return report, ret
 			}
 			em.taskDone(report.Status, report.JudgeUnavailable)
 			return report, nil
@@ -179,7 +184,11 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.Status = StatusNeedsHuman
 		report.JudgeUnavailable = ""
 		report.Error = err.Error()
-		_ = saveSelectArtifacts(report)
+		// saveJoin при сбое записи присоединяет её к err; task_done несёт текст возвращённой ошибки.
+		if ret := saveJoin(saveSelectArtifacts, report, err); ret != err {
+			em.taskDone(report.Status, ret.Error())
+			return report, ret
+		}
 		em.taskDone(report.Status, err.Error())
 		return report, err
 	}
@@ -205,7 +214,11 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		if !ok {
 			wErr := fmt.Errorf("кандидат-победитель #%d не найден среди сохранённых патчей", verdict.WinnerIndex)
 			report.Error = wErr.Error()
-			_ = saveSelectArtifacts(report)
+			// saveJoin при сбое записи присоединяет её к wErr; task_done несёт текст возвращённой ошибки.
+			if ret := saveJoin(saveSelectArtifacts, report, wErr); ret != wErr {
+				em.taskDone(report.Status, ret.Error())
+				return report, ret
+			}
 			em.taskDone(report.Status, wErr.Error())
 			return report, wErr
 		}
@@ -218,7 +231,11 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		})
 		if bErr != nil {
 			report.Error = bErr.Error()
-			_ = saveSelectArtifacts(report)
+			// saveJoin при сбое записи присоединяет её к bErr; task_done несёт текст возвращённой ошибки.
+			if ret := saveJoin(saveSelectArtifacts, report, bErr); ret != bErr {
+				em.taskDone(report.Status, ret.Error())
+				return report, ret
+			}
 			em.taskDone(report.Status, bErr.Error())
 			return report, bErr
 		}
@@ -232,13 +249,18 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	default:
 		vErr := fmt.Errorf("некорректный verdict судьи: %q", verdict.Verdict)
 		report.Error = vErr.Error()
-		_ = saveSelectArtifacts(report)
+		// saveJoin при сбое записи присоединяет её к vErr; task_done несёт текст возвращённой ошибки.
+		if ret := saveJoin(saveSelectArtifacts, report, vErr); ret != vErr {
+			em.taskDone(report.Status, ret.Error())
+			return report, ret
+		}
 		em.taskDone(report.Status, vErr.Error())
 		return report, vErr
 	}
 
-	if err := saveSelectArtifacts(report); err != nil {
-		return report, fmt.Errorf("сохранение артефактов прогона: %w", err)
+	if ret := saveJoin(saveSelectArtifacts, report, nil); ret != nil {
+		em.taskDone(report.Status, ret.Error())
+		return report, ret
 	}
 	em.taskDone(report.Status, "")
 	return report, nil

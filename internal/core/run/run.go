@@ -332,8 +332,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if err != nil {
 		report.Error = err.Error()
 		report.WallSeconds = time.Since(t0).Seconds()
-		_ = saveArtifacts(report)
-		return report, err
+		return report, saveJoin(saveArtifacts, report, err)
 	}
 
 	// 5. Отбор победителя (+ слепые зонды + judge) и при необходимости repair(1).
@@ -347,8 +346,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if err != nil {
 				report.Error = err.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				_ = saveArtifacts(report)
-				return report, err
+				return report, saveJoin(saveArtifacts, report, err)
 			}
 		} else {
 			greenList := make([]swarm.CandidateResult, 0, len(groups))
@@ -373,16 +371,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					return interruptedReport(report, ctxErr, t0)
 				}
 				if err != nil {
-					if errors.Is(err, selector.ErrAgentUnavailable) {
-						// probe_author недоступен — продолжаем выбор без зондов.
-						report.ProbesUnavailable = err.Error()
-						probes = nil
-					} else {
-						report.Error = err.Error()
-						report.WallSeconds = time.Since(t0).Seconds()
-						_ = saveArtifacts(report)
-						return report, err
-					}
+					// Любая ошибка шага зондов (отказ probe_author, сбор или оценка его ответа)
+					// деградирует до выбора без зондов: прогон продолжается вызовом судьи.
+					report.ProbesUnavailable = err.Error()
+					probes = nil
 				} else {
 					report.Probes = probes
 				}
@@ -411,8 +403,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					}
 					report.Error = err.Error()
 					report.WallSeconds = time.Since(t0).Seconds()
-					_ = saveArtifacts(report)
-					return report, err
+					return report, saveJoin(saveArtifacts, report, err)
 				}
 			}
 		}
@@ -467,8 +458,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						}
 						report.Error = err.Error()
 						report.WallSeconds = time.Since(t0).Seconds()
-						_ = saveArtifacts(report)
-						return report, err
+						return report, saveJoin(saveArtifacts, report, err)
 					}
 				}
 			}
@@ -497,8 +487,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if eErr != nil {
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				_ = saveArtifacts(report)
-				return report, fmt.Errorf("платная эскалация escalate(1): %w", eErr)
+				return report, saveJoin(saveArtifacts, report, fmt.Errorf("платная эскалация escalate(1): %w", eErr))
 			}
 			report.Escalation = &esc
 			if esc.GatePassed && esc.DQ == "" {
@@ -553,8 +542,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if bErr != nil {
 				report.Error = bErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				_ = saveArtifacts(report)
-				return report, bErr
+				return report, saveJoin(saveArtifacts, report, bErr)
 			}
 			report.Branch = branch
 			report.BranchCommits = commits
@@ -569,10 +557,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	report.WallSeconds = time.Since(t0).Seconds()
-	if err := saveArtifacts(report); err != nil {
-		return report, fmt.Errorf("сохранение артефактов прогона: %w", err)
-	}
-	return report, nil
+	return report, saveJoin(saveArtifacts, report, nil)
 }
 
 // DoctorReport хранит результат проверки окружения и стенда (fibe doctor).
@@ -726,7 +711,8 @@ func interruptCheck(ctx context.Context) error {
 // interruptedReport оформляет отчёт прерванного прогона (D-012): статус INTERRUPTED,
 // прерывание не записывается как отказ агента (judge_unavailable/probes_unavailable пусты),
 // пустые записи незавершённых кандидатов убираются, артефакты сохраняются;
-// возвращается ошибка, оборачивающая ошибку контекста.
+// возвращается ошибка, оборачивающая ошибку контекста (при сбое записи к ней
+// присоединяется ошибка сохранения — errors.Is(err, context.Canceled) сохраняется).
 func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusInterrupted
 	report.Error = fmt.Sprintf("прогон прерван: %v", ctxErr)
@@ -740,20 +726,19 @@ func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunRepor
 	}
 	report.Candidates = kept
 	report.WallSeconds = time.Since(t0).Seconds()
-	_ = saveArtifacts(report)
-	return report, fmt.Errorf("прогон прерван: %w", ctxErr)
+	return report, saveJoin(saveArtifacts, report, fmt.Errorf("прогон прерван: %w", ctxErr))
 }
 
 // judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,
 // причина в отчёте, артефакты сохранены; repair(1) и эскалация не запускаются.
+// Сбой записи делает исход ошибкой выполнения: отчёт на диске не соответствует реальности.
 func (e *Engine) judgeUnavailable(report *RunReport, err error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusJudgeUnavailable
 	report.JudgeUnavailable = err.Error()
 	report.Error = ""
 	report.Judge = nil
 	report.WallSeconds = time.Since(t0).Seconds()
-	_ = saveArtifacts(report)
-	return report, nil
+	return report, saveJoin(saveArtifacts, report, nil)
 }
 
 // winnerAccepted определяет, что после судьи/repair уже есть принятое решение
@@ -791,6 +776,15 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 		return fmt.Sprintf("критик-консультант (advisory, без veto): ошибка выполнения: %v", err)
 	}
 	return res.ResultText
+}
+
+// saveJoin сохраняет артефакты функцией save и присоединяет ошибку записи к err
+// (errors.Join); при успешной записи возвращает err без изменений.
+func saveJoin(save func(*RunReport) error, report *RunReport, err error) error {
+	if sErr := save(report); sErr != nil {
+		return errors.Join(err, fmt.Errorf("сохранение артефактов прогона: %w", sErr))
+	}
+	return err
 }
 
 func saveArtifacts(rep *RunReport) error {
