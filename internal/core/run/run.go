@@ -289,7 +289,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// Текст задачи пишем в каталог прогона сразу, чтобы пережить падение посреди прогона
 	// и обеспечить повторный выбор fibe select.
 	if mkErr := os.MkdirAll(report.RunDir, 0o755); mkErr == nil {
-		_ = os.WriteFile(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt), 0o644)
+		// Сбой записи task.md остаётся «по возможности»: устаревший файл прошлого прогона
+		// удаляется, чтобы fibe select без --spec не отдал судье чужой текст задачи.
+		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
 	}
 
 	// 4. Прогон роя best_of_n.
@@ -778,8 +780,21 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 	return res.ResultText
 }
 
-// ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта кандидатов).
+// ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта
+// кандидатов роя и repair-кандидата).
 var ErrSaveArtifacts = errors.New("сохранение артефактов прогона")
+
+// writeOrRemove записывает файл каталога прогона. При ошибке записи удаляет то,
+// что осталось по этому пути (обрезанный либо старый файл), чтобы fibe select
+// не прочитал чужое содержимое; ошибка удаления отбрасывается.
+// Именно os.Remove, не os.RemoveAll: непустой каталог на месте файла остаётся нетронутым.
+func writeOrRemove(path string, data []byte) error {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
 
 // saveJoin сохраняет артефакты функцией save и присоединяет ошибку записи к err
 // (errors.Join); при успешной записи возвращает err без изменений.
@@ -804,19 +819,25 @@ func saveArtifacts(rep *RunReport) error {
 	var errs []error
 	for _, c := range rep.Candidates {
 		prefix := fmt.Sprintf("c%d", c.Index)
-		if err := os.WriteFile(filepath.Join(rep.RunDir, prefix+".patch"), []byte(c.Patch), 0o644); err != nil {
+		if err := writeOrRemove(filepath.Join(rep.RunDir, prefix+".patch"), []byte(c.Patch)); err != nil {
 			errs = append(errs, err)
 		}
-		if err := os.WriteFile(filepath.Join(rep.RunDir, prefix+".gate.log"), []byte(c.GateOutput), 0o644); err != nil {
+		if err := writeOrRemove(filepath.Join(rep.RunDir, prefix+".gate.log"), []byte(c.GateOutput)); err != nil {
 			errs = append(errs, err)
 		}
 		if len(c.RawOutput) > 0 {
 			_ = os.WriteFile(filepath.Join(rep.RunDir, prefix+".raw.json"), c.RawOutput, 0o644)
 		}
 	}
+	// Файлы repair-кандидата читает fibe select после repair(1) — их сбой записи
+	// так же возвращается как сбой сохранения и не прерывает сохранение остальных файлов.
 	if rep.Repair != nil {
-		_ = os.WriteFile(filepath.Join(rep.RunDir, "repair1.patch"), []byte(rep.Repair.Patch), 0o644)
-		_ = os.WriteFile(filepath.Join(rep.RunDir, "repair1.gate.log"), []byte(rep.Repair.GateOutput), 0o644)
+		if err := writeOrRemove(filepath.Join(rep.RunDir, "repair1.patch"), []byte(rep.Repair.Patch)); err != nil {
+			errs = append(errs, err)
+		}
+		if err := writeOrRemove(filepath.Join(rep.RunDir, "repair1.gate.log"), []byte(rep.Repair.GateOutput)); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if rep.Escalation != nil {
 		_ = os.WriteFile(filepath.Join(rep.RunDir, "escalate.patch"), []byte(rep.Escalation.Patch), 0o644)
