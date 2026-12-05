@@ -54,11 +54,12 @@ type Profile struct {
 
 // Config содержит объединённые профили и базовые настройки запуска.
 type Config struct {
-	DefaultLocal string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
-	DefaultPaid  string             `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
-	GateCmd      string             `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
-	KeepProbes   *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
-	Profiles     map[string]Profile `yaml:"profiles" json:"profiles"`
+	DefaultLocal   string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
+	DefaultPaid    string             `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
+	GateCmd        string             `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
+	GateTimeoutMin int                `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
+	KeepProbes     *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
+	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
 }
 
 // ShouldKeepProbes возвращает true, если сохранение прошедших зондов вторым коммитом включено.
@@ -122,6 +123,9 @@ func readLayer(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("разбор YAML: %w", err)
 	}
+	if cfg.GateTimeoutMin < 0 {
+		return nil, fmt.Errorf("gate_timeout_min должен быть неотрицательным: %d", cfg.GateTimeoutMin)
+	}
 	return &cfg, nil
 }
 
@@ -134,6 +138,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.GateCmd != "" {
 		dst.GateCmd = src.GateCmd
+	}
+	if src.GateTimeoutMin != 0 {
+		dst.GateTimeoutMin = src.GateTimeoutMin
 	}
 	if src.KeepProbes != nil {
 		v := *src.KeepProbes

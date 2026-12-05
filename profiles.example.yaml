@@ -2,6 +2,8 @@
 default_local: basalt
 default_paid: claude-sonnet
 gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
+# Срок гейта прогона и fibe doctor в минутах; флаг --gate-timeout важнее этого значения, по умолчанию 5.
+gate_timeout_min: 10
 keep_probes: true
 
 profiles:

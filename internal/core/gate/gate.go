@@ -176,6 +176,16 @@ func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Resul
 	return res, err
 }
 
+// ErrGateTimeout — гейт не завершился до истечения срока.
+var ErrGateTimeout = errors.New("гейт не уложился в срок")
+
+// timeoutGateError оформляет истёкший срок предполётного гейта: называет срок
+// и способ его увеличить. Проверка стоит до разбора Passed, поэтому истёкший
+// срок не выдаётся ни за RED, ни за красный базовый коммит.
+func timeoutGateError(timeout time.Duration) error {
+	return fmt.Errorf("предполётный гейт: %w %s: увеличьте --gate-timeout или gate_timeout_min", ErrGateTimeout, timeout)
+}
+
 // Preflight проверяет инвариант базового коммита до старта кандидатов.
 func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeout time.Duration) (Result, error) {
 	switch mode {
@@ -183,6 +193,12 @@ func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeo
 		res, err := Run(ctx, dir, gateCmd, timeout)
 		if err != nil {
 			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
+		}
+		if ctx.Err() != nil {
+			return res, fmt.Errorf("выполнение гейта прервано: %w", ctx.Err())
+		}
+		if res.TimedOut {
+			return res, timeoutGateError(timeout)
 		}
 		if res.Passed {
 			return res, errors.New("гейт уже зелёный на базовом коммите в режиме red_green: нужен падающий тест или --gate-mode regression")
@@ -192,6 +208,12 @@ func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeo
 		res, err := Run(ctx, dir, gateCmd, timeout)
 		if err != nil {
 			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
+		}
+		if ctx.Err() != nil {
+			return res, fmt.Errorf("выполнение гейта прервано: %w", ctx.Err())
+		}
+		if res.TimedOut {
+			return res, timeoutGateError(timeout)
 		}
 		if !res.Passed {
 			return res, fmt.Errorf("базовый коммит не проходит гейт в режиме regression (exit=%d)", res.ExitCode)
