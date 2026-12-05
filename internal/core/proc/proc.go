@@ -29,9 +29,10 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
-	// На уже отменённом контексте процесс не запускается вовсе: отмена видна вызывающему сразу.
+	// На уже отменённом или истёкшем контексте процесс не запускается вовсе:
+	// ошибка видна вызывающему сразу, истёкший срок помечается таймаутом.
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return Result{TimedOut: errors.Is(err, context.DeadlineExceeded)}, err
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
@@ -58,18 +59,26 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 
 	var waitErr error
 	timedOut := false
+	// killed: процесс снят именно по контексту (сигнал отправлялся). Если процесс успел
+	// завершиться сам к моменту отмены, его результат сохраняется и отменой не считается.
+	killed := false
 
 	select {
 	case waitErr = <-done:
 	case <-ctx.Done():
-		timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-		pid := cmd.Process.Pid
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
 		select {
-		case waitErr = <-done:
-		case <-time.After(grace):
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-			waitErr = <-done
+		case waitErr = <-done: // процесс успел завершиться сам — берём его результат
+		default:
+			killed = true
+			timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+			pid := cmd.Process.Pid
+			_ = syscall.Kill(-pid, syscall.SIGTERM)
+			select {
+			case waitErr = <-done:
+			case <-time.After(grace):
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				waitErr = <-done
+			}
 		}
 	}
 
@@ -88,11 +97,12 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 			res.ExitCode = -1
 		}
 	}
-	// Если процесс завершён веткой ctx.Done(), отмена видна вызывающему всегда,
+	// Если процесс снят по контексту, ошибка контекста видна вызывающему всегда,
 	// независимо от кода выхода: процесс, вышедший по SIGTERM с кодом 0, не скрывает отмену.
-	if ctx.Err() != nil {
+	if killed {
 		return res, ctx.Err()
 	}
-	// Без отмены прежний контракт: ошибка завершения процесса (например, ненулевой код) видна вызывающему.
+	// Самостоятельно завершившийся процесс отдаёт свой результат и ошибку завершения
+	// (например, ненулевой код) даже при отменённом или истёкшем позже контексте.
 	return res, waitErr
 }

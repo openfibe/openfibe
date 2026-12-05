@@ -15,13 +15,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
 
-// Repo представляет целевой git-репозиторий.
+// Repo представляет целевой git-репозиторий. Экземпляр передаётся только по указателю
+// (мьютекс wtMu копируется вместе со структурой — go vet это проверяет).
 type Repo struct {
 	Root string
+	wtMu sync.Mutex // сериализует команды git worktree этого репозитория
 }
 
 // NewRepo создаёт обёртку над git-репозиторием в root.
@@ -58,13 +61,12 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
 	}
-	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wtDir, baseSHA); err != nil {
+	if res, err := r.addWorktree(ctx, wtDir, baseSHA); err != nil {
 		return "", "", fmt.Errorf("создание frozenbase worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	defer func() {
-		_, _ = r.git(context.Background(), r.Root, "worktree", "remove", "--force", wtDir)
+		r.removeWorktree(context.Background(), wtDir)
 		_ = os.RemoveAll(wtDir)
-		_, _ = r.git(context.Background(), r.Root, "worktree", "prune")
 	}()
 
 	for _, rel := range frozenPaths {
@@ -165,7 +167,7 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 		return ws, nil
 	}
 
-	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wsPath, baseSHA); err != nil {
+	if res, err := r.addWorktree(ctx, wsPath, baseSHA); err != nil {
 		return nil, fmt.Errorf("git worktree add: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return ws, nil
@@ -348,8 +350,7 @@ func (w *Workspace) Cleanup(ctx context.Context) error {
 		return nil
 	}
 	if !w.IsolatedSnapshot {
-		_, _ = w.repo.git(ctx, w.repo.Root, "worktree", "remove", "--force", w.Path)
-		_, _ = w.repo.git(ctx, w.repo.Root, "worktree", "prune")
+		w.repo.removeWorktree(ctx, w.Path)
 	}
 	if err := os.RemoveAll(w.Path); err != nil {
 		return fmt.Errorf("удаление рабочей копии %s: %w", w.Path, err)
@@ -398,13 +399,12 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return "", 0, fmt.Errorf("создание каталога result worktree: %w", err)
 	}
-	if res, err := r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", wtDir, baseSHA); err != nil {
+	if res, err := r.addWorktree(ctx, wtDir, baseSHA); err != nil {
 		return "", 0, fmt.Errorf("создание result worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	defer func() {
-		_, _ = r.git(context.Background(), r.Root, "worktree", "remove", "--force", wtDir)
+		r.removeWorktree(context.Background(), wtDir)
 		_ = os.RemoveAll(wtDir)
-		_, _ = r.git(context.Background(), r.Root, "worktree", "prune")
 	}()
 
 	// Накладываем замороженные тесты из frozenBase, если они были незакоммичены.
@@ -475,6 +475,25 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 		return "", 0, fmt.Errorf("создание ветки %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return branchName, commits, nil
+}
+
+// addWorktree очищает устаревшие регистрации и создаёт рабочую копию dir на коммите sha.
+// Команды сериализуются мьютексом Repo: параллельные add/remove/prune одного прогона
+// не пересекаются (иначе git читает служебные каталоги недописанных копий).
+// Ошибка prune не возвращается: решает исход add.
+func (r *Repo) addWorktree(ctx context.Context, dir, sha string) (proc.Result, error) {
+	r.wtMu.Lock()
+	defer r.wtMu.Unlock()
+	_, _ = r.git(ctx, r.Root, "worktree", "prune")
+	return r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", dir, sha)
+}
+
+// removeWorktree снимает регистрацию рабочей копии dir и очищает устаревшие регистрации.
+func (r *Repo) removeWorktree(ctx context.Context, dir string) {
+	r.wtMu.Lock()
+	defer r.wtMu.Unlock()
+	_, _ = r.git(ctx, r.Root, "worktree", "remove", "--force", dir)
+	_, _ = r.git(ctx, r.Root, "worktree", "prune")
 }
 
 func (r *Repo) git(ctx context.Context, dir string, args ...string) (proc.Result, error) {
