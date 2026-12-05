@@ -778,11 +778,15 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 	return res.ResultText
 }
 
+// ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта кандидатов).
+var ErrSaveArtifacts = errors.New("сохранение артефактов прогона")
+
 // saveJoin сохраняет артефакты функцией save и присоединяет ошибку записи к err
 // (errors.Join); при успешной записи возвращает err без изменений.
+// Сбой сохранения распознаётся вызывающим через errors.Is(err, ErrSaveArtifacts).
 func saveJoin(save func(*RunReport) error, report *RunReport, err error) error {
 	if sErr := save(report); sErr != nil {
-		return errors.Join(err, fmt.Errorf("сохранение артефактов прогона: %w", sErr))
+		return errors.Join(err, fmt.Errorf("%w: %w", ErrSaveArtifacts, sErr))
 	}
 	return err
 }
@@ -791,16 +795,20 @@ func saveArtifacts(rep *RunReport) error {
 	if rep.RunDir == "" {
 		return nil
 	}
+	// Сбой MkdirAll возвращается сразу: писать некуда (через saveJoin он тоже становится ErrSaveArtifacts).
 	if err := os.MkdirAll(rep.RunDir, 0o755); err != nil {
 		return err
 	}
+	// Ошибки записи файлов кандидата не прерывают цикл: report.json и остальные
+	// кандидаты сохраняются при любом исходе; все сбои возвращаются одной ошибкой.
+	var errs []error
 	for _, c := range rep.Candidates {
 		prefix := fmt.Sprintf("c%d", c.Index)
 		if err := os.WriteFile(filepath.Join(rep.RunDir, prefix+".patch"), []byte(c.Patch), 0o644); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 		if err := os.WriteFile(filepath.Join(rep.RunDir, prefix+".gate.log"), []byte(c.GateOutput), 0o644); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 		if len(c.RawOutput) > 0 {
 			_ = os.WriteFile(filepath.Join(rep.RunDir, prefix+".raw.json"), c.RawOutput, 0o644)
@@ -825,7 +833,11 @@ func saveArtifacts(rep *RunReport) error {
 	}
 	rBytes, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
-		return err
+		errs = append(errs, err)
+		return errors.Join(errs...)
 	}
-	return os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644)
+	if err := os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

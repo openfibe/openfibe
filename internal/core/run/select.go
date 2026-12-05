@@ -155,7 +155,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.JudgeUnavailable = fmt.Sprintf("прервано: вызов судьи не завершён (%v)", ctx.Err())
 		report.Error = ""
 		interrupted := fmt.Errorf("fibe select %s прерван: %w", spec.TaskID, ctx.Err())
-		if ret := saveJoin(saveSelectArtifacts, report, interrupted); ret != interrupted {
+		if ret := saveJoin(saveSelectArtifacts, report, interrupted); errors.Is(ret, ErrSaveArtifacts) {
 			// Сбой записи: task_done несёт текст возвращённой ошибки (прерывание + сбой сохранения).
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
@@ -169,7 +169,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			report.Status = StatusJudgeUnavailable
 			report.JudgeUnavailable = err.Error()
 			report.Error = ""
-			if ret := saveJoin(saveSelectArtifacts, report, nil); ret != nil {
+			if ret := saveJoin(saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
 				// Сбой записи делает штатный исход ошибкой: task_done несёт ошибку сохранения.
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
@@ -185,7 +185,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.JudgeUnavailable = ""
 		report.Error = err.Error()
 		// saveJoin при сбое записи присоединяет её к err; task_done несёт текст возвращённой ошибки.
-		if ret := saveJoin(saveSelectArtifacts, report, err); ret != err {
+		if ret := saveJoin(saveSelectArtifacts, report, err); errors.Is(ret, ErrSaveArtifacts) {
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
 		}
@@ -215,7 +215,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			wErr := fmt.Errorf("кандидат-победитель #%d не найден среди сохранённых патчей", verdict.WinnerIndex)
 			report.Error = wErr.Error()
 			// saveJoin при сбое записи присоединяет её к wErr; task_done несёт текст возвращённой ошибки.
-			if ret := saveJoin(saveSelectArtifacts, report, wErr); ret != wErr {
+			if ret := saveJoin(saveSelectArtifacts, report, wErr); errors.Is(ret, ErrSaveArtifacts) {
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
 			}
@@ -232,7 +232,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		if bErr != nil {
 			report.Error = bErr.Error()
 			// saveJoin при сбое записи присоединяет её к bErr; task_done несёт текст возвращённой ошибки.
-			if ret := saveJoin(saveSelectArtifacts, report, bErr); ret != bErr {
+			if ret := saveJoin(saveSelectArtifacts, report, bErr); errors.Is(ret, ErrSaveArtifacts) {
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
 			}
@@ -250,7 +250,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		vErr := fmt.Errorf("некорректный verdict судьи: %q", verdict.Verdict)
 		report.Error = vErr.Error()
 		// saveJoin при сбое записи присоединяет её к vErr; task_done несёт текст возвращённой ошибки.
-		if ret := saveJoin(saveSelectArtifacts, report, vErr); ret != vErr {
+		if ret := saveJoin(saveSelectArtifacts, report, vErr); errors.Is(ret, ErrSaveArtifacts) {
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
 		}
@@ -258,7 +258,7 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		return report, vErr
 	}
 
-	if ret := saveJoin(saveSelectArtifacts, report, nil); ret != nil {
+	if ret := saveJoin(saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
 		em.taskDone(report.Status, ret.Error())
 		return report, ret
 	}
