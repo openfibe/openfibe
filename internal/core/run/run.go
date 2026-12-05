@@ -23,6 +23,21 @@ import (
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
+// DefaultGateTimeout — срок гейта, если он не задан ни флагом, ни gate_timeout_min.
+const DefaultGateTimeout = 5 * time.Minute
+
+// ResolveGateTimeout выбирает срок гейта: d, если он больше нуля; иначе
+// gate_timeout_min конфигурации, если он больше нуля; иначе DefaultGateTimeout.
+func ResolveGateTimeout(d time.Duration, cfg *config.Config) time.Duration {
+	if d > 0 {
+		return d
+	}
+	if cfg != nil && cfg.GateTimeoutMin > 0 {
+		return time.Duration(cfg.GateTimeoutMin) * time.Minute
+	}
+	return DefaultGateTimeout
+}
+
 // Status отражает итоговый статус прогона задачи.
 type Status string
 
@@ -86,6 +101,7 @@ type RunReport struct {
 	MaxPaidCalls   int                     `json:"max_paid_calls"`
 	GateMode       gate.Mode               `json:"gate_mode"`
 	GateCmd        string                  `json:"gate_cmd"`
+	GateTimeoutSec float64                 `json:"gate_timeout_sec"`
 	Stand          *stand.ProbeResult      `json:"stand,omitempty"`
 	Candidates     []swarm.CandidateResult `json:"candidates"`
 	Repair         *swarm.CandidateResult  `json:"repair,omitempty"`
@@ -169,9 +185,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 			spec.MaxPaidCalls = 4
 		}
 	}
-	if spec.GateTimeout <= 0 {
-		spec.GateTimeout = 5 * time.Minute
-	}
+	spec.GateTimeout = ResolveGateTimeout(spec.GateTimeout, spec.Config)
 	if spec.AgentTimeout <= 0 {
 		spec.AgentTimeout = 20 * time.Minute
 	}
@@ -274,16 +288,17 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	report := &RunReport{
-		TaskID:       spec.TaskID,
-		Status:       StatusNeedsHuman,
-		Slider:       spec.Slider,
-		GateMode:     spec.GateMode,
-		GateCmd:      spec.GateCmd,
-		Stand:        probeRes,
-		RunDir:       filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
-		BaseSHA:      baseSHA,
-		FrozenSHA:    frozenSHA,
-		MaxPaidCalls: spec.MaxPaidCalls,
+		TaskID:         spec.TaskID,
+		Status:         StatusNeedsHuman,
+		Slider:         spec.Slider,
+		GateMode:       spec.GateMode,
+		GateCmd:        spec.GateCmd,
+		GateTimeoutSec: spec.GateTimeout.Seconds(),
+		Stand:          probeRes,
+		RunDir:         filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
+		BaseSHA:        baseSHA,
+		FrozenSHA:      frozenSHA,
+		MaxPaidCalls:   spec.MaxPaidCalls,
 	}
 
 	// Текст задачи пишем в каталог прогона сразу, чтобы пережить падение посреди прогона
@@ -577,7 +592,10 @@ type DoctorCheck struct {
 }
 
 // Doctor проверяет наличие git/go/claude, доступность стенда /v1/models и запускаемость гейта.
-func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config, gateCmd string) *DoctorReport {
+// Гейт запускается со сроком ResolveGateTimeout(gateTimeout, cfg) — тем же, что и fibe run;
+// гейт, не уложившийся в срок, — неуспешная проверка: doctor проверяет запускаемость,
+// а красный гейт, завершившийся сам, остаётся OK.
+func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config, gateCmd string, gateTimeout time.Duration) *DoctorReport {
 	rep := &DoctorReport{OK: true}
 	add := func(name string, ok bool, details string) {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: name, OK: ok, Details: details})
@@ -615,11 +633,15 @@ func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config
 		gateCmd = cfg.GateCmd
 	}
 	if gateCmd != "" && repoRoot != "" {
-		gRes, err := gate.Run(ctx, repoRoot, gateCmd, 2*time.Minute)
-		if err != nil {
+		timeout := ResolveGateTimeout(gateTimeout, cfg)
+		gRes, err := gate.Run(ctx, repoRoot, gateCmd, timeout)
+		switch {
+		case err != nil:
 			add("gate", false, err.Error())
-		} else {
-			add("gate", true, fmt.Sprintf("запускается (passed=%v exit=%d dur=%s)", gRes.Passed, gRes.ExitCode, gRes.Duration.Round(time.Millisecond)))
+		case gRes.TimedOut:
+			add("gate", false, fmt.Sprintf("не уложился в срок %s (dur=%s): увеличьте --gate-timeout или gate_timeout_min", timeout, gRes.Duration.Round(time.Millisecond)))
+		default:
+			add("gate", true, fmt.Sprintf("запускается (passed=%v exit=%d dur=%s срок=%s)", gRes.Passed, gRes.ExitCode, gRes.Duration.Round(time.Millisecond), timeout))
 		}
 	}
 	return rep

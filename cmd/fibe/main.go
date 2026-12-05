@@ -214,28 +214,34 @@ func (m *multiFlag) Set(v string) error {
 func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	var (
-		taskID      = fs.String("id", "", "идентификатор задачи (по умолчанию t-<timestamp>)")
-		repoDir     = fs.String("repo", ".", "корень git-репозитория")
-		specPath    = fs.String("spec", "", "путь к файлу спецификации задачи")
-		promptText  = fs.String("prompt", "", "текст задачи напрямую")
-		baseRef     = fs.String("base", "HEAD", "базовая git-ссылка")
-		pkgs        = fs.String("pkgs", "", "пакеты Go для дефолтного гейта (например, ./internal/core/gate)")
-		gateCmd     = fs.String("gate", "", "явная команда гейта")
-		gateMode    = fs.String("gate-mode", string(gate.ModeRedGreen), "режим гейта: red_green | regression")
-		n           = fs.Int("n", 0, "число локальных кандидатов (0 = по ползунку)")
-		cheap       = fs.Bool("cheap", false, "режим --cheap (без судьи)")
-		balanced    = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
-		quality     = fs.Bool("quality", false, "режим --quality (+1 Sonnet кандидат, всегда зонды)")
-		forceProbes = fs.Bool("probes", false, "принудительно включить слепые зонды")
-		noKeepProbe = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
-		isolated    = fs.Bool("isolated-snapshot", false, "изолированный однокоммитный снимок (для бенчмарка)")
-		timeoutMin  = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
-		jsonOut     = fs.Bool("json", false, "вывести отчёт в формате JSON")
-		frozen      multiFlag
+		taskID         = fs.String("id", "", "идентификатор задачи (по умолчанию t-<timestamp>)")
+		repoDir        = fs.String("repo", ".", "корень git-репозитория")
+		specPath       = fs.String("spec", "", "путь к файлу спецификации задачи")
+		promptText     = fs.String("prompt", "", "текст задачи напрямую")
+		baseRef        = fs.String("base", "HEAD", "базовая git-ссылка")
+		pkgs           = fs.String("pkgs", "", "пакеты Go для дефолтного гейта (например, ./internal/core/gate)")
+		gateCmd        = fs.String("gate", "", "явная команда гейта")
+		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "режим гейта: red_green | regression")
+		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
+		n              = fs.Int("n", 0, "число локальных кандидатов (0 = по ползунку)")
+		cheap          = fs.Bool("cheap", false, "режим --cheap (без судьи)")
+		balanced       = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
+		quality        = fs.Bool("quality", false, "режим --quality (+1 Sonnet кандидат, всегда зонды)")
+		forceProbes    = fs.Bool("probes", false, "принудительно включить слепые зонды")
+		noKeepProbe    = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
+		isolated       = fs.Bool("isolated-snapshot", false, "изолированный однокоммитный снимок (для бенчмарка)")
+		timeoutMin     = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
+		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		frozen         multiFlag
 	)
 	fs.Var(&frozen, "frozen-tests", "замороженные тестовые файлы (можно повторять или через запятую)")
 
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	if *gateTimeoutMin < 0 {
+		fmt.Fprintf(os.Stderr, "fibe run: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
 		return 2
 	}
 
@@ -306,6 +312,7 @@ func cmdRun(args []string) int {
 		KeepProbes:       keepProbes,
 		IsolatedSnapshot: *isolated,
 		AgentTimeout:     time.Duration(*timeoutMin) * time.Minute,
+		GateTimeout:      time.Duration(*gateTimeoutMin) * time.Minute,
 		Config:           cfg,
 		OnEvent:          printEventProgress(),
 	})
@@ -458,8 +465,13 @@ func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	repoDir := fs.String("repo", ".", "корень репозитория")
 	gateCmd := fs.String("gate", "", "команда гейта для проверки")
+	gateTimeoutMin := fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
 	jsonOut := fs.Bool("json", false, "вывести в JSON")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *gateTimeoutMin < 0 {
+		fmt.Fprintf(os.Stderr, "fibe doctor: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
 		return 2
 	}
 	absRepo, err := filepath.Abs(*repoDir)
@@ -477,7 +489,7 @@ func cmdDoctor(args []string) int {
 	defer stop()
 
 	eng := run.NewEngine(nil, nil)
-	rep := eng.Doctor(ctx, absRepo, cfg, *gateCmd)
+	rep := eng.Doctor(ctx, absRepo, cfg, *gateCmd, time.Duration(*gateTimeoutMin)*time.Minute)
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
