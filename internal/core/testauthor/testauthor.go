@@ -93,13 +93,13 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		Model:       opts.Profile.Model,
 		Family:      opts.Profile.Family,
 	}
-	// reject оформляет отклонённую попытку: CommitSHA/Patch обнуляются — висящий
-	// коммит безвреден, но вызывающий не должен увидеть частичный результат.
+	// reject оформляет отклонённую попытку: CommitSHA обнуляется (висящий коммит
+	// безвреден), а Patch сохраняется — при отказе на гейте он нужен для
+	// test_author<N>.patch; при отказах до коммита Patch и так пуст.
 	reject := func(reason string) (Attempt, error) {
 		a.Accepted = false
 		a.Failure = reason
 		a.CommitSHA = ""
-		a.Patch = ""
 		a.DurationSec = time.Since(start).Seconds()
 		return a, nil
 	}
@@ -166,6 +166,15 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	}
 	ignored := append(append([]string{}, changes.Modified...), changes.Deleted...)
 	for _, rel := range changes.Added {
+		// Учитываются только обычные файлы: по пути агента может стоять
+		// символическая ссылка или каталог (вложенный git-репозиторий), и
+		// os.ReadFile прочитал бы цель ссылки с хоста и закоммитил её, а
+		// ссылка на каталог дала бы системную ошибку шага. Такие пути (в том
+		// числе при ошибке Lstat) отбрасываются при любом имени.
+		if fi, lErr := os.Lstat(filepath.Join(ws.Path, filepath.FromSlash(rel))); lErr != nil || !fi.Mode().IsRegular() {
+			ignored = append(ignored, rel)
+			continue
+		}
 		if isNewTestPath(rel) {
 			a.Files = append(a.Files, rel)
 		} else {

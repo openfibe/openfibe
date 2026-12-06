@@ -32,10 +32,10 @@
 
 Замороженные тесты fix1: `internal/core/testauthor/fix1_regular_files_test.go`, `internal/core/run/test_author_fix1_test.go`.
 
-- [ ] 7.1 `testauthor.Run`: путь из `Added`, который по `os.Lstat` не обычный файл, — в `IgnoredFiles` при любом имени, содержимое не читается (design §2 п. 4); проверить замороженным `internal/core/testauthor/fix1_regular_files_test.go`: ссылка `x_test.go` на файл-секрет вне репозитория — в `IgnoredFiles`, не в `Files`, при отсутствии других тестов — отказ «новых тестов нет»; ссылка рядом с настоящим тестом — попытка принята, секрета нет ни в `CommitSHA`, ни в `Patch`; ссылка на каталог в `testdata/` и вложенный git-репозиторий в `testdata/` — в `IgnoredFiles`, без ошибки.
-- [ ] 7.2 `testauthor.Run`: при отказе на гейте `Patch` сохраняется (design §2 п. 7); проверить тем же файлом: тест, который не падает, — отказ, `CommitSHA` пуст, `Patch` содержит файл теста.
-- [ ] 7.3 Учёт платной попытки при системном сбое шага (design §4) — доказательство тестом: замороженный `internal/core/run/test_author_fix1_test.go`: локальная попытка пуста, рабочая копия платной попытки не создаётся → `NEEDS_HUMAN`, ошибка называет `test_author`, `paid_calls == 1`, в `report.json` тоже `1`; кандидаты не запускаются.
-- [ ] 7.4 `DECISIONS.md`: в D-019 добавить follow-up по ревью `19aa23b` (fix1: обычные файлы, `Patch` отклонённой на гейте попытки, тест учёта платной попытки; оставшиеся Minor 4–7 из отчёта ревью — follow-up). Проверить `go build ./... && go vet ./... && go test -count=1 ./...`.
+- [x] 7.1 `testauthor.Run`: путь из `Added`, который по `os.Lstat` не обычный файл, — в `IgnoredFiles` при любом имени, содержимое не читается (design §2 п. 4); проверить замороженным `internal/core/testauthor/fix1_regular_files_test.go`: ссылка `x_test.go` на файл-секрет вне репозитория — в `IgnoredFiles`, не в `Files`, при отсутствии других тестов — отказ «новых тестов нет»; ссылка рядом с настоящим тестом — попытка принята, секрета нет ни в `CommitSHA`, ни в `Patch`; ссылка на каталог в `testdata/` и вложенный git-репозиторий в `testdata/` — в `IgnoredFiles`, без ошибки.
+- [x] 7.2 `testauthor.Run`: при отказе на гейте `Patch` сохраняется (design §2 п. 7); проверить тем же файлом: тест, который не падает, — отказ, `CommitSHA` пуст, `Patch` содержит файл теста.
+- [x] 7.3 Учёт платной попытки при системном сбое шага (design §4) — доказательство тестом: замороженный `internal/core/run/test_author_fix1_test.go`: локальная попытка пуста, рабочая копия платной попытки не создаётся → `NEEDS_HUMAN`, ошибка называет `test_author`, `paid_calls == 1`, в `report.json` тоже `1`; кандидаты не запускаются.
+- [x] 7.4 `DECISIONS.md`: в D-019 добавить follow-up по ревью `19aa23b` (fix1: обычные файлы, `Patch` отклонённой на гейте попытки, тест учёта платной попытки; оставшиеся Minor 4–7 из отчёта ревью — follow-up). Проверить `go build ./... && go vet ./... && go test -count=1 ./...`.
 
 ## Workflow follow-up
 
