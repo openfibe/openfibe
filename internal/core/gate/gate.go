@@ -186,6 +186,10 @@ func timeoutGateError(timeout time.Duration) error {
 	return fmt.Errorf("предполётный гейт: %w %s: увеличьте --gate-timeout или gate_timeout_min", ErrGateTimeout, timeout)
 }
 
+// ErrBaseGreen — в режиме red_green гейт на базовом коммите зелёный: падающего теста нет.
+// Вызывающий (run) распознаёт этот исход через errors.Is и запускает шаг test_author.
+var ErrBaseGreen = errors.New("гейт уже зелёный на базовом коммите в режиме red_green")
+
 // Preflight проверяет инвариант базового коммита до старта кандидатов.
 func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeout time.Duration) (Result, error) {
 	switch mode {
@@ -201,7 +205,7 @@ func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeo
 			return res, timeoutGateError(timeout)
 		}
 		if res.Passed {
-			return res, errors.New("гейт уже зелёный на базовом коммите в режиме red_green: нужен падающий тест или --gate-mode regression")
+			return res, fmt.Errorf("%w: нужен падающий тест или --gate-mode regression", ErrBaseGreen)
 		}
 		return res, nil
 	case ModeRegression:

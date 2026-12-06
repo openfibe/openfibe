@@ -113,6 +113,85 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 	return baseSHA, strings.TrimSpace(string(shaRes.Stdout)), nil
 }
 
+// CommitFilesOptions — коммит набора файлов поверх Parent.
+type CommitFilesOptions struct {
+	TaskID  string
+	Name    string            // суффикс временной рабочей копии .fibe/wt/<TaskID>-<Name>
+	Parent  string            // коммит, поверх которого создаётся коммит
+	Files   map[string][]byte // относительный путь (через «/») -> содержимое
+	Message string            // сообщение коммита
+}
+
+// CommitFiles создаёт коммит с Files поверх Parent во временной рабочей копии,
+// не меняя ветки, HEAD и рабочее дерево пользователя; возвращает SHA коммита
+// и дифф Parent..SHA (git diff --binary). Путь, который после filepath.Clean
+// абсолютен или выходит за корень («..»), — ошибка до любой записи.
+func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, patch string, err error) {
+	if opts.TaskID == "" || opts.Name == "" {
+		return "", "", errors.New("TaskID и Name обязательны для коммита файлов")
+	}
+	if len(opts.Files) == 0 {
+		return "", "", errors.New("набор файлов для коммита пуст")
+	}
+	// Валидация путей до любой записи: абсолютный путь и выход за корень отбрасываются.
+	cleaned := make(map[string][]byte, len(opts.Files))
+	rels := make([]string, 0, len(opts.Files))
+	for rel, data := range opts.Files {
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return "", "", fmt.Errorf("недопустимый путь файла %q: путь должен быть относительным и внутри корня", rel)
+		}
+		cleaned[rel] = data
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+
+	parentSHA, err := r.ResolveRef(ctx, opts.Parent)
+	if err != nil {
+		return "", "", err
+	}
+
+	wtDir := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-"+opts.Name)
+	_ = os.RemoveAll(wtDir) // остаток прошлого прогона с тем же --id не мешает
+	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
+		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
+	}
+	if res, err := r.addWorktree(ctx, wtDir, parentSHA); err != nil {
+		return "", "", fmt.Errorf("создание рабочей копии %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	defer func() {
+		r.removeWorktree(context.Background(), wtDir)
+		_ = os.RemoveAll(wtDir)
+	}()
+
+	for _, rel := range rels {
+		dst := filepath.Join(wtDir, filepath.Clean(filepath.FromSlash(rel)))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", "", fmt.Errorf("создание каталога для %s: %w", rel, err)
+		}
+		if err := os.WriteFile(dst, cleaned[rel], 0o644); err != nil {
+			return "", "", fmt.Errorf("запись файла %s: %w", rel, err)
+		}
+	}
+
+	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+		return "", "", fmt.Errorf("git add файлов %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", opts.Message); err != nil {
+		return "", "", fmt.Errorf("git commit %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	shaRes, err := r.git(ctx, wtDir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", fmt.Errorf("git rev-parse %s: %w", opts.Name, err)
+	}
+	sha = strings.TrimSpace(string(shaRes.Stdout))
+	diffRes, err := r.git(ctx, r.Root, "diff", "--binary", parentSHA, sha)
+	if err != nil {
+		return "", "", fmt.Errorf("дифф %s..%s: %w (%s)", parentSHA, sha, err, strings.TrimSpace(string(diffRes.Stderr)))
+	}
+	return sha, string(diffRes.Stdout), nil
+}
+
 // WorkspaceOptions задаёт параметры изолированной рабочей копии.
 type WorkspaceOptions struct {
 	TaskID           string

@@ -21,13 +21,14 @@ const (
 type Stage string
 
 const (
-	StagePreflight Stage = "preflight"
-	StageSwarm     Stage = "swarm"
-	StageProbes    Stage = "probes"
-	StageJudge     Stage = "judge"
-	StageRepair    Stage = "repair"
-	StageEscalate  Stage = "escalate"
-	StageBranch    Stage = "branch"
+	StagePreflight  Stage = "preflight"
+	StageTestAuthor Stage = "test_author"
+	StageSwarm      Stage = "swarm"
+	StageProbes     Stage = "probes"
+	StageJudge      Stage = "judge"
+	StageRepair     Stage = "repair"
+	StageEscalate   Stage = "escalate"
+	StageBranch     Stage = "branch"
 )
 
 // Event — типизированное событие прогресса прогона задачи.

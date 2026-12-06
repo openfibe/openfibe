@@ -1,0 +1,258 @@
+// Package testauthor реализует одну попытку шага test_author: агент пишет
+// воспроизводящий тест на зелёной базе, попытка принимается только если
+// приняты лишь новые тестовые файлы и гейт на них падает (RED).
+package testauthor
+
+import (
+	"context"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+)
+
+// AgentExecutor — узкий интерфейс исполнителя на стороне testauthor.
+type AgentExecutor interface {
+	Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error)
+}
+
+// Options — параметры одной попытки test_author.
+type Options struct {
+	TaskID       string
+	TaskPrompt   string
+	BaseCommit   string // коммит, на котором гейт зелёный
+	Attempt      int    // номер попытки: 1, 2
+	Profile      config.Profile
+	GateCmd      string
+	GateTimeout  time.Duration
+	AgentTimeout time.Duration
+}
+
+// Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
+type Attempt struct {
+	Attempt      int         `json:"attempt"`
+	Lane         config.Lane `json:"lane"`
+	ProfileName  string      `json:"profile"`
+	Model        string      `json:"model,omitempty"`
+	Family       string      `json:"family,omitempty"`
+	Files        []string    `json:"files,omitempty"`         // новые тестовые файлы, по алфавиту
+	IgnoredFiles []string    `json:"ignored_files,omitempty"` // отброшенные пути, по алфавиту
+	Accepted     bool        `json:"accepted"`
+	Failure      string      `json:"failure,omitempty"`
+	CommitSHA    string      `json:"commit_sha,omitempty"` // коммит Files поверх BaseCommit
+	InputTokens  int         `json:"input_tokens"`
+	OutputTokens int         `json:"output_tokens"`
+	DurationSec  float64     `json:"duration_sec"`
+	Patch        string      `json:"-"` // дифф BaseCommit..CommitSHA
+	GateOutput   string      `json:"-"`
+}
+
+// unavailableReason возвращает причину отказа агента: обрезанный текст ответа
+// либо «таймаут»/«флаг ошибки исполнителя». Логика дублирует
+// selector.agentUnavailableReason (приватная); вынос в общий пакет — follow-up.
+func unavailableReason(res executor.ExecResult) string {
+	reason := strings.TrimSpace(res.ResultText)
+	if reason == "" {
+		reason = "таймаут"
+		if !res.TimedOut {
+			reason = "флаг ошибки исполнителя"
+		}
+	}
+	// Обрезаем по рунам, а не по байтам: кириллический текст не должен
+	// превращаться в невалидный UTF-8.
+	const limit = 300
+	if rs := []rune(reason); len(rs) > limit {
+		reason = string(rs[:limit]) + "…"
+	}
+	return reason
+}
+
+// isNewTestPath — путь нового тестового файла: суффикс _test.go или сегмент testdata/.
+func isNewTestPath(slashed string) bool {
+	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
+}
+
+// Run выполняет одну попытку test_author. Отклонённая попытка — Accepted == false
+// с причиной в Failure и nil-ошибкой; ошибка — только отмена контекста
+// (errors.Is(err, context.Canceled)) либо системный сбой (git, файловая система).
+func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options) (Attempt, error) {
+	start := time.Now()
+	a := Attempt{
+		Attempt:     opts.Attempt,
+		Lane:        opts.Profile.Lane,
+		ProfileName: opts.Profile.Name,
+		Model:       opts.Profile.Model,
+		Family:      opts.Profile.Family,
+	}
+	// reject оформляет отклонённую попытку: CommitSHA/Patch обнуляются — висящий
+	// коммит безвреден, но вызывающий не должен увидеть частичный результат.
+	reject := func(reason string) (Attempt, error) {
+		a.Accepted = false
+		a.Failure = reason
+		a.CommitSHA = ""
+		a.Patch = ""
+		a.DurationSec = time.Since(start).Seconds()
+		return a, nil
+	}
+
+	// 1. Рабочая копия на BaseCommit: всегда git worktree (нужен ChangesSince),
+	// независимо от --isolated-snapshot — как у probe_author.
+	name := fmt.Sprintf("test-author%d", opts.Attempt)
+	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     opts.TaskID,
+		Name:       name,
+		BaseCommit: opts.BaseCommit,
+	})
+	if err != nil {
+		a.DurationSec = time.Since(start).Seconds()
+		return a, fmt.Errorf("создание рабочей копии %s: %w", name, err)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	// 2. Промпт начинается маркером (test_author): тесты-стабы отличают вызов
+	// test_author от probe_author по этой подстроке.
+	prompt := fmt.Sprintf(`Ты — автор воспроизводящих тестов (test_author).
+Напиши падающий тест, воспроизводящий задачу: требуемое поведение ещё не реализовано.
+
+Задача:
+%s
+
+Правила:
+- Создавай только новые файлы *_test.go и новые файлы в testdata/.
+- Существующие файлы не изменяй и не удаляй.
+- Реализацию не пиши.
+- Тест должен падать на текущем коде, потому что требуемого поведения ещё нет.
+- Новые символы называй так, как они названы в задаче.
+- Не запускай git commit.`, opts.TaskPrompt)
+
+	// 3. Запуск агента.
+	res, err := exec.Run(ctx, executor.ExecRequest{
+		WorkDir: ws.Path,
+		Prompt:  prompt,
+		Profile: opts.Profile,
+		Mode:    executor.ModeTestOnly,
+		Timeout: opts.AgentTimeout,
+	})
+	a.InputTokens = res.InputTokens
+	a.OutputTokens = res.OutputTokens
+	if err != nil {
+		// Отмена контекста — ошибка вызывающего, а не отказ попытки.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			a.DurationSec = time.Since(start).Seconds()
+			return a, fmt.Errorf("запуск агента test_author прерван: %w", ctxErr)
+		}
+		// Упавший локальный стенд не должен мешать платной попытке: отказ попытки.
+		return reject(fmt.Sprintf("запуск агента: %v", err))
+	}
+	if res.IsError || res.TimedOut {
+		return reject("агент недоступен: " + unavailableReason(res))
+	}
+
+	// 4. Учитываются только новые файлы *_test.go и testdata/; правки базы и
+	// новые нетестовые файлы отбрасываются и называются в отчёте (как у probe_author).
+	changes, err := ws.ChangesSince(ctx, opts.BaseCommit)
+	if err != nil {
+		a.DurationSec = time.Since(start).Seconds()
+		return a, fmt.Errorf("перечень изменений test_author: %w", err)
+	}
+	ignored := append(append([]string{}, changes.Modified...), changes.Deleted...)
+	for _, rel := range changes.Added {
+		if isNewTestPath(rel) {
+			a.Files = append(a.Files, rel)
+		} else {
+			ignored = append(ignored, rel)
+		}
+	}
+	sort.Strings(a.Files)
+	sort.Strings(ignored)
+	a.IgnoredFiles = ignored
+
+	// 5. Без нового *_test.go попытка отклонена; каждый новый *_test.go
+	// разбирается синтаксически, гейт при ошибке разбора не запускается.
+	var hasTest bool
+	for _, rel := range a.Files {
+		if strings.HasSuffix(rel, "_test.go") {
+			hasTest = true
+			break
+		}
+	}
+	if !hasTest {
+		return reject("новых тестов нет")
+	}
+	fileMap := make(map[string][]byte, len(a.Files))
+	for _, rel := range a.Files {
+		data, rErr := os.ReadFile(filepath.Join(ws.Path, filepath.FromSlash(rel)))
+		if rErr != nil {
+			a.DurationSec = time.Since(start).Seconds()
+			return a, fmt.Errorf("чтение нового файла %s: %w", rel, rErr)
+		}
+		fileMap[rel] = data
+	}
+	fset := token.NewFileSet()
+	for _, rel := range a.Files {
+		if !strings.HasSuffix(rel, "_test.go") {
+			continue
+		}
+		if _, pErr := parser.ParseFile(fset, rel, fileMap[rel], parser.SkipObjectResolution); pErr != nil {
+			return reject(fmt.Sprintf("синтаксическая ошибка в %s: %v", rel, pErr))
+		}
+	}
+
+	// 6. Коммит принятых файлов поверх базы в чистой временной рабочей копии:
+	// отброшенные правки агента в коммит не попадают.
+	sha, commitPatch, err := repo.CommitFiles(ctx, gitx.CommitFilesOptions{
+		TaskID:  opts.TaskID,
+		Name:    name + "-commit",
+		Parent:  opts.BaseCommit,
+		Files:   fileMap,
+		Message: fmt.Sprintf("fibe: test_author tests %s", opts.TaskID),
+	})
+	if err != nil {
+		a.DurationSec = time.Since(start).Seconds()
+		return a, fmt.Errorf("коммит тестов test_author: %w", err)
+	}
+	a.CommitSHA = sha
+	a.Patch = commitPatch
+
+	// 7. Гейт RED на чистой рабочей копии коммита тестов.
+	gateWS, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     opts.TaskID,
+		Name:       name + "-gate",
+		BaseCommit: sha,
+	})
+	if err != nil {
+		a.DurationSec = time.Since(start).Seconds()
+		return a, fmt.Errorf("создание рабочей копии %s-gate: %w", name, err)
+	}
+	defer func() { _ = gateWS.Cleanup(context.Background()) }()
+
+	gRes, err := gate.Run(ctx, gateWS.Path, opts.GateCmd, opts.GateTimeout)
+	a.GateOutput = gRes.Output
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			a.DurationSec = time.Since(start).Seconds()
+			return a, fmt.Errorf("выполнение гейта test_author прервано: %w", ctxErr)
+		}
+		a.DurationSec = time.Since(start).Seconds()
+		return a, fmt.Errorf("выполнение гейта попытки test_author: %w", err)
+	}
+	switch {
+	case gRes.TimedOut:
+		return reject(fmt.Sprintf("гейт не уложился в срок %s", opts.GateTimeout))
+	case gRes.Passed:
+		return reject("тесты не падают на базе: задача не воспроизведена")
+	}
+
+	a.Accepted = true
+	a.DurationSec = time.Since(start).Seconds()
+	return a, nil
+}

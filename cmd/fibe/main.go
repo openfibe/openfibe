@@ -422,8 +422,30 @@ func probeTamperNote(rep *run.RunReport) string {
 	return fmt.Sprintf("Изменения probe_author в файлах базы проигнорированы: %s", strings.Join(rep.Probes.TamperedFiles, ", "))
 }
 
+// testAuthorNotes возвращает строки сводки о шаге test_author (nil, если шаг не выполнялся).
+func testAuthorNotes(rep *run.RunReport) []string {
+	if rep == nil || rep.TestAuthor == nil {
+		return nil
+	}
+	var notes []string
+	for _, a := range rep.TestAuthor.Attempts {
+		if a.Accepted {
+			notes = append(notes, fmt.Sprintf("test_author (%s, попытка %d): тесты %s", a.Lane, a.Attempt, strings.Join(a.Files, ", ")))
+		} else {
+			notes = append(notes, fmt.Sprintf("test_author (%s, попытка %d) отклонён: %s", a.Lane, a.Attempt, a.Failure))
+		}
+		if len(a.IgnoredFiles) > 0 {
+			notes = append(notes, fmt.Sprintf("Изменения test_author вне новых тестов отброшены: %s", strings.Join(a.IgnoredFiles, ", ")))
+		}
+	}
+	return notes
+}
+
 func printRunSummary(rep *run.RunReport) {
 	fmt.Printf("Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
+	for _, note := range testAuthorNotes(rep) {
+		fmt.Println(note)
+	}
 	if rep.Stand != nil {
 		fmt.Printf("Стенд: %s (family=%s, optimal_jobs=%d)\n", rep.Stand.ModelID, rep.Stand.Family, rep.Stand.OptimalJobs)
 		if rep.Stand.Warning != "" {
