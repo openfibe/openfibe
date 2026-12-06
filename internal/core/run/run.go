@@ -21,6 +21,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/stand"
 	"github.com/openfibe/openfibe/internal/core/swarm"
+	"github.com/openfibe/openfibe/internal/core/testauthor"
 )
 
 // DefaultGateTimeout — срок гейта, если он не задан ни флагом, ни gate_timeout_min.
@@ -91,18 +92,20 @@ type RunSpec struct {
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
 type RunReport struct {
-	TaskID         string                  `json:"task_id"`
-	Status         Status                  `json:"status"`
-	Branch         string                  `json:"branch,omitempty"`
-	BranchCommits  int                     `json:"branch_commits,omitempty"`
-	BaseSHA        string                  `json:"base_sha,omitempty"`
-	FrozenSHA      string                  `json:"frozen_sha,omitempty"`
-	Slider         Slider                  `json:"slider"`
-	MaxPaidCalls   int                     `json:"max_paid_calls"`
-	GateMode       gate.Mode               `json:"gate_mode"`
-	GateCmd        string                  `json:"gate_cmd"`
-	GateTimeoutSec float64                 `json:"gate_timeout_sec"`
-	Stand          *stand.ProbeResult      `json:"stand,omitempty"`
+	TaskID         string             `json:"task_id"`
+	Status         Status             `json:"status"`
+	Branch         string             `json:"branch,omitempty"`
+	BranchCommits  int                `json:"branch_commits,omitempty"`
+	BaseSHA        string             `json:"base_sha,omitempty"`
+	FrozenSHA      string             `json:"frozen_sha,omitempty"`
+	Slider         Slider             `json:"slider"`
+	MaxPaidCalls   int                `json:"max_paid_calls"`
+	GateMode       gate.Mode          `json:"gate_mode"`
+	GateCmd        string             `json:"gate_cmd"`
+	GateTimeoutSec float64            `json:"gate_timeout_sec"`
+	Stand          *stand.ProbeResult `json:"stand,omitempty"`
+	// TestAuthor — шаг test_author (заполняется, если он выполнялся).
+	TestAuthor     *TestAuthorReport       `json:"test_author,omitempty"`
 	Candidates     []swarm.CandidateResult `json:"candidates"`
 	Repair         *swarm.CandidateResult  `json:"repair,omitempty"`
 	Probes         *selector.ProbeMatrix   `json:"probes,omitempty"`
@@ -122,6 +125,26 @@ type RunReport struct {
 	JudgeUnavailable string `json:"judge_unavailable,omitempty"`
 	// ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
 	ProbesUnavailable string `json:"probes_unavailable,omitempty"`
+}
+
+// TestAuthorReport — шаг test_author в отчёте прогона.
+type TestAuthorReport struct {
+	Files    []string             `json:"files,omitempty"` // файлы принятой попытки
+	Attempts []testauthor.Attempt `json:"attempts"`
+}
+
+// testAuthorProfiles строит список попыток test_author по ползунку (дизайн §5.8):
+// дешёвая полоса — только локальная модель, равновесная — локальная, затем платная,
+// качественная — только платная. Номер попытки — её позиция в списке, начиная с 1.
+func testAuthorProfiles(slider Slider, local, paid config.Profile) []config.Profile {
+	switch slider {
+	case SliderCheap:
+		return []config.Profile{local}
+	case SliderQuality:
+		return []config.Profile{paid}
+	default:
+		return []config.Profile{local, paid}
+	}
 }
 
 // Engine объединяет зависимости через явный ручной DI (композиционный корень).
@@ -277,9 +300,15 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		_ = preWS.Cleanup(context.Background())
 		return nil, fmt.Errorf("построение SHA-256 манифеста: %w", mErr)
 	}
+	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
+	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
+	needTestAuthor := false
 	if _, pErr := gate.Preflight(ctx, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout); pErr != nil {
 		_ = preWS.Cleanup(context.Background())
-		return nil, fmt.Errorf("предполётная проверка гейта: %w", pErr)
+		if !errors.Is(pErr, gate.ErrBaseGreen) || len(spec.FrozenTests) != 0 {
+			return nil, fmt.Errorf("предполётная проверка гейта: %w", pErr)
+		}
+		needTestAuthor = true
 	}
 	_ = preWS.Cleanup(context.Background())
 
@@ -307,6 +336,102 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Сбой записи task.md остаётся «по возможности»: устаревший файл прошлого прогона
 		// удаляется, чтобы fibe select без --spec не отдал судье чужой текст задачи.
 		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
+	}
+
+	// 3.5 Шаг test_author: пишущий тест до роя, если база зелёная и --frozen-tests не заданы.
+	if needTestAuthor {
+		report.TestAuthor = &TestAuthorReport{Attempts: []testauthor.Attempt{}}
+		accepted := false
+		var stepErr error
+		for i, prof := range testAuthorProfiles(spec.Slider, localProf, paidProf) {
+			// Платная попытка выполняется, только если бюджет платных вызовов позволяет.
+			if prof.Lane == config.LanePaid && report.PaidCalls >= spec.MaxPaidCalls {
+				continue
+			}
+			em.start(StageTestAuthor)
+			a, aErr := testauthor.Run(ctx, repo, e.exec, testauthor.Options{
+				TaskID:       spec.TaskID,
+				TaskPrompt:   spec.TaskPrompt,
+				BaseCommit:   frozenSHA,
+				Attempt:      i + 1,
+				Profile:      prof,
+				GateCmd:      spec.GateCmd,
+				GateTimeout:  spec.GateTimeout,
+				AgentTimeout: spec.AgentTimeout,
+			})
+			if prof.Lane == config.LanePaid {
+				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
+				report.PaidCalls++
+			} else {
+				report.LocalInTokens += a.InputTokens
+				report.LocalOutTokens += a.OutputTokens
+			}
+			// Прерванная попытка в Attempts не добавляется.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return interruptedReport(report, ctxErr, t0)
+			}
+			if aErr != nil {
+				stepErr = aErr
+				break
+			}
+			report.TestAuthor.Attempts = append(report.TestAuthor.Attempts, a)
+			if a.Accepted {
+				accepted = true
+				frozenSHA = a.CommitSHA
+				report.FrozenSHA = frozenSHA
+				report.TestAuthor.Files = a.Files
+				spec.TaskPrompt += "\n\nЗамороженные тесты задачи (написал test_author, изменять их нельзя): " + strings.Join(a.Files, ", ")
+				break
+			}
+		}
+		if stepErr != nil {
+			// Системный сбой шага (git, файловая система): прогон завершается ошибкой.
+			wrapped := fmt.Errorf("шаг test_author: %w", stepErr)
+			report.Error = wrapped.Error()
+			report.WallSeconds = time.Since(t0).Seconds()
+			return report, saveJoin(saveArtifacts, report, wrapped)
+		}
+		if !accepted {
+			// Рой не запускается: статус NEEDS_HUMAN по умолчанию, ошибки выполнения нет.
+			report.Error = "test_author: ни одна попытка не принята"
+			report.WallSeconds = time.Since(t0).Seconds()
+			return report, saveJoin(saveArtifacts, report, nil)
+		}
+		// Манифест перестраивается на новом frozenSHA: старый снят с базы без тестов
+		// и не защитил бы новые файлы от DQ_TEST_TAMPERED.
+		mWS, mErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+			TaskID:           spec.TaskID,
+			Name:             "manifest",
+			BaseCommit:       frozenSHA,
+			IsolatedSnapshot: spec.IsolatedSnapshot,
+		})
+		if mErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return interruptedReport(report, ctxErr, t0)
+			}
+			wrapped := fmt.Errorf("шаг test_author: %w", mErr)
+			report.Error = wrapped.Error()
+			report.WallSeconds = time.Since(t0).Seconds()
+			return report, saveJoin(saveArtifacts, report, wrapped)
+		}
+		newManifest, bErr := gate.BuildManifest(mWS.Path, nil)
+		_ = mWS.Cleanup(context.Background())
+		if bErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return interruptedReport(report, ctxErr, t0)
+			}
+			wrapped := fmt.Errorf("шаг test_author: %w", bErr)
+			report.Error = wrapped.Error()
+			report.WallSeconds = time.Since(t0).Seconds()
+			return report, saveJoin(saveArtifacts, report, wrapped)
+		}
+		manifest = newManifest
+		// task.md перезаписывается дополненным текстом: fibe select без --spec
+		// отдаст судье текст с путями замороженных тестов.
+		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return interruptedReport(report, ctxErr, t0)
+		}
 	}
 
 	// 4. Прогон роя best_of_n.
@@ -859,6 +984,15 @@ func saveArtifacts(rep *RunReport) error {
 		}
 		if err := writeOrRemove(filepath.Join(rep.RunDir, "repair1.gate.log"), []byte(rep.Repair.GateOutput)); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	// Файлы попыток test_author fibe select не читает: их сбой записи отбрасывается,
+	// но не записавшийся файл удаляется, чтобы не остался файл прошлого прогона.
+	if rep.TestAuthor != nil {
+		for _, a := range rep.TestAuthor.Attempts {
+			prefix := fmt.Sprintf("test_author%d", a.Attempt)
+			_ = writeOrRemove(filepath.Join(rep.RunDir, prefix+".patch"), []byte(a.Patch))
+			_ = writeOrRemove(filepath.Join(rep.RunDir, prefix+".gate.log"), []byte(a.GateOutput))
 		}
 	}
 	if rep.Escalation != nil {
