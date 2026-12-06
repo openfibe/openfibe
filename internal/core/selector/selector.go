@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path"
 	"path/filepath"
@@ -337,6 +340,14 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			pkgArg = "./" + pkgDir
 		}
 
+		// Фильтр -run считается один раз на файл: в ячейке выполняются только
+		// тесты этого зонда, а не все тесты пакета. Неразбираемый файл идёт
+		// без фильтра — сборка всё равно упадёт (compile_error).
+		cmd := "go test -count=1 " + pkgArg
+		if pattern, ok := probeRunFilter(content); ok {
+			cmd = "go test -count=1 -run '" + pattern + "' " + pkgArg
+		}
+
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
 			ws := candWS[idx]
@@ -348,7 +359,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				return nil, err
 			}
 
-			gRes, runErr := gate.Run(ctx, ws.Path, "go test -count=1 "+pkgArg, gateTimeout)
+			gRes, runErr := gate.Run(ctx, ws.Path, cmd, gateTimeout)
 			_ = os.Remove(target)
 
 			if runErr != nil {
@@ -386,7 +397,39 @@ func isProbeFileName(rel string) bool {
 }
 
 func isBuildFailure(output string) bool {
-	return strings.Contains(output, "[build failed]") || strings.Contains(output, "build failed")
+	return strings.Contains(output, "build failed") || strings.Contains(output, "[setup failed]")
+}
+
+// probeRunFilter возвращает значение флага -run для файла зонда: регулярное
+// выражение, совпадающее ровно с именами его верхнеуровневых функций
+// Test*, Fuzz*, Example* без получателя (кроме TestMain). ok == false — файл
+// не разобран, фильтр не применяется.
+func probeRunFilter(src []byte) (pattern string, ok bool) {
+	file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", false
+	}
+	var names []string
+	for _, decl := range file.Decls {
+		fn, isFunc := decl.(*ast.FuncDecl)
+		if !isFunc || fn.Recv != nil || fn.Name == nil {
+			continue
+		}
+		name := fn.Name.Name
+		if !strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Fuzz") && !strings.HasPrefix(name, "Example") {
+			continue
+		}
+		if name == "TestMain" {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return "^$", true
+	}
+	// Имена — идентификаторы Go, метасимволов регулярных выражений в них нет,
+	// экранирование не нужно.
+	return "^(" + strings.Join(names, "|") + ")$", true
 }
 
 // JudgeJSONSchema задаёт строгую JSON-схему ответа судьи-компаратора.
