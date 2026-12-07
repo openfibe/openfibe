@@ -110,7 +110,7 @@ type BestOfNOptions struct {
 	IsolatedSnapshot bool
 	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
 	OnCandidateStart func(index int, lens Lens)
-	// OnCandidateDone вызывается после runOne, в том числе при ошибке — с тем, что есть.
+	// OnCandidateDone вызывается после runOne без ошибки.
 	OnCandidateDone func(CandidateResult)
 }
 
@@ -190,12 +190,10 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				opts.OnCandidateStart(s.index, s.lens)
 			}
 			res, err := r.runOne(ctx, opts, s.index, s.name, s.lens, s.profile, "")
-			// На отменённом контексте прерванный кандидат не сообщает итог:
-			// иначе в прогрессе появился бы ложный gate=red.
-			if err == nil || ctx.Err() == nil {
-				if opts.OnCandidateDone != nil {
-					opts.OnCandidateDone(res)
-				}
+			// Итог сообщается только завершившемуся кандидату: при системной
+			// ошибке res нулевой, и в прогрессе появился бы ложный gate=red.
+			if err == nil && opts.OnCandidateDone != nil {
+				opts.OnCandidateDone(res)
 			}
 			if err != nil {
 				errMu.Lock()
