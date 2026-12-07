@@ -1095,12 +1095,12 @@ func saveArtifacts(rep *RunReport) error {
 		}
 		if len(c.RawOutput) > 0 {
 			// Транскрипт нативного агента содержит вывод инструментов (в том числе
-			// terminal, мимо фильтра секретов) — файл читает только владелец; Chmod —
-			// для файла, оставшегося от прошлого прогона с тем же id.
+			// terminal, мимо фильтра секретов) — файл читает только владелец. Файл
+			// прошлого прогона с тем же id удаляется до записи: иначе новый транскрипт
+			// лёг бы в файл со старыми правами 0644.
 			rawPath := filepath.Join(rep.RunDir, prefix+".raw.json")
-			if os.WriteFile(rawPath, c.RawOutput, 0o600) == nil {
-				_ = os.Chmod(rawPath, 0o600)
-			}
+			_ = os.Remove(rawPath)
+			_ = os.WriteFile(rawPath, c.RawOutput, 0o600)
 		}
 	}
 	// Файлы repair-кандидата читает fibe select после repair(1) — их сбой записи
