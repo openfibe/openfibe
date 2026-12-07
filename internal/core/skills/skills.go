@@ -6,6 +6,7 @@
 package skills
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -218,6 +219,37 @@ var nameRe = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 // shellRe — shell-вставка в теле скилла.
 var shellRe = regexp.MustCompile("!`([^`\n]+)`")
 
+// replaceShell применяет fn к shell-вставкам вне огороженных блоков кода.
+// Строка, начинающаяся после отступа с ``` или ~~~, копируется как есть: вне блока
+// она открывает огороженный блок и запоминает его вид, внутри блока закрывает блок
+// только ограждение того же вида (~~~ внутри ```-блока его не закрывает).
+// Незакрытый блок тянется до конца тела. Строки внутри блока копируются как есть:
+// вставки в них остаются текстом (design §5.3).
+func replaceShell(body string, fn func(match string) string) string {
+	var out strings.Builder
+	inFence := false
+	fence := ""
+	for _, line := range strings.SplitAfter(body, "\n") {
+		trimmed := strings.TrimLeft(line, " \t")
+		switch {
+		case strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~"):
+			if !inFence {
+				inFence = true
+				fence = trimmed[:3]
+			} else if trimmed[:3] == fence {
+				inFence = false
+			}
+			out.WriteString(line)
+			continue
+		case inFence:
+			out.WriteString(line)
+			continue
+		}
+		out.WriteString(shellRe.ReplaceAllStringFunc(line, fn))
+	}
+	return out.String()
+}
+
 // frontmatter — поля SKILL.md, читаемые этим пакетом; прочие поля стандарта игнорируются.
 type frontmatter struct {
 	Name        string   `yaml:"name"`
@@ -229,6 +261,8 @@ type frontmatter struct {
 // Parse разбирает содержимое SKILL.md; dirName — имя каталога скилла
 // (имя скилла, если во фронтматтере нет поля name).
 func Parse(dirName string, data []byte) (Skill, error) {
+	// Редакторы Windows сохраняют SKILL.md с BOM: метка не должна ломать фронтматтер.
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	if lines[0] != "---" {
 		return Skill{}, errors.New("нет YAML-фронтматтера")
@@ -261,12 +295,18 @@ func Parse(dirName string, data []byte) (Skill, error) {
 		}
 	}
 	body := strings.TrimLeft(strings.Join(lines[end+1:], "\n"), "\n")
+	// Вставки внутри огороженных блоков кода не считаются (design §5.3).
+	shellCmds := 0
+	replaceShell(body, func(match string) string {
+		shellCmds++
+		return match
+	})
 	return Skill{
 		Name:        name,
 		Description: strings.TrimSpace(fm.Description),
 		Triggers:    triggers,
 		Paths:       fm.Paths,
-		ShellCmds:   len(shellRe.FindAllString(body, -1)),
+		ShellCmds:   shellCmds,
 		Body:        body,
 	}, nil
 }
@@ -467,7 +507,7 @@ type rendered struct {
 // становится заглушкой; разрешённая исполняется в repoRoot, её stdout подставляется.
 func renderSkill(ctx context.Context, shell ShellRunner, repoRoot string, s Skill) (rendered, error) {
 	var r rendered
-	r.body = shellRe.ReplaceAllStringFunc(s.Body, func(match string) string {
+	r.body = replaceShell(s.Body, func(match string) string {
 		m := shellRe.FindStringSubmatch(match)
 		if len(m) < 2 {
 			return match

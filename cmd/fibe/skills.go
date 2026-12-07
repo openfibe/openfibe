@@ -61,7 +61,8 @@ func shellStatus(s skills.Skill) string {
 // cmdSkills реализует fibe skills [флаги]: перечисляет найденные скиллы,
 // отдельно — перекрытые копии, проблемы разбора и имена из allow_shell без глобального скилла.
 // Коды выхода: 0 — корни и конфиг прочитаны (проблемы разбора код не меняют);
-// 2 — ошибки использования; 1 — ошибка чтения корня скиллов или конфига.
+// 2 — ошибки использования, в том числе позиционный аргумент (команда их не принимает);
+// 1 — ошибка чтения корня скиллов или конфига.
 func cmdSkills(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("skills", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -70,6 +71,10 @@ func cmdSkills(args []string, stdout, stderr io.Writer) int {
 		jsonOut = fs.Bool("json", false, "вывести каталог скиллов в формате JSON")
 	)
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "fibe skills: лишние аргументы: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
 	absRepo, err := filepath.Abs(*repoDir)
