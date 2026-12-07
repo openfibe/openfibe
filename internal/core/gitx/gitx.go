@@ -402,9 +402,10 @@ var ErrNotRegularFile = errors.New("путь в индексе не являет
 // режим — из git ls-files --stage, содержимое — из git cat-file blob. Путь должен
 // быть уже проиндексирован (ChangesSince выполняет git add -A). Путь не в индексе
 // или не обычный файл — fmt.Errorf с ErrNotRegularFile внутри. Магия pathspec в
-// пути отключена (:(literal)): пути агента читаются буквально. Файл на диске после
-// индексации подменить нельзя: ссылка не раскроется, окно между проверкой типа
-// и чтением закрыто. Для снимка без git (IsolatedSnapshot) возвращается ошибка,
+// пути отключена (:(literal)): пути агента читаются буквально. Подмена файла на
+// диске после индексации не действует: ссылка не раскроется. Окно подмены сужено,
+// но не закрыто — оно внутри git add -A (lstat, затем open), D-028.
+// Для снимка без git (IsolatedSnapshot) возвращается ошибка,
 // как у ChangesSince.
 func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) {
 	if w.IsolatedSnapshot {
