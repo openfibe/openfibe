@@ -58,6 +58,12 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		}
 		return 2
 	}
+	// Лишний позиционный аргумент останавливает разбор флагов: всё после него
+	// (например, --cheap) молча потерялось бы, поэтому это ошибка использования.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "fibe bench: лишние аргументы: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
 	if *tasksPath == "" || *repoPath == "" {
 		fmt.Fprintln(stderr, "fibe bench: обязательны --tasks и --repo")
 		return 2
@@ -141,6 +147,18 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		return 2
 	}
 
+	cfg := deps.Config
+	if cfg == nil {
+		// Конфиг — глобальный слой и .fibe/profiles.yaml текущего каталога, не --repo.
+		globalDir, _ := config.GlobalDir()
+		loaded, err := config.Load(globalDir, ".")
+		if err != nil {
+			fmt.Fprintf(stderr, "fibe bench: загрузка конфига: %v\n", err)
+			return 1
+		}
+		cfg = loaded
+	}
+
 	runner := deps.Runner
 	if runner == nil {
 		// Движок без WithJournal: прогоны бенча не пишут журнал.
@@ -159,7 +177,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		N:            *n,
 		AgentTimeout: time.Duration(*timeoutMin) * time.Minute,
 		GateTimeout:  time.Duration(*gateTimeoutMin) * time.Minute,
-		Config:       deps.Config,
+		Config:       cfg,
 		OnTaskDone: func(i, total int, tr bench.TaskResult) {
 			fmt.Fprintf(stderr, "[%d/%d] %s %s green %d/%d judge=%s %.0fs",
 				i, total, tr.ID, tr.Status, tr.Green, tr.Candidates, dashIfEmpty(tr.JudgeVerdict), tr.WallSec)

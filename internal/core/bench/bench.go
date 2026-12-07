@@ -54,6 +54,22 @@ type Result struct {
 // результат, бенч продолжается; прерывание контекста записывает задачу со статусом
 // INTERRUPTED и останавливает цикл без ошибки.
 func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*Result, error) {
+	// Пути абсолютные: движок запускает git с cmd.Dir = RepoRoot, и относительный
+	// каталог задачи удвоился бы (ревью ddd5b80).
+	if opts.OutDir != "" {
+		abs, err := filepath.Abs(opts.OutDir)
+		if err != nil {
+			return nil, fmt.Errorf("каталог бенча %s: %w", opts.OutDir, err)
+		}
+		opts.OutDir = abs
+	}
+	if opts.SrcRepo != "" {
+		abs, err := filepath.Abs(opts.SrcRepo)
+		if err != nil {
+			return nil, fmt.Errorf("репозиторий задач %s: %w", opts.SrcRepo, err)
+		}
+		opts.SrcRepo = abs
+	}
 	if err := ensureOutDir(opts.OutDir); err != nil {
 		return nil, err
 	}
