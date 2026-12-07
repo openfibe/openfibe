@@ -9,11 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -86,6 +88,10 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 		UnknownAllowShell: []string{},
 	}
 	winner := map[string]string{} // имя скилла -> каталог выигравшего
+	// taken — занятые имена: выигравшие скиллы и проблемные каталоги (по имени каталога).
+	// Проблемный каталог не уступает имя позже найденной копии: иначе при сломанном
+	// глобальном скилле разрешение allow_shell перешло бы к копии из репозитория.
+	taken := map[string]string{}
 	for _, root := range roots {
 		entries, err := os.ReadDir(root.Dir)
 		if err != nil {
@@ -102,31 +108,38 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 			if statErr != nil || !info.IsDir() {
 				continue
 			}
-			data, rErr := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-			if rErr != nil {
-				if errors.Is(rErr, os.ErrNotExist) {
-					continue // каталог без SKILL.md — не скилл
-				}
-				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: rErr.Error()})
-				continue
-			}
-			s, pErr := Parse(entry.Name(), data)
-			if pErr != nil {
-				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: pErr.Error()})
-				continue
-			}
 			abs, aErr := filepath.Abs(dir)
 			if aErr != nil {
 				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: aErr.Error()})
 				continue
 			}
+			problem := func(err error) {
+				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: err.Error()})
+				if _, ok := taken[entry.Name()]; !ok {
+					taken[entry.Name()] = abs
+				}
+			}
+			data, rErr := readSkillFile(filepath.Join(dir, "SKILL.md"))
+			if rErr != nil {
+				if errors.Is(rErr, os.ErrNotExist) {
+					continue // каталог без SKILL.md — не скилл
+				}
+				problem(rErr)
+				continue
+			}
+			s, pErr := Parse(entry.Name(), data)
+			if pErr != nil {
+				problem(pErr)
+				continue
+			}
 			s.Dir = abs
 			s.Root = root.Label
 			s.ShellAllowed = containsString(allowShell, s.Name)
-			if by, ok := winner[s.Name]; ok {
+			if by, ok := taken[s.Name]; ok {
 				cat.Shadowed = append(cat.Shadowed, Shadowed{Name: s.Name, Dir: abs, By: by})
 				continue
 			}
+			taken[s.Name] = abs
 			winner[s.Name] = abs
 			cat.Skills = append(cat.Skills, s)
 		}
@@ -137,6 +150,40 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 		}
 	}
 	return cat, nil
+}
+
+// MaxSkillBytes — предел размера SKILL.md; файл больше — проблема разбора.
+const MaxSkillBytes = 1 << 20
+
+// readSkillFile читает SKILL.md, только если это обычный файл не больше MaxSkillBytes:
+// FIFO или ссылка на устройство не должны вешать поиск или читаться бесконечно.
+func readSkillFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("SKILL.md не обычный файл: %s", info.Mode().Type())
+	}
+	// O_NONBLOCK: FIFO, подложенный между Stat и открытием, не блокирует открытие.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("открытие SKILL.md: %w", err)
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return nil, fmt.Errorf("SKILL.md: %w", err)
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("SKILL.md не обычный файл: %s", fi.Mode().Type())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxSkillBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("чтение SKILL.md: %w", err)
+	}
+	if len(data) > MaxSkillBytes {
+		return nil, fmt.Errorf("SKILL.md больше %d байт", MaxSkillBytes)
+	}
+	return data, nil
 }
 
 func containsString(list []string, want string) bool {
