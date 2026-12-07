@@ -1,6 +1,6 @@
 # Tasks
 
-Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/run/checksums_test.go` (запись сумм в `fibe run`) и `internal/core/run/select_checksums_test.go` (сверка в `fibe select`).
+Замороженные тесты (пишутся до запуска роя, не изменяются кандидатами): `internal/core/run/checksums_test.go` (запись сумм в `fibe run`), `internal/core/run/select_checksums_test.go` (сверка в `fibe select`) и `internal/core/run/checksums_unit_test.go` (новые символы: `ErrArtifactMismatch`, перестройка сумм в `saveArtifacts`).
 
 ## 1. Контрольные суммы в отчёте `fibe run`
 
@@ -8,7 +8,7 @@
 - [ ] 1.2 `saveArtifacts` перестраивает суммы патчей до записи файлов и `report.json`: из карты удаляются все ключи, кроме `task.md`, затем ставятся `c<N>.patch` каждого кандидата из `Candidates` и `repair1.patch` при `Repair != nil` (design §2 п. 2). Проверить тем же файлом:
   - `JUDGE_UNAVAILABLE` на судье repair-кандидата (первый судья `all_incomplete`, `repair(1)` зелёный): ключи ровно `task.md`, `c1.patch`–`c3.patch`, `repair1.patch`, значения совпадают с файлами;
   - каталог прогона `0o555` и `c1.patch` `0o444` с содержимым прошлого прогона: в `report.json` сумма нового патча, она не совпадает с файлом;
-  - повторное сохранение после `interruptedReport` не оставляет ключа кандидата, убранного из `Candidates`.
+  - повторное сохранение не оставляет ключа кандидата, которого нет в `Candidates`, и `repair1.patch` без repair-кандидата; сумма `task.md` сохраняется (`checksums_unit_test.go`).
 
 ## 2. Сверка в `fibe select`
 
