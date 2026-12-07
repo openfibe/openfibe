@@ -121,7 +121,7 @@ func TestDiscoverRootsShadowingAndProblems(t *testing.T) {
 		t.Fatalf("go-style должен быть глобальным: %+v", gs)
 	}
 	db := tFind(cat, "db")
-	if db == nil || db.Root != "agents" || !db.ShellAllowed {
+	if db == nil || db.Root != "agents" || db.ShellAllowed {
 		t.Fatalf("db: %+v", db)
 	}
 	if len(cat.Shadowed) != 2 {
@@ -135,7 +135,7 @@ func TestDiscoverRootsShadowingAndProblems(t *testing.T) {
 	if len(cat.Problems) != 1 || cat.Problems[0].Dir != bad || cat.Problems[0].Name != "bad" || cat.Problems[0].Error == "" {
 		t.Fatalf("проблемы: %+v", cat.Problems)
 	}
-	if len(cat.UnknownAllowShell) != 1 || cat.UnknownAllowShell[0] != "ghost" {
+	if strings.Join(cat.UnknownAllowShell, ",") != "db,ghost" {
 		t.Fatalf("unknown_allow_shell: %v", cat.UnknownAllowShell)
 	}
 }

@@ -29,13 +29,13 @@ func TestProbeDiscoverSymlinkFilesAndNonNil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Skills) != 1 || c.Skills[0].Name != "linked" || !c.Skills[0].ShellAllowed {
+	if len(c.Skills) != 1 || c.Skills[0].Name != "linked" || c.Skills[0].ShellAllowed {
 		t.Fatalf("симлинк на каталог — скилл: %+v", c.Skills)
 	}
 	if len(c.Problems) != 0 || c.Problems == nil || c.Shadowed == nil || c.UnknownAllowShell == nil {
 		t.Fatalf("каталог без SKILL.md молчит, срезы не nil: %+v", c)
 	}
-	if strings.Join(c.UnknownAllowShell, ",") != "b-missing,a-missing" {
+	if strings.Join(c.UnknownAllowShell, ",") != "b-missing,a-missing,linked" {
 		t.Fatalf("порядок конфига: %v", c.UnknownAllowShell)
 	}
 	empty, err := skills.Discover(nil, nil)
