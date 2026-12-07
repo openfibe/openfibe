@@ -25,3 +25,4 @@
 - [x] 3.2 `read_file`/`edit_file` — только обычные файлы, `grep` пропускает необычные; `write_file` без `content` — ошибка (design §10–§11)
 - [x] 3.3 `terminal` без шелла: отказ на `'`, `"`, `\`, `$`; запуск argv; ошибка `запуск`; `rg --hostname-bin` (design §5)
 - [x] 3.4 `isSecret` без учёта регистра (design §8)
+- [x] 3.5 По ревью `47beb35` (Minor «чинить»): `edit_file` без `new_string` — ошибка; `edit_file` отказывает для файлов секретов

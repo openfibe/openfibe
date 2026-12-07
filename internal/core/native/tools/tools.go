@@ -260,10 +260,10 @@ type writeFileInput struct {
 }
 
 type editFileInput struct {
-	Path       string `json:"path"`
-	OldString  string `json:"old_string"`
-	NewString  string `json:"new_string"`
-	ReplaceAll bool   `json:"replace_all"`
+	Path       string  `json:"path"`
+	OldString  string  `json:"old_string"`
+	NewString  *string `json:"new_string"`
+	ReplaceAll bool    `json:"replace_all"`
 }
 
 type grepInput struct {
@@ -466,9 +466,17 @@ func (s *Set) editFile(input json.RawMessage) Result {
 	if in.OldString == "" {
 		return errRes(errors.New("edit_file: пустой old_string"))
 	}
+	// Без поля new_string фрагмент не удаляется молча; удаление — явная пустая строка.
+	if in.NewString == nil {
+		return errRes(errors.New("edit_file: не задан new_string"))
+	}
 	abs, err := s.resolve(in.Path, true)
 	if err != nil {
 		return errRes(err)
+	}
+	// Секрет не правится: иначе правка служила бы оракулом его содержимого.
+	if isSecret(filepath.Base(abs)) {
+		return errRes(fmt.Errorf("файл %q — секрет: правка запрещена", in.Path))
 	}
 	// Только обычный файл и до чтения: именованный канал иначе подвесил бы цикл.
 	fi, err := os.Stat(abs)
@@ -483,7 +491,7 @@ func (s *Set) editFile(input json.RawMessage) Result {
 		return errRes(fmt.Errorf("чтение %q: %w", in.Path, err))
 	}
 	text := string(data)
-	newText, err := applyEdit(text, in.OldString, in.NewString, in.ReplaceAll)
+	newText, err := applyEdit(text, in.OldString, *in.NewString, in.ReplaceAll)
 	if err != nil {
 		return errRes(fmt.Errorf("edit_file %q: %w", in.Path, err))
 	}
