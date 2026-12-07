@@ -137,11 +137,12 @@ type toolResultBlock struct {
 
 // transcript — JSON-транскрипт диалога в RawOutput результата (дизайн §8).
 type transcript struct {
-	Model      string        `json:"model"`
-	System     string        `json:"system"`
-	Messages   []chatMessage `json:"messages"`
-	ResultText string        `json:"result_text,omitempty"`
-	IsError    bool          `json:"is_error"`
+	Model         string        `json:"model"`
+	System        string        `json:"system"`
+	Messages      []chatMessage `json:"messages"`
+	ResultText    string        `json:"result_text,omitempty"`
+	IsError       bool          `json:"is_error"`
+	Condensations int           `json:"condensations"`
 }
 
 // stringContent кодирует строку как content сообщения.
@@ -235,15 +236,26 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	messages := []chatMessage{{Role: "user", Content: stringContent(req.Prompt)}}
 
 	var (
-		structured   json.RawMessage
-		turns        int
-		inputTokens  int
-		outputTokens int
-		reminded     bool
+		structured    json.RawMessage
+		turns         int
+		inputTokens   int
+		outputTokens  int
+		reminded      bool
+		condensations int // число срабатываний порога сжатия (дизайн §2)
 		// skillsInvoked — загруженные скиллы в порядке первого вызова;
 		// попадают в итог при любом исходе, включая сбой и срок.
 		skillsInvoked []string
 	)
+
+	// Порог сжатия истории: вход последнего ответа строго больше порога
+	// (дизайн §2, add-native-condensation).
+	condenseLimit := condenseThreshold(req.Profile.ContextWindow)
+	maybeCondense := func(u usageStats) {
+		if respInputTokens(u) > condenseLimit {
+			condensations++
+			messages = condenseHistory(messages)
+		}
+	}
 
 	// buildResult собирает итог с транскриптом (дизайн §8).
 	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {
@@ -254,7 +266,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		case timedOut:
 			exitCode = -1
 		}
-		raw, err := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: messages, ResultText: text, IsError: isError})
+		raw, err := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: messages, ResultText: text, IsError: isError, Condensations: condensations})
 		if err != nil {
 			raw = nil
 		}
@@ -374,6 +386,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				return buildResult(fmt.Sprintf("сборка результатов инструментов: %v", err), true, false), nil
 			}
 			messages = append(messages, chatMessage{Role: "user", Content: rawResults})
+			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
 			}
@@ -387,6 +400,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		if hasSchema && !reminded {
 			reminded = true
 			messages = append(messages, chatMessage{Role: "user", Content: stringContent("Ответь вызовом инструмента structured_output.")})
+			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
 			}
