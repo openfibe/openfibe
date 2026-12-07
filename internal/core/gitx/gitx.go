@@ -390,15 +390,30 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 		return WorkspaceChanges{}, fmt.Errorf("перечень изменений относительно %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
 
-	// Формат -z: записи «status\0path\0status\0path\0...» (с --no-renames — по одному пути на запись).
+	return parseNameStatus(diffRes.Stdout)
+}
+
+// parseNameStatus разбирает вывод git diff --cached --name-status --no-renames -z:
+// записи «status\0path\0status\0path\0...» (с --no-renames — по одному пути на запись).
+// Неизвестный статус — ошибка с названием статуса и пути, а не пропуск записи:
+// иначе изменение файла пропадёт из перечня и не попадёт ни в зонды, ни в тесты.
+func parseNameStatus(out []byte) (WorkspaceChanges, error) {
 	var ch WorkspaceChanges
-	fields := strings.Split(string(diffRes.Stdout), "\x00")
+	fields := strings.Split(string(out), "\x00")
 	for i := 0; i < len(fields); i++ {
 		status := fields[i]
 		if status == "" {
+			// Пустое поле в конце вывода — норма. Непустое поле дальше —
+			// пары «статус — путь» сдвинуты, вывод некорректен.
+			for _, f := range fields[i+1:] {
+				if f != "" {
+					return WorkspaceChanges{}, errors.New("некорректный вывод git diff --name-status -z")
+				}
+			}
 			continue
 		}
-		if i+1 >= len(fields) {
+		// Пустой путь после статуса — обрезанный вывод.
+		if i+1 >= len(fields) || fields[i+1] == "" {
 			return WorkspaceChanges{}, errors.New("некорректный вывод git diff --name-status -z")
 		}
 		path := fields[i+1]
@@ -410,6 +425,8 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 			ch.Modified = append(ch.Modified, path)
 		case 'D':
 			ch.Deleted = append(ch.Deleted, path)
+		default:
+			return WorkspaceChanges{}, fmt.Errorf("неизвестный статус %q изменения %s в git diff --name-status", status, path)
 		}
 	}
 	sort.Strings(ch.Added)
