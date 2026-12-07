@@ -52,6 +52,12 @@ type Profile struct {
 	Models        map[string]StandModel `yaml:"models,omitempty" json:"models,omitempty"`
 }
 
+// SkillsConfig — настройки скиллов (только глобальный слой: конфиг репозитория
+// приходит вместе с чужим кодом и не разрешает себе исполнение команд).
+type SkillsConfig struct {
+	AllowShell []string `yaml:"allow_shell,omitempty" json:"allow_shell,omitempty"`
+}
+
 // Config содержит объединённые профили и базовые настройки запуска.
 type Config struct {
 	DefaultLocal   string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
@@ -60,6 +66,7 @@ type Config struct {
 	GateTimeoutMin int                `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
 	JournalMinN    int                `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
 	KeepProbes     *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
+	Skills         SkillsConfig       `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
 }
 
@@ -95,6 +102,13 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		paths = append(paths, filepath.Join(repoDir, ".fibe", "profiles.yaml"))
 	}
 
+	// Слой репозитория отличается от глобального: skills.allow_shell разрешён
+	// только в глобальном (репозиторный конфиг приходит вместе с чужим кодом
+	// и не должен сам себе разрешать исполнение команд).
+	repoPath := ""
+	if repoDir != "" {
+		repoPath = filepath.Join(repoDir, ".fibe", "profiles.yaml")
+	}
 	for _, p := range paths {
 		layer, err := readLayer(p)
 		if err != nil {
@@ -102,6 +116,9 @@ func Load(globalDir, repoDir string) (*Config, error) {
 				continue
 			}
 			return nil, fmt.Errorf("загрузка конфига %s: %w", p, err)
+		}
+		if p == repoPath && len(layer.Skills.AllowShell) > 0 {
+			return nil, fmt.Errorf("загрузка конфига %s: skills.allow_shell задаётся только в глобальном конфиге (~/.config/fibe/profiles.yaml)", p)
 		}
 		mergeConfig(merged, layer)
 	}
@@ -152,6 +169,9 @@ func mergeConfig(dst, src *Config) {
 	if src.KeepProbes != nil {
 		v := *src.KeepProbes
 		dst.KeepProbes = &v
+	}
+	if len(src.Skills.AllowShell) > 0 {
+		dst.Skills.AllowShell = src.Skills.AllowShell
 	}
 	for name, prof := range src.Profiles {
 		prof.Name = name

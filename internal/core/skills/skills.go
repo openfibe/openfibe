@@ -1,0 +1,437 @@
+// Package skills находит и разбирает скиллы формата Agent Skills (SKILL.md),
+// выбирает скиллы прогона и рендерит их блок для текста задачи (design §5.3).
+//
+// Пакет ничего не печатает и не зависит от internal/core/run и cmd/fibe:
+// вся диагностика возвращается типизированными структурами (Catalog, Result).
+package skills
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/openfibe/openfibe/internal/core/proc"
+)
+
+// Root — корень поиска скиллов.
+type Root struct {
+	Label string // "global" | "agents" | "claude"
+	Dir   string
+}
+
+// DefaultRoots — корни поиска дизайна §5.3 по порядку: ~/.claude/skills,
+// <repo>/.agents/skills, <repo>/.claude/skills. Пустой home — без глобального корня.
+func DefaultRoots(home, repoRoot string) []Root {
+	roots := make([]Root, 0, 3)
+	if home != "" {
+		roots = append(roots, Root{Label: "global", Dir: filepath.Join(home, ".claude", "skills")})
+	}
+	roots = append(roots,
+		Root{Label: "agents", Dir: filepath.Join(repoRoot, ".agents", "skills")},
+		Root{Label: "claude", Dir: filepath.Join(repoRoot, ".claude", "skills")},
+	)
+	return roots
+}
+
+// Skill — выбираемый скилл.
+type Skill struct {
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	Root         string   `json:"root"` // Label корня
+	Dir          string   `json:"dir"`  // абсолютный каталог скилла
+	Triggers     []string `json:"triggers,omitempty"`
+	Paths        []string `json:"paths,omitempty"`
+	ShellCmds    int      `json:"shell_cmds"`    // число shell-вставок в теле
+	ShellAllowed bool     `json:"shell_allowed"` // имя есть в skills.allow_shell
+	Body         string   `json:"-"`
+}
+
+// Shadowed — перекрытый скилл: его имя уже занято выбранным ранее.
+type Shadowed struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+	By   string `json:"by"` // каталог выигравшего
+}
+
+// Problem — скилл, который не удалось разобрать: он не выбирается ни явно, ни по триггеру.
+type Problem struct {
+	Name  string `json:"name"` // имя каталога
+	Dir   string `json:"dir"`
+	Error string `json:"error"`
+}
+
+// Catalog — итог поиска; срезы никогда не nil (в JSON — []).
+type Catalog struct {
+	Skills            []Skill    `json:"skills"`
+	Shadowed          []Shadowed `json:"shadowed"`
+	Problems          []Problem  `json:"problems"`
+	UnknownAllowShell []string   `json:"unknown_allow_shell"`
+}
+
+// Discover обходит корни по порядку и разбирает найденные SKILL.md.
+// Коллизия имён решается в порядке поиска: выигрывает первый найденный скилл.
+func Discover(roots []Root, allowShell []string) (*Catalog, error) {
+	cat := &Catalog{
+		Skills:            []Skill{},
+		Shadowed:          []Shadowed{},
+		Problems:          []Problem{},
+		UnknownAllowShell: []string{},
+	}
+	winner := map[string]string{} // имя скилла -> каталог выигравшего
+	for _, root := range roots {
+		entries, err := os.ReadDir(root.Dir)
+		if err != nil {
+			// Отсутствующий корень — штатная ситуация: скиллы оттуда просто не берутся.
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("чтение корня скиллов %s: %w", root.Dir, err)
+		}
+		// ReadDir отдаёт записи по возрастанию имени: порядок обхода детерминирован.
+		for _, entry := range entries {
+			dir := filepath.Join(root.Dir, entry.Name())
+			info, statErr := os.Stat(dir) // символьные ссылки разрешаются
+			if statErr != nil || !info.IsDir() {
+				continue
+			}
+			data, rErr := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+			if rErr != nil {
+				if errors.Is(rErr, os.ErrNotExist) {
+					continue // каталог без SKILL.md — не скилл
+				}
+				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: rErr.Error()})
+				continue
+			}
+			s, pErr := Parse(entry.Name(), data)
+			if pErr != nil {
+				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: pErr.Error()})
+				continue
+			}
+			abs, aErr := filepath.Abs(dir)
+			if aErr != nil {
+				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: aErr.Error()})
+				continue
+			}
+			s.Dir = abs
+			s.Root = root.Label
+			s.ShellAllowed = containsString(allowShell, s.Name)
+			if by, ok := winner[s.Name]; ok {
+				cat.Shadowed = append(cat.Shadowed, Shadowed{Name: s.Name, Dir: abs, By: by})
+				continue
+			}
+			winner[s.Name] = abs
+			cat.Skills = append(cat.Skills, s)
+		}
+	}
+	for _, name := range allowShell {
+		if _, ok := winner[name]; !ok {
+			cat.UnknownAllowShell = append(cat.UnknownAllowShell, name)
+		}
+	}
+	return cat, nil
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// nameRe — допустимое имя скилла: строчные латинские буквы, цифры и дефисы.
+var nameRe = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+
+// shellRe — shell-вставка в теле скилла.
+var shellRe = regexp.MustCompile("!`([^`\n]+)`")
+
+// frontmatter — поля SKILL.md, читаемые этим пакетом; прочие поля стандарта игнорируются.
+type frontmatter struct {
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description"`
+	Triggers    []string `yaml:"triggers"`
+	Paths       []string `yaml:"paths"`
+}
+
+// Parse разбирает содержимое SKILL.md; dirName — имя каталога скилла
+// (имя скилла, если во фронтматтере нет поля name).
+func Parse(dirName string, data []byte) (Skill, error) {
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	if lines[0] != "---" {
+		return Skill{}, errors.New("нет YAML-фронтматтера")
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if lines[i] == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return Skill{}, errors.New("фронтматтер не закрыт")
+	}
+	var fm frontmatter
+	if err := yaml.Unmarshal([]byte(strings.Join(lines[1:end], "\n")), &fm); err != nil {
+		return Skill{}, fmt.Errorf("разбор фронтматтера: %w", err)
+	}
+	name := strings.TrimSpace(fm.Name)
+	if name == "" {
+		name = dirName
+	}
+	if !nameRe.MatchString(name) {
+		return Skill{}, fmt.Errorf("недопустимое имя %q: строчные латинские буквы, цифры и дефисы, до 64 символов", name)
+	}
+	var triggers []string
+	for _, t := range fm.Triggers {
+		if strings.TrimSpace(t) != "" {
+			triggers = append(triggers, strings.TrimSpace(t))
+		}
+	}
+	body := strings.TrimLeft(strings.Join(lines[end+1:], "\n"), "\n")
+	return Skill{
+		Name:        name,
+		Description: strings.TrimSpace(fm.Description),
+		Triggers:    triggers,
+		Paths:       fm.Paths,
+		ShellCmds:   len(shellRe.FindAllString(body, -1)),
+		Body:        body,
+	}, nil
+}
+
+const (
+	// MaxInjectBytes — потолок суммы размеров элементов скиллов в блоке (без общего заголовка).
+	MaxInjectBytes = 32 << 10
+	// ShellTimeout — срок исполнения разрешённой shell-вставки.
+	ShellTimeout = 30 * time.Second
+	// ShellStub — подстановка вместо вставки, не разрешённой skills.allow_shell.
+	ShellStub = "[shell execution disabled by policy]"
+)
+
+// ErrUnknownSkill — имя из --skill не найдено среди выбираемых скиллов.
+var ErrUnknownSkill = errors.New("скилл не найден")
+
+// ShellRunner исполняет разрешённую вставку в каталоге dir и возвращает stdout.
+type ShellRunner func(ctx context.Context, dir, cmd string) (string, error)
+
+// DefaultShell исполняет команду через sh -c в каталоге dir (своя группа процессов,
+// срок ShellTimeout); stderr не подставляется.
+func DefaultShell(ctx context.Context, dir, cmd string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ShellTimeout)
+	defer cancel()
+	res, err := proc.Run(ctx, dir, nil, nil, 0, "sh", "-c", cmd)
+	if err != nil {
+		return "", fmt.Errorf("исполнение вставки %q: %w", cmd, err)
+	}
+	return string(res.Stdout), nil
+}
+
+// Applied — внедрённый скилл (поле отчёта прогона).
+type Applied struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+	// Reason — причина выбора: "explicit" или "trigger:<слово>".
+	Reason       string `json:"reason"`
+	Bytes        int    `json:"bytes"`
+	ShellRun     int    `json:"shell_run"`
+	ShellStubbed int    `json:"shell_stubbed"`
+}
+
+// Request — входные данные выбора и рендеринга скиллов.
+type Request struct {
+	Catalog  *Catalog
+	Explicit []string    // имена --skill по порядку
+	Task     string      // исходный текст задачи (для триггеров)
+	RepoRoot string      // каталог исполнения вставок
+	Shell    ShellRunner // nil — DefaultShell
+}
+
+// Result — выбранные скиллы и блок для текста задачи.
+type Result struct {
+	Applied  []Applied
+	Warnings []string
+	Block    string // "" — ничего не внедрено
+}
+
+// selection — скилл и причина выбора.
+type selection struct {
+	Skill  Skill
+	Reason string
+}
+
+// Resolve проверяет явные имена --skill без рендеринга: неизвестное имя — ошибка,
+// проблемному скиллу к ошибке добавляется причина разбора.
+func Resolve(c *Catalog, explicit []string) error {
+	if len(explicit) == 0 {
+		return nil
+	}
+	var problems []Problem
+	if c != nil {
+		problems = c.Problems
+	}
+	for _, name := range explicit {
+		if c != nil && findSkill(c, name) != nil {
+			continue
+		}
+		for _, p := range problems {
+			if p.Name == name {
+				return fmt.Errorf("%w: %q (не разобран: %s)", ErrUnknownSkill, name, p.Error)
+			}
+		}
+		return fmt.Errorf("%w: %q", ErrUnknownSkill, name)
+	}
+	return nil
+}
+
+func findSkill(c *Catalog, name string) *Skill {
+	for i := range c.Skills {
+		if c.Skills[i].Name == name {
+			return &c.Skills[i]
+		}
+	}
+	return nil
+}
+
+// selectSkills выбирает скиллы: сначала явные имена в порядке флагов без повторов,
+// затем остальные по возрастанию имени — у которых сработал триггер.
+func selectSkills(c *Catalog, explicit []string, task string) []selection {
+	var out []selection
+	taken := map[string]bool{}
+	for _, name := range explicit {
+		s := findSkill(c, name)
+		if s == nil || taken[s.Name] {
+			continue
+		}
+		taken[s.Name] = true
+		out = append(out, selection{Skill: *s, Reason: "explicit"})
+	}
+	rest := make([]Skill, 0, len(c.Skills))
+	for _, s := range c.Skills {
+		if !taken[s.Name] {
+			rest = append(rest, s)
+		}
+	}
+	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
+	for _, s := range rest {
+		if trig := matchedTrigger(task, s.Triggers); trig != "" {
+			taken[s.Name] = true
+			out = append(out, selection{Skill: s, Reason: "trigger:" + trig})
+		}
+	}
+	return out
+}
+
+// matchedTrigger возвращает первый сработавший триггер (подстрока без учёта регистра).
+func matchedTrigger(task string, triggers []string) string {
+	lowerTask := strings.ToLower(task)
+	for _, trig := range triggers {
+		if trig != "" && strings.Contains(lowerTask, strings.ToLower(trig)) {
+			return trig
+		}
+	}
+	return ""
+}
+
+// skillBlockHeader — заголовок блока скиллов в тексте задачи; в лимит объёма не входит.
+const skillBlockHeader = "\n\n## Скиллы проекта\n\nСледуй указаниям скиллов ниже. " +
+	"Файлы, на которые они ссылаются, лежат в каталоге из атрибута dir.\n\n"
+
+// Prepare выбирает скиллы, рендерит их тела (shell-вставки по политике allow_shell)
+// и собирает блок для текста задачи.
+func Prepare(ctx context.Context, req Request) (*Result, error) {
+	if err := Resolve(req.Catalog, req.Explicit); err != nil {
+		return nil, err
+	}
+	res := &Result{}
+	if req.Catalog == nil {
+		return res, nil
+	}
+	shell := req.Shell
+	if shell == nil {
+		shell = DefaultShell
+	}
+	var items strings.Builder
+	total := 0
+	for _, sel := range selectSkills(req.Catalog, req.Explicit, req.Task) {
+		r, rErr := renderSkill(ctx, shell, req.RepoRoot, sel.Skill)
+		if rErr != nil {
+			return nil, rErr
+		}
+		item := fmt.Sprintf("<skill name=%q dir=%q>\n%s\n</skill>\n", sel.Skill.Name, sel.Skill.Dir, r.body)
+		// Скилл, не помещающийся в лимит, пропускается; его прочие предупреждения не пишутся.
+		if total+len(item) > MaxInjectBytes {
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"скилл %s пропущен: блок скиллов превысил бы %d байт", sel.Skill.Name, MaxInjectBytes))
+			continue
+		}
+		total += len(item)
+		items.WriteString(item)
+		res.Applied = append(res.Applied, Applied{
+			Name:         sel.Skill.Name,
+			Dir:          sel.Skill.Dir,
+			Reason:       sel.Reason,
+			Bytes:        len(item),
+			ShellRun:     r.run,
+			ShellStubbed: r.stubbed,
+		})
+		res.Warnings = append(res.Warnings, r.warnings...)
+	}
+	if len(res.Applied) == 0 {
+		return res, nil
+	}
+	res.Block = skillBlockHeader + items.String()
+	return res, nil
+}
+
+// rendered — результат рендеринга тела одного скилла.
+type rendered struct {
+	body     string
+	warnings []string
+	run      int // исполненных разрешённых вставок
+	stubbed  int // вставок, заменённых заглушкой
+}
+
+// renderSkill заменяет shell-вставки в теле скилла. Без skills.allow_shell вставка
+// становится заглушкой; разрешённая исполняется в repoRoot, её stdout подставляется.
+func renderSkill(ctx context.Context, shell ShellRunner, repoRoot string, s Skill) (rendered, error) {
+	var r rendered
+	r.body = shellRe.ReplaceAllStringFunc(s.Body, func(match string) string {
+		m := shellRe.FindStringSubmatch(match)
+		if len(m) < 2 {
+			return match
+		}
+		cmd := m[1]
+		if !s.ShellAllowed {
+			r.stubbed++
+			return ShellStub
+		}
+		r.run++
+		out, err := shell(ctx, repoRoot, cmd)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Прерывание во время вставки видно вызывающему сразу: рендеринг не продолжается.
+			err = fmt.Errorf("исполнение вставки скилла %s: %w", s.Name, ctxErr)
+		}
+		if err != nil {
+			r.warnings = append(r.warnings, fmt.Sprintf(
+				"скилл %s: вставка !`%s` завершилась ошибкой: %v", s.Name, cmd, err))
+			return "[shell command failed: " + err.Error() + "]"
+		}
+		return strings.TrimRight(out, "\n")
+	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return rendered{}, fmt.Errorf("рендеринг скиллов прерван: %w", ctxErr)
+	}
+	if r.stubbed > 0 {
+		r.warnings = append(r.warnings, fmt.Sprintf(
+			"скилл %s: %d shell-вставок заменено заглушкой (нет в skills.allow_shell)", s.Name, r.stubbed))
+	}
+	return r, nil
+}

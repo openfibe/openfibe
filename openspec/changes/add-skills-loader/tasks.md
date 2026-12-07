@@ -10,25 +10,25 @@
 
 ## 1. Пакет `internal/core/skills`
 
-- [ ] 1.1 `Root`, `DefaultRoots`, `Skill`, `Shadowed`, `Problem`, `Catalog`, `Discover`, `Parse` (design §1).
-- [ ] 1.2 `ErrUnknownSkill`, `ShellRunner`, `DefaultShell`, `Applied`, `Request`, `Result`, `Resolve`, `Prepare` (design §1). Проверка: `skills_test.go`.
+- [x] 1.1 `Root`, `DefaultRoots`, `Skill`, `Shadowed`, `Problem`, `Catalog`, `Discover`, `Parse` (design §1).
+- [x] 1.2 `ErrUnknownSkill`, `ShellRunner`, `DefaultShell`, `Applied`, `Request`, `Result`, `Resolve`, `Prepare` (design §1). Проверка: `skills_test.go`.
 
 ## 2. Конфигурация
 
-- [ ] 2.1 `SkillsConfig`, `Config.Skills`, запрет `allow_shell` в слое репозитория (design §2). Проверка: `skills_config_test.go`.
+- [x] 2.1 `SkillsConfig`, `Config.Skills`, запрет `allow_shell` в слое репозитория (design §2). Проверка: `skills_config_test.go`.
 
 ## 3. `run`
 
-- [ ] 3.1 `RunSpec.Skills`/`SkillRoots`, `RunReport.Skills`/`SkillWarnings`, подготовка в `RunTask` (design §3).
-- [ ] 3.2 `DoSpec.Skills`/`SkillRoots`, проверка имён до планировщика (design §3). Проверка: `skills_test.go`.
+- [x] 3.1 `RunSpec.Skills`/`SkillRoots`, `RunReport.Skills`/`SkillWarnings`, подготовка в `RunTask` (design §3).
+- [x] 3.2 `DoSpec.Skills`/`SkillRoots`, проверка имён до планировщика (design §3). Проверка: `skills_test.go`.
 
 ## 4. `cmd/fibe`
 
-- [ ] 4.1 `--skill` у `fibe run`/`fibe do`, `skillRoots`, `skillNotes` в сводке, `cmdSkills`, ветка `skills`, справка (design §4). Проверка: `skills_cmd_test.go`.
+- [x] 4.1 `--skill` у `fibe run`/`fibe do`, `skillRoots`, `skillNotes` в сводке, `cmdSkills`, ветка `skills`, справка (design §4). Проверка: `skills_cmd_test.go`.
 
 ## 5. Документы и итоговая проверка
 
-- [ ] 5.1 `DECISIONS.md`: D-023; дизайн §5.3 и §6 (design §6). Отметить пункты этого файла. `go build ./... && go vet ./... && go test -count=1 ./...`, `gofmt -l` пусто.
+- [x] 5.1 `DECISIONS.md`: D-023; дизайн §5.3 и §6 (design §6). Отметить пункты этого файла. `go build ./... && go vet ./... && go test -count=1 ./...`, `gofmt -l` пусто.
 
 ## Workflow follow-up
 

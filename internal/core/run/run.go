@@ -22,6 +22,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/selector"
+	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
 	"github.com/openfibe/openfibe/internal/core/store"
 	"github.com/openfibe/openfibe/internal/core/swarm"
@@ -91,7 +92,11 @@ type RunSpec struct {
 	// PlanPaidCalls — вызовы планировщика, потраченные до прогона (fibe do).
 	PlanPaidCalls int
 	// Plan — исполняемый план (пишется в plan.json каталога прогона; nil — плана нет).
-	Plan             *planner.Saved
+	Plan *planner.Saved
+	// Skills — имена --skill по порядку; SkillRoots — корни поиска скиллов
+	// (nil — скиллы не ищутся, design add-skills-loader §3).
+	Skills           []string
+	SkillRoots       []skills.Root
 	ForceProbes      bool
 	KeepProbes       *bool
 	IsolatedSnapshot bool
@@ -100,6 +105,10 @@ type RunSpec struct {
 	Config           *config.Config
 	// OnEvent — колбэк прогресса; вызывается последовательно, nil — no-op.
 	OnEvent func(Event)
+	// appliedSkills и skillWarnings — результат подготовки скиллов до прогона;
+	// копируются в отчёт при его создании (заполняет RunTask, не CLI).
+	appliedSkills []skills.Applied
+	skillWarnings []string
 }
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
@@ -126,7 +135,11 @@ type RunReport struct {
 	GateTimeoutSec float64            `json:"gate_timeout_sec"`
 	Stand          *stand.ProbeResult `json:"stand,omitempty"`
 	// TestAuthor — шаг test_author (заполняется, если он выполнялся).
-	TestAuthor     *TestAuthorReport       `json:"test_author,omitempty"`
+	TestAuthor *TestAuthorReport `json:"test_author,omitempty"`
+	// Skills и SkillWarnings — внедрённые скиллы и их предупреждения
+	// (без скиллов поля отсутствуют).
+	Skills         []skills.Applied        `json:"skills,omitempty"`
+	SkillWarnings  []string                `json:"skill_warnings,omitempty"`
 	Candidates     []swarm.CandidateResult `json:"candidates"`
 	Repair         *swarm.CandidateResult  `json:"repair,omitempty"`
 	Probes         *selector.ProbeMatrix   `json:"probes,omitempty"`
@@ -248,6 +261,12 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		spec.AgentTimeout = 20 * time.Minute
 	}
 
+	// Подготовка скиллов — после нормализации и до любых действий: при ошибке
+	// (в том числе неизвестное имя --skill) прогон не начинается вовсе.
+	if err := prepareSkills(ctx, &spec); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
+
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
@@ -367,6 +386,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		GateCmd:        spec.GateCmd,
 		GateTimeoutSec: spec.GateTimeout.Seconds(),
 		Stand:          probeRes,
+		Skills:         spec.appliedSkills,
+		SkillWarnings:  spec.skillWarnings,
 		RunDir:         filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
 		BaseSHA:        baseSHA,
 		FrozenSHA:      frozenSHA,
