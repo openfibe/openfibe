@@ -58,6 +58,7 @@ type Config struct {
 	DefaultPaid    string             `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
 	GateCmd        string             `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
 	GateTimeoutMin int                `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
+	JournalMinN    int                `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
 	KeepProbes     *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
 	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
 }
@@ -126,6 +127,9 @@ func readLayer(path string) (*Config, error) {
 	if cfg.GateTimeoutMin < 0 {
 		return nil, fmt.Errorf("gate_timeout_min должен быть неотрицательным: %d", cfg.GateTimeoutMin)
 	}
+	if cfg.JournalMinN < 0 {
+		return nil, fmt.Errorf("journal_min_n должен быть неотрицательным: %d", cfg.JournalMinN)
+	}
 	return &cfg, nil
 }
 
@@ -141,6 +145,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.GateTimeoutMin != 0 {
 		dst.GateTimeoutMin = src.GateTimeoutMin
+	}
+	if src.JournalMinN != 0 {
+		dst.JournalMinN = src.JournalMinN
 	}
 	if src.KeepProbes != nil {
 		v := *src.KeepProbes

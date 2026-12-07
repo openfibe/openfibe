@@ -1,0 +1,114 @@
+package run
+
+import (
+	"context"
+	crand "crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/store"
+)
+
+// journalRecordTimeout — срок записи строки журнала: запись идёт и после Ctrl-C,
+// но не висит дольше этого срока на заблокированной базе.
+const journalRecordTimeout = 10 * time.Second
+
+// Journal — узкий интерфейс журнала прогонов на стороне потребителя.
+type Journal interface {
+	Upsert(ctx context.Context, e store.Entry) error
+}
+
+// WithJournal подключает журнал прогонов; nil — журнал не пишется. Возвращает e.
+func (e *Engine) WithJournal(j Journal) *Engine {
+	e.journal = j
+	return e
+}
+
+// newRunID возвращает идентификатор прогона: 16 байт crypto/rand в hex;
+// при сбое генератора — UnixNano текущего времени.
+func newRunID() string {
+	b := make([]byte, 16)
+	if _, err := crand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// journalEntry строит строку журнала из отчёта (чистая функция, без ввода-вывода).
+func journalEntry(rep *RunReport, repo string) store.Entry {
+	e := store.Entry{
+		RunID:           rep.RunID,
+		TaskID:          rep.TaskID,
+		Repo:            repo,
+		Class:           rep.TaskClass,
+		EntryMode:       "run",
+		Slider:          string(rep.Slider),
+		Workflow:        "best_of_n",
+		GateMode:        string(rep.GateMode),
+		CandidatesTotal: len(rep.Candidates),
+		UsedTestAuthor:  rep.TestAuthor != nil,
+		UsedRepair:      rep.Repair != nil,
+		UsedEscalate:    rep.Escalated,
+		FinalStatus:     string(rep.Status),
+		LocalInTokens:   rep.LocalInTokens,
+		LocalOutTokens:  rep.LocalOutTokens,
+		PaidCalls:       rep.PaidCalls,
+		WallSec:         rep.WallSeconds,
+		StartedAt:       rep.StartedAt,
+	}
+	if rep.Stand != nil {
+		e.LocalModel = rep.Stand.ModelID
+		e.Jobs = rep.Stand.OptimalJobs
+	} else {
+		for _, c := range rep.Candidates {
+			if c.Lane == config.LaneFree {
+				e.LocalModel = c.Model
+				break
+			}
+		}
+	}
+	for _, c := range rep.Candidates {
+		if c.GatePassed && c.DQ == "" {
+			e.CandidatesGreen++
+		}
+	}
+	if rep.Probes != nil {
+		e.ProbesTotal = len(rep.Probes.FileNames)
+		if rep.WinnerIndex > 0 {
+			for _, f := range rep.Probes.FileNames {
+				if rep.Probes.Results[f][rep.WinnerIndex] == "pass" {
+					e.ProbesPassed++
+				}
+			}
+		}
+	}
+	if rep.Judge != nil {
+		e.JudgeVerdict = rep.Judge.Verdict
+	}
+	// Отбраковка зелёных: вердикт all_incomplete или запущенный repair(1)
+	// (после repair в отчёте остаётся только вердикт по repair-кандидату).
+	e.JudgeRejectedGreen = e.CandidatesGreen > 0 && (e.JudgeVerdict == "all_incomplete" || rep.Repair != nil)
+	return e
+}
+
+// recordJournal пишет строку отчёта rep в журнал, если журнал подключён и у отчёта
+// есть RunID; сбой записывается в rep.JournalError и не возвращается.
+func (e *Engine) recordJournal(ctx context.Context, rep *RunReport, repoRoot string) {
+	if e.journal == nil || rep == nil || rep.RunID == "" {
+		return
+	}
+	repo, err := store.RepoKey(repoRoot)
+	if err != nil {
+		rep.JournalError = err.Error()
+		return
+	}
+	// Запись идёт и после Ctrl-C (INTERRUPTED), но на неотменённом контексте
+	// с ограничением срока — заблокированная база не должна подвесить прогон.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalRecordTimeout)
+	defer cancel()
+	if uErr := e.journal.Upsert(wctx, journalEntry(rep, repo)); uErr != nil {
+		rep.JournalError = uErr.Error()
+	}
+}

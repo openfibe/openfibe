@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/store"
 )
 
 func main() {
@@ -33,6 +34,8 @@ func main() {
 		os.Exit(cmdSelect(os.Args[2:]))
 	case "doctor":
 		os.Exit(cmdDoctor(os.Args[2:]))
+	case "report":
+		os.Exit(cmdReport(os.Args[2:], os.Stdout, os.Stderr))
 	case "-h", "--help", "help":
 		printUsage()
 	default:
@@ -46,7 +49,8 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Использование:
   fibe run    [флаги]           — прямой запуск роя без LLM-планера
   fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
-  fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта`)
+  fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта
+  fibe report [флаги]           — статистика журнала прогонов по классам задач и моделям`)
 }
 
 // formatEvent рендерит одно событие прогресса в одну строку для stderr (локальное время ЧЧ:ММ:СС).
@@ -220,6 +224,7 @@ func cmdRun(args []string) int {
 		promptText     = fs.String("prompt", "", "текст задачи напрямую")
 		baseRef        = fs.String("base", "HEAD", "базовая git-ссылка")
 		pkgs           = fs.String("pkgs", "", "пакеты Go для дефолтного гейта (например, ./internal/core/gate)")
+		taskClass      = fs.String("class", "", "класс задачи: bugfix | feature | refactor | test | config_docs | perf_sec")
 		gateCmd        = fs.String("gate", "", "явная команда гейта")
 		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "режим гейта: red_green | regression")
 		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
@@ -237,6 +242,12 @@ func cmdRun(args []string) int {
 	fs.Var(&frozen, "frozen-tests", "замороженные тестовые файлы (можно повторять или через запятую)")
 
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	// Класс проверяется сразу после разбора флагов: до любых действий и расхода токенов.
+	if err := store.ValidateClass(*taskClass); err != nil {
+		fmt.Fprintf(os.Stderr, "fibe run: %v\n", err)
 		return 2
 	}
 
@@ -297,11 +308,12 @@ func cmdRun(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil)
+	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
 	rep, err := eng.RunTask(ctx, run.RunSpec{
 		TaskID:           *taskID,
 		RepoRoot:         absRepo,
 		TaskPrompt:       prompt,
+		Class:            *taskClass,
 		BaseRef:          *baseRef,
 		GateCmd:          gCmd,
 		GateMode:         gate.Mode(*gateMode),
@@ -324,6 +336,9 @@ func cmdRun(args []string) int {
 			_ = enc.Encode(rep)
 		} else {
 			printRunSummary(rep)
+		}
+		if note := journalNote(rep); note != "" {
+			fmt.Fprintln(os.Stderr, note)
 		}
 		writeSelectHint(os.Stderr, rep, err)
 	}
@@ -385,7 +400,7 @@ func cmdSelect(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil)
+	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
 	rep, err := eng.SelectTask(ctx, run.SelectSpec{
 		RepoRoot:     absRepo,
 		TaskID:       id,
@@ -402,6 +417,9 @@ func cmdSelect(args []string) int {
 			_ = enc.Encode(rep)
 		} else {
 			printRunSummary(rep)
+		}
+		if note := journalNote(rep); note != "" {
+			fmt.Fprintln(os.Stderr, note)
 		}
 		writeSelectHint(os.Stderr, rep, err)
 	}
