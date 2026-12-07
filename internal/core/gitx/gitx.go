@@ -393,6 +393,41 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 	return parseNameStatus(diffRes.Stdout)
 }
 
+// ErrNotRegularFile — путь в индексе рабочей копии не является обычным файлом:
+// символическая ссылка (режим 120000), вложенный репозиторий (160000) либо
+// путь вообще отсутствует в индексе.
+var ErrNotRegularFile = errors.New("путь в индексе не является обычным файлом")
+
+// ReadStaged возвращает содержимое пути из индекса рабочей копии, а не с диска:
+// режим — из git ls-files --stage, содержимое — из git cat-file blob. Путь должен
+// быть уже проиндексирован (ChangesSince выполняет git add -A). Путь не в индексе
+// или не обычный файл — fmt.Errorf с ErrNotRegularFile внутри. Магия pathspec в
+// пути отключена (:(literal)): пути агента читаются буквально. Файл на диске после
+// индексации подменить нельзя: ссылка не раскроется, окно между проверкой типа
+// и чтением закрыто. Для снимка без git (IsolatedSnapshot) возвращается ошибка,
+// как у ChangesSince.
+func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) {
+	if w.IsolatedSnapshot {
+		return nil, errors.New("ReadStaged недоступен для изолированного снимка: файлы читаются из индекса")
+	}
+	lsRes, err := w.repo.git(ctx, w.Path, "ls-files", "--stage", "-z", "--", ":(literal)"+rel)
+	if err != nil {
+		return nil, fmt.Errorf("чтение %s из индекса: %w (%s)", rel, err, strings.TrimSpace(string(lsRes.Stderr)))
+	}
+	// Запись формата «<mode> <sha> <stage>\t<path>\0»; путь не используется —
+	// он тот, что запрошен. Пустой вывод — пути в индексе нет.
+	entry := strings.SplitN(string(lsRes.Stdout), "\x00", 2)[0]
+	fields := strings.Fields(entry)
+	if len(fields) == 0 || (fields[0] != "100644" && fields[0] != "100755") {
+		return nil, fmt.Errorf("%s: %w", rel, ErrNotRegularFile)
+	}
+	blobRes, err := w.repo.git(ctx, w.Path, "cat-file", "blob", fields[1])
+	if err != nil {
+		return nil, fmt.Errorf("чтение %s из индекса: %w (%s)", rel, err, strings.TrimSpace(string(blobRes.Stderr)))
+	}
+	return blobRes.Stdout, nil
+}
+
 // parseNameStatus разбирает вывод git diff --cached --name-status --no-renames -z:
 // записи «status\0path\0status\0path\0...» (с --no-renames — по одному пути на запись).
 // Неизвестный статус — ошибка с названием статуса и пути, а не пропуск записи:

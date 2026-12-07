@@ -286,19 +286,27 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		pm.TamperedFiles = tampered
 	}
 
-	// Читаем с диска только Added-пути по шаблону имени зонда; прочие новые
+	// Читаем из индекса только Added-пути по шаблону имени зонда; прочие новые
 	// файлы (в том числе под .gitignore — их git и так не показывает) игнорируются.
+	// Чтение из индекса, а не с диска: символическая ссылка на файле хоста
+	// не раскрывается и в матрицу не попадает (follow-up D-019); не обычный
+	// файл — непригодный зонд, попадает в skipped_files.
 	rawProbes := make(map[string][]byte)
 	for _, rel := range changes.Added {
 		if !isProbeFileName(rel) {
 			continue
 		}
-		data, rErr := os.ReadFile(filepath.Join(probeWS.Path, filepath.FromSlash(rel)))
+		data, rErr := probeWS.ReadStaged(ctx, rel)
+		if errors.Is(rErr, gitx.ErrNotRegularFile) {
+			pm.SkippedFiles = append(pm.SkippedFiles, rel)
+			continue
+		}
 		if rErr != nil {
 			return nil, fmt.Errorf("чтение нового зонда %s: %w", rel, rErr)
 		}
 		rawProbes[rel] = data
 	}
+	sort.Strings(pm.SkippedFiles)
 	if len(rawProbes) == 0 {
 		return pm, nil
 	}
