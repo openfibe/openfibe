@@ -104,10 +104,6 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 		// ReadDir отдаёт записи по возрастанию имени: порядок обхода детерминирован.
 		for _, entry := range entries {
 			dir := filepath.Join(root.Dir, entry.Name())
-			info, statErr := os.Stat(dir) // символьные ссылки разрешаются
-			if statErr != nil || !info.IsDir() {
-				continue
-			}
 			abs, aErr := filepath.Abs(dir)
 			if aErr != nil {
 				cat.Problems = append(cat.Problems, Problem{Name: entry.Name(), Dir: dir, Error: aErr.Error()})
@@ -119,9 +115,23 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 					taken[entry.Name()] = abs
 				}
 			}
-			data, rErr := readSkillFile(filepath.Join(dir, "SKILL.md"))
+			info, statErr := os.Stat(dir) // символьные ссылки разрешаются
+			if statErr != nil {
+				// Запись есть в корне, но не открывается (висячая ссылка, нет прав):
+				// это сломанный скилл, его имя не должно перейти к копии из следующих корней.
+				problem(fmt.Errorf("каталог скилла недоступен: %w", statErr))
+				continue
+			}
+			if !info.IsDir() {
+				continue // обычный файл в корне — не скилл
+			}
+			skillPath := filepath.Join(dir, "SKILL.md")
+			data, rErr := readSkillFile(skillPath)
 			if rErr != nil {
 				if errors.Is(rErr, os.ErrNotExist) {
+					if _, lErr := os.Lstat(skillPath); lErr == nil {
+						problem(errors.New("SKILL.md — висячая ссылка"))
+					}
 					continue // каталог без SKILL.md — не скилл
 				}
 				problem(rErr)

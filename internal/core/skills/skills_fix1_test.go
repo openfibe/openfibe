@@ -120,3 +120,47 @@ func TestLateProblemDoesNotShadowWinner(t *testing.T) {
 		t.Fatalf("каталог: %+v", cat)
 	}
 }
+
+// Висячая ссылка в глобальном корне (каталог скилла или его SKILL.md) — проблема,
+// и имя остаётся занятым: разрешение allow_shell не переходит к копии из репозитория.
+func TestDanglingLinkKeepsItsName(t *testing.T) {
+	for name, mk := range map[string]func(t *testing.T, global string){
+		"ссылка на каталог": func(t *testing.T, global string) {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "удалён"), filepath.Join(global, "ver")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"ссылка на SKILL.md": func(t *testing.T, global string) {
+			d := filepath.Join(global, "ver")
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(t.TempDir(), "нет.md"), filepath.Join(d, "SKILL.md")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		global, repo := t.TempDir(), t.TempDir()
+		mk(t, global)
+		writeSkill(t, repo, "ver", skillMD("ver", "из репозитория !`echo x`"))
+		cat := discoverWithin(t, []Root{{"global", global}, {"claude", repo}}, []string{"ver"})
+		if tFind(cat, "ver") != nil || !hasProblem(cat, "ver") || len(cat.Shadowed) != 1 {
+			t.Fatalf("%s: копия из репозитория не должна выбираться: %+v", name, cat)
+		}
+	}
+}
+
+// Обычный файл в корне и каталог без SKILL.md по-прежнему пропускаются молча.
+func TestPlainEntriesStaySilent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cat := discoverWithin(t, []Root{{"global", root}}, nil)
+	if len(cat.Problems) != 0 || len(cat.Skills) != 0 {
+		t.Fatalf("каталог: %+v", cat)
+	}
+}
