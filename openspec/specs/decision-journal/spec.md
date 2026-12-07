@@ -13,7 +13,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** каталог MUST быть создан с правами `0700`, файл базы — с правами `0600`, и в базе MUST быть ровно одна строка
 
 ### Requirement: Версия схемы журнала
-Журнал SHALL хранить номер версии своей схемы. Пустая база или база с номером меньше известного SHALL доводиться до известной схемы без потери строк. База с номером больше известного (создана более новой версией `fibe`) SHALL NOT изменяться ни при записи, ни при `fibe report`; ошибка SHALL называть оба номера.
+Журнал SHALL хранить номер версии своей схемы. Пустая база или база с номером меньше известного (известная версия — 2) SHALL доводиться до известной схемы без потери строк при первой записи (требование «Миграция журнала версии 1»). База с номером больше известного (создана более новой версией `fibe`) SHALL NOT изменяться ни при записи, ни при `fibe report`; ошибка SHALL называть оба номера.
 
 #### Scenario: Пустой файл базы
 - **WHEN** `FIBE_JOURNAL` указывает на существующий пустой файл и в журнал записывается строка
@@ -39,7 +39,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** в журнале MUST быть строка с `final_status = INTERRUPTED`, хотя контекст прогона уже отменён
 
 ### Requirement: Содержимое строки журнала
-Строка SHALL содержать: `run_id`, `task_id`, `repo` (абсолютный путь корня без символических ссылок), `class`, `entry_mode` (`run` или `do`), `slider`, `workflow` (`best_of_n`), `local_model`, `jobs`, `gate_mode`, `candidates_total`, `candidates_green`, `used_test_author`, `probes_total`, `probes_passed`, `judge_verdict`, `judge_rejected_green`, `used_repair`, `used_escalate`, `final_status`, `local_in_tokens`, `local_out_tokens`, `paid_calls` (вместе с вызовами планировщика), `wall_sec`, `started_at`, `updated_at`.
+Строка SHALL содержать: `run_id`, `task_id`, `repo` (абсолютный путь корня без символических ссылок), `class`, `entry_mode` (`run` или `do`), `slider`, `workflow` (`best_of_n`), `local_model`, `executor`, `jobs`, `gate_mode`, `candidates_total`, `candidates_green`, `used_test_author`, `probes_total`, `probes_passed`, `judge_verdict`, `judge_rejected_green`, `used_repair`, `used_escalate`, `final_status`, `local_in_tokens`, `local_out_tokens`, `paid_calls` (вместе с вызовами планировщика), `wall_sec`, `started_at`, `updated_at`.
 
 #### Scenario: Поля совпадают с отчётом
 - **WHEN** `fibe run --class bugfix` с тремя кандидатами, из которых два зелёных, завершился `READY_FOR_REVIEW` с вердиктом `winner`
@@ -123,7 +123,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** прогон MUST вернуть тот же статус без ошибки, ветка `fibe/<id>` MUST быть создана, отчёт MUST содержать непустой `journal_error`, а строка предупреждения MUST начинаться словами `Внимание: запись в журнал не удалась:`
 
 ### Requirement: Команда `fibe report`
-`fibe report` SHALL печатать таблицу ячеек `(class, workflow, local_model)` для репозитория `--repo` (по умолчанию `.`; путь сводится к абсолютному без символических ссылок) или для всех репозиториев при `--all`; `--repo` вместе с `--all` — ошибка использования (код `2`). Пустой класс SHALL печататься как «класс не указан».
+`fibe report` SHALL печатать таблицу ячеек `(class, workflow, local_model, executor)` с колонкой «исполнитель» для репозитория `--repo` (по умолчанию `.`; путь сводится к абсолютному без символических ссылок) или для всех репозиториев при `--all`; `--repo` вместе с `--all` — ошибка использования (код `2`). Пустой класс SHALL печататься как «класс не указан».
 
 #### Scenario: Таблица по репозиторию
 - **WHEN** в журнале три строки репозитория по пути `A` (две `bugfix` на модели `M`, одна без класса на модели `M`) и одна строка репозитория `B`, и выполнен `fibe report --repo A --json`
@@ -134,7 +134,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** вывод MUST содержать «класс не указан»
 
 ### Requirement: Состав ячейки отчёта
-Ячейка SHALL содержать `n`, число строк каждого конечного статуса, число строк с `judge_rejected_green`, `used_repair` и `used_escalate`, средние `paid_calls` и `wall_sec`. Текст SHALL показывать для отбраковок, repair и эскалаций число и долю от `n`. `--json` SHALL выводить массив ячеек с полями `class`, `workflow`, `local_model`, `n`, `statuses`, `judge_rejected_green`, `repairs`, `escalations`, `avg_paid_calls`, `avg_wall_sec`, `reliable`.
+Ячейка SHALL содержать `n`, число строк каждого конечного статуса, число строк с `judge_rejected_green`, `used_repair` и `used_escalate`, средние `paid_calls` и `wall_sec`. Текст SHALL показывать для отбраковок, repair и эскалаций число и долю от `n`. `--json` SHALL выводить массив ячеек с полями `class`, `workflow`, `local_model`, `executor`, `n`, `statuses`, `judge_rejected_green`, `repairs`, `escalations`, `avg_paid_calls`, `avg_wall_sec`, `reliable`.
 
 #### Scenario: Отбраковки и средние
 - **WHEN** в ячейке две строки: одна с `judge_rejected_green = true`, `paid_calls = 3`, `wall_sec = 100`, `final_status = READY_FOR_REVIEW`, другая с `judge_rejected_green = false`, `paid_calls = 1`, `wall_sec = 300`, `final_status = NEEDS_HUMAN`
@@ -161,3 +161,37 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 #### Scenario: Журнала нет, `--json`
 - **WHEN** `FIBE_JOURNAL` указывает на несуществующий файл и выполнен `fibe report --json`
 - **THEN** `stdout` MUST содержать ровно `[]` (с переводом строки), код выхода MUST быть `0`
+
+### Requirement: Исполнитель в строке журнала
+Отчёт прогона SHALL содержать `local_executor` — исполнитель локального профиля прогона (`cli` при пустом поле профиля). `executor` строки SHALL быть `local_executor` отчёта; для отчёта без него (записанного до этой версии) — исполнителем первого кандидата бесплатной полосы, без такого кандидата — первого кандидата, без кандидатов — `cli`. Ячейки сводки SHALL различаться по `executor`.
+
+#### Scenario: Нативный локальный кандидат
+- **WHEN** `fibe run` идёт с профилем бесплатной полосы `executor: native`
+- **THEN** записанная в журнал строка прогона MUST содержать `executor = native`
+
+#### Scenario: Два исполнителя одной модели
+- **WHEN** в журнале две строки `bugfix`/`best_of_n`/`M`, одна с `executor = cli`, другая с `executor = native`, и выполнен `fibe report --json`
+- **THEN** вывод MUST содержать две ячейки с `n = 1`: первой — с `executor = cli`, второй — с `executor = native`
+
+#### Scenario: Прогон без кандидатов
+- **WHEN** прогон с локальным профилем `executor: native` завершился без кандидатов (например, `test_author` не справился или прогон прерван до роя)
+- **THEN** строка журнала MUST содержать `executor = native`
+
+#### Scenario: Старый отчёт без кандидатов
+- **WHEN** строка журнала строится по отчёту без `local_executor` и без кандидатов
+- **THEN** она MUST содержать `executor = cli`
+
+### Requirement: Миграция журнала версии 1
+База версии 1 SHALL доводиться до версии 2 при первой записи без потери строк, в том числе при одновременной записи из двух процессов; прежние строки SHALL получать `executor = cli`. Чтение базы версии 1 (`fibe report`, история планировщика) SHALL NOT менять файл и SHALL давать строкам `executor = cli`. Отчёт без поля `executor` у кандидатов (записанный до этой версии) при `fibe select` SHALL давать строке `executor = cli`.
+
+#### Scenario: Запись в базу версии 1
+- **WHEN** в базе версии 1 есть строка `r1`, и в журнал записывается строка `r2` с `executor = native`
+- **THEN** версия базы MUST стать 2, `r1` MUST читаться с `executor = cli`, а `r2` — с `executor = native`
+
+#### Scenario: Одновременная запись в базу версии 1
+- **WHEN** в базу версии 1 одновременно записываются строки `a` и `b`
+- **THEN** обе записи MUST пройти, версия базы MUST стать 2, а в базе MUST быть строки `r1`, `a` и `b`
+
+#### Scenario: Чтение базы версии 1
+- **WHEN** в базе версии 1 есть строка `r1`, и выполнен `fibe report --json`
+- **THEN** вывод MUST содержать ячейку с `executor = cli`, а файл базы MUST остаться побайтно прежним

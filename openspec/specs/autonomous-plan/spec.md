@@ -147,3 +147,10 @@ TBD - created by archiving change add-plan-and-do. Update Purpose after archive.
 #### Scenario: Отказ предполётной проверки после плана
 - **WHEN** план `refactor`/`regression` построен за один вызов, а база красная
 - **THEN** ошибка MUST называть один вызов планировщика и путь `.fibe/plans/<id>.json`, а файл MUST содержать план с `paid_calls = 1`
+
+### Requirement: Исполнитель в строке истории планировщика
+Строка ячейки журнала в промпте планировщика SHALL содержать исполнитель ячейки в виде `<class>/<workflow>/<local_model>/<executor>`.
+
+#### Scenario: Ячейка нативного исполнителя
+- **WHEN** в истории достаточная ячейка `bugfix`/`best_of_n`/`M` с `executor = native`
+- **THEN** промпт планировщика MUST содержать `bugfix/best_of_n/M/native`
