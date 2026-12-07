@@ -21,6 +21,8 @@ const (
 type Stage string
 
 const (
+	// StagePlan — построение плана планировщиком (fibe plan / fibe do).
+	StagePlan       Stage = "plan"
 	StagePreflight  Stage = "preflight"
 	StageTestAuthor Stage = "test_author"
 	StageSwarm      Stage = "swarm"

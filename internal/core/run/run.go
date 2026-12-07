@@ -20,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/stand"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -77,14 +78,20 @@ type RunSpec struct {
 	RepoRoot   string
 	TaskPrompt string
 	// Class — класс задачи из store.Classes; пусто — класс не указан.
-	Class            string
-	BaseRef          string
-	GateCmd          string
-	GateMode         gate.Mode
-	FrozenTests      []string
-	Slider           Slider
-	N                int
-	MaxPaidCalls     int // жёсткий потолок платных вызовов (<= 0 — дефолт по ползунку)
+	Class        string
+	BaseRef      string
+	GateCmd      string
+	GateMode     gate.Mode
+	FrozenTests  []string
+	Slider       Slider
+	N            int
+	MaxPaidCalls int // жёсткий потолок платных вызовов (<= 0 — дефолт по ползунку)
+	// EntryMode — вход продуктa: "do" для fibe do; пусто — fibe run.
+	EntryMode string
+	// PlanPaidCalls — вызовы планировщика, потраченные до прогона (fibe do).
+	PlanPaidCalls int
+	// Plan — исполняемый план (пишется в plan.json каталога прогона; nil — плана нет).
+	Plan             *planner.Saved
 	ForceProbes      bool
 	KeepProbes       *bool
 	IsolatedSnapshot bool
@@ -100,7 +107,11 @@ type RunReport struct {
 	TaskID string `json:"task_id"`
 	// RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
 	// последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
-	RunID          string             `json:"run_id,omitempty"`
+	RunID string `json:"run_id,omitempty"`
+	// EntryMode — вход продукта: "do" для fibe do; у fibe run поле отсутствует (omitempty).
+	EntryMode string `json:"entry_mode,omitempty"`
+	// PlanPaidCalls — вызовы планировщика до прогона (fibe do); у fibe run поле отсутствует.
+	PlanPaidCalls  int                `json:"plan_paid_calls,omitempty"`
 	StartedAt      time.Time          `json:"started_at,omitempty"`
 	TaskClass      string             `json:"task_class,omitempty"`
 	Status         Status             `json:"status"`
@@ -199,6 +210,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	}
 	if spec.TaskID == "" {
 		spec.TaskID = fmt.Sprintf("t-%s", time.Now().Format("20060102-150405"))
+	}
+	if err := ValidateTaskID(spec.TaskID); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
 	}
 	if spec.Slider == "" {
 		spec.Slider = SliderBalanced
@@ -343,6 +357,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	report := &RunReport{
 		TaskID:         spec.TaskID,
 		RunID:          newRunID(),
+		EntryMode:      spec.EntryMode,
+		PlanPaidCalls:  spec.PlanPaidCalls,
 		StartedAt:      t0.UTC(),
 		TaskClass:      spec.Class,
 		Status:         StatusNeedsHuman,
@@ -363,6 +379,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Сбой записи task.md остаётся «по возможности»: устаревший файл прошлого прогона
 		// удаляется, чтобы fibe select без --spec не отдал судье чужой текст задачи.
 		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
+		// plan.json (fibe do): копия исполненного плана в каталоге прогона; пишется
+		// по возможности — сбой записи не меняет исход прогона, как у прочих
+		// необязательных файлов. Сумма в artifact_sha256 не ставится: fibe select его не читает.
+		if spec.Plan != nil {
+			if raw, pErr := json.MarshalIndent(spec.Plan, "", "  "); pErr == nil {
+				_ = writeOrRemove(filepath.Join(report.RunDir, "plan.json"), raw)
+			}
+		}
 	}
 	// Сумма task.md ставится в момент записи файла и не зависит от результата записи:
 	// она описывает текст задачи этого прогона, а не состояние диска.
