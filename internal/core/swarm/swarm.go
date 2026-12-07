@@ -50,6 +50,15 @@ func LensInstruction(l Lens) string {
 	}
 }
 
+// candidateExecutor возвращает исполнителя кандидата: Executor профиля,
+// при пустом — CLI (add-journal-executor, design §1).
+func candidateExecutor(profile config.Profile) string {
+	if profile.Executor == "" {
+		return config.ExecutorCLI
+	}
+	return profile.Executor
+}
+
 // ValidateCrossFamily проверяет универсальный инвариант: проверяющая роль
 // не может принадлежать тому же модельному семейству, что автор кода.
 func ValidateCrossFamily(authorFamily, checkerFamily, checkerRole string) error {
@@ -71,12 +80,14 @@ type AgentExecutor interface {
 
 // CandidateResult хранит итог прогона одного кандидата.
 type CandidateResult struct {
-	Index         int           `json:"index"`
-	Lens          Lens          `json:"lens"`
-	ProfileName   string        `json:"profile_name"`
-	Model         string        `json:"model"`
-	Family        string        `json:"family"`
-	Lane          config.Lane   `json:"lane"`
+	Index       int         `json:"index"`
+	Lens        Lens        `json:"lens"`
+	ProfileName string      `json:"profile_name"`
+	Model       string      `json:"model"`
+	Family      string      `json:"family"`
+	Lane        config.Lane `json:"lane"`
+	// Executor — исполнитель кандидата: profile.Executor, при пустом — config.ExecutorCLI.
+	Executor      string        `json:"executor"`
 	GatePassed    bool          `json:"gate_passed"`
 	DQ            gate.DQReason `json:"dq,omitempty"`
 	TamperedFiles []string      `json:"tampered_files,omitempty"`
@@ -299,6 +310,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Model:         profile.Model,
 		Family:        profile.Family,
 		Lane:          profile.Lane,
+		Executor:      candidateExecutor(profile),
 		TimedOut:      execRes.TimedOut,
 		ExitCode:      execRes.ExitCode,
 		Duration:      execRes.Duration,

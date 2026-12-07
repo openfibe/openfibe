@@ -1,6 +1,6 @@
 // Package store — глобальный SQLite-журнал прогонов OpenFibe (дизайн §5.12):
 // одна строка на прогон, ключ — run_id; сводка по ячейкам (class, workflow,
-// local_model). Пакет зависит только от стандартной библиотеки и драйвера
+// local_model, executor). Пакет зависит только от стандартной библиотеки и драйвера
 // modernc.org/sqlite и не импортирует другие пакеты ядра.
 package store
 
@@ -40,7 +40,7 @@ func ValidateClass(c string) error {
 }
 
 // SchemaVersion — версия схемы, которую знает эта версия fibe.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // ErrSchemaTooNew — база создана более новой версией fibe.
 var ErrSchemaTooNew = errors.New("журнал создан более новой версией fibe")
@@ -92,6 +92,7 @@ type Entry struct {
 	Slider             string    `json:"slider"`
 	Workflow           string    `json:"workflow"`
 	LocalModel         string    `json:"local_model"`
+	Executor           string    `json:"executor"`
 	Jobs               int       `json:"jobs"`
 	GateMode           string    `json:"gate_mode"`
 	CandidatesTotal    int       `json:"candidates_total"`
@@ -112,11 +113,12 @@ type Entry struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-// Cell — ячейка статистики (class, workflow, local_model).
+// Cell — ячейка статистики (class, workflow, local_model, executor).
 type Cell struct {
 	Class              string         `json:"class"`
 	Workflow           string         `json:"workflow"`
 	LocalModel         string         `json:"local_model"`
+	Executor           string         `json:"executor"`
 	N                  int            `json:"n"`
 	Statuses           map[string]int `json:"statuses"`
 	JudgeRejectedGreen int            `json:"judge_rejected_green"`
@@ -193,6 +195,13 @@ const schema0DDL = `CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_repo ON runs(repo);`
 
+// executorDefault — исполнитель по умолчанию: колонка executor схемы v2
+// объявлена с этим DEFAULT, им же пишется пустой Executor строки журнала.
+const executorDefault = "cli"
+
+// alterAddExecutor — шаг миграции v1 → v2: колонка исполнителя локальной полосы.
+const alterAddExecutor = `ALTER TABLE runs ADD COLUMN executor TEXT NOT NULL DEFAULT 'cli'`
+
 // migrate доводит базу до SchemaVersion в транзакции IMMEDIATE
 // (_txlock=immediate в DSN); версия внутри транзакции перечитывается.
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -216,6 +225,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 				return fmt.Errorf("создание схемы журнала: %w", err)
 			}
 		}
+		// Шаг v1 → v2: колонка исполнителя (add-journal-executor, design §2).
+		if _, err := tx.Exec(alterAddExecutor); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("миграция журнала v1 → v2: %w", err)
+		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("установка версии схемы журнала: %w", err)
@@ -229,12 +243,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 
 // upsertSQL — запись строки: при конфликте run_id обновляются все колонки,
 // кроме run_id и started_at (started_at первой записи сохраняется).
-const upsertSQL = `INSERT INTO runs (run_id, task_id, repo, class, entry_mode, slider, workflow, local_model, jobs, gate_mode, candidates_total, candidates_green, used_test_author, probes_total, probes_passed, judge_verdict, judge_rejected_green, used_repair, used_escalate, final_status, local_in_tokens, local_out_tokens, paid_calls, wall_sec, started_at, updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+const upsertSQL = `INSERT INTO runs (run_id, task_id, repo, class, entry_mode, slider, workflow, local_model, executor, jobs, gate_mode, candidates_total, candidates_green, used_test_author, probes_total, probes_passed, judge_verdict, judge_rejected_green, used_repair, used_escalate, final_status, local_in_tokens, local_out_tokens, paid_calls, wall_sec, started_at, updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(run_id) DO UPDATE SET
 	task_id=excluded.task_id, repo=excluded.repo, class=excluded.class,
 	entry_mode=excluded.entry_mode, slider=excluded.slider, workflow=excluded.workflow,
-	local_model=excluded.local_model, jobs=excluded.jobs, gate_mode=excluded.gate_mode,
+	local_model=excluded.local_model, executor=excluded.executor, jobs=excluded.jobs, gate_mode=excluded.gate_mode,
 	candidates_total=excluded.candidates_total, candidates_green=excluded.candidates_green,
 	used_test_author=excluded.used_test_author, probes_total=excluded.probes_total,
 	probes_passed=excluded.probes_passed, judge_verdict=excluded.judge_verdict,
@@ -331,9 +345,13 @@ func (j *Journal) Upsert(ctx context.Context, e Entry) error {
 	if err := migrate(ctx, db); err != nil {
 		return err
 	}
+	executor := e.Executor
+	if executor == "" {
+		executor = executorDefault
+	}
 	_, err = db.ExecContext(ctx, upsertSQL,
 		e.RunID, e.TaskID, e.Repo, e.Class, e.EntryMode, e.Slider, e.Workflow,
-		e.LocalModel, e.Jobs, e.GateMode, e.CandidatesTotal, e.CandidatesGreen,
+		e.LocalModel, executor, e.Jobs, e.GateMode, e.CandidatesTotal, e.CandidatesGreen,
 		b2i(e.UsedTestAuthor), e.ProbesTotal, e.ProbesPassed, e.JudgeVerdict,
 		b2i(e.JudgeRejectedGreen), b2i(e.UsedRepair), b2i(e.UsedEscalate),
 		e.FinalStatus, e.LocalInTokens, e.LocalOutTokens, e.PaidCalls, e.WallSec,
@@ -344,38 +362,43 @@ func (j *Journal) Upsert(ctx context.Context, e Entry) error {
 	return nil
 }
 
-// openRO открывает базу на чтение (mode=ro) и проверяет версию схемы.
-// Файла нет или версия 0 (пустой файл) — ok == false, база не создаётся.
-func openRO(ctx context.Context, j *Journal) (*sql.DB, bool, error) {
+// openRO открывает базу на чтение (mode=ro) и проверяет версию схемы,
+// возвращая её номер. Файла нет или версия 0 (пустой файл) — ok == false,
+// база не создаётся.
+func openRO(ctx context.Context, j *Journal) (*sql.DB, bool, int, error) {
 	if _, err := os.Stat(j.path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+			return nil, false, 0, nil
 		}
-		return nil, false, fmt.Errorf("проверка файла журнала: %w", err)
+		return nil, false, 0, fmt.Errorf("проверка файла журнала: %w", err)
 	}
 	db, err := sql.Open("sqlite", dsn(j.path, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
-		return nil, false, fmt.Errorf("открытие базы журнала: %w", err)
+		return nil, false, 0, fmt.Errorf("открытие базы журнала: %w", err)
 	}
 	v, err := schemaVersion(ctx, db)
 	if err != nil {
 		_ = db.Close()
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	if v > SchemaVersion {
 		_ = db.Close()
-		return nil, false, schemaTooNewError(v)
+		return nil, false, 0, schemaTooNewError(v)
 	}
 	if v == 0 {
 		// Пустой файл: строк нет, чтение ничего не меняет.
 		_ = db.Close()
-		return nil, false, nil
+		return nil, false, 0, nil
 	}
-	return db, true, nil
+	return db, true, v, nil
 }
 
-// entryColumns — порядок колонок SELECT, совпадающий с полями Entry.
-const entryColumns = `run_id, task_id, repo, class, entry_mode, slider, workflow, local_model, jobs, gate_mode, candidates_total, candidates_green, used_test_author, probes_total, probes_passed, judge_verdict, judge_rejected_green, used_repair, used_escalate, final_status, local_in_tokens, local_out_tokens, paid_calls, wall_sec, started_at, updated_at`
+// entryColumns — порядок колонок SELECT схемы v2, совпадающий с полями Entry.
+const entryColumns = `run_id, task_id, repo, class, entry_mode, slider, workflow, local_model, executor, jobs, gate_mode, candidates_total, candidates_green, used_test_author, probes_total, probes_passed, judge_verdict, judge_rejected_green, used_repair, used_escalate, final_status, local_in_tokens, local_out_tokens, paid_calls, wall_sec, started_at, updated_at`
+
+// entryColumnsV1 — те же колонки для базы версии 1: колонки executor нет,
+// вместо неё подставляется 'cli' (исполнитель строк v1 — только CLI).
+const entryColumnsV1 = `run_id, task_id, repo, class, entry_mode, slider, workflow, local_model, 'cli' AS executor, jobs, gate_mode, candidates_total, candidates_green, used_test_author, probes_total, probes_passed, judge_verdict, judge_rejected_green, used_repair, used_escalate, final_status, local_in_tokens, local_out_tokens, paid_calls, wall_sec, started_at, updated_at`
 
 // scanEntry читает одну строку журнала из rows в Entry; время — текст RFC3339Nano в UTC.
 func scanEntry(rows *sql.Rows) (Entry, error) {
@@ -386,7 +409,7 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 	)
 	err := rows.Scan(
 		&e.RunID, &e.TaskID, &e.Repo, &e.Class, &e.EntryMode, &e.Slider, &e.Workflow,
-		&e.LocalModel, &e.Jobs, &e.GateMode, &e.CandidatesTotal, &e.CandidatesGreen,
+		&e.LocalModel, &e.Executor, &e.Jobs, &e.GateMode, &e.CandidatesTotal, &e.CandidatesGreen,
 		&usedTA, &e.ProbesTotal, &e.ProbesPassed, &e.JudgeVerdict,
 		&usedJRG, &usedRep, &usedEsc, &e.FinalStatus, &e.LocalInTokens, &e.LocalOutTokens,
 		&e.PaidCalls, &e.WallSec, &startedAt, &updatedAt)
@@ -411,17 +434,22 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 }
 
 // Entries читает строки репозитория repo ("" — всех) в порядке started_at, run_id.
-// Нет файла — (nil, nil) без создания файла.
+// Нет файла — (nil, nil) без создания файла. Для базы версии 1 колонка executor
+// подставляется как 'cli' — файл при чтении не меняется (design §4).
 func (j *Journal) Entries(ctx context.Context, repo string) ([]Entry, error) {
-	db, ok, err := openRO(ctx, j)
+	db, ok, v, err := openRO(ctx, j)
 	if err != nil || !ok {
 		return nil, err
 	}
 	defer db.Close()
-	query := "SELECT " + entryColumns + " FROM runs ORDER BY started_at, run_id"
+	cols := entryColumns
+	if v == 1 {
+		cols = entryColumnsV1
+	}
+	query := "SELECT " + cols + " FROM runs ORDER BY started_at, run_id"
 	args := []any{}
 	if repo != "" {
-		query = "SELECT " + entryColumns + " FROM runs WHERE repo = ? ORDER BY started_at, run_id"
+		query = "SELECT " + cols + " FROM runs WHERE repo = ? ORDER BY started_at, run_id"
 		args = append(args, repo)
 	}
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -443,8 +471,8 @@ func (j *Journal) Entries(ctx context.Context, repo string) ([]Entry, error) {
 	return out, nil
 }
 
-// cellKey — ключ группировки сводки: (class, workflow, local_model).
-type cellKey struct{ class, workflow, model string }
+// cellKey — ключ группировки сводки: (class, workflow, local_model, executor).
+type cellKey struct{ class, workflow, model, executor string }
 
 // Stats сводит строки репозитория repo ("" — всех) в ячейки; minN — порог
 // Reliable (N >= minN). Нет файла или строк — (nil, nil) без создания файла.
@@ -457,7 +485,7 @@ func (j *Journal) Stats(ctx context.Context, repo string, minN int) ([]Cell, err
 	order := make([]cellKey, 0, len(es))
 	groups := make(map[cellKey][]Entry)
 	for _, e := range es {
-		k := cellKey{e.Class, e.Workflow, e.LocalModel}
+		k := cellKey{e.Class, e.Workflow, e.LocalModel, e.Executor}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
@@ -465,7 +493,7 @@ func (j *Journal) Stats(ctx context.Context, repo string, minN int) ([]Cell, err
 	}
 	cells := make([]Cell, 0, len(order))
 	for _, k := range order {
-		c := Cell{Class: k.class, Workflow: k.workflow, LocalModel: k.model, Statuses: map[string]int{}}
+		c := Cell{Class: k.class, Workflow: k.workflow, LocalModel: k.model, Executor: k.executor, Statuses: map[string]int{}}
 		for _, e := range groups[k] {
 			c.N++
 			c.Statuses[e.FinalStatus]++
@@ -497,7 +525,10 @@ func (j *Journal) Stats(ctx context.Context, repo string, minN int) ([]Cell, err
 		if cells[i].Workflow != cells[j].Workflow {
 			return cells[i].Workflow < cells[j].Workflow
 		}
-		return cells[i].LocalModel < cells[j].LocalModel
+		if cells[i].LocalModel != cells[j].LocalModel {
+			return cells[i].LocalModel < cells[j].LocalModel
+		}
+		return cells[i].Executor < cells[j].Executor
 	})
 	return cells, nil
 }

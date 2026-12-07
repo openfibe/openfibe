@@ -341,8 +341,8 @@ func BuildPrompt(in PromptInput) string {
 			continue
 		}
 		reliable++
-		fmt.Fprintf(&b, "- %s/%s/%s: n=%d, готово=%d, отбраковка судьёй=%d, repair=%d, эскалация=%d, ср. платных=%.1f\n",
-			c.Class, c.Workflow, c.LocalModel, c.N,
+		fmt.Fprintf(&b, "- %s/%s/%s/%s: n=%d, готово=%d, отбраковка судьёй=%d, repair=%d, эскалация=%d, ср. платных=%.1f\n",
+			c.Class, c.Workflow, c.LocalModel, c.Executor, c.N,
 			c.Statuses["READY_FOR_REVIEW"], c.JudgeRejectedGreen, c.Repairs, c.Escalations, c.AvgPaidCalls)
 	}
 	if reliable == 0 {

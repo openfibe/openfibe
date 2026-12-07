@@ -244,6 +244,7 @@ func TestUpsertIntoExistingEmptyFileKeepsPerms(t *testing.T) {
 func TestUpsertRoundTripAllFields(t *testing.T) {
 	j := New(tmpPath(t))
 	want := sampleEntry("r1", "/repo/a")
+	want.Executor = "native" // add-journal-executor: исполнитель тоже переживает запись
 	before := time.Now().UTC().Add(-time.Second)
 	mustUpsert(t, j, want)
 	es := mustEntries(t, j, "/repo/a")
@@ -559,7 +560,7 @@ func TestCellJSONFieldNames(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := []string{"avg_paid_calls", "avg_wall_sec", "class", "escalations", "judge_rejected_green", "local_model", "n", "reliable", "repairs", "statuses", "workflow"}
+	want := []string{"avg_paid_calls", "avg_wall_sec", "class", "escalations", "executor", "judge_rejected_green", "local_model", "n", "reliable", "repairs", "statuses", "workflow"}
 	if !reflect.DeepEqual(keys, want) {
 		t.Fatalf("поля JSON ячейки %v, ожидали %v", keys, want)
 	}
@@ -574,7 +575,7 @@ func TestEntryJSONFieldNames(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"run_id", "task_id", "repo", "class", "entry_mode", "slider", "workflow", "local_model", "jobs", "gate_mode", "candidates_total", "candidates_green", "used_test_author", "probes_total", "probes_passed", "judge_verdict", "judge_rejected_green", "used_repair", "used_escalate", "final_status", "local_in_tokens", "local_out_tokens", "paid_calls", "wall_sec", "started_at", "updated_at"}
+	want := []string{"run_id", "task_id", "repo", "class", "entry_mode", "slider", "workflow", "local_model", "executor", "jobs", "gate_mode", "candidates_total", "candidates_green", "used_test_author", "probes_total", "probes_passed", "judge_verdict", "judge_rejected_green", "used_repair", "used_escalate", "final_status", "local_in_tokens", "local_out_tokens", "paid_calls", "wall_sec", "started_at", "updated_at"}
 	if len(m) != len(want) {
 		t.Fatalf("у строки %d полей JSON, ожидали %d: %v", len(m), len(want), m)
 	}

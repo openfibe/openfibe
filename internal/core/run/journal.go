@@ -62,6 +62,7 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 		PaidCalls:       rep.PaidCalls + rep.PlanPaidCalls,
 		WallSec:         rep.WallSeconds,
 		StartedAt:       rep.StartedAt,
+		Executor:        reportExecutor(rep),
 	}
 	if rep.Stand != nil {
 		e.LocalModel = rep.Stand.ModelID
@@ -96,6 +97,26 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 	// (после repair в отчёте остаётся только вердикт по repair-кандидату).
 	e.JudgeRejectedGreen = e.CandidatesGreen > 0 && (e.JudgeVerdict == "all_incomplete" || rep.Repair != nil)
 	return e
+}
+
+// reportExecutor выбирает исполнителя строки журнала (add-journal-executor, design §5):
+// исполнитель первого кандидата локальной полосы, иначе первого кандидата;
+// пустой Executor кандидата (отчёт до этой версии) — cli.
+func reportExecutor(rep *RunReport) string {
+	exec := ""
+	if len(rep.Candidates) > 0 {
+		exec = rep.Candidates[0].Executor
+		for _, c := range rep.Candidates {
+			if c.Lane == config.LaneFree {
+				exec = c.Executor
+				break
+			}
+		}
+	}
+	if exec == "" {
+		exec = config.ExecutorCLI
+	}
+	return exec
 }
 
 // recordJournal пишет строку отчёта rep в журнал, если журнал подключён и у отчёта

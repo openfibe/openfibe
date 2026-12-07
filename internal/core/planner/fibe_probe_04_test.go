@@ -41,7 +41,7 @@ func TestProbeBuildPromptHistoryLineAndOrder(t *testing.T) {
 	in := planner.PromptInput{
 		Request: "x", Slider: "balanced",
 		History: []store.Cell{
-			{Class: "bugfix", Workflow: "best_of_n", LocalModel: "m1", N: 20, Reliable: true,
+			{Class: "bugfix", Workflow: "best_of_n", LocalModel: "m1", Executor: "cli", N: 20, Reliable: true,
 				Statuses: map[string]int{"READY_FOR_REVIEW": 15}, JudgeRejectedGreen: 2, Repairs: 3, Escalations: 1, AvgPaidCalls: 1.5},
 			{Class: "test", Workflow: "best_of_n", LocalModel: "m-thin", N: 2},
 		},
@@ -50,7 +50,7 @@ func TestProbeBuildPromptHistoryLineAndOrder(t *testing.T) {
 	p := planner.BuildPrompt(in)
 	for _, w := range []string{
 		"История журнала (только ячейки с достаточными данными):",
-		"- bugfix/best_of_n/m1: n=20, готово=15, отбраковка судьёй=2, repair=3, эскалация=1, ср. платных=",
+		"- bugfix/best_of_n/m1/cli: n=20, готово=15, отбраковка судьёй=2, repair=3, эскалация=1, ср. платных=",
 	} {
 		if !strings.Contains(p, w) {
 			t.Errorf("нет фрагмента %q:\n%s", w, p)
