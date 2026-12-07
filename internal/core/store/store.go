@@ -9,10 +9,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -241,6 +243,45 @@ ON CONFLICT(run_id) DO UPDATE SET
 	local_in_tokens=excluded.local_in_tokens, local_out_tokens=excluded.local_out_tokens,
 	paid_calls=excluded.paid_calls, wall_sec=excluded.wall_sec, updated_at=excluded.updated_at`
 
+// createMu упорядочивает создание файла журнала в процессе: закрытие любого
+// дескриптора файла снимает POSIX-блокировки SQLite всего процесса, поэтому
+// собственный дескриптор открывается только для ещё не существующего файла
+// и закрывается до того, как другая горутина процесса откроет базу.
+var createMu sync.Mutex
+
+// ensureFile создаёт файл журнала с правами 0600, если его нет; существующий
+// файл не открывается вовсе (D-021, правка по ревью 5c030da).
+func ensureFile(path string) error {
+	createMu.Lock()
+	defer createMu.Unlock()
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("проверка файла журнала: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+		return fmt.Errorf("создание файла журнала: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("создание файла журнала: %w", err)
+	}
+	return nil
+}
+
+// dsn строит URI SQLite с экранированным путём: символы ?, # и % в пути
+// не должны превращаться в параметры или фрагмент URI.
+func dsn(path, params string) string {
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + params
+}
+
+// timeLayout — время строки журнала фиксированной ширины (UTC, наносекунды):
+// строковое сравнение в ORDER BY совпадает с хронологическим.
+const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
 // openRW открывает базу на запись: каталог 0700, новый файл 0600
 // (права существующих каталога и файла не меняются), один коннект,
 // busy_timeout 5 с и транзакции IMMEDIATE.
@@ -251,16 +292,11 @@ func openRW(ctx context.Context, path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("создание каталога журнала: %w", err)
 	}
-	// Новый файл получает права 0600 до того, как его откроет SQLite;
-	// существующий файл не меняется (O_CREATE без O_TRUNC, права не трогает).
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("открытие файла журнала: %w", err)
+	if err := ensureFile(path); err != nil {
+		return nil, err
 	}
-	_ = f.Close()
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	db, err := sql.Open("sqlite", dsn(path, "_pragma=busy_timeout(5000)&_txlock=immediate"))
 	if err != nil {
-		_ = db.Close()
 		return nil, fmt.Errorf("открытие базы журнала: %w", err)
 	}
 	db.SetMaxOpenConns(1)
@@ -301,7 +337,7 @@ func (j *Journal) Upsert(ctx context.Context, e Entry) error {
 		b2i(e.UsedTestAuthor), e.ProbesTotal, e.ProbesPassed, e.JudgeVerdict,
 		b2i(e.JudgeRejectedGreen), b2i(e.UsedRepair), b2i(e.UsedEscalate),
 		e.FinalStatus, e.LocalInTokens, e.LocalOutTokens, e.PaidCalls, e.WallSec,
-		e.StartedAt.UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+		e.StartedAt.UTC().Format(timeLayout), time.Now().UTC().Format(timeLayout))
 	if err != nil {
 		return fmt.Errorf("запись строки журнала %s: %w", e.RunID, err)
 	}
@@ -317,7 +353,7 @@ func openRO(ctx context.Context, j *Journal) (*sql.DB, bool, error) {
 		}
 		return nil, false, fmt.Errorf("проверка файла журнала: %w", err)
 	}
-	db, err := sql.Open("sqlite", "file:"+j.path+"?mode=ro")
+	db, err := sql.Open("sqlite", dsn(j.path, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return nil, false, fmt.Errorf("открытие базы журнала: %w", err)
 	}
