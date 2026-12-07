@@ -98,6 +98,7 @@
    - `ExitCode` 0, при `IsError` — 1;
    - `Duration` — от начала `Run`;
    - `RawOutput` — `json.Marshal` транскрипта `{model, system, messages, result_text, is_error}` (в том числе при сбое и сроке).
+   - *(ревью 8b38489)* `run.saveArtifacts` пишет `cN.raw.json` с правами `0600` и `Chmod` поверх старого файла: транскрипт содержит вывод `terminal`, а `cat .env` фильтр секретов не перехватывает.
 9. **Срок и отмена.** `runCtx` с дедлайном (`Timeout`, иначе `TimeoutMin`); дедлайн дочернего контекста родительский `ctx` не отменяет. Контексты проверяются после неудачного запроса и после исполнения инструментов, перед следующим запросом:
    - `ctx.Err() != nil` (вызывающий) → `res, fmt.Errorf("выполнение агента native прервано: %w", ctx.Err())`;
    - иначе `runCtx.Err() != nil` → `TimedOut = true`, `ExitCode = -1`, ошибка nil.

@@ -198,7 +198,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 	system := systemPrompt
 	if hasSchema {
-		system += "\nВ задана схема структурированного ответа: вместо attempt_completion используй structured_output."
+		system += "\nЗадана схема структурированного ответа: вместо attempt_completion используй structured_output."
 	}
 	if req.SystemAppend != "" {
 		system += "\n\n" + req.SystemAppend
