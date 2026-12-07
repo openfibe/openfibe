@@ -319,8 +319,9 @@ func verifyArtifact(report *RunReport, name string, data []byte) error {
 // loadCandidates подгружает патчи и выводы гейта in-place в кандидатов отчёта
 // (Patch у CandidateResult не сериализуется, для судьи и сборки ветки нужен текст патча)
 // и возвращает зелёных недисквалифицированных кандидатов. Контрольные суммы патчей
-// сверяются только у кандидатов, которые попадут в возвращаемый список (судья получает
-// именно их), в порядке report.Candidates; первой возвращается первая ошибка сверки.
+// сверяются только у кандидатов, которые попадут в возвращаемый список, в порядке
+// report.Candidates, и при repair-кандидате тоже, хотя судья тогда получает только его:
+// несовпадение значит, что отчёт и файлы из разных прогонов. Возвращается первая ошибка сверки.
 func loadCandidates(report *RunReport, runDir string) ([]swarm.CandidateResult, error) {
 	out := make([]swarm.CandidateResult, 0, len(report.Candidates))
 	for i := range report.Candidates {
