@@ -34,7 +34,7 @@ type Root struct {
 func DefaultRoots(home, repoRoot string) []Root {
 	roots := make([]Root, 0, 3)
 	if home != "" {
-		roots = append(roots, Root{Label: "global", Dir: filepath.Join(home, ".claude", "skills")})
+		roots = append(roots, Root{Label: GlobalRoot, Dir: filepath.Join(home, ".claude", "skills")})
 	}
 	roots = append(roots,
 		Root{Label: "agents", Dir: filepath.Join(repoRoot, ".agents", "skills")},
@@ -52,7 +52,7 @@ type Skill struct {
 	Triggers     []string `json:"triggers,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 	ShellCmds    int      `json:"shell_cmds"`    // число shell-вставок в теле
-	ShellAllowed bool     `json:"shell_allowed"` // имя есть в skills.allow_shell
+	ShellAllowed bool     `json:"shell_allowed"` // скилл глобального корня, имя есть в skills.allow_shell
 	Body         string   `json:"-"`
 }
 
@@ -75,8 +75,11 @@ type Catalog struct {
 	Skills            []Skill    `json:"skills"`
 	Shadowed          []Shadowed `json:"shadowed"`
 	Problems          []Problem  `json:"problems"`
-	UnknownAllowShell []string   `json:"unknown_allow_shell"`
+	UnknownAllowShell []string   `json:"unknown_allow_shell"` // имена без выбираемого глобального скилла
 }
+
+// GlobalRoot — метка корня ~/.claude/skills: только его скиллы получают skills.allow_shell.
+const GlobalRoot = "global"
 
 // Discover обходит корни по порядку и разбирает найденные SKILL.md.
 // Коллизия имён решается в порядке поиска: выигрывает первый найденный скилл.
@@ -87,10 +90,10 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 		Problems:          []Problem{},
 		UnknownAllowShell: []string{},
 	}
-	winner := map[string]string{} // имя скилла -> каталог выигравшего
+	globalWinner := map[string]bool{} // выигравшие скиллы глобального корня
 	// taken — занятые имена: выигравшие скиллы и проблемные каталоги (по имени каталога).
-	// Проблемный каталог не уступает имя позже найденной копии: иначе при сломанном
-	// глобальном скилле разрешение allow_shell перешло бы к копии из репозитория.
+	// Проблемный каталог не уступает имя позже найденной копии: сломанный глобальный
+	// скилл не подменяется молча одноимённым из репозитория.
 	taken := map[string]string{}
 	for _, root := range roots {
 		entries, err := os.ReadDir(root.Dir)
@@ -144,18 +147,22 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 			}
 			s.Dir = abs
 			s.Root = root.Label
-			s.ShellAllowed = containsString(allowShell, s.Name)
+			// Разрешение выдаёт владелец своим скиллам: одноимённый скилл из чужого
+			// репозитория его не получает, даже если глобального скилла с этим именем нет.
+			s.ShellAllowed = root.Label == GlobalRoot && containsString(allowShell, s.Name)
 			if by, ok := taken[s.Name]; ok {
 				cat.Shadowed = append(cat.Shadowed, Shadowed{Name: s.Name, Dir: abs, By: by})
 				continue
 			}
 			taken[s.Name] = abs
-			winner[s.Name] = abs
+			if root.Label == GlobalRoot {
+				globalWinner[s.Name] = true
+			}
 			cat.Skills = append(cat.Skills, s)
 		}
 	}
 	for _, name := range allowShell {
-		if _, ok := winner[name]; !ok {
+		if !globalWinner[name] {
 			cat.UnknownAllowShell = append(cat.UnknownAllowShell, name)
 		}
 	}
@@ -456,7 +463,7 @@ type rendered struct {
 	stubbed  int // вставок, заменённых заглушкой
 }
 
-// renderSkill заменяет shell-вставки в теле скилла. Без skills.allow_shell вставка
+// renderSkill заменяет shell-вставки в теле скилла. Без разрешения (ShellAllowed) вставка
 // становится заглушкой; разрешённая исполняется в repoRoot, её stdout подставляется.
 func renderSkill(ctx context.Context, shell ShellRunner, repoRoot string, s Skill) (rendered, error) {
 	var r rendered
@@ -488,7 +495,7 @@ func renderSkill(ctx context.Context, shell ShellRunner, repoRoot string, s Skil
 	}
 	if r.stubbed > 0 {
 		r.warnings = append(r.warnings, fmt.Sprintf(
-			"скилл %s: %d shell-вставок заменено заглушкой (нет в skills.allow_shell)", s.Name, r.stubbed))
+			"скилл %s: %d shell-вставок заменено заглушкой (shell разрешается только скиллам из ~/.claude/skills, названным в skills.allow_shell)", s.Name, r.stubbed))
 	}
 	return r, nil
 }

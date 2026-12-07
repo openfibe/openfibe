@@ -59,7 +59,7 @@ func shellStatus(s skills.Skill) string {
 }
 
 // cmdSkills реализует fibe skills [флаги]: перечисляет найденные скиллы,
-// отдельно — перекрытые копии, проблемы разбора и имена из allow_shell без скилла.
+// отдельно — перекрытые копии, проблемы разбора и имена из allow_shell без глобального скилла.
 // Коды выхода: 0 — корни и конфиг прочитаны (проблемы разбора код не меняют);
 // 2 — ошибки использования; 1 — ошибка чтения корня скиллов или конфига.
 func cmdSkills(args []string, stdout, stderr io.Writer) int {
@@ -134,6 +134,6 @@ func printSkillsTable(w io.Writer, cat *skills.Catalog, roots []skills.Root) {
 		}
 	}
 	if len(cat.UnknownAllowShell) > 0 {
-		fmt.Fprintf(w, "allow_shell без скилла: %s\n", strings.Join(cat.UnknownAllowShell, ", "))
+		fmt.Fprintf(w, "allow_shell без скилла в ~/.claude/skills: %s\n", strings.Join(cat.UnknownAllowShell, ", "))
 	}
 }
