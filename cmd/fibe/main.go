@@ -30,6 +30,10 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		os.Exit(cmdRun(os.Args[2:]))
+	case "plan":
+		os.Exit(cmdPlan(os.Args[2:], os.Stdout, os.Stderr))
+	case "do":
+		os.Exit(cmdDo(os.Args[2:], os.Stdout, os.Stderr))
 	case "select":
 		os.Exit(cmdSelect(os.Args[2:]))
 	case "doctor":
@@ -47,6 +51,8 @@ func main() {
 
 func printUsage() {
 	fmt.Fprintln(os.Stderr, `Использование:
+  fibe plan [флаги] "<задача>"  — построить и проверить план задачи (платный планировщик)
+  fibe do   [флаги] "<задача>"  — план + прогон роя (или --plan <файл>)
   fibe run    [флаги]           — прямой запуск роя без LLM-планера
   fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
   fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта

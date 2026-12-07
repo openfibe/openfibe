@@ -37,13 +37,18 @@ func newRunID() string {
 }
 
 // journalEntry строит строку журнала из отчёта (чистая функция, без ввода-вывода).
+// entry_mode отчёта (дополнен он только fibe do), paid_calls — прогон плюс планировщик.
 func journalEntry(rep *RunReport, repo string) store.Entry {
+	entryMode := rep.EntryMode
+	if entryMode == "" {
+		entryMode = "run"
+	}
 	e := store.Entry{
 		RunID:           rep.RunID,
 		TaskID:          rep.TaskID,
 		Repo:            repo,
 		Class:           rep.TaskClass,
-		EntryMode:       "run",
+		EntryMode:       entryMode,
 		Slider:          string(rep.Slider),
 		Workflow:        "best_of_n",
 		GateMode:        string(rep.GateMode),
@@ -54,7 +59,7 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 		FinalStatus:     string(rep.Status),
 		LocalInTokens:   rep.LocalInTokens,
 		LocalOutTokens:  rep.LocalOutTokens,
-		PaidCalls:       rep.PaidCalls,
+		PaidCalls:       rep.PaidCalls + rep.PlanPaidCalls,
 		WallSec:         rep.WallSeconds,
 		StartedAt:       rep.StartedAt,
 	}

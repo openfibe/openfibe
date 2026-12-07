@@ -1,0 +1,308 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/planner"
+	"github.com/openfibe/openfibe/internal/core/store"
+)
+
+// add-plan-and-do: автономные входы fibe plan и fibe do (design §3–§4).
+
+// PlanSpec описывает входные параметры fibe plan.
+type PlanSpec struct {
+	TaskID       string
+	RepoRoot     string
+	Request      string
+	BaseRef      string
+	Slider       Slider
+	AgentTimeout time.Duration
+	Config       *config.Config
+	History      []store.Cell
+	OnEvent      func(Event)
+}
+
+// ErrPlanFailed — планировщик не дал валидного плана (отказ агента или исчерпаны попытки).
+var ErrPlanFailed = errors.New("планировщик не построил валидный план")
+
+// doCeiling — жёсткий потолок платных вызовов fibe do (дизайн §5.8):
+// cheap — 1, balanced — 5, quality — 8.
+func doCeiling(slider Slider) int {
+	switch slider {
+	case SliderCheap:
+		return 1
+	case SliderQuality:
+		return 8
+	default:
+		return 5
+	}
+}
+
+// normalizePlanSpec приводит PlanSpec к рабочим значениям: ползунок, базовая
+// ссылка и срок агента — как у fibe run; идентификатор задачи — t-<время>.
+func normalizePlanSpec(spec PlanSpec) PlanSpec {
+	if spec.TaskID == "" {
+		spec.TaskID = fmt.Sprintf("t-%s", time.Now().Format("20060102-150405"))
+	}
+	if spec.Slider == "" {
+		spec.Slider = SliderBalanced
+	}
+	if strings.TrimSpace(spec.BaseRef) == "" {
+		spec.BaseRef = "HEAD"
+	}
+	if spec.AgentTimeout <= 0 {
+		spec.AgentTimeout = 20 * time.Minute
+	}
+	return spec
+}
+
+// buildPlan — общее тело PlanTask и DoTask: планировщик вызывается в отдельном
+// рабочем дереве от базового коммита в платной полосе, в режиме только чтения,
+// с JSON-схемой плана (design §3). Попытки: 3, при cheap — 1; отказ агента
+// не повторяется; начатый платный вызов учитывается всегда (D-011 c).
+func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*planner.Saved, error) {
+	if strings.TrimSpace(spec.Request) == "" {
+		return nil, errors.New("текст задачи пуст")
+	}
+	spec = normalizePlanSpec(spec)
+
+	// Локальный профиль — по ползунку; платный профиль планировщика берётся
+	// при любом ползунке (дизайн §5.8: «Планировщик — Sonnet», и в --cheap).
+	localProf, _, err := resolveProfiles(spec.Config, spec.Slider)
+	if err != nil {
+		return nil, err
+	}
+	_, paidProf, err := resolveProfiles(spec.Config, SliderBalanced)
+	if err != nil {
+		return nil, err
+	}
+
+	// Активная модель стенда и optimal_jobs — для промпта планировщика.
+	standModel := localProf.Model
+	optimalJobs := localProf.OptimalJobs
+	if localProf.Kind == config.KindLocalStand {
+		probeRes, pErr := e.prober.Probe(ctx, localProf)
+		if pErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("планирование прервано: %w", ctxErr)
+			}
+			return nil, fmt.Errorf("опрос локального стенда: %w", pErr)
+		}
+		if probeRes.ModelID != "" {
+			standModel = probeRes.ModelID
+		}
+		if probeRes.OptimalJobs > 0 {
+			optimalJobs = probeRes.OptimalJobs
+		}
+	}
+
+	repo := gitx.NewRepo(spec.RepoRoot)
+	baseSHA, rErr := repo.ResolveRef(ctx, spec.BaseRef)
+	if rErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("планирование прервано: %w", ctxErr)
+		}
+		return nil, fmt.Errorf("определение базового коммита планирования: %w", rErr)
+	}
+	// Планировщик видит ровно то, на чём пойдёт рой: рабочее дерево от базового коммита (решение 4).
+	ws, wErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     spec.TaskID,
+		Name:       "plan",
+		BaseCommit: baseSHA,
+	})
+	if wErr != nil {
+		return nil, fmt.Errorf("создание рабочего дерева планировщика: %w", wErr)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	agentsMD, _ := os.ReadFile(filepath.Join(ws.Path, "AGENTS.md"))
+	configGateCmd := ""
+	if spec.Config != nil {
+		configGateCmd = spec.Config.GateCmd
+	}
+
+	maxAttempts := 3
+	if spec.Slider == SliderCheap {
+		// Потолок --cheap — 1 вызов: ретраев не бывает (doCeiling).
+		maxAttempts = 1
+	}
+
+	em.start(StagePlan)
+	used := 0
+	var lastErrs []string
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		res, runErr := e.exec.Run(ctx, executor.ExecRequest{
+			WorkDir: ws.Path,
+			Prompt: planner.BuildPrompt(planner.PromptInput{
+				Request:       spec.Request,
+				AgentsMD:      string(agentsMD),
+				Slider:        string(spec.Slider),
+				StandModel:    standModel,
+				OptimalJobs:   optimalJobs,
+				ConfigGateCmd: configGateCmd,
+				History:       spec.History,
+				PrevErrors:    lastErrs,
+			}),
+			Profile:    paidProf,
+			Mode:       executor.ModeReadOnly,
+			JSONSchema: planner.JSONSchema,
+			Timeout:    spec.AgentTimeout,
+		})
+		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
+		used++
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("планирование прервано после %d платных вызовов: %w", used, ctxErr)
+		}
+		if runErr != nil || res.IsError || res.TimedOut {
+			// Отказ платной полосы (лимит, таймаут) не лечится повтором: ретрая нет.
+			reason := strings.TrimSpace(res.ResultText)
+			if runErr != nil {
+				reason = runErr.Error()
+			}
+			if reason == "" {
+				reason = fmt.Sprintf("exit_code=%d", res.ExitCode)
+			}
+			return nil, fmt.Errorf("%w: планировщик недоступен после %d платных вызовов: %s", ErrPlanFailed, used, reason)
+		}
+		plan, pErr := planner.Parse(res)
+		if pErr != nil {
+			lastErrs = []string{pErr.Error()}
+			continue
+		}
+		errs := planner.Validate(plan, ws.Path)
+		if len(errs) == 0 {
+			return &planner.Saved{
+				Plan:      plan,
+				TaskID:    spec.TaskID,
+				Slider:    string(spec.Slider),
+				BaseSHA:   baseSHA,
+				PaidCalls: used,
+				Request:   spec.Request,
+			}, nil
+		}
+		lastErrs = make([]string, 0, len(errs))
+		for _, err := range errs {
+			lastErrs = append(lastErrs, err.Error())
+		}
+	}
+	return nil, fmt.Errorf("%w: план не прошёл валидатор после %d платных вызовов: %s",
+		ErrPlanFailed, used, strings.Join(lastErrs, "; "))
+}
+
+// PlanTask строит план, сохраняет его в .fibe/plans/<id>.json и возвращает.
+// Сбой записи файла возвращается вместе с планом: сам план валиден.
+func (e *Engine) PlanTask(ctx context.Context, spec PlanSpec) (*planner.Saved, error) {
+	spec = normalizePlanSpec(spec)
+	em := newEmitter(spec.OnEvent, spec.TaskID)
+	saved, err := e.buildPlan(ctx, spec, em)
+	if err != nil || saved == nil {
+		return nil, err
+	}
+	data, mErr := json.MarshalIndent(saved, "", "  ")
+	if mErr != nil {
+		return saved, fmt.Errorf("сборка JSON плана: %w", mErr)
+	}
+	path := filepath.Join(spec.RepoRoot, ".fibe", "plans", spec.TaskID+".json")
+	if dErr := os.MkdirAll(filepath.Dir(path), 0o755); dErr != nil {
+		return saved, fmt.Errorf("запись плана %s: %w", path, dErr)
+	}
+	// Существующий файл перезаписывается: план с тем же --id — новая попытка,
+	// как повторный fibe run.
+	if wErr := os.WriteFile(path, data, 0o644); wErr != nil {
+		return saved, fmt.Errorf("запись плана %s: %w", path, wErr)
+	}
+	return saved, nil
+}
+
+// DoSpec описывает входные параметры fibe do.
+type DoSpec struct {
+	PlanSpec // текст задачи, id, ползунок, конфиг, история, события
+	// Plan — готовый план (fibe do --plan); nil — строить планировщиком.
+	Plan        *planner.Saved
+	GateTimeout time.Duration
+	ForceProbes bool
+	KeepProbes  *bool
+}
+
+// DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
+// же движком, что fibe run (design §4). Бюджет платных вызовов: потолок
+// doCeiling минус вызовы планировщика; при cheap прогону не достаётся ничего.
+func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
+	planPaid := 0
+	var saved *planner.Saved
+	if spec.Plan != nil {
+		// Сохранённый план перепроверяется валидатором на текущем дереве.
+		if errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot); len(errs) > 0 {
+			msgs := make([]string, 0, len(errs))
+			for _, err := range errs {
+				msgs = append(msgs, err.Error())
+			}
+			return nil, fmt.Errorf("%w: сохранённый план невалиден: %s", ErrPlanFailed, strings.Join(msgs, "; "))
+		}
+		// Ползунок: spec → файл → balanced; TaskID: spec → файл → t-<время>.
+		spec.Request = spec.Plan.Request
+		if spec.TaskID == "" {
+			spec.TaskID = spec.Plan.TaskID
+		}
+		if spec.Slider == "" && spec.Plan.Slider != "" {
+			spec.Slider = Slider(spec.Plan.Slider)
+		}
+		saved = spec.Plan
+	}
+	spec.PlanSpec = normalizePlanSpec(spec.PlanSpec)
+
+	em := newEmitter(spec.OnEvent, spec.TaskID)
+	if saved == nil {
+		// Проверка текста задачи — на пути построения плана (buildPlan); у сохранённого
+		// плана текст роя берётся из plan.Task, пустой Request допустим.
+		// .fibe/plans в fibe do не пишется: план живёт в plan.json каталога прогона.
+		built, err := e.buildPlan(ctx, spec.PlanSpec, em)
+		if err != nil {
+			return nil, err
+		}
+		saved = built
+		planPaid = saved.PaidCalls
+	}
+
+	// Текст задачи роя: task плана плюс исходная формулировка.
+	taskPrompt := saved.Plan.Task
+	if strings.TrimSpace(spec.Request) != "" {
+		taskPrompt += "\n\nИсходная формулировка задачи:\n" + spec.Request
+	}
+
+	runMax := doCeiling(spec.Slider) - planPaid
+	if spec.Slider == SliderCheap {
+		runMax = 0
+	}
+	return e.RunTask(ctx, RunSpec{
+		TaskID:        spec.TaskID,
+		RepoRoot:      spec.RepoRoot,
+		TaskPrompt:    taskPrompt,
+		BaseRef:       spec.BaseRef,
+		GateCmd:       saved.Plan.GateCommand(),
+		GateMode:      gate.Mode(saved.Plan.GateMode),
+		Slider:        spec.Slider,
+		MaxPaidCalls:  runMax,
+		Class:         saved.Plan.Class,
+		EntryMode:     "do",
+		PlanPaidCalls: planPaid,
+		Plan:          saved,
+		AgentTimeout:  spec.AgentTimeout,
+		GateTimeout:   spec.GateTimeout,
+		ForceProbes:   spec.ForceProbes,
+		KeepProbes:    spec.KeepProbes,
+		Config:        spec.Config,
+		OnEvent:       spec.OnEvent,
+	})
+}
