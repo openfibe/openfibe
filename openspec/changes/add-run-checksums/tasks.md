@@ -4,18 +4,18 @@
 
 ## 1. Контрольные суммы в отчёте `fibe run`
 
-- [ ] 1.1 `RunReport.ArtifactSHA256` (`json:"artifact_sha256,omitempty"`), `sha256Hex`, `(*RunReport).setArtifactSum` (design §1). Сумма `task.md` ставится в обеих точках записи `task.md` в `runTask`, в том числе при `mkErr != nil` и при ошибке записи (design §2 п. 1). Проверить замороженным `internal/core/run/checksums_test.go`: после прогона с тремя кандидатами ключ `task.md` совпадает с SHA-256 файла `task.md`; после принятой попытки `test_author` — с SHA-256 дополненного `task.md`; `task.md` только для чтения (запись не удалась) — в `report.json` сумма текста задачи этого прогона.
-- [ ] 1.2 `saveArtifacts` перестраивает суммы патчей до записи файлов и `report.json`: из карты удаляются все ключи, кроме `task.md`, затем ставятся `c<N>.patch` каждого кандидата из `Candidates` и `repair1.patch` при `Repair != nil` (design §2 п. 2). Проверить тем же файлом:
+- [x] 1.1 `RunReport.ArtifactSHA256` (`json:"artifact_sha256,omitempty"`), `sha256Hex`, `(*RunReport).setArtifactSum` (design §1). Сумма `task.md` ставится в обеих точках записи `task.md` в `runTask`, в том числе при `mkErr != nil` и при ошибке записи (design §2 п. 1). Проверить замороженным `internal/core/run/checksums_test.go`: после прогона с тремя кандидатами ключ `task.md` совпадает с SHA-256 файла `task.md`; после принятой попытки `test_author` — с SHA-256 дополненного `task.md`; `task.md` только для чтения (запись не удалась) — в `report.json` сумма текста задачи этого прогона.
+- [x] 1.2 `saveArtifacts` перестраивает суммы патчей до записи файлов и `report.json`: из карты удаляются все ключи, кроме `task.md`, затем ставятся `c<N>.patch` каждого кандидата из `Candidates` и `repair1.patch` при `Repair != nil` (design §2 п. 2). Проверить тем же файлом:
   - `JUDGE_UNAVAILABLE` на судье repair-кандидата (первый судья `all_incomplete`, `repair(1)` зелёный): ключи ровно `task.md`, `c1.patch`–`c3.patch`, `repair1.patch`, значения совпадают с файлами;
   - каталог прогона `0o555` и `c1.patch` `0o444` с содержимым прошлого прогона: в `report.json` сумма нового патча, она не совпадает с файлом;
   - повторное сохранение не оставляет ключа кандидата, которого нет в `Candidates`, и `repair1.patch` без repair-кандидата; сумма `task.md` сохраняется (`checksums_unit_test.go`).
 
 ## 2. Сверка в `fibe select`
 
-- [ ] 2.1 `ErrArtifactMismatch`, `verifyArtifact` (design §3). Сверка `task.md` (когда текст взят из него) по тем же сырым байтам до `TrimSpace`; пустой блок — без сверки. Ошибка оборачивается с подсказкой про `--spec`. Проверить замороженным `internal/core/run/select_checksums_test.go`:
+- [x] 2.1 `ErrArtifactMismatch`, `verifyArtifact` (design §3). Сверка `task.md` (когда текст взят из него) по тем же сырым байтам до `TrimSpace`; пустой блок — без сверки. Ошибка оборачивается с подсказкой про `--spec`. Проверить замороженным `internal/core/run/select_checksums_test.go`:
   - новый `task.md` при `report.json` прошлого прогона — ошибка с `errors.Is(err, ErrArtifactMismatch)`, текст называет `task.md` и `report.json`, исполнитель не вызывался, `report.json` побайтно прежний;
   - с `--spec` тот же каталог — судья вызван, получил текст из `--spec`, ветка создана.
-- [ ] 2.2 `loadCandidates` возвращает `([]swarm.CandidateResult, error)` и сверяет патчи только зелёных недисквалифицированных кандидатов. `candidateWithPatch` сверяет `repair1.patch` после чтения. Проверить тем же файлом:
+- [x] 2.2 `loadCandidates` возвращает `([]swarm.CandidateResult, error)` и сверяет патчи только зелёных недисквалифицированных кандидатов. `candidateWithPatch` сверяет `repair1.patch` после чтения. Проверить тем же файлом:
   - несовпадение `c1.patch` — ошибка, называющая `c1.patch`, без вызова судьи; `paid_calls`, `report.json`, `judge.json` и патчи побайтно прежние, ветки нет;
   - несовпадение `repair1.patch` — ошибка, называющая `repair1.patch`;
   - карта без ключа `c2.patch` при зелёном кандидате 2 — ошибка, называющая `c2.patch`;
@@ -28,7 +28,7 @@
 
 ## 3. Документы и итоговая проверка
 
-- [ ] 3.1 `DECISIONS.md`: запись D-020 (design §5): факт (D-016 follow-up итогового ревью 1 и 2, остаточный риск D-016), решение (§1–§3, решения 1–4 из `proposal.md`). В D-016 у follow-up итогового ревью (1) и (2) — пометка «**Закрыто в D-020.**». Проверить `go build ./... && go vet ./... && go test -count=1 ./...` и `gofmt -l` (пусто).
+- [x] 3.1 `DECISIONS.md`: запись D-020 (design §5): факт (D-016 follow-up итогового ревью 1 и 2, остаточный риск D-016), решение (§1–§3, решения 1–4 из `proposal.md`). В D-016 у follow-up итогового ревью (1) и (2) — пометка «**Закрыто в D-020.**». Проверить `go build ./... && go vet ./... && go test -count=1 ./...` и `gofmt -l` (пусто).
 
 ## Workflow follow-up
 

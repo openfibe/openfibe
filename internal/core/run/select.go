@@ -17,6 +17,10 @@ import (
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
+// ErrArtifactMismatch — файл каталога прогона не совпадает с контрольной суммой
+// в report.json: он от другого прогона или повреждён; fibe select не вызывает судью.
+var ErrArtifactMismatch = errors.New("файл каталога прогона не совпадает с report.json")
+
 // SelectSpec описывает входные параметры повторного выбора fibe select.
 type SelectSpec struct {
 	RepoRoot     string
@@ -82,6 +86,10 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		if rErr != nil {
 			return nil, fmt.Errorf("fibe select %s: нет текста задачи: укажите --spec, task.md в %s не найден", spec.TaskID, runDir)
 		}
+		// Сырые байты task.md сверяются до TrimSpace: те же байты, что уйдут судье.
+		if vErr := verifyArtifact(report, "task.md", taskBytes); vErr != nil {
+			return nil, fmt.Errorf("fibe select %s: %w; укажите --spec с текстом задачи или перезапустите fibe run", spec.TaskID, vErr)
+		}
 		taskPrompt = strings.TrimSpace(string(taskBytes))
 	}
 	if taskPrompt == "" {
@@ -94,7 +102,10 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	// 6. Кандидаты: только те, на которые ссылается текущий report.json; патчи подгружаем с диска.
-	candidates := loadCandidates(report, runDir)
+	candidates, cErr := loadCandidates(report, runDir)
+	if cErr != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, cErr)
+	}
 	// Непригодный repair-кандидат — отдельная ошибка с упоминанием repair до вызова
 	// судьи, а не общий отказ «нет зелёных кандидатов» (design.md §6, «Исходы»).
 	repairCands, repErr := candidateWithPatch(report, runDir)
@@ -289,10 +300,28 @@ func saveSelectArtifacts(rep *RunReport) error {
 	return os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644)
 }
 
+// verifyArtifact сверяет содержимое data файла name с report.ArtifactSHA256.
+// Отчёт без карты (создан до контрольных сумм) не сверяется.
+func verifyArtifact(report *RunReport, name string, data []byte) error {
+	if len(report.ArtifactSHA256) == 0 {
+		return nil
+	}
+	sum, ok := report.ArtifactSHA256[name]
+	if !ok {
+		return fmt.Errorf("%w: %s — в artifact_sha256 нет контрольной суммы", ErrArtifactMismatch, name)
+	}
+	if sha256Hex(data) != sum {
+		return fmt.Errorf("%w: %s — SHA-256 не совпадает (файл другого прогона или повреждён)", ErrArtifactMismatch, name)
+	}
+	return nil
+}
+
 // loadCandidates подгружает патчи и выводы гейта in-place в кандидатов отчёта
 // (Patch у CandidateResult не сериализуется, для судьи и сборки ветки нужен текст патча)
-// и возвращает зелёных недисквалифицированных кандидатов.
-func loadCandidates(report *RunReport, runDir string) []swarm.CandidateResult {
+// и возвращает зелёных недисквалифицированных кандидатов. Контрольные суммы патчей
+// сверяются только у кандидатов, которые попадут в возвращаемый список (судья получает
+// именно их), в порядке report.Candidates; первой возвращается первая ошибка сверки.
+func loadCandidates(report *RunReport, runDir string) ([]swarm.CandidateResult, error) {
 	out := make([]swarm.CandidateResult, 0, len(report.Candidates))
 	for i := range report.Candidates {
 		c := &report.Candidates[i]
@@ -308,9 +337,12 @@ func loadCandidates(report *RunReport, runDir string) []swarm.CandidateResult {
 		if !c.GatePassed || c.DQ != "" {
 			continue
 		}
+		if vErr := verifyArtifact(report, prefix+".patch", patch); vErr != nil {
+			return nil, vErr
+		}
 		out = append(out, *c)
 	}
-	return out
+	return out, nil
 }
 
 // candidateWithPatch возвращает repair-кандидата с подгруженным патчем, но только
@@ -332,6 +364,9 @@ func candidateWithPatch(report *RunReport, runDir string) ([]swarm.CandidateResu
 	patch, rErr := os.ReadFile(filepath.Join(runDir, "repair1.patch"))
 	if rErr != nil {
 		return nil, fmt.Errorf("патч repair1.patch не читается: %w", rErr)
+	}
+	if vErr := verifyArtifact(report, "repair1.patch", patch); vErr != nil {
+		return nil, vErr
 	}
 	rep.Patch = string(patch)
 	if log, lErr := os.ReadFile(filepath.Join(runDir, "repair1.gate.log")); lErr == nil {
