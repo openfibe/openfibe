@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -345,19 +346,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		resByCand := make(map[int]string, len(opts.Groups))
 		allCompileErr := true
 
-		pkgDir := filepath.ToSlash(filepath.Dir(rel))
-		pkgArg := "."
-		if pkgDir != "." && pkgDir != "" {
-			pkgArg = "./" + pkgDir
-		}
-
-		// Фильтр -run считается один раз на файл: в ячейке выполняются только
-		// тесты этого зонда, а не все тесты пакета. Неразбираемый файл идёт
-		// без фильтра — сборка всё равно упадёт (compile_error).
-		cmd := "go test -count=1 " + pkgArg
-		if pattern, ok := probeRunFilter(content); ok {
-			cmd = "go test -count=1 -run '" + pattern + "' " + pkgArg
-		}
+		cmd := probeCellCmd(rel, content)
 
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
@@ -407,8 +396,38 @@ func isProbeFileName(rel string) bool {
 	return strings.HasPrefix(base, "fibe_probe_") && strings.HasSuffix(base, "_test.go")
 }
 
+// buildFailureRe сопоставляет только итоговую строку go test о провале пакета:
+// «FAIL <пакет> [build failed]» или «FAIL <пакет> [setup failed]» с начала строки.
+// Путь пакета может содержать пробелы: go печатает его как есть, даже когда каталог —
+// недопустимый путь импорта («FAIL example.com/demo/odd dir [setup failed]»), поэтому
+// путь — «.+», а не «\S+». Эти слова внутри лога теста — обычный провал теста, не ошибка сборки.
+var buildFailureRe = regexp.MustCompile("(?m)^FAIL[ \t]+.+ \\[(build|setup) failed\\]\\s*$")
+
 func isBuildFailure(output string) bool {
-	return strings.Contains(output, "build failed") || strings.Contains(output, "[setup failed]")
+	return buildFailureRe.MatchString(output)
+}
+
+// shellQuote берёт строку в одинарные кавычки по правилам POSIX shell:
+// одинарная кавычка внутри заменяется закрытием кавычек, экранированием и открытием.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// probeCellCmd собирает команду ячейки матрицы зондов: пакет — «.» для зонда
+// в корне, иначе экранированный каталог файла зонда (путь пишет probe_author,
+// то есть ответ модели; символы оболочки в имени каталога не должны исполняться).
+// Фильтр -run считается один раз на файл: в ячейке выполняются только тесты
+// этого зонда, а не все тесты пакета. Неразбираемый файл идёт без фильтра —
+// сборка всё равно упадёт (compile_error).
+func probeCellCmd(rel string, content []byte) string {
+	pkg := "."
+	if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." && dir != "" {
+		pkg = shellQuote("./" + dir)
+	}
+	if pattern, ok := probeRunFilter(content); ok {
+		return "go test -count=1 -run '" + pattern + "' " + pkg
+	}
+	return "go test -count=1 " + pkg
 }
 
 // probeRunFilter возвращает значение флага -run для файла зонда: регулярное
