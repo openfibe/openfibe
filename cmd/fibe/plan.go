@@ -303,6 +303,6 @@ func planSummary(s *planner.Saved) string {
 // (кандидаты, test_author, судья, зонды — design §5) и строка платных вызовов с планом.
 func printDoSummary(w io.Writer, rep *run.RunReport) {
 	printRunSummary(rep)
-	fmt.Fprintf(w, "Платных вызовов: %d (на план: %d, потолок прогона: %d)\n",
+	fmt.Fprintf(w, "Всего платных вызовов с планом: %d (на план: %d, потолок прогона: %d)\n",
 		rep.PaidCalls+rep.PlanPaidCalls, rep.PlanPaidCalls, rep.MaxPaidCalls)
 }

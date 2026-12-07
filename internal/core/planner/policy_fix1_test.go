@@ -48,6 +48,16 @@ func TestCheckPolicyGateCmdOnlyFromConfig(t *testing.T) {
 
 func TestValidatePkgCharWhitelist(t *testing.T) {
 	repo := plRepo(t)
+	// Каталоги существуют и содержат .go-файл: отвергнуть их может только белый список.
+	for _, name := range []string{"ca(lc)", "calc*", "ca~lc", "calc#", "ca{l}c", "calc\t"} {
+		dir := filepath.Join(repo, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, pkg := range []string{"./calc\t", "./calc\n", "./ca(lc)", "./calc*", "./ca~lc", "./calc#", "./ca{l}c"} {
 		p := validPlan()
 		p.Pkgs = []string{pkg}

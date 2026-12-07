@@ -29,7 +29,7 @@ func pfWorktrees(t *testing.T, dir string) int {
 }
 
 func TestTaskIDMustBeSafe(t *testing.T) {
-	for _, id := range []string{"../esc", "a/b", ".hidden", "-x", "a b"} {
+	for _, id := range []string{"../esc", "a/b", ".hidden", "-x", "a b", "fix.", "x.lock"} {
 		if err := ValidateTaskID(id); err == nil {
 			t.Fatalf("идентификатор %q должен отвергаться", id)
 		}
@@ -71,16 +71,18 @@ func TestDoTaskSavedPlanUnsafeFields(t *testing.T) {
 	for name, mut := range map[string]func(*planner.Saved){
 		"task_id": func(s *planner.Saved) { s.TaskID = "../../escape" },
 		"slider":  func(s *planner.Saved) { s.Slider = "turbo" },
+		"slider ": func(s *planner.Saved) { s.Slider = "cheap " },
 	} {
 		repoDir := plRepo(t)
 		ex := &plExec{}
 		saved := &planner.Saved{Plan: plPlan(), TaskID: "ok", Slider: "balanced", Request: plRequest}
 		mut(saved)
 		spec := plDoSpec(repoDir, "")
-		spec.Slider = "" // ползунок не задан флагом: берётся из файла
+		// Как cmdDo без флага ползунка: в DoSpec приходит ползунок из файла.
+		spec.Slider = Slider(saved.Slider)
 		spec.Plan = saved
 		rep, err := NewEngine(ex, uxProber()).DoTask(context.Background(), spec)
-		if rep != nil || err == nil || !strings.Contains(err.Error(), name) {
+		if rep != nil || err == nil || !strings.Contains(err.Error(), strings.TrimSpace(name)) {
 			t.Fatalf("%s из файла плана должен проверяться: %v, %v", name, rep, err)
 		}
 		if ex.local != 0 || ex.judgeCall != 0 {
@@ -136,7 +138,7 @@ func TestDoTaskRunFailureKeepsPlan(t *testing.T) {
 		t.Fatalf("подготовка: ожидали отказ предполётной проверки, отчёт %+v", rep)
 	}
 	if rep != nil {
-		t.Skip("прогон создал отчёт: план и вызовы видны в нём")
+		t.Fatalf("подготовка: предполётная проверка должна отказать до отчёта, отчёт %+v", rep)
 	}
 	path := plFile(repoDir, "d-keep")
 	if !strings.Contains(err.Error(), "1") || !strings.Contains(err.Error(), path) {

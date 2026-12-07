@@ -52,7 +52,7 @@
 ### Modified Capabilities
 
 - `cli-run`: ADDED «Допустимый идентификатор задачи» (решение 11).
-- `decision-journal` (после архива `add-journal-store`): MODIFIED «Содержимое строки журнала» — `entry_mode` принимает `run` или `do`, `paid_calls` строки включает вызовы планировщика. Для `fibe run` значения не меняются. `entry_mode`, `plan_paid_calls` и `plan.json` в каталоге прогона — расширение отчёта, описанное в `autonomous-plan`; требования `cli-run` не меняются.
+- `decision-journal` (после архива `add-journal-store`): MODIFIED «Содержимое строки журнала» — `entry_mode` принимает `run` или `do`, `paid_calls` строки включает вызовы планировщика. Для `fibe run` значения не меняются. `entry_mode`, `plan_paid_calls` и `plan.json` в каталоге прогона — расширение отчёта, описанное в `autonomous-plan`; остальные требования `cli-run` не меняются (кроме ADDED «Допустимый идентификатор задачи»).
 
 ## Impact
 

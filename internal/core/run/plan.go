@@ -270,9 +270,6 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 				return nil, fmt.Errorf("%w: сохранённый план: task_id: %w", ErrPlanFailed, err)
 			}
 		}
-		if spec.Slider == "" && spec.Plan.Slider != "" && !validSlider(Slider(spec.Plan.Slider)) {
-			return nil, fmt.Errorf("%w: сохранённый план: slider %q: допустимы cheap, balanced, quality", ErrPlanFailed, spec.Plan.Slider)
-		}
 		errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot)
 		errs = append(errs, planner.CheckPolicy(spec.Plan.Plan, planPolicy(spec.Config))...)
 		if len(errs) > 0 {
@@ -291,6 +288,11 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			spec.Slider = Slider(spec.Plan.Slider)
 		}
 		saved = spec.Plan
+	}
+	// Ползунок проверяется всегда: cmdDo подставляет ползунок файла сам,
+	// и опечатка вроде "cheap " не должна молча давать потолок balanced.
+	if spec.Slider != "" && !validSlider(spec.Slider) {
+		return nil, fmt.Errorf("%w: slider %q: допустимы cheap, balanced, quality", ErrPlanFailed, spec.Slider)
 	}
 	spec.PlanSpec = normalizePlanSpec(spec.PlanSpec)
 	if err := ValidateTaskID(spec.TaskID); err != nil {
@@ -356,9 +358,10 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 // .fibe/runs/<id>, .fibe/plans/<id>.json и имени ветки fibe/<id>.
 var taskIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// ValidateTaskID проверяет идентификатор задачи (правка по ревью 46b8f7f).
+// ValidateTaskID проверяет идентификатор задачи (правка по ревью 46b8f7f):
+// кроме символов — окончания, которые git не принимает в имени ветки (".", ".lock").
 func ValidateTaskID(id string) error {
-	if !taskIDRe.MatchString(id) || strings.Contains(id, "..") {
+	if !taskIDRe.MatchString(id) || strings.Contains(id, "..") || strings.HasSuffix(id, ".") || strings.HasSuffix(id, ".lock") {
 		return fmt.Errorf("недопустимый идентификатор задачи %q: буквы, цифры и . _ -, первым — буква или цифра", id)
 	}
 	return nil
