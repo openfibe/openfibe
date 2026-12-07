@@ -97,7 +97,7 @@
 
 #### Scenario: Отчёт пригоден для повторного выбора
 - **WHEN** прогон завершился любым статусом после предполётной проверки
-- **THEN** `report.json` MUST содержать поля `base_sha`, `frozen_sha`, `max_paid_calls` и `artifact_sha256` (с ключом `task.md`), а `task.md` MUST совпадать с текстом задачи, переданным в прогон, — после принятой попытки `test_author` дополненным строкой со списком её файлов (см. `test-authoring`)
+- **THEN** `report.json` MUST содержать поля `base_sha`, `frozen_sha`, `max_paid_calls` и `artifact_sha256` (с ключом `task.md`), а `task.md` MUST совпадать с текстом задачи, переданным в прогон, — дополненным блоком внедрённых скиллов, если они выбраны (см. `agent-skills`), и после принятой попытки `test_author` строкой со списком её файлов (см. `test-authoring`)
 
 ### Requirement: Повторный выбор `fibe select <task-id>`
 Команда `fibe select <task-id>` SHALL для прогона со статусом `JUDGE_UNAVAILABLE` заново вызвать кросс-семейного судью по зелёным недисквалифицированным кандидатам, перечисленным в его `report.json` (а если в нём есть repair-кандидат — только по нему; патчи — из `.fibe/runs/<task-id>/`), и при `winner` собрать ветку `fibe/<task-id>`, не запуская локальных кандидатов, `repair(1)`, зондов и эскалации. Флаги: `--repo`, `--spec`, `--timeout`, `--json` (как у `fibe run`).
