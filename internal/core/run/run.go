@@ -20,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -199,7 +200,11 @@ type Engine struct {
 // NewEngine создаёт Engine с явной передачей зависимостей.
 func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	if exec == nil {
-		exec = executor.NewCLIExecutor("")
+		// По умолчанию исполнитель выбирается полем профиля Profile.Executor (design §12).
+		exec = executor.Dispatch{
+			CLI:    executor.NewCLIExecutor(""),
+			Native: native.New(native.Options{}),
+		}
 	}
 	if prober == nil {
 		prober = stand.NewClient(nil)
@@ -1089,7 +1094,13 @@ func saveArtifacts(rep *RunReport) error {
 			errs = append(errs, err)
 		}
 		if len(c.RawOutput) > 0 {
-			_ = os.WriteFile(filepath.Join(rep.RunDir, prefix+".raw.json"), c.RawOutput, 0o644)
+			// Транскрипт нативного агента содержит вывод инструментов (в том числе
+			// terminal, мимо фильтра секретов) — файл читает только владелец. Файл
+			// прошлого прогона с тем же id удаляется до записи: иначе новый транскрипт
+			// лёг бы в файл со старыми правами 0644.
+			rawPath := filepath.Join(rep.RunDir, prefix+".raw.json")
+			_ = os.Remove(rawPath)
+			_ = os.WriteFile(rawPath, c.RawOutput, 0o600)
 		}
 	}
 	// Файлы repair-кандидата читает fibe select после repair(1) — их сбой записи
