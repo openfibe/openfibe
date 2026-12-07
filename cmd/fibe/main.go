@@ -212,6 +212,41 @@ func printEventProgress() func(run.Event) {
 	}
 }
 
+// printCmdError печатает ошибку в w: если текст уже начинается с имени команды
+// (fibe select, fibe run), печатается как есть; иначе добавляется префикс «cmd: ».
+func printCmdError(w io.Writer, cmd string, err error) {
+	msg := err.Error()
+	if !strings.HasPrefix(msg, cmd) {
+		msg = cmd + ": " + msg
+	}
+	fmt.Fprintln(w, msg)
+}
+
+// parseSelectArgs разбирает аргументы fibe select: идентификатор — позиционный
+// аргумент или --id, флаги после идентификатора тоже разбираются.
+// Пустой --id считается незаданным; непустой --id вместе с позиционным — позиционный лишний.
+func parseSelectArgs(fs *flag.FlagSet, args []string) (string, error) {
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	idFlag := func() string { return strings.TrimSpace(fs.Lookup("id").Value.String()) }
+	if fs.NArg() == 0 {
+		return idFlag(), nil
+	}
+	id := strings.TrimSpace(fs.Arg(0))
+	// Флаги после идентификатора разбираем вторым проходом.
+	if err := fs.Parse(fs.Args()[1:]); err != nil {
+		return "", err
+	}
+	if fs.NArg() > 0 {
+		return "", fmt.Errorf("лишние аргументы: %s", strings.Join(fs.Args(), " "))
+	}
+	if idFlag() != "" {
+		return "", fmt.Errorf("лишние аргументы: %s", id)
+	}
+	return id, nil
+}
+
 type multiFlag []string
 
 func (m *multiFlag) String() string { return strings.Join(*m, ",") }
@@ -357,7 +392,7 @@ func cmdRun(args []string) int {
 	}
 	interrupted := ctx.Err() != nil
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fibe run: %v\n", err)
+		printCmdError(os.Stderr, "fibe run", err)
 		return runExitCode(rep, err, interrupted)
 	}
 	return runExitCode(rep, nil, interrupted)
@@ -372,15 +407,13 @@ func cmdSelect(args []string) int {
 		specPath   = fs.String("spec", "", "путь к файлу спецификации задачи (переопределяет task.md прогона)")
 		timeoutMin = fs.Int("timeout", 20, "таймаут вызова судьи в минутах")
 		jsonOut    = fs.Bool("json", false, "вывести отчёт в формате JSON")
-		taskID     = fs.String("id", "", "идентификатор задачи (альтернатива позиционному аргументу)")
 	)
+	fs.String("id", "", "идентификатор задачи (альтернатива позиционному аргументу)")
 
-	if err := fs.Parse(args); err != nil {
+	id, parseErr := parseSelectArgs(fs, args)
+	if parseErr != nil {
+		printCmdError(os.Stderr, "fibe select", parseErr)
 		return 2
-	}
-	id := strings.TrimSpace(*taskID)
-	if id == "" && fs.NArg() > 0 {
-		id = strings.TrimSpace(fs.Arg(0))
 	}
 	if id == "" {
 		fmt.Fprintln(os.Stderr, "fibe select: укажите <task-id> позиционным аргументом или через --id")
@@ -438,7 +471,7 @@ func cmdSelect(args []string) int {
 	}
 	interrupted := ctx.Err() != nil
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fibe select: %v\n", err)
+		printCmdError(os.Stderr, "fibe select", err)
 		return runExitCode(rep, err, interrupted)
 	}
 	return runExitCode(rep, nil, interrupted)
@@ -492,6 +525,9 @@ func printRunSummary(rep *run.RunReport) {
 	}
 	if rep.Repair != nil {
 		fmt.Printf("  repair1: gate=%v dq=%q lines=%d\n", rep.Repair.GatePassed, rep.Repair.DQ, rep.Repair.DiffLines)
+	}
+	if rep.RepairError != "" {
+		fmt.Printf("  repair(1): ошибка: %s\n", rep.RepairError)
 	}
 	if rep.Escalated {
 		if rep.Escalation != nil {

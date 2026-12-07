@@ -138,22 +138,24 @@ type RunReport struct {
 	TestAuthor *TestAuthorReport `json:"test_author,omitempty"`
 	// Skills и SkillWarnings — внедрённые скиллы и их предупреждения
 	// (без скиллов поля отсутствуют).
-	Skills         []skills.Applied        `json:"skills,omitempty"`
-	SkillWarnings  []string                `json:"skill_warnings,omitempty"`
-	Candidates     []swarm.CandidateResult `json:"candidates"`
-	Repair         *swarm.CandidateResult  `json:"repair,omitempty"`
-	Probes         *selector.ProbeMatrix   `json:"probes,omitempty"`
-	Judge          *selector.JudgeVerdict  `json:"judge,omitempty"`
-	Escalated      bool                    `json:"escalated,omitempty"`
-	Escalation     *swarm.CandidateResult  `json:"escalation,omitempty"`
-	AuthorFamily   string                  `json:"author_family,omitempty"`
-	AdvisoryCritic string                  `json:"advisory_critic,omitempty"`
-	WinnerIndex    int                     `json:"winner_index,omitempty"`
-	PaidCalls      int                     `json:"paid_calls"`
-	LocalInTokens  int                     `json:"local_in_tokens"`
-	LocalOutTokens int                     `json:"local_out_tokens"`
-	WallSeconds    float64                 `json:"wall_sec"`
-	RunDir         string                  `json:"run_dir"`
+	Skills        []skills.Applied        `json:"skills,omitempty"`
+	SkillWarnings []string                `json:"skill_warnings,omitempty"`
+	Candidates    []swarm.CandidateResult `json:"candidates"`
+	Repair        *swarm.CandidateResult  `json:"repair,omitempty"`
+	// RepairError — текст ошибки repair(1) (без ошибки — поле отсутствует).
+	RepairError    string                 `json:"repair_error,omitempty"`
+	Probes         *selector.ProbeMatrix  `json:"probes,omitempty"`
+	Judge          *selector.JudgeVerdict `json:"judge,omitempty"`
+	Escalated      bool                   `json:"escalated,omitempty"`
+	Escalation     *swarm.CandidateResult `json:"escalation,omitempty"`
+	AuthorFamily   string                 `json:"author_family,omitempty"`
+	AdvisoryCritic string                 `json:"advisory_critic,omitempty"`
+	WinnerIndex    int                    `json:"winner_index,omitempty"`
+	PaidCalls      int                    `json:"paid_calls"`
+	LocalInTokens  int                    `json:"local_in_tokens"`
+	LocalOutTokens int                    `json:"local_out_tokens"`
+	WallSeconds    float64                `json:"wall_sec"`
+	RunDir         string                 `json:"run_dir"`
 	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
@@ -645,8 +647,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return interruptedReport(report, ctxErr, t0)
 		}
-		em.candDone(rep)
 		if rErr == nil {
+			em.candDone(rep)
 			report.Repair = &rep
 			report.LocalInTokens += rep.InputTokens
 			report.LocalOutTokens += rep.OutputTokens
@@ -685,6 +687,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					}
 				}
 			}
+		} else {
+			// Ошибка repair(1) не прерывает прогон: фиксируем её в отчёте.
+			report.RepairError = rErr.Error()
 		}
 	}
 
@@ -706,12 +711,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return interruptedReport(report, ctxErr, t0)
 			}
-			em.candDone(esc)
 			if eErr != nil {
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
 				return report, saveJoin(saveArtifacts, report, fmt.Errorf("платная эскалация escalate(1): %w", eErr))
 			}
+			em.candDone(esc)
 			report.Escalation = &esc
 			if esc.GatePassed && esc.DQ == "" {
 				verdict = &selector.JudgeVerdict{
