@@ -624,6 +624,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					report.WallSeconds = time.Since(t0).Seconds()
 					return report, saveJoin(saveArtifacts, report, err)
 				}
+				// Вердикт судьи роя попадает в отчёт сразу: при отказе, ошибке или
+				// прерывании на шаге repair он не теряется (его заменит только
+				// вердикт судьи repair-кандидата, --cheap или итог эскалации).
+				report.Judge = verdict
 			}
 		}
 	}
@@ -957,12 +961,12 @@ func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunRepor
 
 // judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,
 // причина в отчёте, артефакты сохранены; repair(1) и эскалация не запускаются.
+// Вердикт судьи роя сохраняется: fibe select допрогонит выбор с уже оплаченным разбором.
 // Сбой записи делает исход ошибкой выполнения: отчёт на диске не соответствует реальности.
 func (e *Engine) judgeUnavailable(report *RunReport, err error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusJudgeUnavailable
 	report.JudgeUnavailable = err.Error()
 	report.Error = ""
-	report.Judge = nil
 	report.WallSeconds = time.Since(t0).Seconds()
 	return report, saveJoin(saveArtifacts, report, nil)
 }
@@ -1005,7 +1009,7 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 }
 
 // ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта
-// кандидатов роя и repair-кандидата).
+// кандидатов роя и repair-кандидата, judge.json).
 var ErrSaveArtifacts = errors.New("сохранение артефактов прогона")
 
 // writeOrRemove записывает файл каталога прогона. При ошибке записи удаляет то,
@@ -1109,10 +1113,15 @@ func saveArtifacts(rep *RunReport) error {
 	if rep.AdvisoryCritic != "" {
 		_ = os.WriteFile(filepath.Join(rep.RunDir, "advisory_critic.txt"), []byte(rep.AdvisoryCritic), 0o644)
 	}
+	// judge.json читает fibe select после JUDGE_UNAVAILABLE: его сбой записи так же
+	// возвращается как сбой сохранения; не записавшийся файл удаляется, чтобы на его
+	// месте не остался judge.json прошлого прогона, противоречащий report.json.
 	if rep.Judge != nil {
 		jBytes, err := json.MarshalIndent(rep.Judge, "", "  ")
 		if err == nil {
-			_ = os.WriteFile(filepath.Join(rep.RunDir, "judge.json"), jBytes, 0o644)
+			if err := writeOrRemove(filepath.Join(rep.RunDir, "judge.json"), jBytes); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	rBytes, err := json.MarshalIndent(rep, "", "  ")
