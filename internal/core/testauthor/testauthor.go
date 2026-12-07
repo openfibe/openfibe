@@ -5,11 +5,10 @@ package testauthor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -132,7 +131,8 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 - Реализацию не пиши.
 - Тест должен падать на текущем коде, потому что требуемого поведения ещё нет.
 - Новые символы называй так, как они названы в задаче.
-- Не запускай git commit.`, opts.TaskPrompt)
+- Не запускай git commit.
+- Не создавай символические ссылки.`, opts.TaskPrompt)
 
 	// 3. Запуск агента.
 	res, err := exec.Run(ctx, executor.ExecRequest{
@@ -165,21 +165,27 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		return a, fmt.Errorf("перечень изменений test_author: %w", err)
 	}
 	ignored := append(append([]string{}, changes.Modified...), changes.Deleted...)
+	fileMap := make(map[string][]byte, len(changes.Added))
 	for _, rel := range changes.Added {
-		// Учитываются только обычные файлы: по пути агента может стоять
-		// символическая ссылка или каталог (вложенный git-репозиторий), и
-		// os.ReadFile прочитал бы цель ссылки с хоста и закоммитил её, а
-		// ссылка на каталог дала бы системную ошибку шага. Такие пути (в том
-		// числе при ошибке Lstat) отбрасываются при любом имени.
-		if fi, lErr := os.Lstat(filepath.Join(ws.Path, filepath.FromSlash(rel))); lErr != nil || !fi.Mode().IsRegular() {
+		if !isNewTestPath(rel) {
 			ignored = append(ignored, rel)
 			continue
 		}
-		if isNewTestPath(rel) {
-			a.Files = append(a.Files, rel)
-		} else {
+		// Новые файлы читаются из индекса git (ChangesSince уже выполнил
+		// git add -A), а не с диска: символическая ссылка на файле хоста не
+		// раскрывается, и окна между проверкой типа файла и чтением нет
+		// (follow-up D-019). Не обычный файл — отбрасывается при любом имени.
+		data, rErr := ws.ReadStaged(ctx, rel)
+		if errors.Is(rErr, gitx.ErrNotRegularFile) {
 			ignored = append(ignored, rel)
+			continue
 		}
+		if rErr != nil {
+			a.DurationSec = time.Since(start).Seconds()
+			return a, fmt.Errorf("чтение нового файла %s: %w", rel, rErr)
+		}
+		a.Files = append(a.Files, rel)
+		fileMap[rel] = data
 	}
 	sort.Strings(a.Files)
 	sort.Strings(ignored)
@@ -196,15 +202,6 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	}
 	if !hasTest {
 		return reject("новых тестов нет")
-	}
-	fileMap := make(map[string][]byte, len(a.Files))
-	for _, rel := range a.Files {
-		data, rErr := os.ReadFile(filepath.Join(ws.Path, filepath.FromSlash(rel)))
-		if rErr != nil {
-			a.DurationSec = time.Since(start).Seconds()
-			return a, fmt.Errorf("чтение нового файла %s: %w", rel, rErr)
-		}
-		fileMap[rel] = data
 	}
 	fset := token.NewFileSet()
 	for _, rel := range a.Files {
