@@ -100,9 +100,13 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 }
 
 // reportExecutor выбирает исполнителя строки журнала (add-journal-executor, design §5):
-// исполнитель первого кандидата локальной полосы, иначе первого кандидата;
+// LocalExecutor отчёта; у отчёта без него — исполнитель первого кандидата
+// локальной полосы, иначе первого кандидата;
 // пустой Executor кандидата (отчёт до этой версии) — cli.
 func reportExecutor(rep *RunReport) string {
+	if rep.LocalExecutor != "" {
+		return rep.LocalExecutor
+	}
 	exec := ""
 	if len(rep.Candidates) > 0 {
 		exec = rep.Candidates[0].Executor
@@ -137,4 +141,12 @@ func (e *Engine) recordJournal(ctx context.Context, rep *RunReport, repoRoot str
 	if uErr := e.journal.Upsert(wctx, journalEntry(rep, repo)); uErr != nil {
 		rep.JournalError = uErr.Error()
 	}
+}
+
+// localExecutorOf — исполнитель локального профиля: Executor профиля, при пустом — cli.
+func localExecutorOf(p config.Profile) string {
+	if p.Executor == "" {
+		return config.ExecutorCLI
+	}
+	return p.Executor
 }
