@@ -160,7 +160,7 @@ var schemas = map[string]json.RawMessage{
 		`{"pattern":`+strProp("шаблон пути; сегмент ** совпадает с любым числом каталогов")+`}`,
 		jsonQuote("pattern")),
 	"terminal": schema(
-		`{"command":`+strProp("одна команда для sh -c в корне рабочей копии")+`}`,
+		`{"command":`+strProp("одна команда без шелла в корне рабочей копии")+`}`,
 		jsonQuote("command")),
 	"attempt_completion": schema(
 		`{"result":`+strProp("итог работы агента")+`}`,
@@ -173,7 +173,7 @@ var descriptions = map[string]string{
 	"edit_file":          "Заменить фрагмент old_string на new_string в файле: точная замена, при отсутствии точного вхождения — единственный блок строк без учёта отступов.",
 	"grep":               "Поиск по содержимому файлов рабочей копии регулярным выражением Go; результат — строки путь:номер:текст.",
 	"glob":               "Поиск файлов по шаблону пути; сегмент ** совпадает с любым числом каталогов.",
-	"terminal":           "Исполнить одну команду через sh -c в корне рабочей копии со сроком; композиции (;, &&, |, >) запрещены, команды — из белого списка.",
+	"terminal":           "Исполнить одну команду в корне рабочей копии со сроком; команда исполняется без шелла: кавычки, `$` и шаблоны `*` не поддерживаются, композиции (;, &&, |, >) запрещены, команды — из белого списка.",
 	"attempt_completion": "Завершить работу агента, сообщив итог.",
 }
 
@@ -255,8 +255,8 @@ type readFileInput struct {
 }
 
 type writeFileInput struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path    string  `json:"path"`
+	Content *string `json:"content"`
 }
 
 type editFileInput struct {
@@ -291,20 +291,20 @@ func (s *Set) resolve(p string, write bool) (string, error) {
 		abs = filepath.Join(s.root, p)
 	}
 	abs = filepath.Clean(abs)
-	// Абсолютный путь проверяется против корня в обоих обличьях: вызывающий
-	// может передать путь через разрешённую ссылку (/var против /private/var).
+	// Абсолютный путь принимается, если внутри корня в любой из двух форм:
+	// вызывающий может передать путь и «как задан», и через разрешённую
+	// ссылку (/var против /private/var).
 	if filepath.IsAbs(p) {
-		if err := checkInside(s.rootRaw, abs, p); err != nil {
-			return "", err
+		if errRaw := checkInside(s.rootRaw, abs, p); errRaw != nil {
+			if err := checkInside(s.root, abs, p); err != nil {
+				return "", errRaw
+			}
 		}
 	} else if err := checkInside(s.root, abs, p); err != nil {
 		return "", err
 	}
 	if write {
-		rel, relErr := filepath.Rel(s.root, abs)
-		if relErr == nil && (rel == ".git" || strings.HasPrefix(rel, ".git"+string(os.PathSeparator))) {
-			return "", fmt.Errorf("запись в %q запрещена: каталог .git", p)
-		}
+		// Запись через путь-ссылку запрещена: цель могла бы уйти из-под контроля.
 		if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("путь %q: запись через символическую ссылку запрещена", p)
 		}
@@ -334,6 +334,18 @@ func (s *Set) resolve(p string, write bool) (string, error) {
 	if err := checkInside(s.root, resolved, p); err != nil {
 		return "", err
 	}
+	if write {
+		// Запрет .git проверяется по РАЗРЕШЁННОМУ пути и по любому компоненту
+		// без учёта регистра: ловит ссылку g -> .git, .GIT на нечувствительной
+		// к регистру ФС и вложенный sub/.git.
+		if rel, relErr := filepath.Rel(s.root, resolved); relErr == nil {
+			for _, c := range strings.Split(rel, string(os.PathSeparator)) {
+				if strings.EqualFold(c, ".git") {
+					return "", fmt.Errorf("запись в .git запрещена: %s", p)
+				}
+			}
+		}
+	}
 	return resolved, nil
 }
 
@@ -348,6 +360,9 @@ func checkInside(root, abs, original string) error {
 // --- файлы секретов (дизайн §8) ----------------------------------------------------
 
 func isSecret(name string) bool {
+	// Имя сравнивается в нижнем регистре: на macOS ФС нечувствительна
+	// к регистру, .ENV — тот же файл, что .env.
+	name = strings.ToLower(name)
 	if name == ".env" || strings.HasPrefix(name, ".env.") {
 		return true
 	}
@@ -371,12 +386,14 @@ func (s *Set) readFile(input json.RawMessage) Result {
 	if isSecret(filepath.Base(abs)) {
 		return errRes(fmt.Errorf("файл %q — секрет: чтение запрещено", in.Path))
 	}
-	fi, err := os.Lstat(abs)
+	// Только обычный файл и до открытия: каталог, именованный канал или
+	// устройство иначе подвесили бы цикл на открытии.
+	fi, err := os.Stat(abs)
 	if err != nil {
 		return errRes(fmt.Errorf("файл %q: %w", in.Path, err))
 	}
-	if fi.IsDir() {
-		return errRes(fmt.Errorf("%q — каталог: read_file читает только файлы", in.Path))
+	if !fi.Mode().IsRegular() {
+		return errRes(fmt.Errorf("%q — не обычный файл: read_file читает только обычные файлы", in.Path))
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
@@ -422,6 +439,10 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	if bad := badInput("write_file", input, &in); bad != nil {
 		return *bad
 	}
+	// Без поля content файл не трогается: иначе он молча обнулился бы.
+	if in.Content == nil {
+		return errRes(errors.New("write_file: не задан content"))
+	}
 	abs, err := s.resolve(in.Path, true)
 	if err != nil {
 		return errRes(err)
@@ -429,10 +450,10 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errRes(fmt.Errorf("каталоги для %q: %w", in.Path, err))
 	}
-	if err := os.WriteFile(abs, []byte(in.Content), 0o644); err != nil {
+	if err := os.WriteFile(abs, []byte(*in.Content), 0o644); err != nil {
 		return errRes(fmt.Errorf("запись %q: %w", in.Path, err))
 	}
-	return Result{Content: fmt.Sprintf("записано %d байт в %s", len(in.Content), filepath.ToSlash(in.Path))}
+	return Result{Content: fmt.Sprintf("записано %d байт в %s", len(*in.Content), filepath.ToSlash(in.Path))}
 }
 
 // --- edit_file (дизайн §3) ---------------------------------------------------------------
@@ -448,6 +469,14 @@ func (s *Set) editFile(input json.RawMessage) Result {
 	abs, err := s.resolve(in.Path, true)
 	if err != nil {
 		return errRes(err)
+	}
+	// Только обычный файл и до чтения: именованный канал иначе подвесил бы цикл.
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return errRes(fmt.Errorf("файл %q: %w", in.Path, err))
+	}
+	if !fi.Mode().IsRegular() {
+		return errRes(fmt.Errorf("%q — не обычный файл: edit_file правит только обычные файлы", in.Path))
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
@@ -543,7 +572,9 @@ func (s *Set) grep(input json.RawMessage) Result {
 			}
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 || isSecret(d.Name()) {
+		// Только обычные файлы: ссылки, каналы и устройства пропускаем —
+		// чтение канала подвесило бы обход.
+		if !d.Type().IsRegular() || isSecret(d.Name()) {
 			return nil
 		}
 		if in.Glob != "" {
@@ -686,6 +717,11 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	if len(words) == 0 {
 		return errRes(errors.New("пустая команда"))
 	}
+	// Команда исполняется без шелла, но кавычки и подстановки в входе всё равно
+	// означают попытку обхода разбора слов ('-delete', -de\lete, ${IFS}).
+	if slices.ContainsFunc(words, func(w string) bool { return strings.ContainsAny(w, "'\"\\$") }) {
+		return errRes(errors.New("кавычки и подстановки шелла не поддерживаются"))
+	}
 	allow := s.allow
 	if len(allow) == 0 {
 		allow = modeWhitelist[s.mode]
@@ -696,13 +732,20 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
-	res, err := proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
+	// Исполнение без шелла: слова становятся аргументами программы напрямую,
+	// шаблоны `*` не раскрываются (для поиска файлов есть glob).
+	res, err := proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	if res.TimedOut || errors.Is(err, context.DeadlineExceeded) {
 		return errRes(fmt.Errorf("срок %s истёк:\n%s", s.terminalTimeout, out))
 	}
 	if errors.Is(err, context.Canceled) {
 		return errRes(fmt.Errorf("прервано: %w\n%s", err, out))
+	}
+	if err != nil && res.ExitCode <= 0 {
+		// Программа не запустилась (например, не найдена): proc.Run заворачивает
+		// ошибку в форму «запуск <имя>: …» — иначе это был бы ложный exit=0/127.
+		return errRes(err)
 	}
 	// Ненулевой код выхода — не ошибка инструмента: модель видит вывод и решает.
 	return Result{Content: out}
@@ -730,7 +773,9 @@ func hasDangerousFlags(words []string) bool {
 			return slices.Contains(findBadFlags, w)
 		})
 	case "rg":
-		return slices.ContainsFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "--pre") })
+		return slices.ContainsFunc(words[1:], func(w string) bool {
+			return strings.HasPrefix(w, "--pre") || strings.HasPrefix(w, "--hostname-bin")
+		})
 	case "git":
 		return slices.ContainsFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "--output") })
 	}
