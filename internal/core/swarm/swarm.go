@@ -91,6 +91,9 @@ type CandidateResult struct {
 	Turns         int           `json:"turns"`
 	InputTokens   int           `json:"input_tokens"`
 	OutputTokens  int           `json:"output_tokens"`
+	// SkillsInvoked — имена скиллов, загруженных агентом через invoke_skill
+	// (пусто — поле отсутствует в report.json).
+	SkillsInvoked []string `json:"skills_invoked,omitempty"`
 }
 
 // BestOfNOptions задаёт параметры прогона роя best_of_n.
@@ -108,6 +111,9 @@ type BestOfNOptions struct {
 	OptimalJobs      int
 	AgentTimeout     time.Duration
 	IsolatedSnapshot bool
+	// Skills — каталог скиллов прогона для кандидатов (общий путь runOne);
+	// использует только NativeExecutor.
+	Skills []executor.SkillRef
 	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
 	OnCandidateStart func(index int, lens Lens)
 	// OnCandidateDone вызывается после runOne без ошибки.
@@ -280,25 +286,27 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Profile:      profile,
 		Mode:         executor.ModeImplement,
 		Timeout:      opts.AgentTimeout,
+		Skills:       opts.Skills,
 	})
 	if err != nil {
 		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
 	}
 
 	cand := CandidateResult{
-		Index:        index,
-		Lens:         lens,
-		ProfileName:  profile.Name,
-		Model:        profile.Model,
-		Family:       profile.Family,
-		Lane:         profile.Lane,
-		TimedOut:     execRes.TimedOut,
-		ExitCode:     execRes.ExitCode,
-		Duration:     execRes.Duration,
-		RawOutput:    execRes.RawOutput,
-		Turns:        execRes.Turns,
-		InputTokens:  execRes.InputTokens,
-		OutputTokens: execRes.OutputTokens,
+		Index:         index,
+		Lens:          lens,
+		ProfileName:   profile.Name,
+		Model:         profile.Model,
+		Family:        profile.Family,
+		Lane:          profile.Lane,
+		TimedOut:      execRes.TimedOut,
+		ExitCode:      execRes.ExitCode,
+		Duration:      execRes.Duration,
+		RawOutput:     execRes.RawOutput,
+		Turns:         execRes.Turns,
+		InputTokens:   execRes.InputTokens,
+		OutputTokens:  execRes.OutputTokens,
+		SkillsInvoked: execRes.SkillsInvoked,
 	}
 
 	diff, err := ws.Diff(ctx)

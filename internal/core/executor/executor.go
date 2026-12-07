@@ -24,6 +24,14 @@ const (
 	ModeTestOnly  Mode = "test_only"
 )
 
+// SkillRef — элемент каталога скиллов, доступных агенту по вызову:
+// имя и описание видны модели, тело отдаётся инструментом invoke_skill.
+type SkillRef struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Body        string `json:"-"`
+}
+
 // ExecRequest описывает единый запрос на запуск агента (общий контракт для CLI и Native).
 type ExecRequest struct {
 	WorkDir      string
@@ -33,6 +41,8 @@ type ExecRequest struct {
 	Mode         Mode
 	JSONSchema   string
 	Timeout      time.Duration
+	// Skills — каталог скиллов прогона; использует только NativeExecutor.
+	Skills []SkillRef
 }
 
 // ExecResult содержит нормализованный результат работы агента.
@@ -47,6 +57,9 @@ type ExecResult struct {
 	InputTokens      int             `json:"input_tokens"`
 	OutputTokens     int             `json:"output_tokens"`
 	IsError          bool            `json:"is_error"`
+	// SkillsInvoked — имена скиллов, загруженных агентом через invoke_skill,
+	// в порядке первого вызова (пусто — поле отсутствует).
+	SkillsInvoked []string `json:"skills_invoked,omitempty"`
 }
 
 // Executor — граница между ядром OpenFibe и конкретным агентным циклом.

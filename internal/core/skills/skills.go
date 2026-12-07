@@ -311,6 +311,12 @@ func Parse(dirName string, data []byte) (Skill, error) {
 	}, nil
 }
 
+// StubBody возвращает тело скилла для каталога: shell-вставки вне огороженных
+// блоков заменяются заглушкой независимо от ShellAllowed, команды не исполняются.
+func StubBody(s Skill) string {
+	return replaceShell(s.Body, func(string) string { return ShellStub })
+}
+
 const (
 	// MaxInjectBytes — потолок суммы размеров элементов скиллов в блоке (без общего заголовка).
 	MaxInjectBytes = 32 << 10
