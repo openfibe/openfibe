@@ -7,6 +7,7 @@
 - [x] 1.4 `run`: ошибка разбора судьи repair-кандидата — ошибка выполнения, `report.Judge` и `judge.json` = вердикт роя
 - [x] 1.4a `run`: прерывание на судье repair-кандидата — `INTERRUPTED`, `report.Judge` и `judge.json` = вердикт роя
 - [x] 1.5 `run`: каталог на месте `judge.json` — ошибка `ErrSaveArtifacts` с `judge.json`, `report.json` записан с `judge`; то же для `fibe select`
+- [x] 1.6 `run`: повторный отказ судьи в `fibe select` после отказа на repair — `JUDGE_UNAVAILABLE`, `report.Judge` и `judge.json` = вердикт роя (сценарий «Повторный отказ судьи в fibe select»; ревью 8edcf6b)
 
 ## 2. Реализация (GREEN)
 
@@ -14,4 +15,5 @@
 - [x] 2.2 `Judge`: ненулевой код выхода и неразбираемый ответ → `ErrAgentUnavailable` с причиной `код выхода <N>`
 - [x] 2.3 `run`: `report.Judge = verdict` сразу после ответа судьи роя; `judgeUnavailable` не обнуляет `Judge`
 - [x] 2.4 `saveArtifacts` и `saveSelectArtifacts`: `judge.json` через `writeOrRemove`, сбой — в ошибку сохранения
+- [x] 2.6 `DECISIONS.md`: запись D-024 об изменениях контракта судьи (ревью 8edcf6b)
 - [x] 2.5 `go build ./... && go vet ./... && go test -count=1 ./...` зелёные
