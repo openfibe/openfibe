@@ -15,6 +15,10 @@
 - **WHEN** `fibe do` запущен с `--skill go-style`, а в корне скиллов есть `go-style` и `net`
 - **THEN** каждый запрос кандидата с режимом `implement` MUST содержать в `Skills` ровно `net`
 
+#### Scenario: Каталог в repair
+- **WHEN** в корне скиллов есть `net`, а судья отбраковал всех зелёных кандидатов и прогон перешёл к repair
+- **THEN** запрос repair MUST содержать в `Skills` ровно `net`
+
 #### Scenario: Без корней поиска
 - **WHEN** прогон запущен без корней поиска скиллов
 - **THEN** ни один запрос MUST NOT содержать `Skills`, а элементы кандидатов в `report.json` MUST NOT содержать `skills_invoked`

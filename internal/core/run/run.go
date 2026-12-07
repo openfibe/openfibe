@@ -110,6 +110,9 @@ type RunSpec struct {
 	// копируются в отчёт при его создании (заполняет RunTask, не CLI).
 	appliedSkills []skills.Applied
 	skillWarnings []string
+	// skillCatalog — каталог скиллов для кандидатов роя (design add-native-skills §3);
+	// без корней поиска — nil.
+	skillCatalog []executor.SkillRef
 }
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
@@ -532,6 +535,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		OptimalJobs:      optimalJobs,
 		AgentTimeout:     spec.AgentTimeout,
 		IsolatedSnapshot: spec.IsolatedSnapshot,
+		Skills:           spec.skillCatalog,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 	}

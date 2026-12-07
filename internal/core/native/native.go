@@ -15,10 +15,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
 const (
@@ -27,6 +29,8 @@ const (
 	anthropicVersion = "2023-06-01"
 	maxResponseBytes = 64 << 20 // тело ответа читается не более 64 МиБ
 	bodyPreviewBytes = 500      // тело ошибки, попадающее в причину сбоя
+	// maxSkillDescRunes — предел описания скилла в разделе «Скиллы» системного промпта.
+	maxSkillDescRunes = 1536
 )
 
 // systemPrompt — системный промпт исполнителя (дизайн §3).
@@ -200,11 +204,15 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	if hasSchema {
 		system += "\nЗадана схема структурированного ответа: вместо attempt_completion используй structured_output."
 	}
+	hasSkills := len(req.Skills) > 0
+	if hasSkills {
+		system += skillCatalogSection(req.Skills)
+	}
 	if req.SystemAppend != "" {
 		system += "\n\n" + req.SystemAppend
 	}
 
-	toolSpecs := make([]tools.Spec, 0, len(set.Specs())+1)
+	toolSpecs := make([]tools.Spec, 0, len(set.Specs())+2)
 	for _, spec := range set.Specs() {
 		if hasSchema && spec.Name == "attempt_completion" {
 			continue
@@ -218,6 +226,10 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			InputSchema: schemaRaw,
 		})
 	}
+	if hasSkills {
+		// invoke_skill добавляется в конец списка и есть в любом режиме и при схеме.
+		toolSpecs = append(toolSpecs, invokeSkillSpec())
+	}
 
 	endpoint := strings.TrimRight(req.Profile.BaseURL, "/") + "/v1/messages"
 	messages := []chatMessage{{Role: "user", Content: stringContent(req.Prompt)}}
@@ -228,6 +240,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		inputTokens  int
 		outputTokens int
 		reminded     bool
+		// skillsInvoked — загруженные скиллы в порядке первого вызова;
+		// попадают в итог при любом исходе, включая сбой и срок.
+		skillsInvoked []string
 	)
 
 	// buildResult собирает итог с транскриптом (дизайн §8).
@@ -254,6 +269,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			InputTokens:      inputTokens,
 			OutputTokens:     outputTokens,
 			IsError:          isError,
+			SkillsInvoked:    skillsInvoked,
 		}
 	}
 
@@ -336,6 +352,15 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				case hasSchema && tu.Name == "attempt_completion":
 					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: "при схеме используй structured_output вместо attempt_completion", IsError: true})
 					continue
+				case hasSkills && tu.Name == "invoke_skill":
+					// invoke_skill перехватывается до set.Exec: его результат
+					// формирует исполнитель, предел вывода набора к нему не применяется.
+					content, isErr, invoked := invokeSkillResult(req.Skills, tu.Input)
+					if invoked != "" && !containsName(skillsInvoked, invoked) {
+						skillsInvoked = append(skillsInvoked, invoked)
+					}
+					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: content, IsError: isErr})
+					continue
 				}
 				tr := set.Exec(runCtx, tu.Name, tu.Input)
 				results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: tr.Content, IsError: tr.IsError})
@@ -372,6 +397,78 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		return buildResult(strings.Join(textParts, "\n"), false, false), nil
 	}
+}
+
+// skillCatalogSection — раздел «Скиллы» системного промпта (дизайн §4):
+// заголовок с приглашением загрузить скилл и по строке «- имя: описание»
+// (описание до 1536 рунов, переводы строк заменены пробелами; без описания — «- имя»).
+func skillCatalogSection(skills []executor.SkillRef) string {
+	var b strings.Builder
+	b.WriteString("\n\n## Скиллы\nСкиллы проекта — инструкции для типовых задач. " +
+		"Если задача подходит под скилл, загрузи его вызовом invoke_skill.")
+	for _, s := range skills {
+		desc := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s.Description)
+		if r := []rune(desc); len(r) > maxSkillDescRunes {
+			desc = string(r[:maxSkillDescRunes])
+		}
+		b.WriteString("\n- " + s.Name)
+		if desc != "" {
+			b.WriteString(": " + desc)
+		}
+	}
+	return b.String()
+}
+
+// invokeSkillSpec — спецификация инструмента invoke_skill (дизайн §5).
+func invokeSkillSpec() tools.Spec {
+	return tools.Spec{
+		Name:        "invoke_skill",
+		Description: "Загрузить инструкции скилла по имени из раздела «Скиллы» системного промпта.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"имя скилла"}},"required":["name"]}`),
+	}
+}
+
+// invokeSkillResult обрабатывает вызов invoke_skill (дизайн §5): разбор входа
+// {name}, поиск имени в каталоге, обрезка тела. Возвращает текст результата,
+// признак ошибки инструмента и имя скилла при успехе (пустое — иначе).
+func invokeSkillResult(catalog []executor.SkillRef, input json.RawMessage) (content string, isErr bool, name string) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return fmt.Sprintf("некорректный вход invoke_skill: %v", err), true, ""
+	}
+	var names []string
+	for _, s := range catalog {
+		names = append(names, s.Name)
+		if s.Name == in.Name {
+			return truncateSkillBody(s.Body), false, s.Name
+		}
+	}
+	return fmt.Sprintf("неизвестный скилл %s; доступны: %s", in.Name, strings.Join(names, ", ")), true, ""
+}
+
+// truncateSkillBody обрезает тело скилла до skills.MaxInjectBytes байт с откатом
+// к началу руны; строка обрезки в лимит не входит.
+func truncateSkillBody(body string) string {
+	if len(body) <= skills.MaxInjectBytes {
+		return body
+	}
+	limit := skills.MaxInjectBytes
+	for limit > 0 && !utf8.RuneStart(body[limit]) {
+		limit--
+	}
+	return body[:limit] + fmt.Sprintf("\n[скилл обрезан: %d байт из %d]", limit, len(body))
+}
+
+// containsName проверяет наличие имени в списке.
+func containsName(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // checkStructuredInput проверяет вход structured_output: только required

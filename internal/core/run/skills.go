@@ -2,8 +2,10 @@ package run
 
 import (
 	"context"
+	"sort"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
@@ -45,5 +47,30 @@ func prepareSkills(ctx context.Context, spec *RunSpec) error {
 	spec.TaskPrompt += res.Block
 	spec.appliedSkills = res.Applied
 	spec.skillWarnings = res.Warnings
+	spec.skillCatalog = buildSkillCatalog(cat, res.Applied)
 	return nil
+}
+
+// buildSkillCatalog собирает каталог скиллов для кандидатов роя (design
+// add-native-skills §3): все найденные скиллы, кроме внедрённых в текст задачи,
+// по возрастанию имени; тела — с заглушками вместо shell-вставок. Скилл,
+// пропущенный Prepare по лимиту блока, в Applied не попадает и потому входит
+// в каталог: тело агент загрузит сам.
+func buildSkillCatalog(cat *skills.Catalog, applied []skills.Applied) []executor.SkillRef {
+	if cat == nil {
+		return nil
+	}
+	injected := make(map[string]bool, len(applied))
+	for _, a := range applied {
+		injected[a.Name] = true
+	}
+	var out []executor.SkillRef
+	for _, s := range cat.Skills {
+		if injected[s.Name] {
+			continue
+		}
+		out = append(out, executor.SkillRef{Name: s.Name, Description: s.Description, Body: skills.StubBody(s)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
