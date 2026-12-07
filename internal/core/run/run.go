@@ -80,14 +80,17 @@ type RunSpec struct {
 	RepoRoot   string
 	TaskPrompt string
 	// Class — класс задачи из store.Classes; пусто — класс не указан.
-	Class        string
-	BaseRef      string
-	GateCmd      string
-	GateMode     gate.Mode
-	FrozenTests  []string
-	Slider       Slider
-	N            int
-	MaxPaidCalls int // жёсткий потолок платных вызовов (<= 0 — дефолт по ползунку)
+	Class       string
+	BaseRef     string
+	GateCmd     string
+	GateMode    gate.Mode
+	FrozenTests []string
+	Slider      Slider
+	// ExecutorOverride переопределяет исполнитель локального профиля прогона
+	// ("" — поле профиля, cli или native); платный профиль не меняется.
+	ExecutorOverride string
+	N                int
+	MaxPaidCalls     int // жёсткий потолок платных вызовов (<= 0 — дефолт по ползунку)
 	// EntryMode — вход продуктa: "do" для fibe do; пусто — fibe run.
 	EntryMode string
 	// PlanPaidCalls — вызовы планировщика, потраченные до прогона (fibe do).
@@ -228,6 +231,10 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if err := store.ValidateClass(spec.Class); err != nil {
 		return nil, fmt.Errorf("fibe run: %w", err)
 	}
+	// Исполнитель проверяется до стенда, git и журнала: неизвестное значение не запускает прогон.
+	if spec.ExecutorOverride != "" && spec.ExecutorOverride != config.ExecutorCLI && spec.ExecutorOverride != config.ExecutorNative {
+		return nil, fmt.Errorf("fibe run: неизвестный исполнитель %q", spec.ExecutorOverride)
+	}
 	if spec.RepoRoot == "" {
 		return nil, errors.New("RepoRoot обязателен")
 	}
@@ -310,6 +317,11 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	localProf, paidProf, err := resolveProfiles(spec.Config, spec.Slider)
 	if err != nil {
 		return nil, err
+	}
+	// Переопределение исполнителя действует только на локальную полосу;
+	// всё, что строится из localProf, получает его без отдельных правок.
+	if spec.ExecutorOverride != "" {
+		localProf.Executor = spec.ExecutorOverride
 	}
 
 	// 1. Автоопределение активной модели локального стенда.

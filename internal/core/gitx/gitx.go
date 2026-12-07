@@ -252,6 +252,79 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 	return ws, nil
 }
 
+// TaskSnapshot создаёт в dstDir однокоммитный снимок задачи бенча без истории:
+// дерево baseRef исходного репозитория, поверх которого записаны файлы
+// overlayPaths из коммита overlayRef (git cat-file blob). Каталог dstDir не
+// существует или пуст, иначе ошибка; абсолютные пути и пути с компонентом «..»
+// в overlayPaths отвергаются до любой записи. Исходный репозиторий только читается.
+// Возвращает SHA единственного коммита снимка.
+func (r *Repo) TaskSnapshot(ctx context.Context, dstDir, baseRef, overlayRef string, overlayPaths []string) (string, error) {
+	if dstDir == "" {
+		return "", errors.New("каталог снимка пуст")
+	}
+	for _, p := range overlayPaths {
+		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+			return "", fmt.Errorf("недопустимый путь оверлея %q: путь должен быть относительным", p)
+		}
+		for _, comp := range strings.Split(filepath.ToSlash(p), "/") {
+			if comp == ".." {
+				return "", fmt.Errorf("недопустимый путь оверлея %q: путь не должен выходить за корень", p)
+			}
+		}
+	}
+	if fi, err := os.Stat(dstDir); err == nil {
+		if !fi.IsDir() {
+			return "", fmt.Errorf("каталог снимка %s не является каталогом", dstDir)
+		}
+		entries, err := os.ReadDir(dstDir)
+		if err != nil {
+			return "", fmt.Errorf("чтение каталога снимка %s: %w", dstDir, err)
+		}
+		if len(entries) > 0 {
+			return "", fmt.Errorf("каталог снимка %s не пуст", dstDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("проверка каталога снимка %s: %w", dstDir, err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return "", fmt.Errorf("создание каталога снимка: %w", err)
+	}
+	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", baseRef)
+	if err != nil {
+		return "", fmt.Errorf("git archive %s: %w (%s)", baseRef, err, strings.TrimSpace(string(archRes.Stderr)))
+	}
+	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
+		return "", fmt.Errorf("распаковка снимка задачи: %w", err)
+	}
+	for _, p := range overlayPaths {
+		blobRes, err := r.git(ctx, r.Root, "cat-file", "blob", overlayRef+":"+p)
+		if err != nil {
+			return "", fmt.Errorf("файл %s отсутствует в %s: %w (%s)", p, overlayRef, err, strings.TrimSpace(string(blobRes.Stderr)))
+		}
+		target := filepath.Join(dstDir, filepath.Clean(p))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return "", fmt.Errorf("создание каталога для %s: %w", p, err)
+		}
+		if err := os.WriteFile(target, blobRes.Stdout, 0o644); err != nil {
+			return "", fmt.Errorf("запись оверлея %s: %w", p, err)
+		}
+	}
+	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
+		return "", fmt.Errorf("git init снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
+		return "", fmt.Errorf("git add снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
+		return "", fmt.Errorf("git commit снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	shaRes, err := r.git(ctx, dstDir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse снимка задачи: %w", err)
+	}
+	return strings.TrimSpace(string(shaRes.Stdout)), nil
+}
+
 func (r *Repo) createIsolatedSnapshot(ctx context.Context, dstDir, commitSHA string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return fmt.Errorf("создание каталога снимка: %w", err)

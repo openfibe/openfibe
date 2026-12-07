@@ -40,6 +40,14 @@ func main() {
 		os.Exit(cmdDoctor(os.Args[2:]))
 	case "report":
 		os.Exit(cmdReport(os.Args[2:], os.Stdout, os.Stderr))
+	case "bench":
+		// Движок и конфиг — значения по умолчанию; Runner/Exec/Prober нулевые (design §9).
+		globalDir, _ := config.GlobalDir()
+		cfg, cfgErr := config.Load(globalDir, ".")
+		if cfgErr != nil {
+			fmt.Fprintf(os.Stderr, "fibe bench: загрузка конфига: %v\n", cfgErr)
+		}
+		os.Exit(cmdBench(os.Args[2:], os.Stdout, os.Stderr, benchDeps{Config: cfg}))
 	case "skills":
 		os.Exit(cmdSkills(os.Args[2:], os.Stdout, os.Stderr))
 	case "-h", "--help", "help":
@@ -58,6 +66,8 @@ func printUsage() {
   fibe run    [флаги]           — прямой запуск роя без LLM-планера
   fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
   fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта
+  fibe bench  [флаги]           — бенчмарк набора задач: fibe bench --tasks <jsonl> --repo <git> [--json];
+                                  сравнение с эталоном: fibe bench compare <эталон> <текущий>
   fibe report [флаги]           — статистика журнала прогонов по классам задач и моделям
   fibe skills  [флаги]          — найденные SKILL.md, триггеры, статус allow_shell`)
 }
