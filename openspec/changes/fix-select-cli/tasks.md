@@ -13,3 +13,9 @@
 - [x] 2.3 Условие `OnCandidateDone` в `swarm.BestOfN` и его комментарий; `em.candDone` для `repair(1)` и эскалации только без ошибки
 - [x] 2.3a `RunReport.RepairError` и строка сводки
 - [x] 2.4 `go build ./... && go vet ./... && go test -count=1 ./...` зелёные
+
+## 3. Правки по ревью f6183b3
+
+- [x] 3.1 `cmd/fibe`: ошибка ядра с именем команды печатается `cmdSelect` и `cmdRun` с одним префиксом — тесты на уровне команды (`select_args_fix1_test.go`; возврат старой печати их роняет)
+- [x] 3.2 `DECISIONS.md`: запись D-027
+
