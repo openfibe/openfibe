@@ -14,7 +14,7 @@
 
 ## 3. Правки по ревью d034574
 
-- [ ] 3.1 `selector`: `buildFailureRe` — путь пакета `.+` вместо `\S+` (сценарий «Зонд в каталоге с пробелом»; тесты `probe_edges_fix1_test.go`)
-- [ ] 3.2 `gitx`: тест пустого статуса в середине вывода (`changes_status_fix1_test.go`) зелёный
-- [ ] 3.3 `go build ./... && go vet ./... && go test -count=1 ./...` зелёные
+- [x] 3.1 `selector`: `buildFailureRe` — путь пакета `.+` вместо `\S+` (сценарий «Зонд в каталоге с пробелом»; тесты `probe_edges_fix1_test.go`)
+- [x] 3.2 `gitx`: тест пустого статуса в середине вывода (`changes_status_fix1_test.go`) зелёный
+- [x] 3.3 `go build ./... && go vet ./... && go test -count=1 ./...` зелёные
 

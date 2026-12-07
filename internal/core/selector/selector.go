@@ -387,8 +387,10 @@ func isProbeFileName(rel string) bool {
 
 // buildFailureRe сопоставляет только итоговую строку go test о провале пакета:
 // «FAIL <пакет> [build failed]» или «FAIL <пакет> [setup failed]» с начала строки.
-// Эти слова внутри лога теста — обычный провал теста, не ошибка сборки.
-var buildFailureRe = regexp.MustCompile("(?m)^FAIL[ \t]+\\S+ \\[(build|setup) failed\\]\\s*$")
+// Путь пакета может содержать пробелы: go печатает его как есть, даже когда каталог —
+// недопустимый путь импорта («FAIL example.com/demo/odd dir [setup failed]»), поэтому
+// путь — «.+», а не «\S+». Эти слова внутри лога теста — обычный провал теста, не ошибка сборки.
+var buildFailureRe = regexp.MustCompile("(?m)^FAIL[ \t]+.+ \\[(build|setup) failed\\]\\s*$")
 
 func isBuildFailure(output string) bool {
 	return buildFailureRe.MatchString(output)
