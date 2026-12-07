@@ -22,6 +22,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/stand"
+	"github.com/openfibe/openfibe/internal/core/store"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 	"github.com/openfibe/openfibe/internal/core/testauthor"
 )
@@ -72,9 +73,11 @@ type StandProber interface {
 
 // RunSpec описывает входные параметры одного запуска fibe run.
 type RunSpec struct {
-	TaskID           string
-	RepoRoot         string
-	TaskPrompt       string
+	TaskID     string
+	RepoRoot   string
+	TaskPrompt string
+	// Class — класс задачи из store.Classes; пусто — класс не указан.
+	Class            string
 	BaseRef          string
 	GateCmd          string
 	GateMode         gate.Mode
@@ -94,7 +97,12 @@ type RunSpec struct {
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
 type RunReport struct {
-	TaskID         string             `json:"task_id"`
+	TaskID string `json:"task_id"`
+	// RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
+	// последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
+	RunID          string             `json:"run_id,omitempty"`
+	StartedAt      time.Time          `json:"started_at,omitempty"`
+	TaskClass      string             `json:"task_class,omitempty"`
 	Status         Status             `json:"status"`
 	Branch         string             `json:"branch,omitempty"`
 	BranchCommits  int                `json:"branch_commits,omitempty"`
@@ -126,6 +134,9 @@ type RunReport struct {
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
 	Error          string            `json:"error,omitempty"`
+	// JournalError — причина сбоя записи в журнал (в report.json не попадает:
+	// журнал пишется после последнего сохранения отчёта).
+	JournalError string `json:"journal_error,omitempty"`
 	// JudgeUnavailable — текст отказа судьи при статусе JUDGE_UNAVAILABLE.
 	JudgeUnavailable string `json:"judge_unavailable,omitempty"`
 	// ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
@@ -154,8 +165,9 @@ func testAuthorProfiles(slider Slider, local, paid config.Profile) []config.Prof
 
 // Engine объединяет зависимости через явный ручной DI (композиционный корень).
 type Engine struct {
-	exec   executor.Executor
-	prober StandProber
+	exec    executor.Executor
+	prober  StandProber
+	journal Journal
 }
 
 // NewEngine создаёт Engine с явной передачей зависимостей.
@@ -175,6 +187,10 @@ func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 // Прогресс сообщается типизированными событиями через spec.OnEvent; task_done эмитится
 // на каждом возврате после создания отчёта (в том числе на ошибке).
 func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) {
+	// Класс проверяется первым: ни опроса стенда, ни git, ни журнала при неизвестном классе.
+	if err := store.ValidateClass(spec.Class); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
 	if spec.RepoRoot == "" {
 		return nil, errors.New("RepoRoot обязателен")
 	}
@@ -221,6 +237,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
+		// Строка журнала пишется при любом непустом отчёте, до task_done;
+		// сбой журнала не меняет исход прогона.
+		e.recordJournal(ctx, report, spec.RepoRoot)
 		reason := ""
 		switch {
 		case err != nil:
@@ -323,6 +342,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 
 	report := &RunReport{
 		TaskID:         spec.TaskID,
+		RunID:          newRunID(),
+		StartedAt:      t0.UTC(),
+		TaskClass:      spec.Class,
 		Status:         StatusNeedsHuman,
 		Slider:         spec.Slider,
 		GateMode:       spec.GateMode,

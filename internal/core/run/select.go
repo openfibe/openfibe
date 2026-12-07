@@ -35,7 +35,17 @@ type SelectSpec struct {
 // вызывает только кросс-семейного судью по патчам, сохранённым в каталоге прогона,
 // и при winner собирает ветку fibe/<task-id> без зондов, repair(1) и эскалации.
 // Потолок MaxPaidCalls прогона не повышается (D-009 без исключений).
+// При непустом отчёте строка журнала обновляется (отказы до судьи журнал не трогают).
 func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, error) {
+	report, err := e.selectTask(ctx, spec)
+	if report != nil {
+		e.recordJournal(ctx, report, spec.RepoRoot)
+	}
+	return report, err
+}
+
+// selectTask выполняет выбор без записи в журнал (тело SelectTask до add-journal-store).
+func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, error) {
 	if spec.RepoRoot == "" {
 		return nil, errors.New("RepoRoot обязателен")
 	}
