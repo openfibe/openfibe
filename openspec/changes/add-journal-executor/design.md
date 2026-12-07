@@ -23,7 +23,8 @@
    - всё в той же транзакции IMMEDIATE, версия ставится в конце.
 3. **`Entry.Executor string`** (`json:"executor"`): в `upsertSQL` (вставка и `DO UPDATE SET executor=excluded.executor`), `entryColumns` и `scanEntry`. Пустой `Executor` пишется как `cli`.
 4. **Чтение базы v1** (`openRO` вернул версию 1): выборка подставляет `'cli' AS executor` вместо колонки; файл не меняется. `openRO` возвращает версию, `Entries` выбирает список колонок по ней.
-5. **`journalEntry`:** `Executor` — исполнитель первого кандидата с `Lane == free`, иначе первого кандидата, иначе `cli`; пустой `Executor` кандидата (отчёт до этой версии, `fibe select`) — `cli`.
+5. **`RunReport.LocalExecutor`** (`json:"local_executor,omitempty"`) — исполнитель локального профиля (`localProf.Executor`, пустой — `cli`), ставится при создании отчёта: прогон без кандидатов (провал `test_author`, прерывание) тоже знает исполнителя (ревью `1ed97cf`).
+   **`journalEntry`:** `Executor` — `LocalExecutor`, если он не пуст; иначе исполнитель первого кандидата с `Lane == free`, иначе первого кандидата, иначе `cli`; пустой `Executor` кандидата (отчёт до этой версии, `fibe select`) — `cli`.
    Конкурентная миграция уже защищена: транзакция IMMEDIATE и перечитывание версии внутри неё — второй писатель видит версию 2 и `ALTER TABLE` не повторяет.
 6. **Ячейка:**
    - `cellKey{class, workflow, model, executor}`, `Cell.Executor` (`json:"executor"`);

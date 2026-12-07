@@ -138,6 +138,9 @@ type RunReport struct {
 	GateCmd        string             `json:"gate_cmd"`
 	GateTimeoutSec float64            `json:"gate_timeout_sec"`
 	Stand          *stand.ProbeResult `json:"stand,omitempty"`
+	// LocalExecutor — исполнитель локального профиля прогона (cli или native);
+	// по нему строка журнала знает исполнителя и без кандидатов (add-journal-executor).
+	LocalExecutor string `json:"local_executor,omitempty"`
 	// TestAuthor — шаг test_author (заполняется, если он выполнялся).
 	TestAuthor *TestAuthorReport `json:"test_author,omitempty"`
 	// Skills и SkillWarnings — внедрённые скиллы и их предупреждения
@@ -396,6 +399,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		GateCmd:        spec.GateCmd,
 		GateTimeoutSec: spec.GateTimeout.Seconds(),
 		Stand:          probeRes,
+		LocalExecutor:  localExecutorOf(localProf),
 		Skills:         spec.appliedSkills,
 		SkillWarnings:  spec.skillWarnings,
 		RunDir:         filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),

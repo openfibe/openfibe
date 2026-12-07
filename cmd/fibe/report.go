@@ -1,5 +1,5 @@
 // Package main — команда fibe report: статистика журнала прогонов
-// по ячейкам (class, workflow, local_model) (design add-journal-store §4).
+// по ячейкам (class, workflow, local_model, executor) (design add-journal-store §4).
 package main
 
 import (
@@ -36,7 +36,7 @@ func journalNote(rep *run.RunReport) string {
 }
 
 // cmdReport реализует fibe report [--repo <путь>] [--all] [--json]:
-// сводка журнала прогонов по ячейкам (class, workflow, local_model)
+// сводка журнала прогонов по ячейкам (class, workflow, local_model, executor)
 // с признаком достаточности данных (N >= порог).
 func cmdReport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
@@ -118,7 +118,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "Журнал: %s; порог достаточности N >= %d\n", path, minN)
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "класс\tворкфлоу\tмодель\tN\tготово\tбез судьи\tNEEDS_HUMAN\tждёт select\tпрервано\tотбраковка\trepair\tэскалация\tср. платных\tср. время\tданные")
+	fmt.Fprintln(w, "класс\tворкфлоу\tмодель\tисполнитель\tN\tготово\tбез судьи\tNEEDS_HUMAN\tждёт select\tпрервано\tотбраковка\trepair\tэскалация\tср. платных\tср. время\tданные")
 	for _, c := range cells {
 		class := c.Class
 		if class == "" {
@@ -132,8 +132,8 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		if !c.Reliable {
 			data = "мало данных"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.1f\t%.1f с\t%s\n",
-			class, c.Workflow, model, c.N,
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.1f\t%.1f с\t%s\n",
+			class, c.Workflow, model, c.Executor, c.N,
 			c.Statuses["READY_FOR_REVIEW"], c.Statuses["READY_FOR_REVIEW_UNJUDGED"],
 			c.Statuses["NEEDS_HUMAN"], c.Statuses["JUDGE_UNAVAILABLE"], c.Statuses["INTERRUPTED"],
 			share(c.JudgeRejectedGreen, c.N), share(c.Repairs, c.N), share(c.Escalations, c.N),

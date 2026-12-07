@@ -62,6 +62,7 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 		PaidCalls:       rep.PaidCalls + rep.PlanPaidCalls,
 		WallSec:         rep.WallSeconds,
 		StartedAt:       rep.StartedAt,
+		Executor:        reportExecutor(rep),
 	}
 	if rep.Stand != nil {
 		e.LocalModel = rep.Stand.ModelID
@@ -98,6 +99,30 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 	return e
 }
 
+// reportExecutor выбирает исполнителя строки журнала (add-journal-executor, design §5):
+// LocalExecutor отчёта; у отчёта без него — исполнитель первого кандидата
+// локальной полосы, иначе первого кандидата;
+// пустой Executor кандидата (отчёт до этой версии) — cli.
+func reportExecutor(rep *RunReport) string {
+	if rep.LocalExecutor != "" {
+		return rep.LocalExecutor
+	}
+	exec := ""
+	if len(rep.Candidates) > 0 {
+		exec = rep.Candidates[0].Executor
+		for _, c := range rep.Candidates {
+			if c.Lane == config.LaneFree {
+				exec = c.Executor
+				break
+			}
+		}
+	}
+	if exec == "" {
+		exec = config.ExecutorCLI
+	}
+	return exec
+}
+
 // recordJournal пишет строку отчёта rep в журнал, если журнал подключён и у отчёта
 // есть RunID; сбой записывается в rep.JournalError и не возвращается.
 func (e *Engine) recordJournal(ctx context.Context, rep *RunReport, repoRoot string) {
@@ -116,4 +141,12 @@ func (e *Engine) recordJournal(ctx context.Context, rep *RunReport, repoRoot str
 	if uErr := e.journal.Upsert(wctx, journalEntry(rep, repo)); uErr != nil {
 		rep.JournalError = uErr.Error()
 	}
+}
+
+// localExecutorOf — исполнитель локального профиля: Executor профиля, при пустом — cli.
+func localExecutorOf(p config.Profile) string {
+	if p.Executor == "" {
+		return config.ExecutorCLI
+	}
+	return p.Executor
 }
