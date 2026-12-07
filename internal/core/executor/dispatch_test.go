@@ -1,0 +1,54 @@
+package executor
+
+import (
+	"context"
+	"testing"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+)
+
+type namedExec struct {
+	name  string
+	calls int
+}
+
+func (n *namedExec) Run(_ context.Context, _ ExecRequest) (ExecResult, error) {
+	n.calls++
+	return ExecResult{ResultText: n.name}, nil
+}
+
+func TestDispatchByProfile(t *testing.T) {
+	cli, nat := &namedExec{name: "cli"}, &namedExec{name: "native"}
+	d := Dispatch{CLI: cli, Native: nat}
+	cases := []struct {
+		executor string
+		want     string
+	}{
+		{"native", "native"},
+		{"", "cli"},
+		{"cli", "cli"},
+	}
+	for _, c := range cases {
+		res, err := d.Run(context.Background(), ExecRequest{Profile: config.Profile{Executor: c.executor}})
+		if err != nil {
+			t.Fatalf("executor %q: %v", c.executor, err)
+		}
+		if res.ResultText != c.want {
+			t.Fatalf("executor %q ушёл в %q, ожидался %q", c.executor, res.ResultText, c.want)
+		}
+	}
+	if cli.calls != 2 || nat.calls != 1 {
+		t.Fatalf("вызовы: cli %d, native %d", cli.calls, nat.calls)
+	}
+}
+
+func TestDispatchMissingExecutor(t *testing.T) {
+	d := Dispatch{CLI: &namedExec{name: "cli"}}
+	if _, err := d.Run(context.Background(), ExecRequest{Profile: config.Profile{Executor: "native"}}); err == nil {
+		t.Fatal("native не подключён: ожидалась ошибка")
+	}
+	d = Dispatch{Native: &namedExec{name: "native"}}
+	if _, err := d.Run(context.Background(), ExecRequest{}); err == nil {
+		t.Fatal("cli не подключён: ожидалась ошибка")
+	}
+}

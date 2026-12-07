@@ -20,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -199,7 +200,11 @@ type Engine struct {
 // NewEngine создаёт Engine с явной передачей зависимостей.
 func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	if exec == nil {
-		exec = executor.NewCLIExecutor("")
+		// По умолчанию исполнитель выбирается полем профиля Profile.Executor (design §12).
+		exec = executor.Dispatch{
+			CLI:    executor.NewCLIExecutor(""),
+			Native: native.New(native.Options{}),
+		}
 	}
 	if prober == nil {
 		prober = stand.NewClient(nil)

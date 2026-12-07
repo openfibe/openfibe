@@ -1,0 +1,461 @@
+// Package native — агентный цикл поверх Anthropic Messages API (POST
+// <base_url>/v1/messages) с инструментами internal/core/native/tools.
+// Клиент — только net/http и encoding/json, без SDK. Сбой модели (сеть, 5xx/429
+// после повторов, 4xx, обрезка по max_tokens, лимит ходов) — это итог с IsError,
+// а не ошибка Run: ошибкой остаются отмена вызывающим и неверный запрос.
+package native
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+)
+
+const (
+	defaultMaxTurns  = 200
+	defaultMaxTokens = 16384
+	anthropicVersion = "2023-06-01"
+	maxResponseBytes = 64 << 20 // тело ответа читается не более 64 МиБ
+	bodyPreviewBytes = 500      // тело ошибки, попадающее в причину сбоя
+)
+
+// systemPrompt — системный промпт исполнителя (дизайн §3).
+const systemPrompt = `Ты — агентный исполнитель OpenFibe.
+Рабочая копия — корень всех путей: относительные пути разрешай от него.
+Пользуйся инструментами: читай и правь файлы, ищи, запускай команды в терминале.
+Не выполняй git commit и не переключай ветки: изменения остаются в рабочей копии.
+Завершай работу вызовом attempt_completion с кратким итогом.`
+
+// defaultRetryDelays — паузы повторов при сбоях сети, 5xx и 429 (дизайн §7).
+var defaultRetryDelays = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// Options — настройки исполнителя; нулевые значения заменяются умолчаниями.
+type Options struct {
+	HTTPClient      *http.Client    // nil — &http.Client{} (срок задаёт контекст)
+	MaxTurns        int             // 0 — 200 ответов модели
+	MaxTokens       int             // 0 — 16384
+	RetryDelays     []time.Duration // nil — {2s, 4s, 8s}; число повторов = len
+	TerminalTimeout time.Duration   // передаётся в tools.Options
+}
+
+// Executor — нативный агентный цикл; состояние только для чтения после New.
+type Executor struct {
+	httpClient      *http.Client
+	maxTurns        int
+	maxTokens       int
+	retryDelays     []time.Duration
+	terminalTimeout time.Duration
+}
+
+// New создаёт NativeExecutor с умолчаниями для нулевых полей Options.
+func New(opts Options) *Executor {
+	e := &Executor{
+		httpClient:      opts.HTTPClient,
+		maxTurns:        opts.MaxTurns,
+		maxTokens:       opts.MaxTokens,
+		retryDelays:     opts.RetryDelays,
+		terminalTimeout: opts.TerminalTimeout,
+	}
+	if e.httpClient == nil {
+		e.httpClient = &http.Client{}
+	}
+	if e.maxTurns <= 0 {
+		e.maxTurns = defaultMaxTurns
+	}
+	if e.maxTokens <= 0 {
+		e.maxTokens = defaultMaxTokens
+	}
+	if e.retryDelays == nil {
+		e.retryDelays = defaultRetryDelays
+	}
+	return e
+}
+
+// --- сообщение Models API -------------------------------------------------------
+
+// chatMessage — сообщение диалога; content — строка или массив блоков (json.RawMessage).
+type chatMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+// messagesRequest — тело запроса Messages API (дизайн §3).
+type messagesRequest struct {
+	Model     string        `json:"model"`
+	MaxTokens int           `json:"max_tokens"`
+	System    string        `json:"system"`
+	Messages  []chatMessage `json:"messages"`
+	Tools     []tools.Spec  `json:"tools"`
+}
+
+// modelResponse — ответ модели; content хранится как есть (включая thinking).
+type modelResponse struct {
+	Content    json.RawMessage `json:"content"`
+	StopReason string          `json:"stop_reason"`
+	Usage      usageStats      `json:"usage"`
+}
+
+type usageStats struct {
+	InputTokens              int `json:"input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+}
+
+type textBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type toolUseBlock struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+type toolResultBlock struct {
+	Type      string `json:"type"`
+	ToolUseID string `json:"tool_use_id"`
+	Content   string `json:"content"`
+	IsError   bool   `json:"is_error"`
+}
+
+// transcript — JSON-транскрипт диалога в RawOutput результата (дизайн §8).
+type transcript struct {
+	Model      string        `json:"model"`
+	System     string        `json:"system"`
+	Messages   []chatMessage `json:"messages"`
+	ResultText string        `json:"result_text,omitempty"`
+	IsError    bool          `json:"is_error"`
+}
+
+// stringContent кодирует строку как content сообщения.
+func stringContent(s string) json.RawMessage {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return json.RawMessage(`""`)
+	}
+	return b
+}
+
+// Run ведёт диалог с моделью профиля и исполняет инструменты до итога.
+// Сбой модели возвращается итогом с IsError и нулевой ошибкой.
+func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+	start := time.Now()
+
+	// Проверка запроса до сети (дизайн §2): любая ошибка — ошибка Run.
+	if req.Profile.Kind != config.KindLocalStand {
+		return executor.ExecResult{}, fmt.Errorf("исполнитель native не поддерживает kind %s", req.Profile.Kind)
+	}
+	if strings.TrimSpace(req.Profile.BaseURL) == "" {
+		return executor.ExecResult{}, errors.New("исполнитель native: в профиле не задан base_url")
+	}
+	if req.Profile.Model == "" {
+		return executor.ExecResult{}, errors.New("исполнитель native: в профиле не задана модель")
+	}
+
+	hasSchema := false
+	schemaRaw := json.RawMessage(strings.TrimSpace(req.JSONSchema))
+	var required []string
+	if req.JSONSchema != "" {
+		var schemaObj map[string]json.RawMessage
+		if err := json.Unmarshal(schemaRaw, &schemaObj); err != nil {
+			return executor.ExecResult{}, fmt.Errorf("исполнитель native: JSONSchema не JSON-объект: %w", err)
+		}
+		hasSchema = true
+		if r, ok := schemaObj["required"]; ok {
+			_ = json.Unmarshal(r, &required)
+		}
+	}
+
+	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout})
+	if err != nil {
+		return executor.ExecResult{}, fmt.Errorf("исполнитель native: набор инструментов: %w", err)
+	}
+
+	// Срок запуска: Timeout запроса, иначе TimeoutMin профиля (дизайн §9).
+	timeout := req.Timeout
+	if timeout <= 0 && req.Profile.TimeoutMin > 0 {
+		timeout = time.Duration(req.Profile.TimeoutMin) * time.Minute
+	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	system := systemPrompt
+	if hasSchema {
+		system += "\nВ задана схема структурированного ответа: вместо attempt_completion используй structured_output."
+	}
+	if req.SystemAppend != "" {
+		system += "\n\n" + req.SystemAppend
+	}
+
+	toolSpecs := make([]tools.Spec, 0, len(set.Specs())+1)
+	for _, spec := range set.Specs() {
+		if hasSchema && spec.Name == "attempt_completion" {
+			continue
+		}
+		toolSpecs = append(toolSpecs, spec)
+	}
+	if hasSchema {
+		toolSpecs = append(toolSpecs, tools.Spec{
+			Name:        "structured_output",
+			Description: "Верни структурированный ответ: объект по схеме из задания.",
+			InputSchema: schemaRaw,
+		})
+	}
+
+	endpoint := strings.TrimRight(req.Profile.BaseURL, "/") + "/v1/messages"
+	messages := []chatMessage{{Role: "user", Content: stringContent(req.Prompt)}}
+
+	var (
+		structured   json.RawMessage
+		turns        int
+		inputTokens  int
+		outputTokens int
+		reminded     bool
+	)
+
+	// buildResult собирает итог с транскриптом (дизайн §8).
+	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {
+		exitCode := 0
+		switch {
+		case isError:
+			exitCode = 1
+		case timedOut:
+			exitCode = -1
+		}
+		raw, err := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: messages, ResultText: text, IsError: isError})
+		if err != nil {
+			raw = nil
+		}
+		return executor.ExecResult{
+			ExitCode:         exitCode,
+			TimedOut:         timedOut,
+			Duration:         time.Since(start),
+			RawOutput:        raw,
+			StructuredOutput: structured,
+			ResultText:       text,
+			Turns:            turns,
+			InputTokens:      inputTokens,
+			OutputTokens:     outputTokens,
+			IsError:          isError,
+		}
+	}
+
+	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut).
+	checkContext := func() (executor.ExecResult, error, bool) {
+		if ctx.Err() != nil {
+			return buildResult("выполнение прервано вызывающим", true, false), fmt.Errorf("выполнение агента native прервано: %w", ctx.Err()), true
+		}
+		if runCtx.Err() != nil {
+			return buildResult("", false, true), nil, true
+		}
+		return executor.ExecResult{}, nil, false
+	}
+
+	for {
+		if turns >= e.maxTurns {
+			return buildResult(fmt.Sprintf("исчерпан лимит ходов (%d)", e.maxTurns), true, false), nil
+		}
+
+		resp, failText, ok := e.request(runCtx, endpoint, messagesRequest{
+			Model:     req.Profile.Model,
+			MaxTokens: e.maxTokens,
+			System:    system,
+			Messages:  messages,
+			Tools:     toolSpecs,
+		})
+		if !ok {
+			if res, err, stopped := checkContext(); stopped {
+				return res, err
+			}
+			return buildResult(failText, true, false), nil
+		}
+
+		var blocks []json.RawMessage
+		if err := json.Unmarshal(resp.Content, &blocks); err != nil {
+			return buildResult(fmt.Sprintf("модель ответила неразбираемым content: %v", err), true, false), nil
+		}
+		turns++
+		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
+		outputTokens += resp.Usage.OutputTokens
+		// ответ ассистента возвращается модели как есть, включая thinking (дизайн §4);
+		messages = append(messages, chatMessage{Role: "assistant", Content: resp.Content})
+
+		var toolUses []toolUseBlock
+		var textParts []string
+		for _, raw := range blocks {
+			var probe struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(raw, &probe) != nil {
+				continue
+			}
+			switch probe.Type {
+			case "tool_use":
+				var tu toolUseBlock
+				if json.Unmarshal(raw, &tu) == nil {
+					toolUses = append(toolUses, tu)
+				}
+			case "text":
+				var tb textBlock
+				if json.Unmarshal(raw, &tb) == nil {
+					textParts = append(textParts, tb.Text)
+				}
+			}
+		}
+
+		// Блоки tool_use исполняются по порядку при любом stop_reason (дизайн §5).
+		if len(toolUses) > 0 {
+			results := make([]toolResultBlock, 0, len(toolUses))
+			for _, tu := range toolUses {
+				switch {
+				case hasSchema && tu.Name == "structured_output":
+					input, problem := checkStructuredInput(tu.Input, required)
+					if problem != "" {
+						results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: problem, IsError: true})
+						continue
+					}
+					structured = input
+					return buildResult("", false, false), nil
+				case hasSchema && tu.Name == "attempt_completion":
+					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: "при схеме используй structured_output вместо attempt_completion", IsError: true})
+					continue
+				}
+				tr := set.Exec(runCtx, tu.Name, tu.Input)
+				results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: tr.Content, IsError: tr.IsError})
+				if tr.Done {
+					// Готовый итог возвращается как есть, даже если срок истёк в тот же момент (дизайн §9).
+					return buildResult(tr.Content, false, false), nil
+				}
+			}
+			rawResults, err := json.Marshal(results)
+			if err != nil {
+				return buildResult(fmt.Sprintf("сборка результатов инструментов: %v", err), true, false), nil
+			}
+			messages = append(messages, chatMessage{Role: "user", Content: rawResults})
+			if res, err, stopped := checkContext(); stopped {
+				return res, err
+			}
+			continue
+		}
+
+		// Ответ без блоков tool_use (дизайн §5).
+		if resp.StopReason == "max_tokens" {
+			return buildResult("ответ модели обрезан по max_tokens", true, false), nil
+		}
+		if hasSchema && !reminded {
+			reminded = true
+			messages = append(messages, chatMessage{Role: "user", Content: stringContent("Ответь вызовом инструмента structured_output.")})
+			if res, err, stopped := checkContext(); stopped {
+				return res, err
+			}
+			continue
+		}
+		if hasSchema {
+			return buildResult("модель не вернула structured_output", true, false), nil
+		}
+		return buildResult(strings.Join(textParts, "\n"), false, false), nil
+	}
+}
+
+// checkStructuredInput проверяет вход structured_output: только required
+// верхнего уровня (дизайн §6). Возвращает вход при успехе и текст ошибки
+// инструмента иначе.
+func checkStructuredInput(input json.RawMessage, required []string) (json.RawMessage, string) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return nil, fmt.Sprintf("structured_output: некорректный вход: %v", err)
+	}
+	var missing []string
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, "нет обязательных полей: " + strings.Join(missing, ", ")
+	}
+	return input, ""
+}
+
+// request отправляет запрос к модели с повторами (дизайн §7). Повтор — только
+// при живом контексте и в остатке пауз RetryDelays; иначе возвращается текст
+// причины сбоя.
+func (e *Executor) request(ctx context.Context, endpoint string, payload messagesRequest) (modelResponse, string, bool) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return modelResponse{}, fmt.Sprintf("сборка запроса к модели: %v", err), false
+	}
+	failText := ""
+	for attempt := 0; ; attempt++ {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return modelResponse{}, fmt.Sprintf("запрос к модели: %v", err), false
+		}
+		httpReq.Header.Set("content-type", "application/json")
+		httpReq.Header.Set("anthropic-version", anthropicVersion)
+		httpReq.Header.Set("x-api-key", "local")
+
+		retryable := false
+		resp, err := e.httpClient.Do(httpReq)
+		if err == nil {
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+			resp.Body.Close()
+			switch {
+			case readErr != nil:
+				err = readErr
+			case resp.StatusCode == http.StatusOK:
+				var parsed modelResponse
+				if jsonErr := json.Unmarshal(data, &parsed); jsonErr != nil {
+					return modelResponse{}, fmt.Sprintf("модель ответила неразбираемым JSON: %v", jsonErr), false
+				}
+				return parsed, "", true
+			case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
+				failText = fmt.Sprintf("модель ответила %d: %s", resp.StatusCode, bodyPreview(data))
+				retryable = true
+			default:
+				failText = fmt.Sprintf("модель ответила %d: %s", resp.StatusCode, bodyPreview(data))
+			}
+		}
+		if err != nil {
+			// Ошибку транспорта повторяем только при живом контексте (дизайн §7, §9).
+			failText = fmt.Sprintf("запрос к модели: %v", err)
+			retryable = ctx.Err() == nil
+		}
+		if !retryable || ctx.Err() != nil || attempt >= len(e.retryDelays) {
+			return modelResponse{}, failText, false
+		}
+		// Пауза повтора прерывается контекстом.
+		timer := time.NewTimer(e.retryDelays[attempt])
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return modelResponse{}, failText, false
+		}
+	}
+}
+
+// bodyPreview — первые bodyPreviewBytes байт тела ответа для причины сбоя.
+func bodyPreview(data []byte) string {
+	if len(data) > bodyPreviewBytes {
+		return string(data[:bodyPreviewBytes])
+	}
+	return string(data)
+}

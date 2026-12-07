@@ -21,6 +21,13 @@ const (
 	KindCLITemplate Kind = "cli_template"
 )
 
+// Исполнители агента (поле Profile.Executor): CLIExecutor через claude -p
+// и нативный цикл поверх Anthropic Messages API.
+const (
+	ExecutorCLI    = "cli"
+	ExecutorNative = "native"
+)
+
 // Lane разделяет бесплатную локальную и платную/подписочную полосы.
 type Lane string
 
@@ -46,6 +53,7 @@ type Profile struct {
 	BaseURL       string                `yaml:"base_url,omitempty" json:"base_url,omitempty"`
 	Model         string                `yaml:"model,omitempty" json:"model,omitempty"`
 	Program       string                `yaml:"program,omitempty" json:"program,omitempty"`
+	Executor      string                `yaml:"executor,omitempty" json:"executor,omitempty"`
 	ContextWindow int                   `yaml:"context_window,omitempty" json:"context_window,omitempty"`
 	OptimalJobs   int                   `yaml:"optimal_jobs,omitempty" json:"optimal_jobs,omitempty"`
 	TimeoutMin    int                   `yaml:"timeout_min,omitempty" json:"timeout_min,omitempty"`
@@ -146,6 +154,17 @@ func readLayer(path string) (*Config, error) {
 	}
 	if cfg.JournalMinN < 0 {
 		return nil, fmt.Errorf("journal_min_n должен быть неотрицательным: %d", cfg.JournalMinN)
+	}
+	for name, prof := range cfg.Profiles {
+		switch prof.Executor {
+		case "", ExecutorCLI:
+		case ExecutorNative:
+			if prof.Kind != KindLocalStand {
+				return nil, fmt.Errorf("профиль %s: executor native поддерживает только kind local_stand", name)
+			}
+		default:
+			return nil, fmt.Errorf("профиль %s: неизвестный executor %s", name, prof.Executor)
+		}
 	}
 	return &cfg, nil
 }
