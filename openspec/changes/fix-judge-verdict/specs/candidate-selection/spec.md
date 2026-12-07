@@ -55,6 +55,10 @@
 - **WHEN** судья роя вернул `all_incomplete`, `repair(1)` прошёл гейт, а судья repair-кандидата ответил с кодом `0` неразбираемым текстом
 - **THEN** прогон MUST завершиться ошибкой выполнения, а поле `judge` в `report.json` и файл `judge.json` MUST содержать вердикт роя `all_incomplete`
 
+#### Scenario: Повторный отказ судьи в fibe select
+- **WHEN** прогон завершился `JUDGE_UNAVAILABLE` после вердикта роя `all_incomplete` и отказа судьи repair-кандидата, а судья в `fibe select` снова упёрся в лимит
+- **THEN** статус MUST остаться `JUDGE_UNAVAILABLE`, а поле `judge` в `report.json` и файл `judge.json` MUST содержать вердикт роя `all_incomplete`
+
 #### Scenario: Прерывание на судье repair-кандидата
 - **WHEN** судья роя вернул `all_incomplete`, `repair(1)` прошёл гейт, а прогон прерван отменой контекста во время вызова судьи repair-кандидата
 - **THEN** статус MUST быть `INTERRUPTED`, а поле `judge` в `report.json` и файл `judge.json` MUST содержать вердикт роя `all_incomplete`

@@ -289,7 +289,9 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 // saveSelectArtifacts записывает в каталог прогона только report.json и judge.json
 // (если вердикт есть): патчи, логи гейта, raw-выводы и task.md fibe select не трогает
-// ни при каком исходе (design.md §6).
+// ни при каком исходе (design.md §6). judge.json пишется через writeOrRemove: сбой его
+// записи объединяется с ошибкой report.json и возвращается как ошибка сохранения;
+// report.json пишется в любом случае.
 func saveSelectArtifacts(rep *RunReport) error {
 	if rep.RunDir == "" {
 		return nil
@@ -297,17 +299,24 @@ func saveSelectArtifacts(rep *RunReport) error {
 	if err := os.MkdirAll(rep.RunDir, 0o755); err != nil {
 		return err
 	}
+	var errs []error
 	if rep.Judge != nil {
 		jBytes, err := json.MarshalIndent(rep.Judge, "", "  ")
 		if err == nil {
-			_ = os.WriteFile(filepath.Join(rep.RunDir, "judge.json"), jBytes, 0o644)
+			if wErr := writeOrRemove(filepath.Join(rep.RunDir, "judge.json"), jBytes); wErr != nil {
+				errs = append(errs, wErr)
+			}
 		}
 	}
 	rBytes, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
-		return err
+		errs = append(errs, err)
+		return errors.Join(errs...)
 	}
-	return os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644)
+	if err := os.WriteFile(filepath.Join(rep.RunDir, "report.json"), rBytes, 0o644); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // verifyArtifact сверяет содержимое data файла name с report.ArtifactSHA256.

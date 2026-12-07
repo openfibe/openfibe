@@ -54,6 +54,17 @@ func agentUnavailableReason(res executor.ExecResult) string {
 	return reason
 }
 
+// judgeExitReason строит причину недоступности судьи при ненулевом коде выхода
+// исполнителя без разбираемого ответа: код выхода и текст ответа (обрезанный
+// до 300 рун через agentUnavailableReason), если текст непуст.
+func judgeExitReason(res executor.ExecResult) string {
+	reason := fmt.Sprintf("код выхода %d", res.ExitCode)
+	if strings.TrimSpace(res.ResultText) != "" {
+		reason += ": " + agentUnavailableReason(res)
+	}
+	return reason
+}
+
 // UniqueGroup объединяет зелёных кандидатов с идентичным нормализованным диффом.
 type UniqueGroup struct {
 	Label          string                `json:"label"`
@@ -535,6 +546,7 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, g.Representative.Patch))
 	}
 
+	sb.WriteString("Пиши `summary` и `defects` по-русски; `verdict`, `winner`, `status` — значения схемы, не переводи их.\n")
 	sb.WriteString("Если есть хотя бы один кандидат, полностью и корректно решающий задачу без существенных дефектов — верни verdict=\"winner\" и его метку в winner. Если у каждого кандидата есть существенный пропуск или баг — верни verdict=\"all_incomplete\", winner=\"\" и конкретный список дефектов.\n")
 
 	execRes, err := exec.Run(ctx, executor.ExecRequest{
@@ -560,6 +572,12 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 	}
 	var v JudgeVerdict
 	if err := json.Unmarshal(raw, &v); err != nil {
+		// Ненулевой код выхода при неразбираемом ответе — судья недоступен (нет сети,
+		// сбитая авторизация: исполнитель возвращает такой исход без флага ошибки),
+		// а не ошибка разбора. Разобравшийся ответ принимается при любом коде.
+		if execRes.ExitCode != 0 {
+			return nil, fmt.Errorf("судья недоступен: %w: %s", ErrAgentUnavailable, judgeExitReason(execRes))
+		}
 		return nil, fmt.Errorf("разбор JSON-вердикта судьи: %w (сырой ответ: %s)", err, string(raw))
 	}
 	v.ExecResult = execRes
