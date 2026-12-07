@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/planner"
+	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -254,12 +255,26 @@ type DoSpec struct {
 	GateTimeout time.Duration
 	ForceProbes bool
 	KeepProbes  *bool
+	// Skills и SkillRoots — скиллы прогона (design add-skills-loader §3):
+	// имена проверяются до планировщика, триггеры сопоставляются в RunTask.
+	Skills     []string
+	SkillRoots []skills.Root
 }
 
 // DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
 // же движком, что fibe run (design §4). Бюджет платных вызовов: потолок
 // doCeiling минус вызовы планировщика; при cheap прогону не достаётся ничего.
 func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
+	// Имена скиллов проверяются до любых затрат: неизвестное имя — ошибка
+	// без вызова планировщика и без создания .fibe.
+	cat, err := discoverSkills(spec.SkillRoots, spec.Config)
+	if err != nil {
+		return nil, err
+	}
+	if err := skills.Resolve(cat, spec.Skills); err != nil {
+		return nil, err
+	}
+
 	planPaid := 0
 	var saved *planner.Saved
 	if spec.Plan != nil {
@@ -339,6 +354,8 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		GateTimeout:   spec.GateTimeout,
 		ForceProbes:   spec.ForceProbes,
 		KeepProbes:    spec.KeepProbes,
+		Skills:        spec.Skills,
+		SkillRoots:    spec.SkillRoots,
 		Config:        spec.Config,
 		OnEvent:       spec.OnEvent,
 	})

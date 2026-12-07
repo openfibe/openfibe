@@ -106,7 +106,9 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		forceProbes    = fs.Bool("probes", false, "принудительно включить слепые зонды")
 		noKeepProbe    = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
 		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		skillNames     multiFlag
 	)
+	fs.Var(&skillNames, "skill", "имя скилла для внедрения в текст задачи (можно повторять или через запятую)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -198,6 +200,8 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		GateTimeout: time.Duration(*gateTimeoutMin) * time.Minute,
 		ForceProbes: *forceProbes,
 		KeepProbes:  keepProbes,
+		Skills:      skillNames,
+		SkillRoots:  skillRoots(absRepo),
 	})
 
 	if rep != nil {

@@ -40,6 +40,8 @@ func main() {
 		os.Exit(cmdDoctor(os.Args[2:]))
 	case "report":
 		os.Exit(cmdReport(os.Args[2:], os.Stdout, os.Stderr))
+	case "skills":
+		os.Exit(cmdSkills(os.Args[2:], os.Stdout, os.Stderr))
 	case "-h", "--help", "help":
 		printUsage()
 	default:
@@ -56,7 +58,8 @@ func printUsage() {
   fibe run    [флаги]           — прямой запуск роя без LLM-планера
   fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
   fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта
-  fibe report [флаги]           — статистика журнала прогонов по классам задач и моделям`)
+  fibe report [флаги]           — статистика журнала прогонов по классам задач и моделям
+  fibe skills  [флаги]          — найденные SKILL.md, триггеры, статус allow_shell`)
 }
 
 // formatEvent рендерит одно событие прогресса в одну строку для stderr (локальное время ЧЧ:ММ:СС).
@@ -244,8 +247,10 @@ func cmdRun(args []string) int {
 		timeoutMin     = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
 		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
 		frozen         multiFlag
+		skillNames     multiFlag
 	)
 	fs.Var(&frozen, "frozen-tests", "замороженные тестовые файлы (можно повторять или через запятую)")
+	fs.Var(&skillNames, "skill", "имя скилла для внедрения в текст задачи (можно повторять или через запятую)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -331,6 +336,8 @@ func cmdRun(args []string) int {
 		IsolatedSnapshot: *isolated,
 		AgentTimeout:     time.Duration(*timeoutMin) * time.Minute,
 		GateTimeout:      time.Duration(*gateTimeoutMin) * time.Minute,
+		Skills:           skillNames,
+		SkillRoots:       skillRoots(absRepo),
 		Config:           cfg,
 		OnEvent:          printEventProgress(),
 	})
@@ -468,6 +475,9 @@ func testAuthorNotes(rep *run.RunReport) []string {
 func printRunSummary(rep *run.RunReport) {
 	fmt.Printf("Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
 	for _, note := range testAuthorNotes(rep) {
+		fmt.Println(note)
+	}
+	for _, note := range skillNotes(rep) {
 		fmt.Println(note)
 	}
 	if rep.Stand != nil {
