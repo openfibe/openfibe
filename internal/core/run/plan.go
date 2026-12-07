@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -181,6 +182,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			continue
 		}
 		errs := planner.Validate(plan, ws.Path)
+		errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config))...)
 		if len(errs) == 0 {
 			return &planner.Saved{
 				Plan:      plan,
@@ -204,25 +206,44 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 // Сбой записи файла возвращается вместе с планом: сам план валиден.
 func (e *Engine) PlanTask(ctx context.Context, spec PlanSpec) (*planner.Saved, error) {
 	spec = normalizePlanSpec(spec)
+	if err := ValidateTaskID(spec.TaskID); err != nil {
+		return nil, err
+	}
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	saved, err := e.buildPlan(ctx, spec, em)
 	if err != nil || saved == nil {
 		return nil, err
 	}
-	data, mErr := json.MarshalIndent(saved, "", "  ")
-	if mErr != nil {
-		return saved, fmt.Errorf("сборка JSON плана: %w", mErr)
-	}
-	path := filepath.Join(spec.RepoRoot, ".fibe", "plans", spec.TaskID+".json")
-	if dErr := os.MkdirAll(filepath.Dir(path), 0o755); dErr != nil {
-		return saved, fmt.Errorf("запись плана %s: %w", path, dErr)
-	}
-	// Существующий файл перезаписывается: план с тем же --id — новая попытка,
-	// как повторный fibe run.
-	if wErr := os.WriteFile(path, data, 0o644); wErr != nil {
-		return saved, fmt.Errorf("запись плана %s: %w", path, wErr)
+	if _, wErr := writePlanFile(spec.RepoRoot, saved); wErr != nil {
+		return saved, wErr
 	}
 	return saved, nil
+}
+
+// writePlanFile пишет план в .fibe/plans/<task_id>.json и возвращает путь.
+// Существующий файл перезаписывается: план с тем же --id — новая попытка,
+// как повторный fibe run.
+func writePlanFile(repoRoot string, saved *planner.Saved) (string, error) {
+	path := filepath.Join(repoRoot, ".fibe", "plans", saved.TaskID+".json")
+	data, err := json.MarshalIndent(saved, "", "  ")
+	if err != nil {
+		return path, fmt.Errorf("сборка JSON плана: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return path, fmt.Errorf("запись плана %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return path, fmt.Errorf("запись плана %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// planPolicy — ограничения плана из конфигурации.
+func planPolicy(cfg *config.Config) planner.Policy {
+	if cfg == nil {
+		return planner.Policy{}
+	}
+	return planner.Policy{ConfigGateCmd: cfg.GateCmd}
 }
 
 // DoSpec описывает входные параметры fibe do.
@@ -242,8 +263,19 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	planPaid := 0
 	var saved *planner.Saved
 	if spec.Plan != nil {
-		// Сохранённый план перепроверяется валидатором на текущем дереве.
-		if errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot); len(errs) > 0 {
+		// Сохранённый план перепроверяется валидатором и политикой на текущем дереве;
+		// идентификатор и ползунок из файла проверяются до любых действий.
+		if spec.TaskID == "" && spec.Plan.TaskID != "" {
+			if err := ValidateTaskID(spec.Plan.TaskID); err != nil {
+				return nil, fmt.Errorf("%w: сохранённый план: task_id: %w", ErrPlanFailed, err)
+			}
+		}
+		if spec.Slider == "" && spec.Plan.Slider != "" && !validSlider(Slider(spec.Plan.Slider)) {
+			return nil, fmt.Errorf("%w: сохранённый план: slider %q: допустимы cheap, balanced, quality", ErrPlanFailed, spec.Plan.Slider)
+		}
+		errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot)
+		errs = append(errs, planner.CheckPolicy(spec.Plan.Plan, planPolicy(spec.Config))...)
+		if len(errs) > 0 {
 			msgs := make([]string, 0, len(errs))
 			for _, err := range errs {
 				msgs = append(msgs, err.Error())
@@ -261,6 +293,9 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		saved = spec.Plan
 	}
 	spec.PlanSpec = normalizePlanSpec(spec.PlanSpec)
+	if err := ValidateTaskID(spec.TaskID); err != nil {
+		return nil, err
+	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	if saved == nil {
@@ -285,7 +320,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	if spec.Slider == SliderCheap {
 		runMax = 0
 	}
-	return e.RunTask(ctx, RunSpec{
+	rep, err := e.RunTask(ctx, RunSpec{
 		TaskID:        spec.TaskID,
 		RepoRoot:      spec.RepoRoot,
 		TaskPrompt:    taskPrompt,
@@ -305,4 +340,30 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		Config:        spec.Config,
 		OnEvent:       spec.OnEvent,
 	})
+	if rep == nil && err != nil && planPaid > 0 {
+		// Прогон отказал до отчёта, а план уже оплачен: план сохраняется для
+		// fibe do --plan, ошибка называет потраченные на него вызовы.
+		path, wErr := writePlanFile(spec.RepoRoot, saved)
+		if wErr != nil {
+			return nil, fmt.Errorf("%w (платных вызовов на план: %d; план не сохранён: %v)", err, planPaid, wErr)
+		}
+		return nil, fmt.Errorf("%w (платных вызовов на план: %d; план сохранён: %s — повтор без планировщика: fibe do --plan %s)", err, planPaid, path, path)
+	}
+	return rep, err
+}
+
+// taskIDRe — допустимый идентификатор задачи: он становится частью путей
+// .fibe/runs/<id>, .fibe/plans/<id>.json и имени ветки fibe/<id>.
+var taskIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// ValidateTaskID проверяет идентификатор задачи (правка по ревью 46b8f7f).
+func ValidateTaskID(id string) error {
+	if !taskIDRe.MatchString(id) || strings.Contains(id, "..") {
+		return fmt.Errorf("недопустимый идентификатор задачи %q: буквы, цифры и . _ -, первым — буква или цифра", id)
+	}
+	return nil
+}
+
+func validSlider(s Slider) bool {
+	return s == SliderCheap || s == SliderBalanced || s == SliderQuality
 }

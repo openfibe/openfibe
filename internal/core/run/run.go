@@ -211,6 +211,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.TaskID == "" {
 		spec.TaskID = fmt.Sprintf("t-%s", time.Now().Format("20060102-150405"))
 	}
+	if err := ValidateTaskID(spec.TaskID); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
 	if spec.Slider == "" {
 		spec.Slider = SliderBalanced
 	}

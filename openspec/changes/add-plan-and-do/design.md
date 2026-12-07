@@ -103,6 +103,8 @@ func BuildPrompt(in PromptInput) string
 - блок истории: заголовок `История журнала (только ячейки с достаточными данными):` и по строке на ячейку с `Reliable`: `- <class>/<workflow>/<model>: n=<n>, готово=<READY_FOR_REVIEW>, отбраковка судьёй=<k>, repair=<k>, эскалация=<k>, ср. платных=<x>`. Если таких ячеек нет — ровно строка `Истории с достаточными данными нет.`;
 - при непустых `PrevErrors`: `Предыдущий план отвергнут валидатором:` и по строке на ошибку, затем «Исправь и верни план заново».
 
+**Политика (правка по ревью 46b8f7f).** `type Policy struct{ ConfigGateCmd string }` и `CheckPolicy(p Plan, pol Policy) []error`: `regression` при `class` `bugfix`/`feature` — ошибка `gate_mode`; непустой `gate_cmd`, не равный `TrimSpace(ConfigGateCmd)`, — ошибка `gate_cmd`. Пакеты гейта дополнительно проходят белый список `^[A-Za-z0-9._/-]+$` и после `EvalSymlinks` обязаны лежать внутри репозитория. Промпт прямо говорит, что `regression` недопустим для `bugfix`/`feature`, а `gate_cmd` — только из конфигурации.
+
 ### §2. Поля отчёта и спецификации прогона
 
 ```go
@@ -182,6 +184,8 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error)
 5. `e.RunTask(ctx, RunSpec{TaskID, RepoRoot, TaskPrompt, BaseRef, GateCmd: plan.GateCommand(), GateMode: gate.Mode(plan.GateMode), Slider, MaxPaidCalls: runMax, Class: plan.Class, EntryMode: "do", PlanPaidCalls: planPaid, Plan: saved, AgentTimeout, GateTimeout, ForceProbes, KeepProbes, Config, OnEvent})`.
 
 `RunTask` при `MaxPaidCalls <= 0` берёт потолок по ползунку. Для `cheap` это `0`, как и нужно. Для `balanced`/`quality` `runMax >= 1` по условию цикла §3.
+
+**Правка по ревью 46b8f7f.** `buildPlan` добавляет к ошибкам `Validate` ошибки `CheckPolicy(plan, planPolicy(cfg))`; `DoTask` делает то же для сохранённого плана и до этого проверяет `task_id` файла (`ValidateTaskID`) и ползунок файла (`cheap|balanced|quality`). `ValidateTaskID` (`^[A-Za-z0-9][A-Za-z0-9._-]*$`, без `..`) вызывается в `RunTask`, `PlanTask` и `DoTask` до любых действий. Если `RunTask` вернул ошибку без отчёта, а `planPaid > 0`, план пишется в `.fibe/plans/<id>.json` (`writePlanFile`), а ошибка дополняется `(платных вызовов на план: N; план сохранён: <путь> — повтор без планировщика: fibe do --plan <путь>)`.
 
 ### §5. `cmd/fibe`
 

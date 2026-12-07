@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/executor"
@@ -92,6 +93,37 @@ func schema() string {
 // forbiddenPkgChars — символы, запрещённые в пакетах гейта (аргумент уходит в оболочку).
 const forbiddenPkgChars = ";&|`$'\"<>"
 
+// pkgCharsRe — белый список символов пакета гейта: аргумент уходит в sh -c,
+// поэтому допускаются только буквы, цифры и . _ / - (правка по ревью 46b8f7f).
+var pkgCharsRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// Policy — ограничения плана, которые зависят не от дерева, а от конфигурации.
+type Policy struct {
+	// ConfigGateCmd — gate_cmd конфигурации; только он допустим как gate_cmd плана.
+	ConfigGateCmd string
+}
+
+// CheckPolicy проверяет план на инварианты продукта поверх Validate:
+// regression не допускается для bugfix/feature (RED→GREEN, AGENTS.md §2.1);
+// gate_cmd допустим только дословно совпадающим с gate_cmd конфигурации —
+// произвольная команда из ответа модели в оболочку не попадает.
+func CheckPolicy(p Plan, pol Policy) []error {
+	var errs []error
+	if p.GateMode == "regression" && (p.Class == "bugfix" || p.Class == "feature") {
+		errs = append(errs, fmt.Errorf("gate_mode: regression недопустим для класса %s — нужен red_green (RED на базе)", p.Class))
+	}
+	if cmd := strings.TrimSpace(p.GateCmd); cmd != "" {
+		want := strings.TrimSpace(pol.ConfigGateCmd)
+		switch {
+		case want == "":
+			errs = append(errs, errors.New("gate_cmd: в конфигурации нет gate_cmd — задайте гейт через pkgs"))
+		case cmd != want:
+			errs = append(errs, fmt.Errorf("gate_cmd: допустим только gate_cmd конфигурации %q", want))
+		}
+	}
+	return errs
+}
+
 // Validate проверяет план против каталога repoDir; nil — план валиден.
 // Ошибки копятся все сразу, порядок — по полям плана.
 func Validate(p Plan, repoDir string) []error {
@@ -149,11 +181,14 @@ func validatePkg(pkg, repoDir string) error {
 			return errors.New("пакет не должен содержать сегмента ..")
 		}
 	}
-	if strings.Contains(pkg, " ") || strings.ContainsAny(pkg, forbiddenPkgChars) {
-		return fmt.Errorf("пакет не должен содержать пробелов и символов %s", forbiddenPkgChars)
+	if strings.Contains(pkg, " ") || strings.ContainsAny(pkg, forbiddenPkgChars) || !pkgCharsRe.MatchString(pkg) {
+		return fmt.Errorf("пакет не должен содержать пробелов и символов, кроме букв, цифр и . _ / - (%s запрещены)", forbiddenPkgChars)
 	}
 	recursive := strings.HasSuffix(pkg, "/...")
 	dir := filepath.Join(repoDir, strings.TrimSuffix(pkg, "/..."))
+	if err := insideRepo(dir, repoDir); err != nil {
+		return err
+	}
 	if recursive {
 		return checkGoFilesRecursive(dir)
 	}
@@ -289,11 +324,13 @@ func BuildPrompt(in PromptInput) string {
 
 	b.WriteString("Правила гейта:\n")
 	b.WriteString("- pkgs — затронутые задачей Go-пакеты вида ./путь или ./путь/...;\n")
-	b.WriteString("- gate_mode regression — только для рефакторинга без изменения поведения.\n")
+	b.WriteString("- gate_mode regression — только для рефакторинга без изменения поведения; для bugfix и feature он недопустим.\n")
 	if strings.TrimSpace(in.ConfigGateCmd) != "" {
 		b.WriteString("- в репозитории задан gate_cmd: ")
 		b.WriteString(in.ConfigGateCmd)
-		b.WriteString(" — предложи его дословно, если pkgs не покрывают задачу.\n")
+		b.WriteString(" — предложи его дословно, если pkgs не покрывают задачу; другой gate_cmd недопустим.\n")
+	} else {
+		b.WriteString("- gate_cmd оставь пустым: в конфигурации его нет, гейт задаётся только через pkgs.\n")
 	}
 	b.WriteString("\n")
 
@@ -344,4 +381,22 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// insideRepo проверяет, что dir после разрешения символических ссылок лежит
+// внутри repoDir; отсутствующий каталог оставляется следующим проверкам.
+func insideRepo(dir, repoDir string) error {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	root, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		return fmt.Errorf("разрешение корня репозитория: %w", err)
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("каталог пакета вне репозитория (символическая ссылка наружу)")
+	}
+	return nil
 }

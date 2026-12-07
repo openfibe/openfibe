@@ -299,13 +299,10 @@ func planSummary(s *planner.Saved) string {
 	return b.String()
 }
 
-// printDoSummary печатает краткую сводку прогона fibe do в stdout.
+// printDoSummary печатает сводку прогона fibe do: полная сводка fibe run
+// (кандидаты, test_author, судья, зонды — design §5) и строка платных вызовов с планом.
 func printDoSummary(w io.Writer, rep *run.RunReport) {
-	fmt.Fprintf(w, "Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n",
-		rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
+	printRunSummary(rep)
 	fmt.Fprintf(w, "Платных вызовов: %d (на план: %d, потолок прогона: %d)\n",
 		rep.PaidCalls+rep.PlanPaidCalls, rep.PlanPaidCalls, rep.MaxPaidCalls)
-	if rep.Branch != "" {
-		fmt.Fprintf(w, "Ветка: %s (коммитов: %d) | Артефакты: %s\n", rep.Branch, rep.BranchCommits, rep.RunDir)
-	}
 }
