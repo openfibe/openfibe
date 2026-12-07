@@ -5,6 +5,8 @@ package run
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,7 +122,10 @@ type RunReport struct {
 	LocalOutTokens int                     `json:"local_out_tokens"`
 	WallSeconds    float64                 `json:"wall_sec"`
 	RunDir         string                  `json:"run_dir"`
-	Error          string                  `json:"error,omitempty"`
+	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
+	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
+	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
+	Error          string            `json:"error,omitempty"`
 	// JudgeUnavailable — текст отказа судьи при статусе JUDGE_UNAVAILABLE.
 	JudgeUnavailable string `json:"judge_unavailable,omitempty"`
 	// ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
@@ -337,6 +342,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// удаляется, чтобы fibe select без --spec не отдал судье чужой текст задачи.
 		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
 	}
+	// Сумма task.md ставится в момент записи файла и не зависит от результата записи:
+	// она описывает текст задачи этого прогона, а не состояние диска.
+	report.setArtifactSum("task.md", []byte(spec.TaskPrompt))
 
 	// 3.5 Шаг test_author: пишущий тест до роя, если база зелёная и --frozen-tests не заданы.
 	if needTestAuthor {
@@ -427,8 +435,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		}
 		manifest = newManifest
 		// task.md перезаписывается дополненным текстом: fibe select без --spec
-		// отдаст судье текст с путями замороженных тестов.
+		// отдаст судье текст с путями замороженных тестов. Сумма task.md обновляется
+		// в момент записи, независимо от результата записи.
 		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
+		report.setArtifactSum("task.md", []byte(spec.TaskPrompt))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return interruptedReport(report, ctxErr, t0)
 		}
@@ -943,6 +953,21 @@ func writeOrRemove(path string, data []byte) error {
 	return nil
 }
 
+// sha256Hex — SHA-256 в нижнем шестнадцатеричном виде.
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// setArtifactSum записывает сумму содержимого data для файла name каталога прогона;
+// карта создаётся при первом вызове, ключ — имя файла без каталога (task.md, c1.patch, repair1.patch).
+func (r *RunReport) setArtifactSum(name string, data []byte) {
+	if r.ArtifactSHA256 == nil {
+		r.ArtifactSHA256 = make(map[string]string)
+	}
+	r.ArtifactSHA256[name] = sha256Hex(data)
+}
+
 // saveJoin сохраняет артефакты функцией save и присоединяет ошибку записи к err
 // (errors.Join); при успешной записи возвращает err без изменений.
 // Сбой сохранения распознаётся вызывающим через errors.Is(err, ErrSaveArtifacts).
@@ -960,6 +985,21 @@ func saveArtifacts(rep *RunReport) error {
 	// Сбой MkdirAll возвращается сразу: писать некуда (через saveJoin он тоже становится ErrSaveArtifacts).
 	if err := os.MkdirAll(rep.RunDir, 0o755); err != nil {
 		return err
+	}
+	// Суммы патчей перестраиваются до записи файлов и сериализации report.json: saveArtifacts
+	// может отработать несколько раз за прогон, а interruptedReport убирает из Candidates
+	// записи с Index == 0; в карте должны остаться ровно файлы этого report.json
+	// (сумма task.md сохраняется). Логи гейта в карту не входят.
+	for k := range rep.ArtifactSHA256 {
+		if k != "task.md" {
+			delete(rep.ArtifactSHA256, k)
+		}
+	}
+	for _, c := range rep.Candidates {
+		rep.setArtifactSum(fmt.Sprintf("c%d.patch", c.Index), []byte(c.Patch))
+	}
+	if rep.Repair != nil {
+		rep.setArtifactSum("repair1.patch", []byte(rep.Repair.Patch))
 	}
 	// Ошибки записи файлов кандидата не прерывают цикл: report.json и остальные
 	// кандидаты сохраняются при любом исходе; все сбои возвращаются одной ошибкой.
