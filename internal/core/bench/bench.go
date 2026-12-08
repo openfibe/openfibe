@@ -1,0 +1,175 @@
+package bench
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/run"
+)
+
+// TaskRunner — узкий интерфейс прогона задачи; его реализует *run.Engine.
+type TaskRunner interface {
+	RunTask(ctx context.Context, spec run.RunSpec) (*run.RunReport, error)
+}
+
+// Options задаёт параметры прогона бенча.
+type Options struct {
+	TasksPath    string
+	SrcRepo      string
+	OutDir       string
+	Executor     string // --executor; пусто — исполнитель профиля
+	Slider       run.Slider
+	N            int
+	AgentTimeout time.Duration
+	GateTimeout  time.Duration
+	Config       *config.Config
+	// OnTaskDone вызывается после каждой задачи (номер с 1); nil — no-op.
+	OnTaskDone func(i, total int, tr TaskResult)
+}
+
+// Result — содержимое bench.json.
+type Result struct {
+	Executor    string       `json:"executor"`
+	Slider      run.Slider   `json:"slider"`
+	N           int          `json:"n"`
+	TasksPath   string       `json:"tasks_path"`
+	SrcRepo     string       `json:"src_repo"`
+	StartedAt   time.Time    `json:"started_at"`
+	Interrupted bool         `json:"interrupted"`
+	Tasks       []TaskResult `json:"tasks"`
+	Summary     Summary      `json:"summary"`
+	Comparison  *Comparison  `json:"comparison,omitempty"`
+}
+
+// Run прогоняет задачи через TaskRunner: на каждую — снимок в OutDir/tasks/<id>/repo
+// и RunTask; после каждой задачи BenchWriter получает результат и bench.json
+// перезаписывается атомарно. Ошибка задачи (снимок или RunTask) записывается в её
+// результат, бенч продолжается; прерывание контекста записывает задачу со статусом
+// INTERRUPTED и останавливает цикл без ошибки.
+func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*Result, error) {
+	// Пути абсолютные: движок запускает git с cmd.Dir = RepoRoot, и относительный
+	// каталог задачи удвоился бы (ревью ddd5b80).
+	if opts.OutDir != "" {
+		abs, err := filepath.Abs(opts.OutDir)
+		if err != nil {
+			return nil, fmt.Errorf("каталог бенча %s: %w", opts.OutDir, err)
+		}
+		opts.OutDir = abs
+	}
+	if opts.SrcRepo != "" {
+		abs, err := filepath.Abs(opts.SrcRepo)
+		if err != nil {
+			return nil, fmt.Errorf("репозиторий задач %s: %w", opts.SrcRepo, err)
+		}
+		opts.SrcRepo = abs
+	}
+	if err := ensureOutDir(opts.OutDir); err != nil {
+		return nil, err
+	}
+	res := &Result{
+		Executor:  opts.Executor,
+		Slider:    opts.Slider,
+		N:         opts.N,
+		TasksPath: opts.TasksPath,
+		SrcRepo:   opts.SrcRepo,
+		StartedAt: time.Now().UTC(),
+	}
+	save := func() error {
+		res.Summary = Summarize(res.Tasks)
+		return WriteResult(filepath.Join(opts.OutDir, ResultFile), res)
+	}
+	repo := gitx.NewRepo(opts.SrcRepo)
+	keep := false
+	total := len(tasks)
+	for i, t := range tasks {
+		if ctx.Err() != nil {
+			res.Interrupted = true
+			break
+		}
+		snapDir := filepath.Join(opts.OutDir, "tasks", t.ID, "repo")
+		_, snapErr := repo.TaskSnapshot(ctx, snapDir, t.Base, t.Commit, t.Tests)
+		var rep *run.RunReport
+		var runErr error
+		if snapErr == nil {
+			rep, runErr = runner.RunTask(ctx, run.RunSpec{
+				TaskID:           t.ID,
+				RepoRoot:         snapDir,
+				TaskPrompt:       Prompt(t),
+				Class:            "bugfix",
+				BaseRef:          "HEAD",
+				GateCmd:          GateCmd(t),
+				GateMode:         gate.ModeRedGreen,
+				FrozenTests:      t.Tests,
+				Slider:           opts.Slider,
+				N:                opts.N,
+				ExecutorOverride: opts.Executor,
+				ForceProbes:      opts.Slider != run.SliderCheap,
+				KeepProbes:       &keep,
+				IsolatedSnapshot: true,
+				AgentTimeout:     opts.AgentTimeout,
+				GateTimeout:      opts.GateTimeout,
+				Config:           opts.Config,
+			})
+		}
+		// Исполнитель берётся из флага; без него — из первого отчёта, где он есть.
+		if res.Executor == "" && rep != nil && rep.LocalExecutor != "" {
+			res.Executor = rep.LocalExecutor
+		}
+		tr := NewTaskResult(t.ID, rep, snapErrOr(runErr, snapErr))
+		if ctx.Err() != nil {
+			tr.Status = string(run.StatusInterrupted)
+			res.Interrupted = true
+		}
+		res.Tasks = append(res.Tasks, tr)
+		if opts.OnTaskDone != nil {
+			opts.OnTaskDone(i+1, total, tr)
+		}
+		if err := save(); err != nil {
+			return res, err
+		}
+		if res.Interrupted {
+			break
+		}
+	}
+	return res, nil
+}
+
+// snapErrOr возвращает ошибку подготовки задачи: ошибка снимка важнее ошибки прогона.
+func snapErrOr(runErr, snapErr error) error {
+	if snapErr != nil {
+		return snapErr
+	}
+	return runErr
+}
+
+// ensureOutDir проверяет каталог бенча (новый или пустой) и создаёт его.
+func ensureOutDir(dir string) error {
+	if dir == "" {
+		return errors.New("каталог бенча пуст")
+	}
+	if fi, err := os.Stat(dir); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("каталог бенча %s не является каталогом", dir)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("чтение каталога бенча %s: %w", dir, err)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("каталог бенча %s не пуст", dir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("проверка каталога бенча %s: %w", dir, err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("создание каталога бенча %s: %w", dir, err)
+	}
+	return nil
+}

@@ -32,7 +32,7 @@
    - Всё, что строится из `localProf` (кандидаты, repair, `test_author`, критик, `LocalExecutor`), получает новый исполнитель без отдельных правок.
 3. **Пакет `internal/core/bench`:**
    - `task.go`: `Task` (JSON-поля как у `mine-tasks.sh`), `LoadTasks(r io.Reader) ([]Task, error)`, проверка по требованию «Проверка задачи бенча». Ошибка набора начинается с `строка N: ` (N — номер строки файла с 1). Регулярные выражения: коммит `^[0-9a-f]{7,40}$`, пакет `^\./[A-Za-z0-9_./-]*$` плюс запрет компонента `..`; для `./...` компоненты `...` разрешены.
-   - `prompt.go`: `Prompt(Task) string`, `GateCmd(Task) string`. Шаблон текста — из `best-of.sh`; трейлеры убираются построчно по префиксу без учёта регистра.
+   - `prompt.go`: `Prompt(Task) string`, `GateCmd(Task) string`. Шаблон текста — из `best-of.sh` без строки «правила репозитория — в AGENTS.md»: в чужом репозитории задач `AGENTS.md` может не быть. Трейлеры убираются построчно по префиксу без учёта регистра.
    - `bench.go`:
      - `TaskRunner` — узкий интерфейс `RunTask(ctx, run.RunSpec) (*run.RunReport, error)`, его реализует `*run.Engine`;
      - `Options{TasksPath, SrcRepo, OutDir, Executor string; Slider run.Slider; N int; AgentTimeout, GateTimeout time.Duration; Config *config.Config; OnTaskDone func(i, total int, tr TaskResult)}`;
@@ -41,6 +41,7 @@
    - `compare.go`: `Comparison`, `Check`, `Compare(baseline, current *Result) (*Comparison, error)`.
    - `file.go`: `ReadResult(path)`, `writeResult(path, *Result)` — временный файл в том же каталоге, затем `os.Rename`; права 0644 (в файле нет вывода агентов).
 4. **`bench.Run` по шагам:**
+   - привести `OutDir` и `SrcRepo` к абсолютным путям: движок запускает git с `cmd.Dir = RepoRoot`, и относительный путь удвоился бы (ревью `ddd5b80`);
    - проверить и создать `OutDir` (новый или пустой, иначе ошибка до первой задачи);
    - на каждую задачу: проверить `ctx.Err()`, затем снимок в `OutDir/tasks/<id>/repo` и `RunTask`. Параметры `RunSpec` — из требования «Прогон задачи бенча»: `TaskPrompt = Prompt(t)`, `GateCmd = GateCmd(t)`, `KeepProbes = false`, `Config = opts.Config`;
    - после каждой задачи — `OnTaskDone` и атомарная запись `bench.json`;
@@ -68,8 +69,8 @@
    - `OK` — нет ни одной `regression`.
    - `Comparison` (JSON): `common`, `only_baseline`, `only_current`, `baseline`, `current`, `checks`, `ok`.
 9. **CLI** (`cmd/fibe/bench.go`):
-   - вход: `cmdBench(args, stdout, stderr, benchDeps) int`;
-   - `benchDeps{Runner bench.TaskRunner; Exec executor.Executor; Prober run.StandProber; Config *config.Config}`. `main` передаёт нулевые значения: движок с исполнителем и стендом по умолчанию, конфиг — `config.Load(globalDir, ".")`;
+   - вход: `cmdBench(args, stdout, stderr, benchDeps) int`; лишние позиционные аргументы — код 2;
+   - `benchDeps{Runner bench.TaskRunner; Exec executor.Executor; Prober run.StandProber; Config *config.Config}`. `main` передаёт нулевые значения: движок с исполнителем и стендом по умолчанию; конфиг (`config.Load(globalDir, ".")`) грузит `cmdBench` после разбора флагов, сбой — код 1, `bench compare` конфиг не читает;
    - `Runner` не nil — он и прогоняет задачи (тесты CLI); иначе движок создаётся `run.NewEngine(deps.Exec, deps.Prober)` без `WithJournal` (журнал не пишется). Это явный DI без пакетных переменных;
    - `bench compare` — первым аргументом;
    - `--baseline` читается и сверяется по ползунку (`checkSlider`) до первой задачи; сбой — код 1;
