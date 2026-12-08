@@ -260,6 +260,14 @@
 - **WHEN** `fibe bench compare a.json b.json`, и у `b.json` `pass@1` ниже
 - **THEN** команда MUST вывести проверку `pass@1` как не пройденную и завершиться с кодом 4
 
+#### Scenario: `--json` после файлов
+- **WHEN** `fibe bench compare a.json b.json --json`, и у `b.json` `pass@1` ниже
+- **THEN** `stdout` MUST быть JSON сравнения, а код выхода MUST быть 4
+
+#### Scenario: Лишний файл
+- **WHEN** `fibe bench compare a.json a.json c.json`
+- **THEN** команда MUST завершиться с кодом 2, назвав `c.json`
+
 #### Scenario: Битый файл
 - **WHEN** `a.json` не является JSON
 - **THEN** команда MUST завершиться с кодом 1, назвав `a.json`

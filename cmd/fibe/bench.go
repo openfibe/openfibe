@@ -235,22 +235,37 @@ func benchCompare(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("bench compare", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "вывести сравнение в формате JSON")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
+	// Флаги разбираются и между файлами, и после них (как у fibe select):
+	// flag.Parse останавливается на первом позиционном аргументе.
+	var files []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
 		}
+		if fs.NArg() == 0 {
+			break
+		}
+		files = append(files, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if len(files) > 2 {
+		fmt.Fprintf(stderr, "fibe bench compare: лишние аргументы: %s\n", strings.Join(files[2:], " "))
 		return 2
 	}
-	if fs.NArg() != 2 {
-		fmt.Fprintln(stderr, "Использование: fibe bench compare <эталон.json> <текущий.json>")
+	if len(files) != 2 {
+		fmt.Fprintln(stderr, "Использование: fibe bench compare <эталон.json> <текущий.json> [--json]")
 		return 2
 	}
-	base, err := bench.ReadResult(fs.Arg(0))
+	base, err := bench.ReadResult(files[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "fibe bench compare: %v\n", err)
 		return 1
 	}
-	cur, err := bench.ReadResult(fs.Arg(1))
+	cur, err := bench.ReadResult(files[1])
 	if err != nil {
 		fmt.Fprintf(stderr, "fibe bench compare: %v\n", err)
 		return 1
