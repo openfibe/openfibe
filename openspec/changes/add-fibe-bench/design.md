@@ -50,7 +50,7 @@
    Ошибка самого бенча (каталог, запись `bench.json`) возвращается ошибкой, результат при этом сохранён до последней задачи.
 5. **`TaskResult`** (JSON): `id`, `status`, `error,omitempty`, `run_dir`, `candidates`, `green`, `dq`, `timed_out`, `candidate_sec []float64`, `judge_verdict,omitempty`, `judge_accepted`, `probes_total`, `probes_passed`, `wall_sec`, `paid_calls`, `local_in_tokens`, `local_out_tokens`.
    - Кандидаты — только `Lane == free` из `rep.Candidates`; repair и эскалация в кандидаты не входят.
-   - `judge_accepted` — `rep.Judge != nil && Verdict == "winner" && WinnerIndex > 0`.
+   - `judge_verdict` и `judge_accepted` берутся только из настоящего вердикта: `rep.Judge != nil && !rep.Judge.Unjudged` (синтетический вердикт `--cheap` — не вердикт, живая проверка `c9a3589`); `judge_accepted` — `Verdict == "winner" && WinnerIndex > 0`.
    - Зонды — как в `journalEntry`: `len(Probes.FileNames)` и число `pass` у `rep.WinnerIndex`.
    - `error` — ошибка снимка или `RunTask`. Если отчёт есть, его поля всё равно переносятся.
 6. **`Summary`:** `tasks`, `errors`, `candidates`, `green`, `pass_at_1`, `pass_at_n`, `dq`, `timed_out`, `judged`, `judge_accepted`, `judge_accept_rate *float64,omitempty`, `probes_total`, `probes_passed`, `probe_completeness *float64,omitempty`, `median_task_sec *float64,omitempty`, `median_candidate_sec *float64,omitempty`, `paid_calls`.
