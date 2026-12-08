@@ -59,7 +59,9 @@ func NewTaskResult(id string, rep *run.RunReport, err error) TaskResult {
 			tr.TimedOut++
 		}
 	}
-	if rep.Judge != nil {
+	// Синтетический вердикт --cheap (Unjudged) — не решение судьи: без него
+	// judge_accept_rate дешёвого прогона всегда был бы 1.
+	if rep.Judge != nil && !rep.Judge.Unjudged {
 		tr.JudgeVerdict = rep.Judge.Verdict
 		tr.JudgeAccepted = rep.Judge.Verdict == "winner" && rep.Judge.WinnerIndex > 0
 	}
