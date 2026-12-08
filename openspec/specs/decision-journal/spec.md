@@ -163,7 +163,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** `stdout` MUST содержать ровно `[]` (с переводом строки), код выхода MUST быть `0`
 
 ### Requirement: Исполнитель в строке журнала
-Отчёт прогона SHALL содержать `local_executor` — исполнитель локального профиля прогона (`cli` при пустом поле профиля). `executor` строки SHALL быть `local_executor` отчёта; для отчёта без него (записанного до этой версии) — исполнителем первого кандидата бесплатной полосы, без такого кандидата — первого кандидата, без кандидатов — `cli`. Ячейки сводки SHALL различаться по `executor`.
+Отчёт прогона SHALL содержать `local_executor` — исполнитель локального профиля прогона: значение `RunSpec.ExecutorOverride`, если оно задано, иначе поле профиля (`cli` при пустом поле). `executor` строки SHALL быть `local_executor` отчёта; для отчёта без него (записанного до этой версии) — исполнителем первого кандидата бесплатной полосы, без такого кандидата — первого кандидата, без кандидатов — `cli`. Ячейки сводки SHALL различаться по `executor`.
 
 #### Scenario: Нативный локальный кандидат
 - **WHEN** `fibe run` идёт с профилем бесплатной полосы `executor: native`
@@ -180,6 +180,10 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 #### Scenario: Старый отчёт без кандидатов
 - **WHEN** строка журнала строится по отчёту без `local_executor` и без кандидатов
 - **THEN** она MUST содержать `executor = cli`
+
+#### Scenario: Переопределение исполнителя
+- **WHEN** локальный профиль без поля `executor`, и прогон идёт с `ExecutorOverride = native`
+- **THEN** `report.json` MUST содержать `local_executor = native`
 
 ### Requirement: Миграция журнала версии 1
 База версии 1 SHALL доводиться до версии 2 при первой записи без потери строк, в том числе при одновременной записи из двух процессов; прежние строки SHALL получать `executor = cli`. Чтение базы версии 1 (`fibe report`, история планировщика) SHALL NOT менять файл и SHALL давать строкам `executor = cli`. Отчёт без поля `executor` у кандидатов (записанный до этой версии) при `fibe select` SHALL давать строке `executor = cli`.
