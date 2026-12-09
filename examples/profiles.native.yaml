@@ -1,0 +1,37 @@
+# Пример профилей OpenFibe: локальная полоса на встроенном исполнителе (`executor: native`).
+# Внешний CLI для кандидатов не нужен: fibe сам ведёт агентный цикл через
+# POST <base_url>/v1/messages (Anthropic Messages API) и свои инструменты.
+# Скопируйте в ~/.config/fibe/profiles.yaml или в <репозиторий>/.fibe/profiles.yaml.
+default_local: stand
+default_paid: claude-sonnet
+gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
+gate_timeout_min: 10
+
+# Shell-вставки скиллов по умолчанию выключены. Разрешение действует только
+# в общем конфиге и только для скиллов из ~/.claude/skills.
+# skills:
+#   allow_shell: [имя-скилла]
+
+profiles:
+  stand:
+    kind: local_stand
+    executor: native          # cli (по умолчанию) | native
+    family: qwen              # семейство модели: проверяющие роли берутся из другого семейства
+    lane: free
+    base_url: http://127.0.0.1:8004
+    context_window: 600000    # порог сжатия истории считается от этого окна
+    timeout_min: 20
+    # Активная модель стенда определяется по /v1/models; здесь — её параметры.
+    models:
+      qwen/qwen4-35b-a3b:
+        family: qwen
+        optimal_jobs: 3       # сколько кандидатов стенд тянет параллельно
+
+  # Платная полоса (судья, автор зондов, планировщик, эскалация) — подписка Claude
+  # через `claude -p`. Нативный исполнитель для неё не поддерживается.
+  claude-sonnet:
+    kind: claude_sub
+    family: claude
+    lane: paid
+    model: sonnet
+    timeout_min: 10

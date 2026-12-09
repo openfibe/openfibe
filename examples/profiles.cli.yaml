@@ -1,4 +1,6 @@
-# Пример конфигурации профилей OpenFibe (копируется в ~/.config/fibe/profiles.yaml или .fibe/profiles.yaml).
+# Пример профилей OpenFibe: локальная полоса через внешний CLI (`claude -p --bare`).
+# Скопируйте в ~/.config/fibe/profiles.yaml (общий конфиг) или в <репозиторий>/.fibe/profiles.yaml
+# (ключи репозитория перекрывают общие). Имена моделей и адрес стенда замените своими.
 default_local: basalt
 default_paid: claude-sonnet
 gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
