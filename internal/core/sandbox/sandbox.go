@@ -71,18 +71,24 @@ type Options struct {
 	// Exec — запуск команды рантайма; nil — proc.Run без рабочего каталога
 	// с proc.DefaultGracePeriod.
 	Exec func(ctx context.Context, name string, args ...string) (proc.Result, error)
+	// RemoveQuarantine — уборка карантина (design §13 шаг 3): вызывается один
+	// раз с путём обёртки holder; её ошибка сама по себе ни на что не влияет.
+	// nil — встроенная уборка: каталогам внутри holder возвращаются права 0700
+	// до спуска в них, затем holder удаляется os.RemoveAll.
+	RemoveQuarantine func(holder string) error
 }
 
 // Container — одноразовый контейнер docker/podman без сети: каждый Run —
 // отдельный контейнер с --rm (design §2).
 type Container struct {
-	runtime    string
-	image      string
-	modCache   string
-	buildCache string
-	uid        int
-	gid        int
-	exec       func(ctx context.Context, name string, args ...string) (proc.Result, error)
+	runtime          string
+	image            string
+	modCache         string
+	buildCache       string
+	uid              int
+	gid              int
+	exec             func(ctx context.Context, name string, args ...string) (proc.Result, error)
+	removeQuarantine func(holder string) error
 }
 
 // NewContainer валидирует настройки и создаёт контейнерную среду.
@@ -107,14 +113,19 @@ func NewContainer(opts Options) (*Container, error) {
 			return proc.Run(ctx, "", nil, nil, proc.DefaultGracePeriod, name, args...)
 		}
 	}
+	removeQuarantine := opts.RemoveQuarantine
+	if removeQuarantine == nil {
+		removeQuarantine = removeQuarantineBuiltIn
+	}
 	return &Container{
-		runtime:    runtime,
-		image:      opts.Image,
-		modCache:   opts.ModCache,
-		buildCache: opts.BuildCache,
-		uid:        opts.UID,
-		gid:        opts.GID,
-		exec:       exec,
+		runtime:          runtime,
+		image:            opts.Image,
+		modCache:         opts.ModCache,
+		buildCache:       opts.BuildCache,
+		uid:              opts.UID,
+		gid:              opts.GID,
+		exec:             exec,
+		removeQuarantine: removeQuarantine,
 	}, nil
 }
 
@@ -242,23 +253,78 @@ func findTaintAfterRun(dir string, before []gitEntry) string {
 	return ""
 }
 
-// quarantineTaintedDir переименовывает заражённый каталог в
-// dir+".tainted-<16 hex>" (design §13 шаг 3), после чего карантин удаляется
-// как получится: ошибка RemoveAll игнорируется — дерево строил противник.
-// По прежнему пути каталога больше нет, и git на машине пользователя там
-// уже не запустится. Возвращает ошибку ErrTainted с текстом причины,
-// присоединённую к ошибке команды; если переименование не удалось — ту же
-// ошибку с текстом причины.
-func quarantineTaintedDir(dir, reason string, cmdErr error) error {
+// wtDirName — имя перенесённой копии внутри обёртки карантина.
+const wtDirName = "wt"
+
+// makeTaintHolder создаёт обёртку карантина holder = dir+".tainted-<16 hex>"
+// и каталог holder/.git с правами 0700 (design §13 шаг 3): остаток ляжет
+// внутри .git, куда git пользователя не заходит. При сбое создаются пустые
+// каталоги убираются, обёртки нет.
+func makeTaintHolder(dir string) (string, error) {
 	b := make([]byte, 8)
 	if _, rErr := rand.Read(b); rErr != nil {
-		return errors.Join(cmdErr, fmt.Errorf("%w: %s: карантин не создан: %w", ErrTainted, reason, rErr))
+		return "", fmt.Errorf("генерация имени карантина: %w", rErr)
 	}
-	quarantine := dir + ".tainted-" + hex.EncodeToString(b)
-	if mvErr := os.Rename(dir, quarantine); mvErr != nil {
-		return errors.Join(cmdErr, fmt.Errorf("%w: %s: карантин %s не создан: %w", ErrTainted, reason, quarantine, mvErr))
+	holder := dir + ".tainted-" + hex.EncodeToString(b)
+	if mkErr := os.Mkdir(holder, 0o700); mkErr != nil {
+		return "", fmt.Errorf("создание %s: %w", holder, mkErr)
 	}
-	_ = os.RemoveAll(quarantine)
+	gitDir := filepath.Join(holder, gitMetaName)
+	if mkErr := os.Mkdir(gitDir, 0o700); mkErr != nil {
+		_ = os.Remove(holder)
+		return "", fmt.Errorf("создание %s: %w", gitDir, mkErr)
+	}
+	return holder, nil
+}
+
+// removeEmptyHolder убирает пустые holder/.git и holder после неудавшегося
+// карантина: обёртка не должна остаться следом неудачной попытки.
+func removeEmptyHolder(holder string) {
+	_ = os.Remove(filepath.Join(holder, gitMetaName))
+	_ = os.Remove(holder)
+}
+
+// removeQuarantineBuiltIn встроенная уборка карантина (design §13 шаг 3):
+// каталогам внутри holder возвращаются права 0700 до спуска в них, затем
+// holder удаляется os.RemoveAll. Уборка — гигиена, а не защита: дерево
+// строил противник, и гарантировать удаление нельзя — защита в месте остатка.
+func removeQuarantineBuiltIn(holder string) error {
+	// Обход без перехода по символическим ссылкам: цель ссылки вне карантина
+	// прав и удаления менять нельзя. Ошибки обхода игнорируются.
+	_ = filepath.WalkDir(holder, func(p string, d os.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(holder)
+}
+
+// quarantineTaintedDir уводит заражённый каталог в карантин (design §13 шаг 3):
+// обёртка holder = dir+".tainted-<16 hex>" с каталогом holder/.git (0700),
+// копия переносится в holder/.git/wt. Git не обходит каталоги с именем .git
+// и не берёт такие пути в индекс, поэтому даже остаток, который не удалось
+// удалить, не опасен для git пользователя. Обёртка убирается c.removeQuarantine;
+// если она ещё существует после уборки, к тексту ошибки дописывается путь
+// остатка. Если обёртку создать или перенести не удалось — пустые каталоги
+// обёртки убираются, копия остаётся на месте, и ошибка называет её путь.
+// Возвращает ошибку ErrTainted с текстом причины, присоединённую к ошибке команды.
+func (c *Container) quarantineTaintedDir(dir, reason string, cmdErr error) error {
+	holder, mkErr := makeTaintHolder(dir)
+	if mkErr != nil {
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s", ErrTainted, reason, mkErr, dir))
+	}
+	// Перенос каталога к другому родителю требует права записи в сам каталог
+	// (на macOS без него EACCES), а команда могла его снять: ошибка игнорируется.
+	_ = os.Chmod(dir, 0o700)
+	if mvErr := os.Rename(dir, filepath.Join(holder, gitMetaName, wtDirName)); mvErr != nil {
+		removeEmptyHolder(holder)
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s", ErrTainted, reason, mvErr, dir))
+	}
+	c.removeQuarantine(holder)
+	if _, lErr := os.Lstat(holder); lErr == nil {
+		reason += "; остаток карантина: " + holder
+	}
 	return errors.Join(cmdErr, fmt.Errorf("%w: %s", ErrTainted, reason))
 }
 
@@ -371,7 +437,7 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 	// уводят каталог в карантин целиком, ошибка заражения присоединяется к ошибке
 	// команды. Чистая команда не меняет ни результат, ни ошибку, ни каталог.
 	if reason := findTaintAfterRun(dir, before); reason != "" {
-		finalErr = quarantineTaintedDir(dir, reason, finalErr)
+		finalErr = c.quarantineTaintedDir(dir, reason, finalErr)
 	}
 	return res, finalErr
 }

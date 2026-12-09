@@ -308,7 +308,8 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация
 		// кандидата (design add-sandbox §13): копия уже уведена в карантин,
-		// дифф не снимается и гейт не запускается.
+		// дифф не снимается и гейт не запускается. Текст ошибки заражения
+		// (с путём остатка, если он есть) попадает в GateOutput кандидата.
 		if errors.Is(err, sandbox.ErrTainted) {
 			return CandidateResult{
 				Index:       index,
@@ -319,6 +320,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 				Lane:        profile.Lane,
 				Executor:    candidateExecutor(profile),
 				DQ:          gate.DQSandboxTainted,
+				GateOutput:  err.Error(),
 			}, nil
 		}
 		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
@@ -369,9 +371,10 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	if err != nil {
 		// Заражение копии гейтом — так же дисквалификация кандидата, а не ошибка роя
 		// (design add-sandbox §13): git в этой копии на машине не запускается.
+		// В GateOutput — вывод команды гейта и текст ошибки заражения.
 		if errors.Is(err, sandbox.ErrTainted) {
 			cand.DQ = gate.DQSandboxTainted
-			cand.GateOutput = gRes.Output
+			cand.GateOutput = gRes.Output + "\n" + err.Error()
 			return cand, nil
 		}
 		return cand, fmt.Errorf("запуск гейта %s: %w", name, err)
