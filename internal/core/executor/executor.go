@@ -181,6 +181,9 @@ func secretDenyRules() []string {
 func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	args := []string{"-p"}
 	env := append([]string{}, os.Environ()...)
+	// Агент работает в рабочей копии: git и go не поднимаются в репозиторий
+	// пользователя (design workspace-boundaries §2).
+	env = append(env, sandbox.HostEnv(req.WorkDir)...)
 	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
 	if req.Profile.Kind == config.KindLocalStand {

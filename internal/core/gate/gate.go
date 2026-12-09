@@ -36,6 +36,10 @@ const (
 	// DQSandboxTainted — рабочая копия кандидата заражена git-метаданными
 	// (design add-sandbox §13): кандидат дисквалифицирован, прогон продолжается.
 	DQSandboxTainted DQReason = "DQ_SANDBOX_TAINTED"
+	// DQWorkspaceLost — рабочая копия кандидата потеряна: каталог исчез или
+	// лишён git-метаданных (design workspace-boundaries §3): кандидат
+	// дисквалифицирован, прогон продолжается.
+	DQWorkspaceLost DQReason = "DQ_WORKSPACE_LOST"
 )
 
 // Manifest хранит SHA-256 контрольные суммы всех замороженных тестовых файлов.

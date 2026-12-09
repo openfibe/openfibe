@@ -374,6 +374,13 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	}
 	diff, err := ws.Diff(diffCtx)
 	if err != nil {
+		// Потерянная рабочая копия — дисквалификация кандидата, а не ошибка роя
+		// (design workspace-boundaries §3): данные о работе исполнителя сохраняются.
+		if errors.Is(err, gitx.ErrWorkspaceLost) {
+			cand.DQ = gate.DQWorkspaceLost
+			cand.GateOutput = err.Error()
+			return cand, nil
+		}
 		return cand, fmt.Errorf("take diff of %s: %w", name, err)
 	}
 	cand.Patch = diff.Patch
