@@ -49,10 +49,10 @@ type Comparison struct {
 // CheckSlider проверяет, что эталон прогнан на том же ползунке, что и прогон.
 func CheckSlider(baseline *Result, slider run.Slider) error {
 	if baseline == nil {
-		return errors.New("эталон отсутствует")
+		return errors.New("baseline is missing")
 	}
 	if baseline.Slider != slider {
-		return fmt.Errorf("разный ползунок: эталон %q, прогон %q", baseline.Slider, slider)
+		return fmt.Errorf("slider differs: baseline %q, run %q", baseline.Slider, slider)
 	}
 	return nil
 }
@@ -62,10 +62,10 @@ func CheckSlider(baseline *Result, slider run.Slider) error {
 // pass_at_1, pass_at_n, judge_accept_rate, probe_completeness, median_task_sec, errors.
 func Compare(baseline, current *Result) (*Comparison, error) {
 	if baseline == nil || current == nil {
-		return nil, errors.New("эталон и текущий результат обязательны")
+		return nil, errors.New("baseline and current result are required")
 	}
 	if baseline.Slider != current.Slider {
-		return nil, fmt.Errorf("разный ползунок: эталон %q, текущий %q", baseline.Slider, current.Slider)
+		return nil, fmt.Errorf("slider differs: baseline %q, current %q", baseline.Slider, current.Slider)
 	}
 	curByID := make(map[string]TaskResult, len(current.Tasks))
 	for _, tr := range current.Tasks {
@@ -92,15 +92,15 @@ func Compare(baseline, current *Result) (*Comparison, error) {
 		}
 	}
 	if len(c.Common) == 0 {
-		return nil, errors.New("нет общих задач")
+		return nil, errors.New("no common tasks")
 	}
 	c.Baseline = Summarize(baseTasks)
 	c.Current = Summarize(curTasks)
 	c.Checks = []Check{
-		ratioCheck(MetricPassAt1, c.Baseline.PassAt1, c.Current.PassAt1, "не ниже эталона"),
-		ratioCheck(MetricPassAtN, c.Baseline.PassAtN, c.Current.PassAtN, "не ниже эталона"),
-		ratioCheck(MetricJudgeAcceptRate, c.Baseline.JudgeAcceptRate, c.Current.JudgeAcceptRate, "не ниже эталона"),
-		ratioCheck(MetricProbeCompleteness, c.Baseline.ProbeCompleteness, c.Current.ProbeCompleteness, "не ниже эталона"),
+		ratioCheck(MetricPassAt1, c.Baseline.PassAt1, c.Current.PassAt1, "not below the baseline"),
+		ratioCheck(MetricPassAtN, c.Baseline.PassAtN, c.Current.PassAtN, "not below the baseline"),
+		ratioCheck(MetricJudgeAcceptRate, c.Baseline.JudgeAcceptRate, c.Current.JudgeAcceptRate, "not below the baseline"),
+		ratioCheck(MetricProbeCompleteness, c.Baseline.ProbeCompleteness, c.Current.ProbeCompleteness, "not below the baseline"),
 		timeCheck(c.Baseline.MedianTaskSec, c.Current.MedianTaskSec),
 		errorsCheck(float64(c.Baseline.Errors), float64(c.Current.Errors)),
 	}
@@ -120,11 +120,11 @@ func ratioCheck(metric string, base, cur *float64, rule string) Check {
 }
 
 func timeCheck(base, cur *float64) Check {
-	return thresholdCheck(MetricMedianTaskSec, base, cur, "не больше эталона × 1,25", func(b, c float64) bool { return c <= b*1.25 })
+	return thresholdCheck(MetricMedianTaskSec, base, cur, "not above the baseline × 1.25", func(b, c float64) bool { return c <= b*1.25 })
 }
 
 func errorsCheck(base, cur float64) Check {
-	return thresholdCheck(MetricErrors, &base, &cur, "не больше эталона", func(b, c float64) bool { return c <= b })
+	return thresholdCheck(MetricErrors, &base, &cur, "not above the baseline", func(b, c float64) bool { return c <= b })
 }
 
 // thresholdCheck строит проверку: no_data при отсутствии значения хотя бы с одной
