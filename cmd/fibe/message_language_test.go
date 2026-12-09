@@ -26,6 +26,7 @@ var xlTranslated = []string{
 	"internal/core/gitx",
 	"internal/core/planner",
 	"internal/core/proc",
+	"internal/core/run",
 	"internal/core/sandbox",
 	"internal/core/selector",
 	"internal/core/skills",
@@ -41,6 +42,9 @@ var xlTranslated = []string{
 var xlModelText = map[string][]string{
 	// Схема и промпт планировщика, подсказки классов.
 	"internal/core/planner/planner.go": {"schema", "BuildPrompt", "classHints"},
+	// Приписки к тексту задачи роя, замечания для repair(1), промпт критика-консультанта.
+	"internal/core/run/plan.go": {"originalRequestHeader"},
+	"internal/core/run/run.go":  {"frozenTestsNote", "gateFailureHeader", "allAttemptsFailedNote", "advisoryCriticPrompt"},
 	// Промпты автора зондов и судьи.
 	"internal/core/selector/selector.go": {"probeAuthorPrompt", "buildJudgePrompt"},
 	// Заголовок блока скиллов в тексте задачи — его читает модель.

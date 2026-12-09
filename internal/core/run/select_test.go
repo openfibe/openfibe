@@ -249,7 +249,7 @@ func TestSelectTaskMissingData(t *testing.T) {
 
 		ex := &selectExec{answer: func() executor.ExecResult { return judgeAnswer("winner", "A") }}
 		_, err := NewEngine(ex, uxProber()).SelectTask(context.Background(), selectSpec(repoDir, "sel-nogreen"))
-		if err == nil || !strings.Contains(err.Error(), "зелёных кандидатов") {
+		if err == nil || !strings.Contains(err.Error(), "no green candidates") {
 			t.Fatalf("ожидали ошибку про отсутствие зелёных кандидатов, получили %v", err)
 		}
 		if ex.judgeCalls != 0 {
@@ -301,7 +301,7 @@ func TestSelectTaskBudgetExhausted(t *testing.T) {
 
 	ex := &selectExec{answer: func() executor.ExecResult { return judgeAnswer("winner", "A") }}
 	_, err := NewEngine(ex, uxProber()).SelectTask(context.Background(), selectSpec(repoDir, "sel-budget"))
-	if err == nil || !strings.Contains(err.Error(), "бюджет") {
+	if err == nil || !strings.Contains(err.Error(), "paid call budget") {
 		t.Fatalf("ожидали ошибку о бюджете платных вызовов, получили %v", err)
 	}
 	if ex.judgeCalls != 0 {

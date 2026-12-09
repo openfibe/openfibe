@@ -19,7 +19,7 @@ import (
 
 // ErrArtifactMismatch — файл каталога прогона не совпадает с контрольной суммой
 // в report.json: он от другого прогона или повреждён; fibe select не вызывает судью.
-var ErrArtifactMismatch = errors.New("файл каталога прогона не совпадает с report.json")
+var ErrArtifactMismatch = errors.New("run directory file does not match report.json")
 
 // SelectSpec описывает входные параметры повторного выбора fibe select.
 type SelectSpec struct {
@@ -47,10 +47,10 @@ func (e *Engine) SelectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 // selectTask выполняет выбор без записи в журнал (тело SelectTask до add-journal-store).
 func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, error) {
 	if spec.RepoRoot == "" {
-		return nil, errors.New("RepoRoot обязателен")
+		return nil, errors.New("RepoRoot is required")
 	}
 	if spec.TaskID == "" {
-		return nil, errors.New("TaskID обязателен")
+		return nil, errors.New("TaskID is required")
 	}
 	if spec.AgentTimeout <= 0 {
 		spec.AgentTimeout = 20 * time.Minute
@@ -60,11 +60,11 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	reportPath := filepath.Join(runDir, "report.json")
 	data, err := os.ReadFile(reportPath)
 	if err != nil {
-		return nil, fmt.Errorf("чтение отчёта %s: %w", reportPath, err)
+		return nil, fmt.Errorf("read report %s: %w", reportPath, err)
 	}
 	report := &RunReport{}
 	if err := json.Unmarshal(data, report); err != nil {
-		return nil, fmt.Errorf("разбор %s: %w", reportPath, err)
+		return nil, fmt.Errorf("parse %s: %w", reportPath, err)
 	}
 	// Каталог записи — тот, из которого прочитан отчёт: иначе после переноса
 	// репозитория отчёт уходил бы по старому пути и потолок MaxPaidCalls обходился.
@@ -72,21 +72,21 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	// 1. fibe select не перевешивает вынесенный all_incomplete и не пересобирает готовую ветку.
 	if report.Status != StatusJudgeUnavailable {
-		return nil, fmt.Errorf("fibe select %s: прогон находится в статусе %s, а не %s (повторный выбор возможен только при недоступности судьи)", spec.TaskID, report.Status, StatusJudgeUnavailable)
+		return nil, fmt.Errorf("fibe select %s: the run is in status %s, not %s (reselection is possible only when the judge was unavailable)", spec.TaskID, report.Status, StatusJudgeUnavailable)
 	}
 
 	// 2. Ветка результата не должна существовать.
 	repo := gitx.NewRepo(spec.RepoRoot)
 	if _, sErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "show-ref", "--verify", "--quiet", "refs/heads/fibe/"+spec.TaskID); sErr == nil {
-		return nil, fmt.Errorf("fibe select %s: ветка fibe/%s уже существует", spec.TaskID, spec.TaskID)
+		return nil, fmt.Errorf("fibe select %s: branch fibe/%s already exists", spec.TaskID, spec.TaskID)
 	}
 
 	// 3. Данных для сборки ветки достаточно и коммит frozenBase ещё жив.
 	if strings.TrimSpace(report.BaseSHA) == "" || strings.TrimSpace(report.FrozenSHA) == "" {
-		return nil, fmt.Errorf("fibe select %s: в %s нет полей base_sha/frozen_sha — отчёт создан до improve-ux-and-resilience, нужен новый fibe run", spec.TaskID, reportPath)
+		return nil, fmt.Errorf("fibe select %s: %s has no base_sha/frozen_sha fields — the report was created before improve-ux-and-resilience, a new fibe run is required", spec.TaskID, reportPath)
 	}
 	if _, cErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "rev-parse", "--verify", report.FrozenSHA+"^{commit}"); cErr != nil {
-		return nil, fmt.Errorf("fibe select %s: коммит frozen_sha %s не найден в репозитории (возможно, удалён git gc)", spec.TaskID, report.FrozenSHA)
+		return nil, fmt.Errorf("fibe select %s: frozen_sha commit %s not found in the repository (possibly removed by git gc)", spec.TaskID, report.FrozenSHA)
 	}
 
 	// 4. Текст задачи: --spec или task.md из каталога прогона.
@@ -94,21 +94,21 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if taskPrompt == "" {
 		taskBytes, rErr := os.ReadFile(filepath.Join(runDir, "task.md"))
 		if rErr != nil {
-			return nil, fmt.Errorf("fibe select %s: нет текста задачи: укажите --spec, task.md в %s не найден", spec.TaskID, runDir)
+			return nil, fmt.Errorf("fibe select %s: no task text: pass --spec, task.md not found in %s", spec.TaskID, runDir)
 		}
 		// Сырые байты task.md сверяются до TrimSpace: те же байты, что уйдут судье.
 		if vErr := verifyArtifact(report, "task.md", taskBytes); vErr != nil {
-			return nil, fmt.Errorf("fibe select %s: %w; укажите --spec с текстом задачи или перезапустите fibe run", spec.TaskID, vErr)
+			return nil, fmt.Errorf("fibe select %s: %w; pass --spec with the task text or rerun fibe run", spec.TaskID, vErr)
 		}
 		taskPrompt = strings.TrimSpace(string(taskBytes))
 	}
 	if taskPrompt == "" {
-		return nil, fmt.Errorf("fibe select %s: текст задачи пуст", spec.TaskID)
+		return nil, fmt.Errorf("fibe select %s: task text is empty", spec.TaskID)
 	}
 
 	// 5. Бюджет платных вызовов: потолок прогона не повышается.
 	if report.PaidCalls >= report.MaxPaidCalls {
-		return nil, fmt.Errorf("fibe select %s: бюджет платных вызовов исчерпан (paid_calls=%d >= max_paid_calls=%d); потолок fibe select не повышается, перезапустите fibe run или выберите победителя вручную по %s", spec.TaskID, report.PaidCalls, report.MaxPaidCalls, runDir)
+		return nil, fmt.Errorf("fibe select %s: paid call budget is exhausted (paid_calls=%d >= max_paid_calls=%d); fibe select does not raise the ceiling, rerun fibe run or pick the winner by hand using %s", spec.TaskID, report.PaidCalls, report.MaxPaidCalls, runDir)
 	}
 
 	// 6. Кандидаты: только те, на которые ссылается текущий report.json; патчи подгружаем с диска.
@@ -153,7 +153,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 	groups := selector.Deduplicate(judgeSet)
 	if len(groups) == 0 {
-		return nil, fmt.Errorf("fibe select %s: нет зелёных кандидатов — ни один недисквалифицированный патч не подгружен из %s", spec.TaskID, reportPath)
+		return nil, fmt.Errorf("fibe select %s: no green candidates — no non-disqualified patch was loaded from %s", spec.TaskID, reportPath)
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
@@ -173,9 +173,9 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	// JUDGE_UNAVAILABLE, начатый платный вызов учтён, повторный fibe select возможен.
 	if err != nil && ctx.Err() != nil {
 		report.Status = StatusJudgeUnavailable
-		report.JudgeUnavailable = fmt.Sprintf("прервано: вызов судьи не завершён (%v)", ctx.Err())
+		report.JudgeUnavailable = fmt.Sprintf("interrupted: the judge call did not finish (%v)", ctx.Err())
 		report.Error = ""
-		interrupted := fmt.Errorf("fibe select %s прерван: %w", spec.TaskID, ctx.Err())
+		interrupted := fmt.Errorf("fibe select %s interrupted: %w", spec.TaskID, ctx.Err())
 		if ret := saveJoin(saveSelectArtifacts, report, interrupted); errors.Is(ret, ErrSaveArtifacts) {
 			// Сбой записи: task_done несёт текст возвращённой ошибки (прерывание + сбой сохранения).
 			em.taskDone(report.Status, ret.Error())
@@ -233,7 +233,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		}
 		winner, ok := findCandidateByIndex(candidates, repairPtr, nil, verdict.WinnerIndex)
 		if !ok {
-			wErr := fmt.Errorf("кандидат-победитель #%d не найден среди сохранённых патчей", verdict.WinnerIndex)
+			wErr := fmt.Errorf("winner candidate #%d not found among the saved patches", verdict.WinnerIndex)
 			report.Error = wErr.Error()
 			// saveJoin при сбое записи присоединяет её к wErr; task_done несёт текст возвращённой ошибки.
 			if ret := saveJoin(saveSelectArtifacts, report, wErr); errors.Is(ret, ErrSaveArtifacts) {
@@ -268,7 +268,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	case "all_incomplete":
 		report.Status = StatusNeedsHuman
 	default:
-		vErr := fmt.Errorf("некорректный verdict судьи: %q", verdict.Verdict)
+		vErr := fmt.Errorf("invalid judge verdict: %q", verdict.Verdict)
 		report.Error = vErr.Error()
 		// saveJoin при сбое записи присоединяет её к vErr; task_done несёт текст возвращённой ошибки.
 		if ret := saveJoin(saveSelectArtifacts, report, vErr); errors.Is(ret, ErrSaveArtifacts) {
@@ -327,10 +327,10 @@ func verifyArtifact(report *RunReport, name string, data []byte) error {
 	}
 	sum, ok := report.ArtifactSHA256[name]
 	if !ok {
-		return fmt.Errorf("%w: %s — в artifact_sha256 нет контрольной суммы", ErrArtifactMismatch, name)
+		return fmt.Errorf("%w: %s — no checksum in artifact_sha256", ErrArtifactMismatch, name)
 	}
 	if sha256Hex(data) != sum {
-		return fmt.Errorf("%w: %s — SHA-256 не совпадает (файл другого прогона или повреждён)", ErrArtifactMismatch, name)
+		return fmt.Errorf("%w: %s — SHA-256 does not match (the file belongs to another run or is corrupted)", ErrArtifactMismatch, name)
 	}
 	return nil
 }
@@ -376,14 +376,14 @@ func candidateWithPatch(report *RunReport, runDir string) ([]swarm.CandidateResu
 	}
 	rep := report.Repair
 	if !rep.GatePassed {
-		return nil, errors.New("repair-кандидат не зелёный (гейт repair не пройден), повторный выбор по нему невозможен")
+		return nil, errors.New("repair candidate is not green (the repair gate did not pass), reselection by it is impossible")
 	}
 	if rep.DQ != "" {
-		return nil, fmt.Errorf("repair-кандидат дисквалифицирован: %s", rep.DQ)
+		return nil, fmt.Errorf("repair candidate is disqualified: %s", rep.DQ)
 	}
 	patch, rErr := os.ReadFile(filepath.Join(runDir, "repair1.patch"))
 	if rErr != nil {
-		return nil, fmt.Errorf("патч repair1.patch не читается: %w", rErr)
+		return nil, fmt.Errorf("cannot read patch repair1.patch: %w", rErr)
 	}
 	if vErr := verifyArtifact(report, "repair1.patch", patch); vErr != nil {
 		return nil, vErr

@@ -81,7 +81,7 @@ func TestSelectTaskInterruptedDuringJudgeStaysJudgeUnavailable(t *testing.T) {
 			if rep.PaidCalls != prev.PaidCalls+1 {
 				t.Fatalf("начатый вызов судьи должен быть учтён: было %d, стало %d", prev.PaidCalls, rep.PaidCalls)
 			}
-			if !strings.Contains(rep.JudgeUnavailable, "прерван") {
+			if !strings.Contains(rep.JudgeUnavailable, "interrupted") {
 				t.Fatalf("judge_unavailable должен упоминать прерывание, получили %q", rep.JudgeUnavailable)
 			}
 			if rep.Branch != "" || branchExists(t, repoDir, "fibe/"+taskID) {
@@ -100,7 +100,7 @@ func TestSelectTaskInterruptedDuringJudgeStaysJudgeUnavailable(t *testing.T) {
 			if v, _ := m["paid_calls"].(float64); int(v) != prev.PaidCalls+1 {
 				t.Fatalf("report.json: paid_calls=%v, ожидали %d", m["paid_calls"], prev.PaidCalls+1)
 			}
-			if s, _ := m["judge_unavailable"].(string); !strings.Contains(s, "прерван") {
+			if s, _ := m["judge_unavailable"].(string); !strings.Contains(s, "interrupted") {
 				t.Fatalf("report.json: judge_unavailable=%v", m["judge_unavailable"])
 			}
 			if n := worktreeCount(t, repoDir); n != 1 {

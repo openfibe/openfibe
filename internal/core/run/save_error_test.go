@@ -12,7 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 )
 
-const saveErrText = "сохранение артефактов прогона"
+const saveErrText = "save run artifacts"
 
 // breakReportJSON делает запись report.json невозможной: на его месте оказывается непустой каталог.
 // Остальные файлы каталога прогона по-прежнему записываются.

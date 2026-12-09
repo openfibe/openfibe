@@ -22,7 +22,7 @@ func TestProbeUnsavedReportNoteConditions(t *testing.T) {
 	if got := unsavedReportNote(mk(run.StatusJudgeUnavailable), nil); got != "" {
 		t.Fatalf("nil err: %q", got)
 	}
-	if got := unsavedReportNote(mk(run.StatusJudgeUnavailable), errors.New("сохранение артефактов прогона: текст без сентинела")); got != "" {
+	if got := unsavedReportNote(mk(run.StatusJudgeUnavailable), errors.New("save run artifacts: text without the sentinel")); got != "" {
 		t.Fatalf("ошибка без сентинела (только текст): %q", got)
 	}
 	want := "Внимание: артефакты прогона сохранены не полностью. Фактически платных вызовов: 3 из 5; перед повторным выбором сверьте paid_calls в " + filepath.Join("r", "t", "report.json")

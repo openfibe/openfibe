@@ -25,7 +25,7 @@ func TestCmdSelectCoreErrorSinglePrefix(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("ошибка выполнения — код 1, получили %d: %s", code, stderr)
 	}
-	if !strings.HasPrefix(stderr, "fibe select demo: прогон находится в статусе READY_FOR_REVIEW") || strings.Contains(stderr, "fibe select: fibe select") {
+	if !strings.HasPrefix(stderr, "fibe select demo: the run is in status READY_FOR_REVIEW") || strings.Contains(stderr, "fibe select: fibe select") {
 		t.Fatalf("ошибка ядра должна печататься с одним префиксом команды:\n%s", stderr)
 	}
 }

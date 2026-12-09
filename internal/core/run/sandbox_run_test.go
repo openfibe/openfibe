@@ -346,7 +346,7 @@ func TestDoctorSandboxReady(t *testing.T) {
 		t.Fatalf("проверка sandbox: %+v (есть=%v)", sb, ok)
 	}
 	g, ok := rsbxCheck(rep, "gate")
-	if !ok || !g.OK || !strings.Contains(g.Details, "запускается") {
+	if !ok || !g.OK || !strings.Contains(g.Details, "runs (passed=") {
 		t.Fatalf("гейт doctor должен пройти через среду: %+v (есть=%v)", g, ok)
 	}
 	calls := env.snapshot()
