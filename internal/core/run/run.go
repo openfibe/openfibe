@@ -874,6 +874,9 @@ type DoctorOptions struct {
 	// Sandbox — среда исполнения гейта и объект проверки sandbox;
 	// nil — машина пользователя, проверка sandbox не добавляется.
 	Sandbox sandbox.Env
+	// Cheap — проверить то, что нужно fibe run --cheap: со встроенным
+	// исполнителем локального профиля claude не обязателен.
+	Cheap bool
 }
 
 // Doctor проверяет наличие git/go/claude, доступность стенда /v1/models и запускаемость гейта
@@ -901,16 +904,24 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		}
 	}
 
+	cfg := opts.Config
+	// claude нужен, только пока локальный профиль не на встроенном исполнителе;
+	// пустой Executor — это cli.
+	native := cfg != nil && cfg.Profiles[cfg.DefaultLocal].Executor == config.ExecutorNative
 	for _, bin := range []string{"git", "go", "claude"} {
 		path, err := exec.LookPath(bin)
-		if err != nil {
-			add("cli:"+bin, false, "not found in PATH")
-		} else {
+		switch {
+		case err == nil:
 			add("cli:"+bin, true, path)
+		case bin == "claude" && native && opts.Cheap:
+			add("cli:"+bin, true, "not found in PATH; not needed for --cheap with the native executor")
+		case bin == "claude" && native:
+			add("cli:"+bin, false, `not found in PATH; without it only "fibe run" and "fibe bench" with --cheap work (check that mode with "fibe doctor --cheap")`)
+		default:
+			add("cli:"+bin, false, "not found in PATH")
 		}
 	}
 
-	cfg := opts.Config
 	if cfg != nil && cfg.DefaultLocal != "" {
 		if prof, ok := cfg.Profiles[cfg.DefaultLocal]; ok && prof.Kind == config.KindLocalStand {
 			pRes, err := e.prober.Probe(ctx, prof)
