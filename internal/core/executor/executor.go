@@ -190,9 +190,10 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		model := req.Profile.Model
 		args = append(args, "--bare")
 		// --bare не читает хуки и .mcp.json, но применяет env из .claude/settings.json
-		// репозитория; в песочнице остаются только настройки пользователя.
+		// репозитория; в песочнице список источников пуст: настройки репозитория
+		// и разрешения пользователя не действуют.
 		if req.Sandbox != nil || req.IgnoreRepoSettings {
-			args = append(args, "--setting-sources", "user")
+			args = append(args, "--setting-sources", "")
 		}
 		args = append(args, "--model", model)
 		maxCtx := req.Profile.ContextWindow
