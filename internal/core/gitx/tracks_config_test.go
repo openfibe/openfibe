@@ -1,0 +1,109 @@
+package gitx
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Замороженные тесты change'а sandbox-repo-trust: приехал ли .fibe/profiles.yaml с кодом (design §2).
+
+func tcGit(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@local", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func tcRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	tcGit(t, dir, "", "init", "-q", "-b", "main")
+	tcWrite(t, filepath.Join(dir, "a.txt"), "a")
+	tcGit(t, dir, "", "add", "a.txt")
+	tcGit(t, dir, "", "commit", "-qm", "base")
+	return dir
+}
+
+func tcWrite(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tcIndex кладёт запись прямо в индекс: так проверяются имена, которые файловая система
+// без учёта регистра не дала бы создать рядом, и записи подмодулей.
+func tcIndex(t *testing.T, dir, mode, path string) {
+	t.Helper()
+	sha := tcGit(t, dir, "", "rev-parse", "HEAD")
+	if mode != "160000" {
+		sha = tcGit(t, dir, "x", "hash-object", "-w", "--stdin")
+	}
+	tcGit(t, dir, "", "update-index", "--add", "--cacheinfo", mode+","+sha+","+path)
+}
+
+func TestTracksFibeConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(t *testing.T, dir string)
+		want bool
+	}{
+		{"файла нет", func(*testing.T, string) {}, false},
+		{"неотслеживаемый", func(t *testing.T, dir string) { tcWrite(t, filepath.Join(dir, ".fibe", "profiles.yaml"), "x") }, false},
+		{"в индексе", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe/profiles.yaml") }, true},
+		{"закоммичен", func(t *testing.T, dir string) {
+			tcWrite(t, filepath.Join(dir, ".fibe", "profiles.yaml"), "x")
+			tcGit(t, dir, "", "add", "-f", ".fibe/profiles.yaml")
+			tcGit(t, dir, "", "commit", "-qm", "cfg")
+		}, true},
+		{"сам файл — ссылка", func(t *testing.T, dir string) { tcIndex(t, dir, "120000", ".fibe/profiles.yaml") }, true},
+		{"каталог — ссылка", func(t *testing.T, dir string) { tcIndex(t, dir, "120000", ".fibe") }, true},
+		{"каталог — подмодуль", func(t *testing.T, dir string) { tcIndex(t, dir, "160000", ".fibe") }, true},
+		{"другой регистр каталога", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".Fibe/profiles.yaml") }, true},
+		{"другой регистр файла", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe/Profiles.YAML") }, true},
+		{"другой файл каталога", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe/notes.md") }, false},
+		{"такой же путь глубже", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", "sub/.fibe/profiles.yaml") }, false},
+		{"похожее имя", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe-old/profiles.yaml") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tcRepo(t)
+			tc.prep(t, dir)
+			got, err := NewRepo(dir).TracksFibeConfig(context.Background())
+			if err != nil || got != tc.want {
+				t.Fatalf("TracksFibeConfig = %v, %v; ожидали %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// Корень — подкаталог рабочего дерева: путь отсчитывается от него, а не от корня git.
+func TestTracksFibeConfigInSubdirectory(t *testing.T) {
+	dir := tcRepo(t)
+	tcIndex(t, dir, "100644", "sub/.fibe/profiles.yaml")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewRepo(filepath.Join(dir, "sub")).TracksFibeConfig(context.Background()); err != nil || !got {
+		t.Fatalf("подкаталог: %v, %v", got, err)
+	}
+}
+
+func TestTracksFibeConfigNotARepo(t *testing.T) {
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(t.TempDir()))
+	_, err := NewRepo(t.TempDir()).TracksFibeConfig(context.Background())
+	if err == nil || !strings.Contains(err.Error(), ".fibe/profiles.yaml is tracked") {
+		t.Fatalf("вне репозитория git нужна ошибка: %v", err)
+	}
+}
