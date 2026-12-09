@@ -1,0 +1,37 @@
+# OpenFibe profiles example: the local lane on the built-in executor (`executor: native`).
+# Candidates need no external CLI: fibe runs the agent loop itself through
+# POST <base_url>/v1/messages (Anthropic Messages API) with its own tools.
+# Copy to ~/.config/fibe/profiles.yaml or to <repository>/.fibe/profiles.yaml.
+default_local: stand
+default_paid: claude-sonnet
+gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
+gate_timeout_min: 10
+
+# Shell snippets in skills are off by default. The permission works only in the shared
+# config and only for skills from ~/.claude/skills.
+# skills:
+#   allow_shell: [skill-name]
+
+profiles:
+  stand:
+    kind: local_stand
+    executor: native          # cli (default) | native
+    family: qwen              # model family: checker roles are taken from another family
+    lane: free
+    base_url: http://127.0.0.1:8004
+    context_window: 600000    # the history-compaction threshold is derived from this window
+    timeout_min: 20
+    # The active model is detected through /v1/models; its parameters go here.
+    models:
+      qwen/qwen4-35b-a3b:
+        family: qwen
+        optimal_jobs: 3       # how many candidates the server handles in parallel
+
+  # The paid lane (judge, probe author, planner, escalation) is a Claude subscription
+  # through `claude -p`. The native executor is not supported for it.
+  claude-sonnet:
+    kind: claude_sub
+    family: claude
+    lane: paid
+    model: sonnet
+    timeout_min: 10
