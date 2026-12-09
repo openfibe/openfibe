@@ -14,4 +14,4 @@
 
 ## 3. Документы
 
-- [ ] 3.1 README (шаг `.gitignore` в быстром старте, раздел «Security model»), `DECISIONS.md` D-040
+- [x] 3.1 README (шаг `.gitignore` в быстром старте, раздел «Security model»), `DECISIONS.md` D-040

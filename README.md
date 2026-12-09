@@ -59,8 +59,7 @@ mkdir -p ~/.config/fibe
 cp examples/profiles.native.yaml ~/.config/fibe/profiles.yaml   # or profiles.cli.yaml
 
 # from the root of the target repository
-echo ".fibe/" >> .gitignore   # run artifacts must not be committed, see "Security model"
-fibe doctor                   # are the local model, the CLI and the gate in place?
+fibe doctor   # are the local model, the CLI and the gate in place?
 ```
 
 `fibe doctor` runs the gate command in your main working copy.
@@ -172,7 +171,11 @@ filter and **no** path check for it, and `find -exec` / `find -delete` are not b
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
-  with raw `terminal` output. `fibe` does not add `.fibe/` to `.gitignore` for you.
+  with raw `terminal` output. To keep them out of your commits, `fibe` adds the line
+  `.fibe/` to the repository's `.git/info/exclude` before it creates anything there — a
+  local file that is never committed. Your `.gitignore` is not touched. The whole
+  directory is excluded, `.fibe/profiles.yaml` included: use `git add -f` if you want to
+  commit that file. `git clean -fdx` removes ignored files, run artifacts among them.
 - **Code and task text go to the paid model** whenever the paid lane is used: the judge,
   the probe author, the test author (as a fallback, or always with `--quality`), the
   planner, escalation, the paid candidate of
@@ -203,8 +206,9 @@ own `git add` and `git status` never look. The error message, and the candidate'
 `c<N>.gate.log`, name the path. If the copy could not even be moved (a full disk, for
 example), `fibe` empties it in place and, if the directory itself survives, leaves it with
 mode `0000`, which `git` does not enter. Do not `cd` into such leftovers or run `git`
-there; remove them with `chmod -R u+w <path>` followed by `rm -rf <path>`. Keeping `.fibe/`
-in `.gitignore` protects against any leftover under it.
+there; remove them with `chmod -R u+w <path>` followed by `rm -rf <path>`. Because `.fibe/`
+is listed in `.git/info/exclude`, `git` does not look under it at all — unless the
+repository's own `.gitignore` re-includes it with `!.fibe/`.
 
 Configure it in the **shared** config only — a `sandbox` section in a repository config is
 an error:
