@@ -184,7 +184,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 	}
 
-	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout})
+	// Среда запроса уходит в инструменты: terminal исполняется в ней (design add-sandbox §7).
+	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout, Sandbox: req.Sandbox})
 	if err != nil {
 		return executor.ExecResult{}, fmt.Errorf("исполнитель native: набор инструментов: %w", err)
 	}
@@ -376,6 +377,11 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				}
 				tr := set.Exec(runCtx, tu.Name, tu.Input)
 				results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: tr.Content, IsError: tr.IsError})
+				// Заражение рабочей копии завершает запуск (design add-sandbox §13):
+				// следующий запрос к модели не делается, git в этой копии не запускается.
+				if tErr := set.Tainted(); tErr != nil {
+					return buildResult(fmt.Sprintf("рабочая копия заражена: %v", tErr), true, false), fmt.Errorf("исполнитель native: %w", tErr)
+				}
 				if tr.Done {
 					// Готовый итог возвращается как есть, даже если срок истёк в тот же момент (дизайн §9).
 					return buildResult(tr.Content, false, false), nil

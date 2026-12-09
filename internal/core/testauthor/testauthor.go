@@ -17,6 +17,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // AgentExecutor — узкий интерфейс исполнителя на стороне testauthor.
@@ -34,6 +35,9 @@ type Options struct {
 	GateCmd      string
 	GateTimeout  time.Duration
 	AgentTimeout time.Duration
+	// Sandbox — среда исполнения попытки и её гейта (design add-sandbox §6);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
@@ -141,6 +145,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		Profile: opts.Profile,
 		Mode:    executor.ModeTestOnly,
 		Timeout: opts.AgentTimeout,
+		Sandbox: opts.Sandbox,
 	})
 	a.InputTokens = res.InputTokens
 	a.OutputTokens = res.OutputTokens
@@ -241,7 +246,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	}
 	defer func() { _ = gateWS.Cleanup(context.Background()) }()
 
-	gRes, err := gate.Run(ctx, gateWS.Path, opts.GateCmd, opts.GateTimeout)
+	gRes, err := gate.RunIn(ctx, opts.Sandbox, gateWS.Path, opts.GateCmd, opts.GateTimeout)
 	a.GateOutput = gRes.Output
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

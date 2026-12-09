@@ -21,6 +21,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 const (
@@ -58,11 +59,15 @@ type Options struct {
 	TerminalTimeout time.Duration // 0 — 2 минуты
 	MaxOutput       int           // 0 — 30000 байт
 	Allow           []string      // nil — белый список режима; запись "go" или "git diff"
+	// Sandbox — среда исполнения команд terminal (design add-sandbox §7);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
-// Состояние неизменяемо после New, поэтому Set пригоден для одного
-// последовательного агентного цикла без гонок.
+// Состояние неизменяемо после New, кроме заражённой рабочей копии: набор
+// запоминает ошибку заражения terminal и отклоняет все последующие вызовы.
+// Set пригоден для одного последовательного агентного цикла без гонок.
 type Set struct {
 	root            string // корень после EvalSymlinks
 	rootRaw         string // корень как задан (до разрешения ссылок: на macOS /var → /private/var)
@@ -70,6 +75,11 @@ type Set struct {
 	terminalTimeout time.Duration
 	maxOutput       int
 	allow           []string
+	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
+	sandboxEnv sandbox.Env
+	// tainted — ошибка заражения от terminal (design add-sandbox §13):
+	// запомнена до конца цикла, каждый следующий вызов отклоняется ею же.
+	tainted error
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -94,7 +104,7 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: корень %q: %w", opts.Root, err)
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -192,6 +202,10 @@ func (s *Set) Specs() []Spec {
 	return out
 }
 
+// Tainted возвращает запомненную ошибку заражения рабочей копии (она оборачивает
+// sandbox.ErrTainted); nil — копия чиста (design add-sandbox §13).
+func (s *Set) Tainted() error { return s.tainted }
+
 // Exec вызывает инструмент по имени. Любая ошибка — это Result с IsError:
 // Go-ошибки наружу не возвращаются. Content любого результата обрезается
 // по пределу набора.
@@ -202,6 +216,12 @@ func (s *Set) Exec(ctx context.Context, name string, input json.RawMessage) Resu
 }
 
 func (s *Set) exec(ctx context.Context, name string, input json.RawMessage) Result {
+	// После заражения рабочая копия уведена в карантин: ни git на машине,
+	// ни чтение и запись копии (design add-sandbox §13) — любой вызов любого
+	// инструмента сразу отклоняется запомненной ошибкой, ничего не исполняя.
+	if s.tainted != nil {
+		return errRes(s.tainted)
+	}
 	switch name {
 	case "read_file":
 		return s.readFile(input)
@@ -739,16 +759,34 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
-	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,
 	// шаблоны `*` не раскрываются (для поиска файлов есть glob).
-	res, err := proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
+	// При заданной песочнице команда уходит в контейнер, кроме git: его аргументы
+	// не проверяются (D-037), а рабочая копия нужна на машине (design add-sandbox §7).
+	var res proc.Result
+	var err error
+	if s.sandboxEnv != nil && words[0] != "git" {
+		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], words[1:]...)
+	} else {
+		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
+		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
+	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
+	// Заражение рабочей копии проверяется первым — при любом коде выхода и сроке
+	// (design add-sandbox §13): ошибка инструмента с её текстом, набор её запоминает.
+	if errors.Is(err, sandbox.ErrTainted) {
+		s.tainted = err
+		return errRes(err)
+	}
 	if res.TimedOut || errors.Is(err, context.DeadlineExceeded) {
 		return errRes(fmt.Errorf("срок %s истёк:\n%s", s.terminalTimeout, out))
 	}
 	if errors.Is(err, context.Canceled) {
 		return errRes(fmt.Errorf("прервано: %w\n%s", err, out))
+	}
+	// Сбой песочницы (контейнер не запустился) — ошибка инструмента с её текстом.
+	if errors.Is(err, sandbox.ErrRuntime) {
+		return errRes(err)
 	}
 	if err != nil && res.ExitCode <= 0 {
 		// Программа не запустилась (например, не найдена): proc.Run заворачивает

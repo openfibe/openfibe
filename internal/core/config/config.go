@@ -66,6 +66,14 @@ type SkillsConfig struct {
 	AllowShell []string `yaml:"allow_shell,omitempty" json:"allow_shell,omitempty"`
 }
 
+// SandboxConfig — настройки песочницы (design add-sandbox §9). Раздел читается
+// только из глобального конфига: конфиг репозитория приходит вместе с чужим кодом
+// и не должен менять среду исполнения.
+type SandboxConfig struct {
+	Runtime string `yaml:"runtime,omitempty" json:"runtime,omitempty"`
+	Image   string `yaml:"image,omitempty"   json:"image,omitempty"`
+}
+
 // Config содержит объединённые профили и базовые настройки запуска.
 type Config struct {
 	DefaultLocal   string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
@@ -75,6 +83,7 @@ type Config struct {
 	JournalMinN    int                `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
 	KeepProbes     *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
 	Skills         SkillsConfig       `yaml:"skills,omitempty" json:"skills,omitempty"`
+	Sandbox        SandboxConfig      `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
 }
 
@@ -128,6 +137,10 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		if p == repoPath && len(layer.Skills.AllowShell) > 0 {
 			return nil, fmt.Errorf("загрузка конфига %s: skills.allow_shell задаётся только в глобальном конфиге (~/.config/fibe/profiles.yaml)", p)
 		}
+		// Пустой раздел sandbox: {} — не ошибка: в нём нет ни одного заданного поля.
+		if p == repoPath && layer.Sandbox != (SandboxConfig{}) {
+			return nil, fmt.Errorf("загрузка конфига %s: sandbox задаётся только в глобальном конфиге (~/.config/fibe/profiles.yaml)", p)
+		}
 		mergeConfig(merged, layer)
 	}
 
@@ -154,6 +167,11 @@ func readLayer(path string) (*Config, error) {
 	}
 	if cfg.JournalMinN < 0 {
 		return nil, fmt.Errorf("journal_min_n должен быть неотрицательным: %d", cfg.JournalMinN)
+	}
+	switch cfg.Sandbox.Runtime {
+	case "", "docker", "podman":
+	default:
+		return nil, fmt.Errorf("sandbox.runtime: неизвестный рантайм %q (допустимы docker, podman)", cfg.Sandbox.Runtime)
 	}
 	for name, prof := range cfg.Profiles {
 		switch prof.Executor {
@@ -191,6 +209,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if len(src.Skills.AllowShell) > 0 {
 		dst.Skills.AllowShell = src.Skills.AllowShell
+	}
+	if src.Sandbox.Runtime != "" {
+		dst.Sandbox.Runtime = src.Sandbox.Runtime
+	}
+	if src.Sandbox.Image != "" {
+		dst.Sandbox.Image = src.Sandbox.Image
 	}
 	for name, prof := range src.Profiles {
 		prof.Name = name

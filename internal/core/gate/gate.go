@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // Mode задаёт режим проверки гейта.
@@ -33,6 +33,9 @@ type DQReason string
 const (
 	DQTestTampered DQReason = "DQ_TEST_TAMPERED"
 	DQEmptyDiff    DQReason = "DQ_EMPTY_DIFF"
+	// DQSandboxTainted — рабочая копия кандидата заражена git-метаданными
+	// (design add-sandbox §13): кандидат дисквалифицирован, прогон продолжается.
+	DQSandboxTainted DQReason = "DQ_SANDBOX_TAINTED"
 )
 
 // Manifest хранит SHA-256 контрольные суммы всех замороженных тестовых файлов.
@@ -141,10 +144,22 @@ type Result struct {
 	Duration time.Duration `json:"duration"`
 }
 
-// Run запускает команду гейта через sh -c внутри dir с таймаутом и изоляцией группы процессов.
+// Run запускает команду гейта через sh -c внутри dir на машине пользователя
+// с таймаутом и изоляцией группы процессов.
 func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Result, error) {
+	return RunIn(ctx, nil, dir, gateCmd, timeout)
+}
+
+// RunIn запускает команду гейта в заданной среде исполнения (env.Run с
+// «sh -c <команда>»); env == nil — машина пользователя (sandbox.Host).
+// Ошибка, оборачивающая sandbox.ErrRuntime, — ошибка вызывающего (контейнер
+// не запустился), а не красный результат, хотя код выхода может быть положительным.
+func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout time.Duration) (Result, error) {
 	if strings.TrimSpace(gateCmd) == "" {
 		return Result{}, errors.New("команда гейта пуста")
+	}
+	if env == nil {
+		env = sandbox.Host{}
 	}
 	runCtx := ctx
 	var cancel context.CancelFunc
@@ -153,7 +168,7 @@ func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Resul
 		defer cancel()
 	}
 
-	pr, err := proc.Run(runCtx, dir, nil, nil, proc.DefaultGracePeriod, "sh", "-c", gateCmd)
+	pr, err := env.Run(runCtx, dir, "sh", "-c", gateCmd)
 	combined := string(pr.Stdout) + string(pr.Stderr)
 	res := Result{
 		Passed:   err == nil && pr.ExitCode == 0 && !pr.TimedOut,
@@ -162,8 +177,18 @@ func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Resul
 		Output:   combined,
 		Duration: pr.Duration,
 	}
+	// Заражение рабочей копии проверяется первым — до признака срока и до кода
+	// выхода (design add-sandbox §13): гейт не превращает его ни в красный
+	// результат, ни в истёкший срок, иначе git на машине запустился бы в копии.
+	if err != nil && errors.Is(err, sandbox.ErrTainted) {
+		return res, err
+	}
 	if pr.TimedOut {
 		return res, nil
+	}
+	// Сбой песочницы важнее кода выхода: контейнер не запустился — ошибка, а не провал гейта.
+	if err != nil && errors.Is(err, sandbox.ErrRuntime) {
+		return res, err
 	}
 	// Отмена контекста важнее кода выхода: прерванный гейт — ошибка отмены, а не красный результат.
 	if err != nil && errors.Is(err, context.Canceled) {
@@ -190,11 +215,18 @@ func timeoutGateError(timeout time.Duration) error {
 // Вызывающий (run) распознаёт этот исход через errors.Is и запускает шаг test_author.
 var ErrBaseGreen = errors.New("гейт уже зелёный на базовом коммите в режиме red_green")
 
-// Preflight проверяет инвариант базового коммита до старта кандидатов.
+// Preflight проверяет инвариант базового коммита до старта кандидатов
+// на машине пользователя.
 func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeout time.Duration) (Result, error) {
+	return PreflightIn(ctx, nil, dir, mode, gateCmd, timeout)
+}
+
+// PreflightIn проверяет инвариант базового коммита в заданной среде исполнения
+// (env == nil — машина пользователя).
+func PreflightIn(ctx context.Context, env sandbox.Env, dir string, mode Mode, gateCmd string, timeout time.Duration) (Result, error) {
 	switch mode {
 	case ModeRedGreen, "":
-		res, err := Run(ctx, dir, gateCmd, timeout)
+		res, err := RunIn(ctx, env, dir, gateCmd, timeout)
 		if err != nil {
 			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
 		}
@@ -209,7 +241,7 @@ func Preflight(ctx context.Context, dir string, mode Mode, gateCmd string, timeo
 		}
 		return res, nil
 	case ModeRegression:
-		res, err := Run(ctx, dir, gateCmd, timeout)
+		res, err := RunIn(ctx, env, dir, gateCmd, timeout)
 		if err != nil {
 			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
 		}

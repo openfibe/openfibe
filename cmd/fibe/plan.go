@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -105,6 +106,7 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		timeoutMin     = fs.Int("timeout", 20, "таймаут одного вызова в минутах")
 		forceProbes    = fs.Bool("probes", false, "принудительно включить слепые зонды")
 		noKeepProbe    = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
+		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
 		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
 		skillNames     multiFlag
 	)
@@ -173,6 +175,17 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fibe do: загрузка конфига: %v\n", err)
 		return 1
 	}
+	// Песочница собирается до любых действий прогона: отказ не создаёт .fibe
+	// и не вызывает планировщик.
+	var sbx sandbox.Env
+	if *sandboxFlag {
+		ok := false
+		sbx, ok = sandboxEnvFor("do", cfg, stderr)
+		if !ok {
+			return 1
+		}
+	}
+
 	history := planHistory(absRepo, cfg, stderr)
 
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
@@ -200,6 +213,7 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		GateTimeout: time.Duration(*gateTimeoutMin) * time.Minute,
 		ForceProbes: *forceProbes,
 		KeepProbes:  keepProbes,
+		Sandbox:     sbx,
 		Skills:      skillNames,
 		SkillRoots:  skillRoots(absRepo),
 	})

@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // benchDeps — зависимости команды fibe bench (ручной DI без пакетных переменных).
@@ -47,6 +48,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		timeoutMin     = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
 		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — значение по умолчанию)")
 		baselinePath   = fs.String("baseline", "", "эталон bench.json для сравнения")
+		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
 		cheap          = fs.Bool("cheap", false, "ползунок cheap")
 		balanced       = fs.Bool("balanced", false, "ползунок balanced (по умолчанию)")
 		quality        = fs.Bool("quality", false, "ползунок quality")
@@ -165,6 +167,16 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		runner = run.NewEngine(deps.Exec, deps.Prober)
 	}
 
+	// Песочница собирается до прогона задач: отказ завершает бенч с кодом 1.
+	var sbx sandbox.Env
+	if *sandboxFlag {
+		ok := false
+		sbx, ok = sandboxEnvFor("bench", cfg, stderr)
+		if !ok {
+			return 1
+		}
+	}
+
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
@@ -178,6 +190,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		AgentTimeout: time.Duration(*timeoutMin) * time.Minute,
 		GateTimeout:  time.Duration(*gateTimeoutMin) * time.Minute,
 		Config:       cfg,
+		Sandbox:      sbx,
 		OnTaskDone: func(i, total int, tr bench.TaskResult) {
 			fmt.Fprintf(stderr, "[%d/%d] %s %s green %d/%d judge=%s %.0fs",
 				i, total, tr.ID, tr.Status, tr.Green, tr.Candidates, dashIfEmpty(tr.JudgeVerdict), tr.WallSec)

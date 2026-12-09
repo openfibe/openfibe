@@ -12,6 +12,13 @@ gate_timeout_min: 10
 # skills:
 #   allow_shell: [skill-name]
 
+# Sandbox for `--sandbox` (run, do, bench, doctor): the candidate code executes in a
+# throwaway container without network access. This section is read only from the shared
+# config (~/.config/fibe/profiles.yaml); setting it in a repository config is an error.
+# sandbox:
+#   runtime: docker          # docker | podman (default: docker)
+#   image: golang:1.27       # required; pull it beforehand (docker pull <image>)
+
 profiles:
   stand:
     kind: local_stand

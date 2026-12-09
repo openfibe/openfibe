@@ -24,6 +24,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
@@ -221,6 +222,9 @@ type ProbeOptions struct {
 	Groups       []UniqueGroup
 	Timeout      time.Duration
 	GateTimeout  time.Duration
+	// Sandbox — среда исполнения ячеек зондов (design add-sandbox §6);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // RunBlindProbes запускает probe_author на чистой базе (без патчей кандидатов),
@@ -259,6 +263,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		Profile: opts.ProbeProfile,
 		Mode:    executor.ModeTestOnly,
 		Timeout: opts.Timeout,
+		Sandbox: opts.Sandbox,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("запуск probe_author: %w", err)
@@ -348,6 +353,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		gateTimeout = 2 * time.Minute
 	}
 
+	// taintedCand — кандидаты, чья рабочая копия заразилась в ячейке зондов:
+	// все их следующие ячейки получают fail без записи файла и без гейта
+	// (design add-sandbox §13) — git на машине в такой копии не запускается.
+	taintedCand := make(map[int]bool, len(opts.Groups))
+
 	// Проверяем каждый файл зонда отдельно, чтобы ошибка компиляции одного файла не ломала остальные.
 	for _, rel := range probeNames {
 		content := rawProbes[rel]
@@ -359,6 +369,20 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
 			ws := candWS[idx]
+			if taintedCand[idx] {
+				resByCand[idx] = "fail"
+				allCompileErr = false
+				continue
+			}
+			// Путь зонда мог стать ссылкой: патч кандидата сделал каталог ссылкой
+			// наружу либо код кандидата в предыдущей ячейке занял имя следующего
+			// зонда. Пишем только внутрь рабочей копии (design add-sandbox §14):
+			// при подменённом пути ячейка — fail, без записи файла и без гейта.
+			if probePathCompromised(ws.Path, rel) {
+				resByCand[idx] = "fail"
+				allCompileErr = false
+				continue
+			}
 			target := filepath.Join(ws.Path, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return nil, err
@@ -367,10 +391,24 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				return nil, err
 			}
 
-			gRes, runErr := gate.Run(ctx, ws.Path, cmd, gateTimeout)
+			gRes, runErr := gate.RunIn(ctx, opts.Sandbox, ws.Path, cmd, gateTimeout)
 			_ = os.Remove(target)
 
 			if runErr != nil {
+				// Заражение копии — fail этой ячейки, а не отказ шага
+				// (design add-sandbox §13): кандидат помечается, и все его
+				// следующие ячейки получают fail без записи и без гейта.
+				if errors.Is(runErr, sandbox.ErrTainted) {
+					taintedCand[idx] = true
+					resByCand[idx] = "fail"
+					allCompileErr = false
+					continue
+				}
+				// Сбой песочницы — отказ шага зондов, а не «зонд не компилируется»:
+				// иначе исправный зонд молча ушёл бы в skipped_files.
+				if errors.Is(runErr, sandbox.ErrRuntime) {
+					return nil, fmt.Errorf("ячейка зонда %s на c%d: %w", rel, idx, runErr)
+				}
 				resByCand[idx] = "compile_error"
 				continue
 			}
@@ -395,6 +433,38 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 	}
 
 	return pm, nil
+}
+
+// probePathCompromised проверяет путь зонда rel внутри рабочей копии root перед
+// записью файла (design add-sandbox §14): любой существующий компонент —
+// символическая ссылка, не-каталог в середине пути или не обычный файл на месте
+// самого зонда делают запись небезопасной. Несуществующий компонент — путь
+// свободен, запись идёт как прежде.
+func probePathCompromised(root, rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	cur := root
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			// Компонента нет — всё, что глубже, тоже нет: путь свободен.
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return true
+			}
+			continue
+		}
+		// На месте самого зонда — только обычный файл (или ничего).
+		if !info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // isProbeFileName определяет, что последний компонент пути (через «/»)
@@ -518,6 +588,9 @@ type JudgeOptions struct {
 	Groups       []UniqueGroup
 	Probes       *ProbeMatrix
 	Timeout      time.Duration
+	// Sandbox — среда исполнения запроса судьи (design add-sandbox §6): среда
+	// уходит и в режим только чтения; nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // Judge запускает кросс-семейного судью в ModeReadOnly внутри чистого базового worktree
@@ -583,6 +656,7 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		Mode:       executor.ModeReadOnly,
 		JSONSchema: JudgeJSONSchema,
 		Timeout:    opts.Timeout,
+		Sandbox:    opts.Sandbox,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("вызов судьи: %w", err)
