@@ -746,35 +746,42 @@ var rgSecretExcludes = []string{
 }
 
 // checkTerminalArgs проверяет слова команды: путь — внутри рабочей копии,
-// секрет — под запретом чтения. Значение флага проверяется так же, кроме
-// флагов исключения.
+// секрет — под запретом чтения, компонент ".." — под запретом (ОС идёт по
+// ссылке раньше, чем поднимается на ".."). Проверяются и слова на "-":
+// после "--" (у программ BSD — и после имени файла) это имя файла.
+// Значение флага проверяется так же, кроме флагов исключения.
 func (s *Set) checkTerminalArgs(words []string) error {
-	write := words[0] == "gofmt"
-	for _, w := range words[1:] {
-		if strings.HasPrefix(w, "-") {
-			if i := strings.Index(w, "="); i >= 0 && w[i+1:] != "" {
-				flag, val := w[:i], w[i+1:]
-				abs, err := s.resolve(val, false)
-				if err != nil {
-					return err
-				}
-				if !excludingFlag(flag, val) && isSecret(filepath.Base(abs)) {
-					return fmt.Errorf("файл %q — секрет: чтение запрещено", val)
-				}
-			}
-			continue
-		}
-		abs, err := s.resolve(w, write)
+	check := func(p string, write, excluding bool) error {
+		abs, err := s.resolve(p, write)
 		if err != nil {
 			return err
 		}
-		// Имя разрешённого пути (у ссылки — имя цели) либо часть после последнего
-		// «:» (git show HEAD:.env): filepath.Base не режет по «:».
-		if isSecret(filepath.Base(abs)) {
-			return fmt.Errorf("файл %q — секрет: чтение запрещено", w)
+		// Имя разрешённого пути (у ссылки — имя цели) либо имя самого слова,
+		// у git — часть после последнего «:» (git show HEAD:.env).
+		name := filepath.Base(p[strings.LastIndex(p, ":")+1:])
+		if !excluding && (isSecret(filepath.Base(abs)) || isSecret(name)) {
+			return fmt.Errorf("файл %q — секрет: чтение запрещено", p)
 		}
-		if i := strings.LastIndex(w, ":"); i >= 0 && isSecret(filepath.Base(w[i+1:])) {
-			return fmt.Errorf("файл %q — секрет: чтение запрещено", w)
+		// resolve сокращает «..» по тексту, а ОС сначала идёт по ссылке.
+		if slices.Contains(strings.Split(p, "/"), "..") {
+			return fmt.Errorf("путь %q: «..» в пути не поддерживается, укажите путь от корня рабочей копии", p)
+		}
+		return nil
+	}
+	write := words[0] == "gofmt"
+	for _, w := range words[1:] {
+		excluding := false
+		if strings.HasPrefix(w, "-") {
+			flag, val, _ := strings.Cut(w, "=")
+			excluding = excludingFlag(flag, val)
+			if val != "" {
+				if err := check(val, false, excluding); err != nil {
+					return err
+				}
+			}
+		}
+		if err := check(w, write, excluding); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -823,8 +830,10 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	} else {
 		// Без POSIXLY_CORRECT: с ней флаги после первого имени файла
 		// стали бы именами файлов и исключения поиска перестали бы работать.
+		// Без GREP_OPTIONS: у BSD grep переменная добавляет флаги
+		// (-S — переход по ссылкам) в обход исключений поиска.
 		env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-			return strings.HasPrefix(kv, "POSIXLY_CORRECT=")
+			return strings.HasPrefix(kv, "POSIXLY_CORRECT=") || strings.HasPrefix(kv, "GREP_OPTIONS=")
 		})
 		env = append(env, "GIT_PAGER=cat", "PAGER=cat")
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
