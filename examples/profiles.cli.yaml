@@ -1,10 +1,12 @@
-# Пример профилей OpenFibe: локальная полоса через внешний CLI (`claude -p --bare`).
-# Скопируйте в ~/.config/fibe/profiles.yaml (общий конфиг) или в <репозиторий>/.fibe/profiles.yaml
-# (ключи репозитория перекрывают общие). Имена моделей и адрес стенда замените своими.
+# OpenFibe profiles example: the local lane through an external CLI (`claude -p --bare`).
+# Copy to ~/.config/fibe/profiles.yaml (shared config) or to <repository>/.fibe/profiles.yaml
+# (repository keys override the shared ones). Replace model names and the server address
+# with your own.
 default_local: basalt
 default_paid: claude-sonnet
 gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
-# Срок гейта прогона и fibe doctor в минутах; флаг --gate-timeout важнее этого значения, по умолчанию 5.
+# Gate time limit for runs and for fibe doctor, in minutes; the --gate-timeout flag takes
+# precedence, the default is 5.
 gate_timeout_min: 10
 keep_probes: true
 

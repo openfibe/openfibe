@@ -1,34 +1,34 @@
-# Пример профилей OpenFibe: локальная полоса на встроенном исполнителе (`executor: native`).
-# Внешний CLI для кандидатов не нужен: fibe сам ведёт агентный цикл через
-# POST <base_url>/v1/messages (Anthropic Messages API) и свои инструменты.
-# Скопируйте в ~/.config/fibe/profiles.yaml или в <репозиторий>/.fibe/profiles.yaml.
+# OpenFibe profiles example: the local lane on the built-in executor (`executor: native`).
+# Candidates need no external CLI: fibe runs the agent loop itself through
+# POST <base_url>/v1/messages (Anthropic Messages API) with its own tools.
+# Copy to ~/.config/fibe/profiles.yaml or to <repository>/.fibe/profiles.yaml.
 default_local: stand
 default_paid: claude-sonnet
 gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
 gate_timeout_min: 10
 
-# Shell-вставки скиллов по умолчанию выключены. Разрешение действует только
-# в общем конфиге и только для скиллов из ~/.claude/skills.
+# Shell snippets in skills are off by default. The permission works only in the shared
+# config and only for skills from ~/.claude/skills.
 # skills:
-#   allow_shell: [имя-скилла]
+#   allow_shell: [skill-name]
 
 profiles:
   stand:
     kind: local_stand
-    executor: native          # cli (по умолчанию) | native
-    family: qwen              # семейство модели: проверяющие роли берутся из другого семейства
+    executor: native          # cli (default) | native
+    family: qwen              # model family: checker roles are taken from another family
     lane: free
     base_url: http://127.0.0.1:8004
-    context_window: 600000    # порог сжатия истории считается от этого окна
+    context_window: 600000    # the history-compaction threshold is derived from this window
     timeout_min: 20
-    # Активная модель стенда определяется по /v1/models; здесь — её параметры.
+    # The active model is detected through /v1/models; its parameters go here.
     models:
       qwen/qwen4-35b-a3b:
         family: qwen
-        optimal_jobs: 3       # сколько кандидатов стенд тянет параллельно
+        optimal_jobs: 3       # how many candidates the server handles in parallel
 
-  # Платная полоса (судья, автор зондов, планировщик, эскалация) — подписка Claude
-  # через `claude -p`. Нативный исполнитель для неё не поддерживается.
+  # The paid lane (judge, probe author, planner, escalation) is a Claude subscription
+  # through `claude -p`. The native executor is not supported for it.
   claude-sonnet:
     kind: claude_sub
     family: claude

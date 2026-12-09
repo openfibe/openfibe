@@ -1,61 +1,68 @@
 # OpenFibe
 
-`fibe` — оркестратор роя для разработки: бесплатная локальная модель пишет несколько
-вариантов решения параллельно, объективная проверка отсеивает брак, а платная облачная
-модель только выбирает лучший вариант. На выходе — ветка `fibe/<id>` в статусе
-`READY_FOR_REVIEW` и структурированный отчёт. Код в `dev`/`main` инструмент сам не вливает.
+`fibe` is a swarm orchestrator for software development. A free local model writes several
+candidate solutions in parallel, an objective check throws out the broken ones, and a paid
+cloud model is used only to pick the best of what is left. The result is a branch
+`fibe/<id>` in status `READY_FOR_REVIEW` plus a structured report. `fibe` never merges
+into `dev` or `main` on its own.
 
-Один статический бинарник на Go, без демонов и внешних рантаймов.
+It is a single static Go binary: no daemon, no external runtime.
 
-> Состояние: работает у автора на собственных репозиториях. Целевые репозитории пока
-> только на Go (заморозка `*_test.go`, зонды через `go test`). Интерфейс и сообщения — на русском.
+> Status: used by the author on his own repositories. Target repositories must be Go for
+> now (test freezing looks for `*_test.go`, probes run through `go test`). CLI messages
+> and error texts are currently in Russian.
 
-## Что он делает иначе
+## What it does differently
 
-- **Протокол RED → GREEN.** До старта кандидатов проверяется, что тест задачи падает на
-  базовом коммите. Зелёный пакет без падающего теста решением не считается. Если теста нет,
-  шаг `test_author` пишет его и замораживает.
-- **Заморозка тестов.** Существующие `*_test.go` и `testdata/**` фиксируются по SHA-256.
-  Кандидат, который их изменил или удалил, дисквалифицируется (`DQ_TEST_TAMPERED`).
-- **Выбор не по размеру диффа.** Зелёных кандидатов сравнивает судья из другого семейства
-  моделей, на сложных задачах — с помощью слепых тестов-зондов. Правила «меньший дифф
-  лучше» нет намеренно: в эксперименте оно ошиблось 11 раз из 11.
-- **Проверяющий — не из семейства автора.** Судья, автор зондов и ревьюер не могут
-  принадлежать тому же семейству моделей, что автор кода.
-- **Изоляция в `git worktree`.** Каждый кандидат работает в своей рабочей копии и видит
-  задачу под своим ракурсом (`surgical`, `contract`, `boundary`).
-- **Жёсткая квота платных вызовов.** Не больше одной платной эскалации на задачу.
-- **Журнал решений.** Каждый прогон пишется в SQLite; `fibe report` показывает, как часто
-  судья отбраковывал зелёный гейт и когда понадобилась эскалация.
+- **RED → GREEN protocol.** Before any candidate starts, `fibe` checks that the task's
+  test fails on the base commit. A green test suite without a failing test does not count
+  as a solution. If there is no such test, the `test_author` step writes and freezes one.
+- **Frozen tests.** Existing `*_test.go` files and `testdata/**` are locked by SHA-256.
+  A candidate that changes or deletes them is disqualified (`DQ_TEST_TAMPERED`).
+- **No "smallest diff wins".** Green candidates are compared by a judge and, on harder
+  tasks, by blind probe tests. Picking the smallest diff is deliberately not a rule: in
+  the experiment behind this tool it chose wrong 11 times out of 11.
+- **Checkers come from a different model family** than the local model that wrote the code.
+- **Isolation in `git worktree`.** Each candidate works in its own working copy and looks
+  at the task through its own lens (`surgical`, `contract`, `boundary`).
+- **A hard cap on paid calls** per task, with at most one paid escalation.
+- **Decision journal.** Every run is recorded in SQLite; `fibe report` shows how often the
+  judge rejected a green gate and when escalation was needed.
 
-## Что нужно
+## Requirements
 
-- Go 1.27+ и `git`.
-- **Локальная модель** за HTTP: стенд, который отдаёт `GET /v1/models` и
+- Go 1.27+ and `git`.
+- **A local model** behind HTTP: a server that answers `GET /v1/models` and
   `POST /v1/messages` (Anthropic Messages API).
-- **Платная полоса** — CLI `claude` с подпиской: через него работают судья, автор зондов,
-  планировщик и эскалация. Без него доступен только режим `--cheap` (без судьи).
-- Для локальной полосы на выбор два исполнителя:
-  - `cli` (по умолчанию) — кандидаты идут через `claude -p --bare`, нужен тот же CLI;
-  - `native` — встроенный агентный цикл, внешний CLI кандидатам не нужен.
+- **The paid lane** is the `claude` CLI with a subscription. The judge, the probe author,
+  the planner and escalation go through it; the test author falls back to it.
+- The local lane has two executors:
+  - `cli` (default) — candidates run through `claude -p --bare`, so the same CLI is needed;
+  - `native` — a built-in agent loop; candidates need no external CLI.
 
-  На эталонном наборе из 12 задач оба исполнителя дали одинаковый результат
+  On the reference set of 12 tasks both executors produced the same result
   (`experiment/results/bench-v1b/`).
 
-## Быстрый старт
+Without the `claude` CLI only `fibe run --cheap` with the `native` executor works.
+`fibe doctor` still reports the missing CLI as a failure.
+
+## Quick start
 
 ```sh
 go build -o fibe ./cmd/fibe
 
-# профили: общий конфиг или .fibe/profiles.yaml в целевом репозитории
+# profiles: the shared config, or .fibe/profiles.yaml in the target repository
 mkdir -p ~/.config/fibe
-cp examples/profiles.native.yaml ~/.config/fibe/profiles.yaml   # или profiles.cli.yaml
+cp examples/profiles.native.yaml ~/.config/fibe/profiles.yaml   # or profiles.cli.yaml
 
-# из корня целевого репозитория
-fibe doctor        # стенд, CLI и гейт на месте?
+# from the root of the target repository
+echo ".fibe/" >> .gitignore   # run artifacts must not be committed, see "Security model"
+fibe doctor                   # are the local model, the CLI and the gate in place?
 ```
 
-Задача — файл с описанием и тест, который сейчас падает:
+`fibe doctor` runs the gate command in your main working copy.
+
+A task is a description file plus a test that fails right now:
 
 ```sh
 fibe run --id fix-parser \
@@ -64,101 +71,118 @@ fibe run --id fix-parser \
   --gate "go build ./... && go vet ./... && go test -count=1 ./..."
 ```
 
-Итог — ветка `fibe/fix-parser` (коммит с решением, вторым коммитом — прошедшие зонды) и
-каталог `.fibe/runs/fix-parser/` с патчами кандидатов, логами гейта и `report.json`.
-Ветку смотрит и вливает человек.
+You get the branch `fibe/fix-parser` (one commit with the solution, a second one with the
+probes that passed) and the directory `.fibe/runs/fix-parser/` with candidate patches,
+gate logs and `report.json`. A human reviews and merges the branch.
 
-## Команды
+## Commands
 
-| Команда | Что делает |
+| Command | What it does |
 |---|---|
-| `fibe run` | Рой по готовой задаче, без планировщика. |
-| `fibe plan "<задача>"` | Платный планировщик строит и проверяет план. |
-| `fibe do "<задача>"` | План и прогон; `--plan <файл>` исполняет сохранённый план. |
-| `fibe select <id>` | Повторный выбор судьи по артефактам прогона. |
-| `fibe doctor` | Проверка стенда, CLI и гейта. |
-| `fibe bench` | Прогон набора задач и сравнение с эталоном (`fibe bench compare`). |
-| `fibe report` | Статистика журнала по классам задач и моделям. |
-| `fibe skills` | Найденные `SKILL.md`, триггеры, статус `allow_shell`. |
+| `fibe run` | Runs the swarm on a ready task, without a planner. |
+| `fibe plan "<task>"` | The paid planner builds and validates a plan. |
+| `fibe do "<task>"` | Plan and run; `--plan <file>` executes a saved plan. |
+| `fibe select <id>` | Repeats the judge's choice from the artifacts of a run. |
+| `fibe doctor` | Checks the local model, the CLI and the gate. |
+| `fibe bench` | Runs a task set and compares it with a baseline (`fibe bench compare`). |
+| `fibe report` | Journal statistics by task class and model. |
+| `fibe skills` | Lists the `SKILL.md` files found, their triggers and `allow_shell` status. |
 
-Флаги — в `fibe <команда> -h`; у большинства команд есть `--json`.
+Flags: `fibe <command> -h`. Most commands accept `--json`.
 
-**Ползунок стоимости:** `--cheap` — без судьи, 2 кандидата, платных вызовов нет;
-`--balanced` (по умолчанию) — 3 кандидата и судья; `--quality` — плюс платный кандидат и
-зонды всегда.
+**Cost slider** (for `fibe run`): `--cheap` — 2 candidates, no judge, no paid calls;
+`--balanced` (default) — 3 candidates and a judge; `--quality` — adds a paid candidate
+and always runs probes. `fibe plan` and `fibe do` call the paid planner on every slider
+setting, including `--cheap`.
 
-**Статусы и коды выхода `fibe run`:** `READY_FOR_REVIEW` и `READY_FOR_REVIEW_UNJUDGED` — 0;
-`NEEDS_HUMAN` и ошибки — 1; `JUDGE_UNAVAILABLE` — 3 (выбор можно повторить через
-`fibe select`); `INTERRUPTED` — 130.
+**Statuses and exit codes of `fibe run`:** `READY_FOR_REVIEW` and
+`READY_FOR_REVIEW_UNJUDGED` — 0; `NEEDS_HUMAN` and errors — 1; `JUDGE_UNAVAILABLE` — 3
+(the choice can be repeated with `fibe select`); `INTERRUPTED` — 130.
 
-## Конфигурация
+## Configuration
 
-Профили читаются слоями: `~/.config/fibe/profiles.yaml`, поверх него
-`<репозиторий>/.fibe/profiles.yaml`. Примеры — в [examples/](examples/):
+Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
+`<repository>/.fibe/profiles.yaml` on top of it. Examples are in [examples/](examples/):
 
-- [profiles.native.yaml](examples/profiles.native.yaml) — локальная полоса на встроенном исполнителе;
-- [profiles.cli.yaml](examples/profiles.cli.yaml) — локальная полоса через `claude -p --bare`.
+- [profiles.native.yaml](examples/profiles.native.yaml) — local lane on the built-in executor;
+- [profiles.cli.yaml](examples/profiles.cli.yaml) — local lane through `claude -p --bare`.
 
-Скиллы в формате Agent Skills (`SKILL.md`) ищутся в `~/.claude/skills`,
-`<репозиторий>/.agents/skills` и `<репозиторий>/.claude/skills`. Ракурсы кандидатов и роли
-проверяющих встроены в бинарник; отдельных файлов ролей пока нет.
+Skills in the Agent Skills format (`SKILL.md`) are looked up in `~/.claude/skills`,
+`<repository>/.agents/skills` and `<repository>/.claude/skills`. Candidate lenses and
+checker roles are built into the binary; there are no role files yet.
 
-Журнал лежит в `~/.local/share/fibe/journal.db`; путь меняет переменная `FIBE_JOURNAL`.
+The journal lives in `~/.local/share/fibe/journal.db`; the `FIBE_JOURNAL` variable
+overrides the path.
 
-## Модель безопасности
+## Security model
 
-`fibe` запускает код, написанный моделью, на вашей машине. Ограждения ниже защищают от
-**ошибок** агента, а не от **враждебного** кода. Песочницы ОС сейчас нет.
+`fibe` runs model-written code on your machine. The guardrails below protect against an
+agent's **mistakes**, not against **hostile** code. There is no OS sandbox yet.
 
-**Что ограждено всегда**
+**Always in place**
 
-- Кандидат работает в отдельном `git worktree`, основную рабочую копию не трогает.
-- Замороженные тесты сверяются по SHA-256.
-- Shell-вставки скиллов (`` !`команда` ``) по умолчанию заменяются заглушкой. Разрешить их
-  можно только в общем конфиге (`skills.allow_shell`) и только скиллам из `~/.claude/skills`;
-  скилл из репозитория разрешения не получает никогда.
-- Внешние процессы запускаются в своей группе и снимаются целиком по отмене или таймауту.
-- Автоматического вливания и `git push` нет.
+- A candidate works in a separate `git worktree`.
+- Frozen tests are verified by SHA-256.
+- Shell snippets in skills (`` !`command` ``) are replaced with a stub by default. They
+  can be allowed only in the shared config (`skills.allow_shell`) and only for skills
+  from `~/.claude/skills`; a skill from the repository never gets that permission.
+- External processes run in their own process group and are killed as a group on
+  cancellation or timeout.
+- No automatic merge and no `git push`.
 
-**Встроенный исполнитель (`native`)** дополнительно:
+**The built-in executor (`native`)** adds, for its **file tools** (`read_file`,
+`write_file`, `edit_file`, `grep`, `glob`):
 
-- не выпускает пути инструментов за корень рабочей копии, не пишет в `.git` и через
-  символические ссылки;
-- не читает и не правит файлы секретов: `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`,
-  `id_ed25519*`, `id_ecdsa*`;
-- исполняет команды терминала без шелла и только из белого списка (`go`, `gofmt`, `ls`,
-  `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`, `git diff|status|log|show`);
-  композиции (`;`, `&&`, `|`, `>`) и опасные флаги `find` запрещены;
-- сам в сеть не ходит, кроме запросов к модели.
+- paths cannot leave the working copy; no writes into `.git` or through symlinks;
+- secret files cannot be read or edited: `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`,
+  `id_ed25519*`, `id_ecdsa*`.
 
-**Исполнитель `cli`** полагается на ограничения `claude`: ему передаются списки
-разрешённых и запрещённых инструментов (правка файлов, `go`, чтение; без `git commit`,
-`push`, `checkout`, `reset`). Запрета на чтение файлов секретов и проверки путей на
-стороне `fibe` для него **нет**.
+Its `terminal` tool runs a command without a shell and only from an allowlist (`go`,
+`gofmt`, `ls`, `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`,
+`git diff|status|log|show`). Command chaining (`;`, `&&`, `|`, `>`) and dangerous `find`
+flags are rejected. **Arguments are not checked.** So through `terminal` the model can
+still:
 
-**Что не ограждено**
+- read a secret file or any file outside the working copy (`cat .env`, `cat /abs/path`);
+- write outside the tools' rules (`go build -o .git/hooks/pre-commit`);
+- reach the network and run third-party code (`go get`, `go run pkg@version`).
 
-- **Гейт и `go test` исполняют код кандидата с правами вашего пользователя и с доступом к
-  сети.** Тест, написанный моделью, может прочитать любой ваш файл и отправить его наружу.
-  Белый список команд от этого не спасает: `go test` в нём есть.
-- Белый список закрывает `.env` от инструментов чтения, но не от кода, который запускает
-  `go test`.
-- Текст задачи, скиллы и код репозитория попадают в промпт. Чужой репозиторий или чужой
-  скилл может содержать подложенную инструкцию для модели.
-- Код и текст задачи уходят платной модели (судья, зонды, планировщик) — в `--cheap` не уходят.
+**The `cli` executor** relies on the limits of `claude` itself. `fibe` passes it lists of
+allowed tools (file edits, `go`, read-only shell commands) and denied ones (`git commit`,
+`push`, `checkout`, `reset`, `stash`, `switch`, `clean`). `fibe` adds **no** secret-file
+filter and **no** path check for it, and `find -exec` / `find -delete` are not blocked.
 
-**Вывод.** Запускайте `fibe` на своих, доверенных репозиториях. Для чужого кода и чужих
-скиллов оберните запуск в контейнер или виртуальную машину без доступа к сети и к вашим
-секретам. Встроенный профиль `--sandbox` запланирован, но ещё не сделан.
+**Not protected at all**
 
-## Для разработчиков
+- **The gate and `go test` execute candidate code with your user's rights and with
+  network access.** A test written by the model can read any of your files and send them
+  anywhere.
+- **The target repository's own configuration is trusted.** Its `.fibe/profiles.yaml`
+  overrides the shared config (except `allow_shell`): `gate_cmd` is an arbitrary shell
+  command, `program` replaces the `claude` binary, `base_url` decides where code and task
+  text are sent. `fibe doctor` runs `gate_cmd` in the main working copy. The paid lane
+  also loads the repository's `.claude/settings.json` (hooks and permissions included).
+- The task text, skills and repository code all end up in prompts. Someone else's
+  repository or skill may carry a planted instruction for the model.
+- **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
+  with raw `terminal` output. `fibe` does not add `.fibe/` to `.gitignore` for you.
+- **Code and task text go to the paid model** whenever the paid lane is used: the judge,
+  the probe author, the test author (as a fallback, or always with `--quality`), the
+  planner, escalation, the paid candidate of
+  `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there.
 
-- Проверка проекта: `go build ./... && go vet ./... && go test -count=1 ./...` — без GPU и
-  без сети.
-- Вся логика — в `internal/core`, `cmd/fibe` — тонкая оболочка. Правила — в [AGENTS.md](AGENTS.md).
-- Поведение описано спецификациями в [openspec/specs/](openspec/specs/), принятые решения —
-  в [DECISIONS.md](DECISIONS.md), замысел — в [дизайне](2026-12-03-openfibe-design.md).
+**Bottom line.** Run `fibe` on your own, trusted repositories. For someone else's code or
+skills, wrap the whole run in a container or a virtual machine with no network and no
+access to your secrets. A built-in `--sandbox` profile is planned but not implemented.
 
-## Лицензия
+## For developers
 
-[Apache-2.0](LICENSE). Copyright 2026 The OpenFibe Authors, см. [NOTICE](NOTICE).
+- Project check: `go build ./... && go vet ./... && go test -count=1 ./...` — needs no GPU
+  and no network.
+- All logic lives in `internal/core`; `cmd/fibe` is a thin shell. Rules are in
+  [AGENTS.md](AGENTS.md).
+- Behaviour is described by the specifications in [openspec/specs/](openspec/specs/).
+
+## License
+
+[Apache-2.0](LICENSE). Copyright 2026 The OpenFibe Authors, see [NOTICE](NOTICE).
