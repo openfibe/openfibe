@@ -294,3 +294,10 @@ secrets.
 ## License
 
 [Apache-2.0](LICENSE). Copyright 2026 The OpenFibe Authors, see [NOTICE](NOTICE).
+
+The `fibe` binary also contains third-party code (the Go runtime, `modernc.org/sqlite`,
+`gopkg.in/yaml.v3` and their dependencies). The components and their licenses are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the license texts are in
+[third_party/licenses/](third_party/licenses/). If you distribute a binary, ship both
+with it. After changing dependencies, regenerate them with
+`scripts/third-party-notices.sh`.
