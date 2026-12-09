@@ -188,9 +188,74 @@ func TestTerminalSecretArgument(t *testing.T) {
 		"grep TOKEN .env",
 		"tail keys/server.pem",
 		"wc -c keys/SERVER.PEM",
+		// Слово на «-» после «--» (у BSD — и после имени файла) — имя файла.
+		"cat -- -/../.env",
+		"cat a.txt -/../.env",
+		"cat -- -server.pem",
 	} {
 		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc", "def", "ghi")
 	}
+}
+
+// tpNested — корень набора на уровень ниже временного каталога: файл out.txt
+// лежит вне корня, в его родительском каталоге.
+func tpNested(t *testing.T) (*Set, string) {
+	t.Helper()
+	parent := t.TempDir()
+	put(t, parent, "out.txt", "outside-content\n")
+	root := filepath.Join(parent, "r")
+	put(t, root, "f.txt", "hello\n")
+	return newSet(t, root, executor.ModeImplement), root
+}
+
+func TestTerminalDashWordIsPath(t *testing.T) {
+	s, root := tpNested(t)
+	put(t, root, "-/a.txt", "x\n")
+	for _, cmd := range []string{"cat -- -/../../out.txt", "cat f.txt -/../../out.txt"} {
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "вне рабочей копии", "outside-content")
+	}
+}
+
+func TestTerminalDotDotAfterSymlink(t *testing.T) {
+	s, root := tpNested(t)
+	put(t, root, "sub/a.txt", "x\n")
+	if err := os.Symlink("..", filepath.Join(root, "sub", "up")); err != nil {
+		t.Skipf("символические ссылки недоступны: %v", err)
+	}
+	for _, cmd := range []string{
+		"cat sub/up/../out.txt",
+		"grep -r outside sub/up/..",
+		"grep --file=sub/up/../out.txt f.txt",
+		"cat -- -/../sub/up/../out.txt",
+	} {
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "«..»", "outside-content")
+	}
+}
+
+func TestTerminalDotDotLookalikes(t *testing.T) {
+	for _, cmd := range []string{"go vet ./...", "go test ./sub/..."} {
+		env := &tsbxEnv{}
+		s, _ := tsbxSet(t, env)
+		if r := tsbxTerminal(t, s, cmd); r.IsError || len(env.calls) != 1 {
+			t.Fatalf("%q: ожидали вызов среды, получили IsError=%v: %s", cmd, r.IsError, r.Content)
+		}
+	}
+	s, _ := tpNested(t)
+	for _, cmd := range []string{"git log main..HEAD", "git diff HEAD~1..HEAD"} {
+		if r := tpTerminal(t, s, cmd); r.IsError || strings.Contains(r.Content, "«..»") {
+			t.Fatalf("%q: диапазон git принят за путь: %s", cmd, r.Content)
+		}
+	}
+}
+
+func TestTerminalSymlinkNamedSecret(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "plain.txt", "hello\n")
+	if err := os.Symlink("plain.txt", filepath.Join(root, "link.pem")); err != nil {
+		t.Skipf("символические ссылки недоступны: %v", err)
+	}
+	s := newSet(t, root, executor.ModeImplement)
+	tpWantErr(t, "cat link.pem", tpTerminal(t, s, "cat link.pem"), "секрет", "hello")
 }
 
 func TestTerminalSecretThroughSymlink(t *testing.T) {
@@ -395,6 +460,15 @@ func TestTerminalDanglingFlagKeepsExcludes(t *testing.T) {
 
 func TestTerminalSearchIgnoresPosixlyCorrect(t *testing.T) {
 	t.Setenv("POSIXLY_CORRECT", "1")
+	root := t.TempDir()
+	tpSecrets(t, root)
+	s := newSet(t, root, executor.ModeImplement)
+	cmd := "grep -r TOKEN ."
+	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+}
+
+func TestTerminalSearchIgnoresGrepOptions(t *testing.T) {
+	t.Setenv("GREP_OPTIONS", "-S")
 	root := t.TempDir()
 	tpSecrets(t, root)
 	s := newSet(t, root, executor.ModeImplement)
