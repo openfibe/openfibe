@@ -8,8 +8,8 @@
 - **THEN** ни список разрешённых, ни список запрещённых инструментов MUST NOT содержать правил о `git diff`
 
 #### Scenario: Остальные инструменты
-- **WHEN** исполнитель `cli` получает запрос в любом режиме
-- **THEN** остальные правила обоих списков MUST остаться прежними и в прежнем порядке
+- **WHEN** исполнитель `cli` получает запрос режима `implement`, `test_only` или `readonly`
+- **THEN** список разрешённых MUST дословно совпадать со списком режима из требования «Файлы секретов закрыты для исполнителя `cli`»; `test_only` получает список `implement`
 
 ## MODIFIED Requirements
 
@@ -21,8 +21,8 @@
 - **THEN** список `--disallowedTools` MUST содержать все четырнадцать правил, а список `--allowedTools` MUST NOT содержать ни одного из них
 
 #### Scenario: Прежние списки не меняются
-- **WHEN** собирается вызов `claude` в режимах `implement` (без песочницы и с ней) и `readonly`
-- **THEN** `--allowedTools` MUST дословно совпадать со списком режима: `implement` — `Bash(go *)`, `Bash(gofmt *)`, `Bash(git status*)`, `Bash(ls *)`, `Bash(cat *)`, `Bash(grep *)`, `Bash(rg *)`, `Bash(find *)`, `Bash(head *)`, `Bash(tail *)`, `Bash(wc *)`, `Bash(sed -n *)`; `implement` в песочнице — тот же список без `go`, `gofmt`, `rg`, `find` и `sed`; `readonly` — `Read`, `Grep`, `Glob`, `Bash(git status*)`, `Bash(ls *)`, `Bash(cat *)`, — а `--disallowedTools` без четырнадцати правил секретов MUST NOT измениться
+- **WHEN** собирается вызов `claude` в режимах `implement` и `test_only` (без песочницы и с ней) и `readonly`
+- **THEN** `--allowedTools` MUST дословно совпадать со списком режима: `implement` и `test_only` — `Bash(go *)`, `Bash(gofmt *)`, `Bash(git status*)`, `Bash(ls *)`, `Bash(cat *)`, `Bash(grep *)`, `Bash(rg *)`, `Bash(find *)`, `Bash(head *)`, `Bash(tail *)`, `Bash(wc *)`, `Bash(sed -n *)`; они же в песочнице — тот же список без `go`, `gofmt`, `rg`, `find` и `sed`; `readonly` — `Read`, `Grep`, `Glob`, `Bash(git status*)`, `Bash(ls *)`, `Bash(cat *)`, — а `--disallowedTools` без четырнадцати правил секретов MUST NOT измениться
 
 #### Scenario: Имена те же, что у встроенного исполнителя
 - **WHEN** для имён `.env`, `.env.local`, `server.pem`, `tls.key`, `id_rsa`, `id_ed25519.pub`, `id_ecdsa` сопоставляются с шаблонами правил (`*` — любые символы имени файла)

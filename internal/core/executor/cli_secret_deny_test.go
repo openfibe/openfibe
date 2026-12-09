@@ -66,6 +66,11 @@ func TestCLISecretDenyKeepsOtherTools(t *testing.T) {
 			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)",
 			"Bash(head *)", "Bash(tail *)", "Bash(wc *)",
 		}, append(slices.Clone(gitDenied), "Bash(go *)", "Bash(find *)", "Bash(rg *)", "Bash(sed -n *)", "Bash(gofmt *)")},
+		{"test_only", ModeTestOnly, nil, []string{
+			"Bash(go *)", "Bash(gofmt *)", "Bash(git status*)",
+			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
+			"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
+		}, gitDenied},
 		{"readonly", ModeReadOnly, nil, []string{
 			"Read", "Grep", "Glob", "Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
 		}, []string{
