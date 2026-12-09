@@ -1,0 +1,13 @@
+# Tasks
+
+## 1. Границы рабочей копии
+
+- [ ] 1.1 `gitx`: поле `gitDir`, метод `Workspace.git`, `ErrWorkspaceLost`; `Diff`, `ChangesSince`, `ReadStaged` идут через него (design §1)
+- [ ] 1.2 `sandbox.HostEnv`, `Host.Run` и `Host.InPlace`; `Doctor` без песочницы запускает гейт с `InPlace` (design §2)
+- [ ] 1.3 Окружение `CLIExecutor` и `terminal` встроенного исполнителя; `goWork` (design §2)
+- [ ] 1.4 `gate.DQWorkspaceLost` и дисквалификация в `runOne` (design §3)
+- [ ] 1.5 Замороженные тесты зелёные: `internal/core/gitx/workspace_boundaries_test.go`, `internal/core/sandbox/host_env_test.go`, `internal/core/gate/host_env_gate_test.go`, `internal/core/executor/host_env_cli_test.go`, `internal/core/native/tools/host_env_terminal_test.go`, `internal/core/swarm/workspace_lost_test.go`, `internal/core/run/doctor_in_place_test.go`
+
+## 2. Документы
+
+- [ ] 2.1 README, `DECISIONS.md`, архив change'а (оркестратор, после слияния)
