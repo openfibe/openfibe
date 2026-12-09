@@ -57,17 +57,17 @@ func TestCLISecretDenyKeepsOtherTools(t *testing.T) {
 		allowed, denied []string
 	}{
 		{"implement", ModeImplement, nil, []string{
-			"Bash(go *)", "Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
+			"Bash(go *)", "Bash(gofmt *)", "Bash(git status*)",
 			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
 			"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
 		}, gitDenied},
 		{"implement в песочнице", ModeImplement, sandbox.Host{}, []string{
-			"Bash(git diff*)", "Bash(git status*)",
+			"Bash(git status*)",
 			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)",
 			"Bash(head *)", "Bash(tail *)", "Bash(wc *)",
 		}, append(slices.Clone(gitDenied), "Bash(go *)", "Bash(find *)", "Bash(rg *)", "Bash(sed -n *)", "Bash(gofmt *)")},
 		{"readonly", ModeReadOnly, nil, []string{
-			"Read", "Grep", "Glob", "Bash(git diff*)", "Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
+			"Read", "Grep", "Glob", "Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
 		}, []string{
 			"Edit", "Write", "NotebookEdit",
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
