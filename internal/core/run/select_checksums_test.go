@@ -242,7 +242,7 @@ func TestSelectTaskMissingFilesWithSumsAsBefore(t *testing.T) {
 
 	ex := &selectExec{answer: judgeOnlyA}
 	_, err := NewEngine(ex, uxProber()).SelectTask(context.Background(), selectSpec(repoDir, "cs-sel-gone"))
-	if err == nil || !strings.Contains(err.Error(), "нет текста задачи") {
+	if err == nil || !strings.Contains(err.Error(), "no task text") {
 		t.Fatalf("без task.md и --spec — прежняя ошибка об отсутствии текста задачи, получили %v", err)
 	}
 	if ex.judgeCalls != 0 {

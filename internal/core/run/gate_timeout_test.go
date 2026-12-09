@@ -88,7 +88,7 @@ func TestDoctorRedGateWithinTimeoutIsOK(t *testing.T) {
 	if !c.OK {
 		t.Fatalf("красный гейт, завершившийся сам, — гейт запускается (OK): %+v", c)
 	}
-	for _, want := range []string{"passed=false", "exit=3", "срок=1m0s"} {
+	for _, want := range []string{"passed=false", "exit=3", "timeout=1m0s"} {
 		if !strings.Contains(c.Details, want) {
 			t.Fatalf("текст проверки gate должен содержать %q: %q", want, c.Details)
 		}
@@ -99,11 +99,11 @@ func TestDoctorGateTimeoutFromConfig(t *testing.T) {
 	eng := NewEngine(nil, nil)
 	rep := eng.Doctor(context.Background(), t.TempDir(), &config.Config{GateTimeoutMin: 10}, "true", 0)
 	c := gateCheck(t, rep)
-	if !c.OK || !strings.Contains(c.Details, "passed=true") || !strings.Contains(c.Details, "срок=10m0s") {
+	if !c.OK || !strings.Contains(c.Details, "passed=true") || !strings.Contains(c.Details, "timeout=10m0s") {
 		t.Fatalf("гейт должен запускаться со сроком из gate_timeout_min: %+v", c)
 	}
 	rep = eng.Doctor(context.Background(), t.TempDir(), nil, "true", 0)
-	if c := gateCheck(t, rep); !strings.Contains(c.Details, "срок=5m0s") {
+	if c := gateCheck(t, rep); !strings.Contains(c.Details, "timeout=5m0s") {
 		t.Fatalf("срок по умолчанию — 5 минут: %+v", c)
 	}
 }

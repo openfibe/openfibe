@@ -47,7 +47,7 @@ func assertInterrupted(t *testing.T, repoDir, taskID string, rep *RunReport, err
 	if rep.Status != StatusInterrupted || string(rep.Status) != "INTERRUPTED" {
 		t.Fatalf("ожидали статус INTERRUPTED, получили %q", rep.Status)
 	}
-	if !strings.Contains(rep.Error, "прерван") {
+	if !strings.Contains(rep.Error, "interrupted") {
 		t.Fatalf("поле Error должно называть прерывание, получили %q", rep.Error)
 	}
 	if rep.JudgeUnavailable != "" || rep.ProbesUnavailable != "" {
@@ -63,7 +63,7 @@ func assertInterrupted(t *testing.T, repoDir, taskID string, rep *RunReport, err
 	if m["status"] != "INTERRUPTED" {
 		t.Fatalf("report.json: status=%v", m["status"])
 	}
-	if s, _ := m["error"].(string); !strings.Contains(s, "прерван") {
+	if s, _ := m["error"].(string); !strings.Contains(s, "interrupted") {
 		t.Fatalf("report.json: error=%v", m["error"])
 	}
 	if s, _ := m["judge_unavailable"].(string); s != "" {
@@ -85,7 +85,7 @@ func assertLastEventInterrupted(t *testing.T, events []Event) {
 	if last.Kind != EventTaskDone || last.Status != StatusInterrupted {
 		t.Fatalf("последним должно быть task_done со статусом INTERRUPTED, получили kind=%s status=%s", last.Kind, last.Status)
 	}
-	if !strings.Contains(last.Reason, "прерван") {
+	if !strings.Contains(last.Reason, "interrupted") {
 		t.Fatalf("task_done должен нести причину прерывания, получили %q", last.Reason)
 	}
 }

@@ -42,12 +42,12 @@ func TestProbeVerifyArtifact(t *testing.T) {
 	}
 	err := verifyArtifact(rep, "c2.patch", data)
 	if !errors.Is(err, ErrArtifactMismatch) || !strings.Contains(err.Error(), "c2.patch") ||
-		!strings.Contains(err.Error(), "нет контрольной суммы") {
+		!strings.Contains(err.Error(), "no checksum") {
 		t.Fatalf("нет ключа: %v", err)
 	}
 	rep.ArtifactSHA256["c1.patch"] = strings.ToUpper(good)
 	err = verifyArtifact(rep, "c1.patch", data)
-	if !errors.Is(err, ErrArtifactMismatch) || !strings.Contains(err.Error(), "SHA-256 не совпадает") {
+	if !errors.Is(err, ErrArtifactMismatch) || !strings.Contains(err.Error(), "SHA-256 does not match") {
 		t.Fatalf("сумма в верхнем регистре — точное сравнение строк, получили %v", err)
 	}
 	if err := verifyArtifact(rep, "c1.patch", append(data, '\n')); !errors.Is(err, ErrArtifactMismatch) {

@@ -29,18 +29,18 @@ func TestProbeDoctorGateTimeoutText(t *testing.T) {
 	dir := t.TempDir()
 
 	c := probeGateCheck(t, eng.Doctor(context.Background(), dir, nil, "true", 0))
-	if !c.OK || !strings.Contains(c.Details, "срок=5m0s") {
+	if !c.OK || !strings.Contains(c.Details, "timeout=5m0s") {
 		t.Fatalf("умолчание: %+v", c)
 	}
 
 	cfg := &config.Config{GateCmd: "exit 0", GateTimeoutMin: 3}
 	c = probeGateCheck(t, eng.Doctor(context.Background(), dir, cfg, "", 0))
-	if !c.OK || !strings.Contains(c.Details, "срок=3m0s") {
+	if !c.OK || !strings.Contains(c.Details, "timeout=3m0s") {
 		t.Fatalf("срок из конфига: %+v", c)
 	}
 
 	c = probeGateCheck(t, eng.Doctor(context.Background(), dir, cfg, "", 2*time.Minute))
-	if !strings.Contains(c.Details, "срок=2m0s") {
+	if !strings.Contains(c.Details, "timeout=2m0s") {
 		t.Fatalf("явный срок: %+v", c)
 	}
 
@@ -57,7 +57,7 @@ func TestProbeDoctorGateTimeoutText(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	c = probeGateCheck(t, eng.Doctor(ctx, dir, nil, "sleep 5", time.Minute))
-	if c.OK || strings.Contains(c.Details, "не уложился в срок") {
+	if c.OK || strings.Contains(c.Details, "timed out") {
 		t.Fatalf("отмена не должна выдаваться за истёкший срок: %+v", c)
 	}
 }

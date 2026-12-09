@@ -343,7 +343,7 @@ func TestSelectTaskDoesNotUseStaleTaskFile(t *testing.T) {
 
 	sel := &selectExec{answer: func() executor.ExecResult { return judgeAnswer("winner", "B") }}
 	_, sErr := NewEngine(sel, uxProber()).SelectTask(context.Background(), selectSpec(repoDir, taskID))
-	if sErr == nil || !strings.Contains(sErr.Error(), "нет текста задачи") {
+	if sErr == nil || !strings.Contains(sErr.Error(), "no task text") {
 		t.Fatalf("без --spec и без task.md ожидали ошибку об отсутствии текста задачи, получили %v", sErr)
 	}
 	if sel.judgeCalls != 0 {
