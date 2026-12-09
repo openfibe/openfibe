@@ -87,22 +87,22 @@ type Set struct {
 // для разрешённых путей давала бы ложные отказы.
 func New(opts Options) (*Set, error) {
 	if opts.Root == "" {
-		return nil, errors.New("tools: не задан корень рабочей копии")
+		return nil, errors.New("tools: working copy root is not set")
 	}
 	abs, err := filepath.Abs(opts.Root)
 	if err != nil {
-		return nil, fmt.Errorf("tools: корень %q: %w", opts.Root, err)
+		return nil, fmt.Errorf("tools: root %q: %w", opts.Root, err)
 	}
 	fi, err := os.Stat(abs)
 	if err != nil {
-		return nil, fmt.Errorf("tools: корень %q: %w", opts.Root, err)
+		return nil, fmt.Errorf("tools: root %q: %w", opts.Root, err)
 	}
 	if !fi.IsDir() {
-		return nil, fmt.Errorf("tools: корень %q не каталог", opts.Root)
+		return nil, fmt.Errorf("tools: root %q is not a directory", opts.Root)
 	}
 	root, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return nil, fmt.Errorf("tools: корень %q: %w", opts.Root, err)
+		return nil, fmt.Errorf("tools: root %q: %w", opts.Root, err)
 	}
 	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox}
 	if s.terminalTimeout <= 0 {
@@ -790,7 +790,7 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	if err != nil && res.ExitCode <= 0 {
 		// Программа не запустилась (например, не найдена): proc.Run заворачивает
-		// ошибку в форму «запуск <имя>: …» — иначе это был бы ложный exit=0/127.
+		// ошибку в форму «start <имя>: …» — иначе это был бы ложный exit=0/127.
 		return errRes(err)
 	}
 	// Ненулевой код выхода — не ошибка инструмента: модель видит вывод и решает.

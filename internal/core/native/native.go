@@ -154,6 +154,13 @@ func stringContent(s string) json.RawMessage {
 	return b
 }
 
+const (
+	schemaSystemNote                = "\nЗадана схема структурированного ответа: вместо attempt_completion используй structured_output."
+	structuredOutputDescription     = "Верни структурированный ответ: объект по схеме из задания."
+	attemptCompletionWithSchemaNote = "при схеме используй structured_output вместо attempt_completion"
+	structuredOutputReminder        = "Ответь вызовом инструмента structured_output."
+)
+
 // Run ведёт диалог с моделью профиля и исполняет инструменты до итога.
 // Сбой модели возвращается итогом с IsError и нулевой ошибкой.
 func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -161,13 +168,13 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 	// Проверка запроса до сети (дизайн §2): любая ошибка — ошибка Run.
 	if req.Profile.Kind != config.KindLocalStand {
-		return executor.ExecResult{}, fmt.Errorf("исполнитель native не поддерживает kind %s", req.Profile.Kind)
+		return executor.ExecResult{}, fmt.Errorf("native executor does not support kind %s", req.Profile.Kind)
 	}
 	if strings.TrimSpace(req.Profile.BaseURL) == "" {
-		return executor.ExecResult{}, errors.New("исполнитель native: в профиле не задан base_url")
+		return executor.ExecResult{}, errors.New("native executor: profile has no base_url")
 	}
 	if req.Profile.Model == "" {
-		return executor.ExecResult{}, errors.New("исполнитель native: в профиле не задана модель")
+		return executor.ExecResult{}, errors.New("native executor: profile has no model")
 	}
 
 	hasSchema := false
@@ -176,7 +183,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	if req.JSONSchema != "" {
 		var schemaObj map[string]json.RawMessage
 		if err := json.Unmarshal(schemaRaw, &schemaObj); err != nil {
-			return executor.ExecResult{}, fmt.Errorf("исполнитель native: JSONSchema не JSON-объект: %w", err)
+			return executor.ExecResult{}, fmt.Errorf("native executor: JSONSchema is not a JSON object: %w", err)
 		}
 		hasSchema = true
 		if r, ok := schemaObj["required"]; ok {
@@ -187,7 +194,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	// Среда запроса уходит в инструменты: terminal исполняется в ней (design add-sandbox §7).
 	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout, Sandbox: req.Sandbox})
 	if err != nil {
-		return executor.ExecResult{}, fmt.Errorf("исполнитель native: набор инструментов: %w", err)
+		return executor.ExecResult{}, fmt.Errorf("native executor: tool set: %w", err)
 	}
 
 	// Срок запуска: Timeout запроса, иначе TimeoutMin профиля (дизайн §9).
@@ -204,7 +211,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 	system := systemPrompt
 	if hasSchema {
-		system += "\nЗадана схема структурированного ответа: вместо attempt_completion используй structured_output."
+		system += schemaSystemNote
 	}
 	hasSkills := len(req.Skills) > 0
 	if hasSkills {
@@ -224,7 +231,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	if hasSchema {
 		toolSpecs = append(toolSpecs, tools.Spec{
 			Name:        "structured_output",
-			Description: "Верни структурированный ответ: объект по схеме из задания.",
+			Description: structuredOutputDescription,
 			InputSchema: schemaRaw,
 		})
 	}
@@ -289,7 +296,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut).
 	checkContext := func() (executor.ExecResult, error, bool) {
 		if ctx.Err() != nil {
-			return buildResult("выполнение прервано вызывающим", true, false), fmt.Errorf("выполнение агента native прервано: %w", ctx.Err()), true
+			return buildResult("interrupted by the caller", true, false), fmt.Errorf("native agent interrupted: %w", ctx.Err()), true
 		}
 		if runCtx.Err() != nil {
 			return buildResult("", false, true), nil, true
@@ -299,7 +306,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 	for {
 		if turns >= e.maxTurns {
-			return buildResult(fmt.Sprintf("исчерпан лимит ходов (%d)", e.maxTurns), true, false), nil
+			return buildResult(fmt.Sprintf("turn limit exhausted (%d)", e.maxTurns), true, false), nil
 		}
 
 		resp, failText, ok := e.request(runCtx, endpoint, messagesRequest{
@@ -318,7 +325,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 		var blocks []json.RawMessage
 		if err := json.Unmarshal(resp.Content, &blocks); err != nil {
-			return buildResult(fmt.Sprintf("модель ответила неразбираемым content: %v", err), true, false), nil
+			return buildResult(fmt.Sprintf("model returned unparsable content: %v", err), true, false), nil
 		}
 		turns++
 		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
@@ -363,7 +370,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 					structured = input
 					return buildResult("", false, false), nil
 				case hasSchema && tu.Name == "attempt_completion":
-					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: "при схеме используй structured_output вместо attempt_completion", IsError: true})
+					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: attemptCompletionWithSchemaNote, IsError: true})
 					continue
 				case hasSkills && tu.Name == "invoke_skill":
 					// invoke_skill перехватывается до set.Exec: его результат
@@ -380,7 +387,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				// Заражение рабочей копии завершает запуск (design add-sandbox §13):
 				// следующий запрос к модели не делается, git в этой копии не запускается.
 				if tErr := set.Tainted(); tErr != nil {
-					return buildResult(fmt.Sprintf("рабочая копия заражена: %v", tErr), true, false), fmt.Errorf("исполнитель native: %w", tErr)
+					return buildResult(fmt.Sprintf("working copy is tainted: %v", tErr), true, false), fmt.Errorf("native executor: %w", tErr)
 				}
 				if tr.Done {
 					// Готовый итог возвращается как есть, даже если срок истёк в тот же момент (дизайн §9).
@@ -389,7 +396,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			}
 			rawResults, err := json.Marshal(results)
 			if err != nil {
-				return buildResult(fmt.Sprintf("сборка результатов инструментов: %v", err), true, false), nil
+				return buildResult(fmt.Sprintf("build tool results: %v", err), true, false), nil
 			}
 			messages = append(messages, chatMessage{Role: "user", Content: rawResults})
 			maybeCondense(resp.Usage)
@@ -401,11 +408,11 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 		// Ответ без блоков tool_use (дизайн §5).
 		if resp.StopReason == "max_tokens" {
-			return buildResult("ответ модели обрезан по max_tokens", true, false), nil
+			return buildResult("model response was cut off by max_tokens", true, false), nil
 		}
 		if hasSchema && !reminded {
 			reminded = true
-			messages = append(messages, chatMessage{Role: "user", Content: stringContent("Ответь вызовом инструмента structured_output.")})
+			messages = append(messages, chatMessage{Role: "user", Content: stringContent(structuredOutputReminder)})
 			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
@@ -413,7 +420,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			continue
 		}
 		if hasSchema {
-			return buildResult("модель не вернула structured_output", true, false), nil
+			return buildResult("model did not return structured_output", true, false), nil
 		}
 		return buildResult(strings.Join(textParts, "\n"), false, false), nil
 	}
@@ -517,13 +524,13 @@ func checkStructuredInput(input json.RawMessage, required []string) (json.RawMes
 func (e *Executor) request(ctx context.Context, endpoint string, payload messagesRequest) (modelResponse, string, bool) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return modelResponse{}, fmt.Sprintf("сборка запроса к модели: %v", err), false
+		return modelResponse{}, fmt.Sprintf("build model request: %v", err), false
 	}
 	failText := ""
 	for attempt := 0; ; attempt++ {
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
-			return modelResponse{}, fmt.Sprintf("запрос к модели: %v", err), false
+			return modelResponse{}, fmt.Sprintf("model request: %v", err), false
 		}
 		httpReq.Header.Set("content-type", "application/json")
 		httpReq.Header.Set("anthropic-version", anthropicVersion)
@@ -540,19 +547,19 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			case resp.StatusCode == http.StatusOK:
 				var parsed modelResponse
 				if jsonErr := json.Unmarshal(data, &parsed); jsonErr != nil {
-					return modelResponse{}, fmt.Sprintf("модель ответила неразбираемым JSON: %v", jsonErr), false
+					return modelResponse{}, fmt.Sprintf("model returned unparsable JSON: %v", jsonErr), false
 				}
 				return parsed, "", true
 			case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
-				failText = fmt.Sprintf("модель ответила %d: %s", resp.StatusCode, bodyPreview(data))
+				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
 				retryable = true
 			default:
-				failText = fmt.Sprintf("модель ответила %d: %s", resp.StatusCode, bodyPreview(data))
+				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
 			}
 		}
 		if err != nil {
 			// Ошибку транспорта повторяем только при живом контексте (дизайн §7, §9).
-			failText = fmt.Sprintf("запрос к модели: %v", err)
+			failText = fmt.Sprintf("model request: %v", err)
 			retryable = ctx.Err() == nil
 		}
 		if !retryable || ctx.Err() != nil || attempt >= len(e.retryDelays) {

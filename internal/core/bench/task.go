@@ -52,19 +52,19 @@ func LoadTasks(r io.Reader) ([]Task, error) {
 		}
 		var t Task
 		if err := json.Unmarshal([]byte(line), &t); err != nil {
-			return nil, fmt.Errorf("строка %d: разбор задачи: %w", n, err)
+			return nil, fmt.Errorf("line %d: parse task: %w", n, err)
 		}
 		if err := validateTask(t); err != nil {
-			return nil, fmt.Errorf("строка %d: %w", n, err)
+			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
 		if prev, ok := seen[t.ID]; ok {
-			return nil, fmt.Errorf("строка %d: повтор идентификатора задачи %q (первая — строка %d)", n, t.ID, prev)
+			return nil, fmt.Errorf("line %d: duplicate task identifier %q (first seen on line %d)", n, t.ID, prev)
 		}
 		seen[t.ID] = n
 		tasks = append(tasks, t)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("чтение набора задач: %w", err)
+		return nil, fmt.Errorf("read task set: %w", err)
 	}
 	return tasks, nil
 }
@@ -75,38 +75,38 @@ func validateTask(t Task) error {
 		return err
 	}
 	if !shaRe.MatchString(t.Commit) {
-		return fmt.Errorf("недопустимый коммит %q: ожидалось 7–40 строчных шестнадцатеричных символов", t.Commit)
+		return fmt.Errorf("invalid commit %q: expected 7–40 lower-case hexadecimal characters", t.Commit)
 	}
 	if !shaRe.MatchString(t.Base) {
-		return fmt.Errorf("недопустимая база %q: ожидалось 7–40 строчных шестнадцатеричных символов", t.Base)
+		return fmt.Errorf("invalid base %q: expected 7–40 lower-case hexadecimal characters", t.Base)
 	}
 	if len(t.Tests) == 0 {
-		return errors.New("пустой список тестов")
+		return errors.New("empty test list")
 	}
 	for _, p := range t.Tests {
 		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
-			return fmt.Errorf("абсолютный путь теста %q", p)
+			return fmt.Errorf("absolute test path %q", p)
 		}
 		if filepath.ToSlash(filepath.Clean(p)) != p {
-			return fmt.Errorf("неочищенный путь теста %q", p)
+			return fmt.Errorf("unclean test path %q", p)
 		}
 		if hasDotDot(p) {
-			return fmt.Errorf("путь теста %q выходит за корень репозитория", p)
+			return fmt.Errorf("test path %q leaves the repository root", p)
 		}
 	}
 	if len(t.Pkgs) == 0 {
-		return errors.New("пустой список пакетов")
+		return errors.New("empty package list")
 	}
 	for _, p := range t.Pkgs {
 		if !pkgRe.MatchString(p) {
-			return fmt.Errorf("недопустимый пакет %q: ожидался путь вида ./пакет", p)
+			return fmt.Errorf("invalid package %q: expected a path like ./package", p)
 		}
 		if hasDotDot(p) {
-			return fmt.Errorf("пакет %q выходит за корень репозитория", p)
+			return fmt.Errorf("package %q leaves the repository root", p)
 		}
 	}
 	if t.Red != "test" && t.Red != "build" {
-		return fmt.Errorf("недопустимый red %q: ожидался test или build", t.Red)
+		return fmt.Errorf("invalid red %q: expected test or build", t.Red)
 	}
 	return nil
 }

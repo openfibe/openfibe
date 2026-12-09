@@ -63,7 +63,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	// отказ не оставляет после себя каталог и не прогоняет ни одной задачи.
 	if opts.Sandbox != nil {
 		if err := opts.Sandbox.Check(ctx); err != nil {
-			return nil, fmt.Errorf("fibe bench: песочница: %w", err)
+			return nil, fmt.Errorf("fibe bench: sandbox: %w", err)
 		}
 	}
 	// Пути абсолютные: движок запускает git с cmd.Dir = RepoRoot, и относительный
@@ -71,14 +71,14 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	if opts.OutDir != "" {
 		abs, err := filepath.Abs(opts.OutDir)
 		if err != nil {
-			return nil, fmt.Errorf("каталог бенча %s: %w", opts.OutDir, err)
+			return nil, fmt.Errorf("bench directory %s: %w", opts.OutDir, err)
 		}
 		opts.OutDir = abs
 	}
 	if opts.SrcRepo != "" {
 		abs, err := filepath.Abs(opts.SrcRepo)
 		if err != nil {
-			return nil, fmt.Errorf("репозиторий задач %s: %w", opts.SrcRepo, err)
+			return nil, fmt.Errorf("task repository %s: %w", opts.SrcRepo, err)
 		}
 		opts.SrcRepo = abs
 	}
@@ -165,24 +165,24 @@ func snapErrOr(runErr, snapErr error) error {
 // ensureOutDir проверяет каталог бенча (новый или пустой) и создаёт его.
 func ensureOutDir(dir string) error {
 	if dir == "" {
-		return errors.New("каталог бенча пуст")
+		return errors.New("bench directory is not set")
 	}
 	if fi, err := os.Stat(dir); err == nil {
 		if !fi.IsDir() {
-			return fmt.Errorf("каталог бенча %s не является каталогом", dir)
+			return fmt.Errorf("bench directory %s is not a directory", dir)
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return fmt.Errorf("чтение каталога бенча %s: %w", dir, err)
+			return fmt.Errorf("read bench directory %s: %w", dir, err)
 		}
 		if len(entries) > 0 {
-			return fmt.Errorf("каталог бенча %s не пуст", dir)
+			return fmt.Errorf("bench directory %s is not empty", dir)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("проверка каталога бенча %s: %w", dir, err)
+		return fmt.Errorf("check bench directory %s: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("создание каталога бенча %s: %w", dir, err)
+		return fmt.Errorf("create bench directory %s: %w", dir, err)
 	}
 	return nil
 }

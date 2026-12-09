@@ -14,11 +14,11 @@ const ResultFile = "bench.json"
 func ReadResult(path string) (*Result, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("чтение результата %s: %w", path, err)
+		return nil, fmt.Errorf("read result %s: %w", path, err)
 	}
 	var res Result
 	if err := json.Unmarshal(data, &res); err != nil {
-		return nil, fmt.Errorf("разбор результата %s: %w", path, err)
+		return nil, fmt.Errorf("parse result %s: %w", path, err)
 	}
 	return &res, nil
 }
@@ -28,33 +28,33 @@ func ReadResult(path string) (*Result, error) {
 func WriteResult(path string, res *Result) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("создание каталога %s: %w", dir, err)
+		return fmt.Errorf("create directory %s: %w", dir, err)
 	}
 	data, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
-		return fmt.Errorf("сборка результата бенча: %w", err)
+		return fmt.Errorf("build bench result: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".bench-*.json")
 	if err != nil {
-		return fmt.Errorf("создание временного файла в %s: %w", dir, err)
+		return fmt.Errorf("create temporary file in %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
-		return fmt.Errorf("запись временного файла %s: %w", tmpName, err)
+		return fmt.Errorf("write temporary file %s: %w", tmpName, err)
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("закрытие временного файла %s: %w", tmpName, err)
+		return fmt.Errorf("close temporary file %s: %w", tmpName, err)
 	}
 	if err := os.Chmod(tmpName, 0o644); err != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("права временного файла %s: %w", tmpName, err)
+		return fmt.Errorf("set mode of temporary file %s: %w", tmpName, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("перемещение результата в %s: %w", path, err)
+		return fmt.Errorf("move result to %s: %w", path, err)
 	}
 	return nil
 }
