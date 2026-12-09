@@ -67,7 +67,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	// Проверка песочницы — один раз до первой задачи и до создания каталога бенча:
 	// отказ не оставляет после себя каталог и не прогоняет ни одной задачи.
 	if opts.Sandbox != nil {
-		if err := opts.Sandbox.Check(ctx); err != nil {
+		if err := run.CheckSandbox(ctx, opts.Sandbox, opts.Config); err != nil {
 			return nil, fmt.Errorf("fibe bench: sandbox: %w", err)
 		}
 	}

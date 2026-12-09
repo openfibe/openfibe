@@ -45,6 +45,47 @@ func (r *Repo) ResolveRef(ctx context.Context, ref string) (string, error) {
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
+// TracksFibeConfig сообщает, отслеживает ли git .fibe/profiles.yaml каталога Root.
+// В счёт идут и имя в другом регистре, и отслеживаемая ссылка или подмодуль .fibe,
+// и любое имя, которое файловая система считает тем же файлом на диске.
+func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
+	res, err := r.git(ctx, r.Root, "ls-files", "-z")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// Файлы сверки на диске: Lstat (не Stat) — ссылка сверяется сама, а не цель.
+	// Файла нет — сверять не с чем, остаётся имя; другая ошибка — ошибка.
+	var fibeInfo, profilesInfo os.FileInfo
+	fibeInfo, err = os.Lstat(filepath.Join(r.Root, ".fibe"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
+	profilesInfo, err = os.Lstat(filepath.Join(r.Root, ".fibe", "profiles.yaml"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
+		parts := strings.Split(p, "/")
+		if p == "" || len(parts) > 2 {
+			continue
+		}
+		name, info := ".fibe", fibeInfo
+		if len(parts) == 2 {
+			name, info = ".fibe/profiles.yaml", profilesInfo
+		}
+		if strings.EqualFold(p, name) {
+			return true, nil
+		}
+		// Другое имя того же файла на диске (например, лигатура вместо «fi»).
+		if info != nil {
+			if fi, lErr := os.Lstat(filepath.Join(r.Root, p)); lErr == nil && os.SameFile(info, fi) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // PrepareFrozenBase формирует базовый коммит frozenBase поверх baseRef с учётом
 // незакоммиченных или новых файлов frozenPaths из рабочего дерева репозитория.
 // Текущая ветка и HEAD пользователя не изменяются.

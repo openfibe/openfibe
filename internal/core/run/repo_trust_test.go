@@ -158,7 +158,7 @@ func TestRepoTrustGitFailureRefuses(t *testing.T) {
 	}
 }
 
-// Сценарий «Остальные команды с песочницей»: fibe do.
+// Сценарий «fibe do».
 func TestRepoTrustDoTaskRefusesBeforePlanner(t *testing.T) {
 	t.Parallel()
 	repoDir := plRepo(t)
@@ -174,7 +174,7 @@ func TestRepoTrustDoTaskRefusesBeforePlanner(t *testing.T) {
 	plAssertNoFile(t, plFile(repoDir, "rt-do"))
 }
 
-// Сценарий «Остальные команды с песочницей»: fibe doctor.
+// Сценарий «fibe doctor».
 func TestRepoTrustDoctor(t *testing.T) {
 	t.Parallel()
 	repoDir := initDemoRepo(t)

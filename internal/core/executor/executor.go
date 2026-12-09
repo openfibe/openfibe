@@ -47,6 +47,10 @@ type ExecRequest struct {
 	// Sandbox — среда исполнения кода кандидата (design add-sandbox §6, §8);
 	// nil — машина пользователя.
 	Sandbox sandbox.Env
+	// IgnoreRepoSettings — не читать настройки репозитория claude (design
+	// sandbox-repo-trust §4): хуки .claude/settings.json и серверы .mcp.json
+	// чужого репозитория не исполняются на машине.
+	IgnoreRepoSettings bool
 }
 
 // ExecResult содержит нормализованный результат работы агента.
@@ -181,7 +185,13 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 
 	if req.Profile.Kind == config.KindLocalStand {
 		model := req.Profile.Model
-		args = append(args, "--bare", "--model", model)
+		args = append(args, "--bare")
+		// --bare не читает хуки и .mcp.json, но применяет env из .claude/settings.json
+		// репозитория; в песочнице остаются только настройки пользователя.
+		if req.Sandbox != nil || req.IgnoreRepoSettings {
+			args = append(args, "--setting-sources", "user")
+		}
+		args = append(args, "--model", model)
 		maxCtx := req.Profile.ContextWindow
 		if maxCtx <= 0 {
 			maxCtx = 600000
@@ -201,7 +211,13 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		if model == "" {
 			model = "sonnet"
 		}
-		args = append(args, "--setting-sources", "project,local", "--model", model)
+		// В песочнице источники настроек пусты: хуки и .mcp.json репозитория
+		// не исполняются (design sandbox-repo-trust §4).
+		sources := "project,local"
+		if req.Sandbox != nil || req.IgnoreRepoSettings {
+			sources = ""
+		}
+		args = append(args, "--setting-sources", sources, "--model", model)
 	}
 
 	args = append(args, "--output-format", "json")
