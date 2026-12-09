@@ -51,7 +51,7 @@ func TestJournalMinNNegativeIsLoadError(t *testing.T) {
 			if err == nil {
 				t.Fatalf("отрицательный journal_min_n должен быть ошибкой загрузки")
 			}
-			if !strings.Contains(err.Error(), "journal_min_n должен быть неотрицательным: -3") {
+			if !strings.Contains(err.Error(), "journal_min_n must not be negative: -3") {
 				t.Fatalf("ошибка должна называть ключ и значение, получили %v", err)
 			}
 		})

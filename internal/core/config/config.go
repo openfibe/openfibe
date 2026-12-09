@@ -99,7 +99,7 @@ func (c *Config) ShouldKeepProbes() bool {
 func GlobalDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("определение домашнего каталога: %w", err)
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".config", "fibe"), nil
 }
@@ -132,14 +132,14 @@ func Load(globalDir, repoDir string) (*Config, error) {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("загрузка конфига %s: %w", p, err)
+			return nil, fmt.Errorf("load config %s: %w", p, err)
 		}
 		if p == repoPath && len(layer.Skills.AllowShell) > 0 {
-			return nil, fmt.Errorf("загрузка конфига %s: skills.allow_shell задаётся только в глобальном конфиге (~/.config/fibe/profiles.yaml)", p)
+			return nil, fmt.Errorf("load config %s: skills.allow_shell can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
 		}
 		// Пустой раздел sandbox: {} — не ошибка: в нём нет ни одного заданного поля.
 		if p == repoPath && layer.Sandbox != (SandboxConfig{}) {
-			return nil, fmt.Errorf("загрузка конфига %s: sandbox задаётся только в глобальном конфиге (~/.config/fibe/profiles.yaml)", p)
+			return nil, fmt.Errorf("load config %s: sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
 		}
 		mergeConfig(merged, layer)
 	}
@@ -160,28 +160,28 @@ func readLayer(path string) (*Config, error) {
 	}
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("разбор YAML: %w", err)
+		return nil, fmt.Errorf("parse YAML: %w", err)
 	}
 	if cfg.GateTimeoutMin < 0 {
-		return nil, fmt.Errorf("gate_timeout_min должен быть неотрицательным: %d", cfg.GateTimeoutMin)
+		return nil, fmt.Errorf("gate_timeout_min must not be negative: %d", cfg.GateTimeoutMin)
 	}
 	if cfg.JournalMinN < 0 {
-		return nil, fmt.Errorf("journal_min_n должен быть неотрицательным: %d", cfg.JournalMinN)
+		return nil, fmt.Errorf("journal_min_n must not be negative: %d", cfg.JournalMinN)
 	}
 	switch cfg.Sandbox.Runtime {
 	case "", "docker", "podman":
 	default:
-		return nil, fmt.Errorf("sandbox.runtime: неизвестный рантайм %q (допустимы docker, podman)", cfg.Sandbox.Runtime)
+		return nil, fmt.Errorf("sandbox.runtime: unknown runtime %q (allowed: docker, podman)", cfg.Sandbox.Runtime)
 	}
 	for name, prof := range cfg.Profiles {
 		switch prof.Executor {
 		case "", ExecutorCLI:
 		case ExecutorNative:
 			if prof.Kind != KindLocalStand {
-				return nil, fmt.Errorf("профиль %s: executor native поддерживает только kind local_stand", name)
+				return nil, fmt.Errorf("profile %s: executor native supports only kind local_stand", name)
 			}
 		default:
-			return nil, fmt.Errorf("профиль %s: неизвестный executor %s", name, prof.Executor)
+			return nil, fmt.Errorf("profile %s: unknown executor %s", name, prof.Executor)
 		}
 	}
 	return &cfg, nil

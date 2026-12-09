@@ -134,7 +134,7 @@ func TestRunTaskStepErrorReportsSaveFailure(t *testing.T) {
 	spec.OnEvent = rec.handle
 	rep, err := NewEngine(ex, uxProber()).RunTask(context.Background(), spec)
 	assertSaveError(t, err)
-	if !strings.Contains(err.Error(), "уже существует") {
+	if !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("исходная ошибка сборки ветки не должна теряться, получили %v", err)
 	}
 	if rep == nil || rep.PaidCalls != 1 {

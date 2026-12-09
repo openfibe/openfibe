@@ -21,7 +21,7 @@ func TestSkillsAllowShellFromGlobalLayer(t *testing.T) {
 func TestSkillsAllowShellInRepoLayerIsError(t *testing.T) {
 	g, r := writeLayers(t, "skills:\n  allow_shell: [ver]\n", "skills:\n  allow_shell: [x]\n")
 	_, err := Load(g, r)
-	if err == nil || !strings.Contains(err.Error(), "allow_shell") || !strings.Contains(err.Error(), "глобальном") {
+	if err == nil || !strings.Contains(err.Error(), "allow_shell") || !strings.Contains(err.Error(), "shared config") {
 		t.Fatalf("allow_shell в репозитории — ошибка про глобальный конфиг, получили %v", err)
 	}
 	if _, err := Load("", r); err == nil {
