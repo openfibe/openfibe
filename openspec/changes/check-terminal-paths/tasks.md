@@ -11,10 +11,10 @@
 
 ## 1б. Круг правок по ревью `f6962ed`
 
-- [ ] 1.7 Значение флага проверяется на секрет, кроме флагов исключения (design §1)
-- [ ] 1.8 `searchArgs`: исключения после аргументов модели и перед `--`, `rg --no-config` (design §2)
-- [ ] 1.9 Запуск на машине без `POSIXLY_CORRECT` (design §2)
-- [ ] 1.10 `git --no-index` в `hasDangerousFlags` (design §3)
+- [x] 1.7 Значение флага проверяется на секрет, кроме флагов исключения (design §1)
+- [x] 1.8 `searchArgs`: исключения после аргументов модели и перед `--`, `rg --no-config` (design §2)
+- [x] 1.9 Запуск на машине без `POSIXLY_CORRECT` (design §2)
+- [x] 1.10 `git --no-index` в `hasDangerousFlags` (design §3)
 
 ## 2. Документы
 

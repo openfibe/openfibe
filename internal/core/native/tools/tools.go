@@ -746,14 +746,20 @@ var rgSecretExcludes = []string{
 }
 
 // checkTerminalArgs проверяет слова команды: путь — внутри рабочей копии,
-// секрет — под запретом чтения. Значение флага проверяется только на границу.
+// секрет — под запретом чтения. Значение флага проверяется так же, кроме
+// флагов исключения.
 func (s *Set) checkTerminalArgs(words []string) error {
 	write := words[0] == "gofmt"
 	for _, w := range words[1:] {
 		if strings.HasPrefix(w, "-") {
 			if i := strings.Index(w, "="); i >= 0 && w[i+1:] != "" {
-				if _, err := s.resolve(w[i+1:], false); err != nil {
+				flag, val := w[:i], w[i+1:]
+				abs, err := s.resolve(val, false)
+				if err != nil {
 					return err
+				}
+				if !excludingFlag(flag, val) && isSecret(filepath.Base(abs)) {
+					return fmt.Errorf("файл %q — секрет: чтение запрещено", val)
 				}
 			}
 			continue
@@ -803,14 +809,7 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	if err := s.checkTerminalArgs(words); err != nil {
 		return errRes(err)
 	}
-	// У поиска перед аргументами модели встают исключения файлов секретов.
-	args := words[1:]
-	switch words[0] {
-	case "grep":
-		args = append(slices.Clone(grepSecretExcludes), args...)
-	case "rg":
-		args = append(slices.Clone(rgSecretExcludes), args...)
-	}
+	args := searchArgs(words)
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,
@@ -822,7 +821,12 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	if s.sandboxEnv != nil && words[0] != "git" {
 		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], args...)
 	} else {
-		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
+		// Без POSIXLY_CORRECT: с ней флаги после первого имени файла
+		// стали бы именами файлов и исключения поиска перестали бы работать.
+		env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			return strings.HasPrefix(kv, "POSIXLY_CORRECT=")
+		})
+		env = append(env, "GIT_PAGER=cat", "PAGER=cat")
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
@@ -849,6 +853,50 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	// Ненулевой код выхода — не ошибка инструмента: модель видит вывод и решает.
 	return Result{Content: out}
+}
+
+// searchArgs — аргументы программы: у поиска к аргументам модели добавляются
+// исключения файлов секретов. У grep и rg побеждает последний совпавший шаблон,
+// поэтому исключения встают ПОСЛЕ аргументов модели, но ПЕРЕД словом "--":
+// после него grep принял бы их за имена файлов. rg дополнительно получает
+// --no-config первым аргументом: пользовательский конфиг мог бы включить --follow.
+func searchArgs(words []string) []string {
+	var excludes []string
+	switch words[0] {
+	case "grep":
+		excludes = grepSecretExcludes
+	case "rg":
+		excludes = rgSecretExcludes
+	default:
+		return words[1:]
+	}
+	split := len(words) // позиция первого слова "--"
+	for i, w := range words[1:] {
+		if w == "--" {
+			split = i + 1
+			break
+		}
+	}
+	args := make([]string, 0, len(words)+len(excludes))
+	if words[0] == "rg" {
+		args = append(args, "--no-config")
+	}
+	args = append(args, words[1:split]...)
+	args = append(args, excludes...)
+	args = append(args, words[split:]...)
+	return args
+}
+
+// excludingFlag — флаг называет файл, чтобы его пропустить, а не прочитать.
+// Имя флага сравнивается целиком: --exclude-from читает файл, а не исключает.
+func excludingFlag(flag, val string) bool {
+	switch flag {
+	case "--exclude", "--exclude-dir":
+		return true
+	case "--glob", "--iglob":
+		return strings.HasPrefix(val, "!")
+	}
+	return false
 }
 
 func commandAllowed(words, allow []string) bool {
@@ -888,7 +936,11 @@ func hasDangerousFlags(words []string) bool {
 				w == "--follow" || shortFlagHas(w, "L")
 		})
 	case "git":
-		return slices.ContainsFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "--output") })
+		// --no-index сравнивает файлы мимо индекса: незакоммиченные секреты
+		// из каталога попали бы в вывод.
+		return slices.ContainsFunc(words[1:], func(w string) bool {
+			return strings.HasPrefix(w, "--output") || w == "--no-index"
+		})
 	}
 	return false
 }
