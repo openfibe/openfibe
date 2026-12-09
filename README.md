@@ -154,15 +154,22 @@ the run from your machine.
 - secret files cannot be read or edited: `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`,
   `id_ed25519*`, `id_ecdsa*`. `write_file` can still overwrite such a file as a whole.
 
-Its `terminal` tool runs a command without a shell and only from an allowlist (`go`,
-`gofmt`, `ls`, `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`,
-`git diff|status|log|show`). Command chaining (`;`, `&&`, `|`, `>`) and dangerous `find`
-flags are rejected. Every argument and every flag value is checked as if it were a path:
+Its `terminal` tool runs a command without a shell and only from an allowlist (`gofmt`, `ls`,
+`cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`, `git diff|status|log|show` and
+`go build|clean|doc|env|fix|fmt|generate|help|list|mod|run|test|version|vet|work`).
+Command chaining (`;`, `&&`, `|`, `>`) and dangerous `find` flags are rejected. Every argument
+and every flag value is checked as if it were a path:
 
 - paths outside the working copy, paths with a `..` component and the secret files listed
-  above are rejected (`cat .env`, `cat /abs/path`, `git show HEAD:.env`); `gofmt` cannot
-  write into `.git` or through symlinks;
+  above are rejected (`cat .env`, `cat /abs/path`, `git show HEAD:.env`); `go` and `gofmt`
+  cannot write into `.git` or through symlinks;
 - `grep` and `rg` skip secret files, and their flags that follow symlinks are rejected.
+
+`go` is further limited so that a command cannot change your machine: `go get`, `go install`
+and `go tool` are not on the list, flags that rewrite your Go settings or wipe your caches
+(`go env -w`, `go clean -modcache`) are rejected, and modules are never downloaded
+(`GOPROXY=off`) — a new dependency is yours to add. A `go.work` above the working copy is
+ignored; the gate still sees it.
 
 The check does not know the grammar of each command, so it also rejects a search pattern that
 looks like an outside path (`grep /api/ …`). The model has a separate `grep` tool for those.
@@ -171,8 +178,6 @@ looks like an outside path (`grep /api/ …`). The model has a separate `grep` t
 
 - run its own code with `go test`, `go run` or `go generate`, and that code can read any of
   your files and use the network — only `--sandbox` closes this;
-- write into `.git` through flags of `go` and `gofmt` (`go build -o .git/hooks/pre-commit`);
-- reach the network and run third-party code (`go get`, `go run pkg@version`);
 - read a secret that is already committed, through the history (`git log -p`).
 
 **The `cli` executor** relies on the limits of `claude` itself. `fibe` passes it lists of
