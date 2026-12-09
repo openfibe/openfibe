@@ -161,6 +161,19 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 	return res, nil
 }
 
+// Имена файлов секретов для правил claude — те же, что у isSecret встроенного исполнителя.
+var secretFilePatterns = []string{".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*"}
+
+// secretDenyRules — запреты чтения и правки файлов секретов. «//» — корень файловой
+// системы: копия кандидата лежит внутри репозитория пользователя, и его .env — выше неё.
+func secretDenyRules() []string {
+	rules := make([]string, 0, 2*len(secretFilePatterns))
+	for _, name := range secretFilePatterns {
+		rules = append(rules, "Read(//**/"+name+")", "Edit(//**/"+name+")")
+	}
+	return rules
+}
+
 func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	args := []string{"-p"}
 	env := append([]string{}, os.Environ()...)
@@ -212,6 +225,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			"Edit", "Write", "NotebookEdit",
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
 		)
+		args = append(args, secretDenyRules()...)
 	default:
 		// В пишущих режимах при заданной песочнице не разрешаются инструменты,
 		// исполняющие программы или пишущие файл по произвольному пути: go и
@@ -241,6 +255,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		args = append(args, allowed...)
 		args = append(args, "--disallowedTools")
 		args = append(args, denied...)
+		args = append(args, secretDenyRules()...)
 	}
 
 	return args, env
