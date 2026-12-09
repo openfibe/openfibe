@@ -34,4 +34,4 @@
 
 ## 8. Документы
 
-- [ ] 8.1 Цитаты сообщений в `openspec/specs/*` (design §5), README (примеры вывода), `DECISIONS.md` D-041
+- [x] 8.1 Цитаты сообщений в `openspec/specs/*` (design §5), README (примеры вывода), `DECISIONS.md` D-041

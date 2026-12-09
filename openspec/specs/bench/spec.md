@@ -166,7 +166,7 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 - **THEN** `fibe bench` MUST завершиться с кодом 2 без вызова движка
 
 ### Requirement: Сравнение с эталоном
-Сравнение SHALL идти по задачам, общим для эталона и текущего результата: обе сводки, включая `errors`, пересчитываются по ним; задачи только одной стороны перечисляются. Нет общих задач или разный ползунок — ошибка сравнения. Итог «без просадки» — ни одна проверка порогов не показала просадки.
+Сравнение SHALL идти по задачам, общим для эталона и текущего результата: обе сводки, включая `errors`, пересчитываются по ним; задачи только одной стороны перечисляются. Нет общих задач или разный ползунок — ошибка сравнения. Итог `no regression` — ни одна проверка порогов не показала просадки.
 
 #### Scenario: Разные наборы задач
 - **WHEN** эталон содержит `t1`, `t2`, текущий — `t2`, `t3`
@@ -178,18 +178,18 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 
 #### Scenario: Нет общих задач
 - **WHEN** эталон содержит только `t1`, текущий — только `t2`
-- **THEN** сравнение MUST вернуть ошибку «нет общих задач»
+- **THEN** сравнение MUST вернуть ошибку `no common tasks`
 
 ### Requirement: Пороги сравнения
-Проверки сравнения SHALL быть: `pass@1`, `pass@N`, `judge_accept_rate`, `probe_completeness` — не ниже эталона; `median_task_sec` — не больше эталона × 1,25; `errors` — не больше эталона. Проверка без значения хотя бы с одной стороны SHALL иметь статус «нет данных» и не влиять на итог.
+Проверки сравнения SHALL быть: `pass@1`, `pass@N`, `judge_accept_rate`, `probe_completeness` — не ниже эталона; `median_task_sec` — не больше эталона × 1,25; `errors` — не больше эталона. Проверка без значения хотя бы с одной стороны SHALL иметь статус `no_data` и не влиять на итог.
 
 #### Scenario: Просадка pass@1
 - **WHEN** у эталона `pass@1 = 0.5`, у текущего `0.4`, остальные метрики равны
-- **THEN** проверка `pass@1` MUST не пройти, итог MUST быть «просадка»
+- **THEN** проверка `pass@1` MUST не пройти, итог MUST быть `regression`
 
 #### Scenario: Время в пределах допуска
 - **WHEN** медианное время задачи эталона 100 с, текущего 120 с, остальные метрики равны
-- **THEN** итог MUST быть «без просадки»
+- **THEN** итог MUST быть `no regression`
 
 #### Scenario: Время сверх допуска
 - **WHEN** медианное время задачи эталона 100 с, текущего 130 с, остальные метрики равны
@@ -197,7 +197,7 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 
 #### Scenario: Нет данных судьи с одной стороны
 - **WHEN** у эталона `judge_accept_rate = 1`, а у текущего значения нет, остальные метрики равны
-- **THEN** проверка `judge_accept_rate` MUST иметь статус «нет данных», а итог MUST быть «без просадки»
+- **THEN** проверка `judge_accept_rate` MUST иметь статус `no_data`, а итог MUST быть `no regression`
 
 ### Requirement: Команда `fibe bench`
 `fibe bench --tasks <jsonl> --repo <git> [--executor cli|native] [--out <каталог>] [--only <id,…>] [--n N] [--cheap|--balanced|--quality] [--timeout <мин>] [--gate-timeout <мин>] [--baseline <bench.json>] [--json]` SHALL прогонять набор. `--tasks` и `--repo` обязательны. Неизвестный `id` в `--only`, `--executor` не `cli` и не `native`, отрицательные `--n`, `--timeout`, `--gate-timeout` SHALL быть ошибкой использования.
@@ -263,7 +263,7 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 - **THEN** команда MUST завершиться с кодом 1 без вызова движка
 
 ### Requirement: Сравнение без прогона (`fibe bench compare`)
-`fibe bench compare <эталон.json> <текущий.json> [--json]` SHALL сравнивать два файла результатов без вызова движка. Вывод и коды выхода — как у сравнения в `fibe bench`. Нечитаемый или неразбираемый файл — код 1 с путём файла.
+`fibe bench compare <baseline.json> <current.json> [--json]` SHALL сравнивать два файла результатов без вызова движка. Вывод и коды выхода — как у сравнения в `fibe bench`. Нечитаемый или неразбираемый файл — код 1 с путём файла.
 
 #### Scenario: Сравнение двух файлов
 - **WHEN** `fibe bench compare a.json b.json`, и у `b.json` `pass@1` ниже

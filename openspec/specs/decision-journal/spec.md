@@ -116,14 +116,14 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** журнал MUST остаться без изменений, а ошибка журнала MUST NOT выдаваться
 
 ### Requirement: Сбой журнала не меняет исход
-Если журнал не открылся или запись в него не удалась, `fibe run` и `fibe select` SHALL завершиться с тем же статусом, `report.json`, веткой и кодом выхода, что и без журнала, SHALL напечатать в `stderr` строку `Внимание: запись в журнал не удалась: <причина>`, а JSON-вывод (`--json`) SHALL содержать поле `journal_error` с причиной.
+Если журнал не открылся или запись в него не удалась, `fibe run` и `fibe select` SHALL завершиться с тем же статусом, `report.json`, веткой и кодом выхода, что и без журнала, SHALL напечатать в `stderr` строку `Warning: journal write failed: <причина>`, а JSON-вывод (`--json`) SHALL содержать поле `journal_error` с причиной.
 
 #### Scenario: Журнал недоступен
 - **WHEN** путь журнала лежит внутри обычного файла, и прогон завершился `READY_FOR_REVIEW`
-- **THEN** прогон MUST вернуть тот же статус без ошибки, ветка `fibe/<id>` MUST быть создана, отчёт MUST содержать непустой `journal_error`, а строка предупреждения MUST начинаться словами `Внимание: запись в журнал не удалась:`
+- **THEN** прогон MUST вернуть тот же статус без ошибки, ветка `fibe/<id>` MUST быть создана, отчёт MUST содержать непустой `journal_error`, а строка предупреждения MUST начинаться словами `Warning: journal write failed:`
 
 ### Requirement: Команда `fibe report`
-`fibe report` SHALL печатать таблицу ячеек `(class, workflow, local_model, executor)` с колонкой «исполнитель» для репозитория `--repo` (по умолчанию `.`; путь сводится к абсолютному без символических ссылок) или для всех репозиториев при `--all`; `--repo` вместе с `--all` — ошибка использования (код `2`). Пустой класс SHALL печататься как «класс не указан».
+`fibe report` SHALL печатать таблицу ячеек `(class, workflow, local_model, executor)` с колонкой `executor` для репозитория `--repo` (по умолчанию `.`; путь сводится к абсолютному без символических ссылок) или для всех репозиториев при `--all`; `--repo` вместе с `--all` — ошибка использования (код `2`). Пустой класс SHALL печататься как `class not set`.
 
 #### Scenario: Таблица по репозиторию
 - **WHEN** в журнале три строки репозитория по пути `A` (две `bugfix` на модели `M`, одна без класса на модели `M`) и одна строка репозитория `B`, и выполнен `fibe report --repo A --json`
@@ -131,7 +131,7 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 
 #### Scenario: Пустой класс в тексте
 - **WHEN** в журнале есть строка без класса, и выполнен `fibe report` без `--json`
-- **THEN** вывод MUST содержать «класс не указан»
+- **THEN** вывод MUST содержать `class not set`
 
 ### Requirement: Состав ячейки отчёта
 Ячейка SHALL содержать `n`, число строк каждого конечного статуса, число строк с `judge_rejected_green`, `used_repair` и `used_escalate`, средние `paid_calls` и `wall_sec`. Текст SHALL показывать для отбраковок, repair и эскалаций число и долю от `n`. `--json` SHALL выводить массив ячеек с полями `class`, `workflow`, `local_model`, `executor`, `n`, `statuses`, `judge_rejected_green`, `repairs`, `escalations`, `avg_paid_calls`, `avg_wall_sec`, `reliable`.
@@ -141,11 +141,11 @@ TBD - created by archiving change add-journal-store. Update Purpose after archiv
 - **THEN** ячейка MUST содержать `judge_rejected_green = 1`, `avg_paid_calls = 2`, `avg_wall_sec = 200` и `statuses` с `READY_FOR_REVIEW = 1` и `NEEDS_HUMAN = 1`, а текстовый вывод — долю отбраковок `50%`
 
 ### Requirement: Порог достаточности данных
-Каждая ячейка SHALL нести признак достаточности данных `reliable`, истинный при `n` не меньше порога. Порог SHALL браться из ключа `journal_min_n` конфигурации, если он больше нуля, иначе равен `10`. `fibe report` SHALL показывать и ячейки ниже порога, помечая их «мало данных».
+Каждая ячейка SHALL нести признак достаточности данных `reliable`, истинный при `n` не меньше порога. Порог SHALL браться из ключа `journal_min_n` конфигурации, если он больше нуля, иначе равен `10`. `fibe report` SHALL показывать и ячейки ниже порога, помечая их `not enough data`.
 
 #### Scenario: Граница порога
 - **WHEN** порог не задан, в одной ячейке девять строк, в другой десять
-- **THEN** у первой ячейки `reliable` MUST быть ложным и в текстовой таблице MUST стоять пометка «мало данных», у второй `reliable` MUST быть истинным и пометки MUST NOT быть
+- **THEN** у первой ячейки `reliable` MUST быть ложным и в текстовой таблице MUST стоять пометка `not enough data`, у второй `reliable` MUST быть истинным и пометки MUST NOT быть
 
 #### Scenario: Порог из конфигурации
 - **WHEN** `journal_min_n: 2` и в ячейке две строки

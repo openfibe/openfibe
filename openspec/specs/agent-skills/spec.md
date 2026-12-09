@@ -171,7 +171,7 @@ TBD - created by archiving change add-skills-loader. Update Purpose after archiv
 
 #### Scenario: Лишний аргумент
 - **WHEN** выполнена команда `fibe skills лишний`
-- **THEN** код выхода MUST быть `2`, а сообщение MUST содержать `лишние аргументы`
+- **THEN** код выхода MUST быть `2`, а сообщение MUST содержать `extra arguments`
 
 ### Requirement: Флаг --skill у fibe do
 `fibe do` SHALL принимать `--skill` (повторяемый) с тем же смыслом и передавать его прогону, в том числе с `--plan`. Неизвестное имя SHALL давать ошибку до вызова планировщика. Триггеры SHALL сопоставляться с текстом задачи роя (`task` плана и исходная формулировка).

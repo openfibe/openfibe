@@ -24,11 +24,11 @@ TBD - created by archiving change add-plan-and-do. Update Purpose after archive.
 - **THEN** валидатор MUST вернуть пустой список ошибок
 
 ### Requirement: Поддерживаемые воркфлоу
-В этой версии валидатор SHALL принимать только `workflow = best_of_n`. Узлы `fanout`, `integrate`, `worker_critic`, `solo`, `ensemble_review` SHALL отвергаться ошибкой со словами «не поддерживается в этой версии».
+В этой версии валидатор SHALL принимать только `workflow = best_of_n`. Узлы `fanout`, `integrate`, `worker_critic`, `solo`, `ensemble_review` SHALL отвергаться ошибкой со словами `is not supported in this version`.
 
 #### Scenario: Узел из дизайна, но не из MVP
 - **WHEN** план содержит `workflow = fanout`
-- **THEN** валидатор MUST вернуть ошибку, называющую `fanout` и содержащую «не поддерживается в этой версии»
+- **THEN** валидатор MUST вернуть ошибку, называющую `fanout` и содержащую `is not supported in this version`
 
 ### Requirement: Вызов планировщика
 Планировщик SHALL вызываться в платной полосе в режиме только чтения, с JSON-схемой плана, в отдельном рабочем дереве от базового коммита. Промпт SHALL содержать текст задачи, `AGENTS.md` (если есть), позицию ползунка, активную модель стенда с `optimal_jobs`, перечень классов и поддерживаемых воркфлоу.

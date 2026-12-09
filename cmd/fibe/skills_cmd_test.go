@@ -126,9 +126,9 @@ func TestSkillNotes(t *testing.T) {
 	}
 	notes := strings.Join(skillNotes(&run.RunReport{
 		Skills:        []skills.Applied{{Name: "go-style", Reason: "explicit"}, {Name: "sql-style", Reason: "trigger:SQL"}},
-		SkillWarnings: []string{"скилл net: 1 shell-вставок заменено заглушкой"},
+		SkillWarnings: []string{"skill net: 1 shell inserts replaced with a stub"},
 	}), "\n")
-	for _, want := range []string{"Skills:", "go-style", "explicit", "sql-style", "trigger:SQL", "Skill warning", "скилл net"} {
+	for _, want := range []string{"Skills:", "go-style", "explicit", "sql-style", "trigger:SQL", "Skill warning", "skill net"} {
 		if !strings.Contains(notes, want) {
 			t.Fatalf("строки сводки должны содержать %q:\n%s", want, notes)
 		}

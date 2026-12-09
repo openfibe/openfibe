@@ -10,7 +10,7 @@ It is a single static Go binary: no daemon, no external runtime.
 
 > Status: used by the author on his own repositories. Target repositories must be Go for
 > now (test freezing looks for `*_test.go`, probes run through `go test`). CLI messages
-> and error texts are currently in Russian.
+> and error texts are in English; the prompts sent to models are still in Russian.
 
 ## What it does differently
 
