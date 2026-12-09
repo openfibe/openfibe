@@ -146,7 +146,7 @@ func TestRunTaskPreflightTimeoutIsError(t *testing.T) {
 					t.Fatalf("ошибка должна содержать %q: %q", want, msg)
 				}
 			}
-			if strings.Contains(msg, "не проходит гейт") {
+			if strings.Contains(msg, "does not pass the gate") {
 				t.Fatalf("истёкший срок не должен выдаваться за красный базовый коммит: %q", msg)
 			}
 			if n := atomic.LoadInt32(&calls); n != 0 {

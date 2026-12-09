@@ -368,7 +368,7 @@ func TestSchemaTooNewIsNotTouched(t *testing.T) {
 		if !errors.Is(err, ErrSchemaTooNew) {
 			t.Fatalf("%s: ожидали ErrSchemaTooNew, получили %v", what, err)
 		}
-		if msg := err.Error(); !strings.Contains(msg, fmt.Sprintf("версия схемы %d", newer)) || !strings.Contains(msg, fmt.Sprintf("знает %d", SchemaVersion)) {
+		if msg := err.Error(); !strings.Contains(msg, fmt.Sprintf("schema version %d", newer)) || !strings.Contains(msg, fmt.Sprintf("knows %d", SchemaVersion)) {
 			t.Fatalf("%s: ошибка должна называть оба номера: %v", what, err)
 		}
 	}

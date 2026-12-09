@@ -61,7 +61,7 @@ func TestProbeResolveProblemAndNilCatalog(t *testing.T) {
 		t.Fatalf("Problem: %+v", c.Problems)
 	}
 	err = skills.Resolve(c, []string{"broken"})
-	if !errors.Is(err, skills.ErrUnknownSkill) || !strings.Contains(err.Error(), "не разобран") {
+	if !errors.Is(err, skills.ErrUnknownSkill) || !strings.Contains(err.Error(), "not parsed") {
 		t.Fatalf("ошибка с причиной: %v", err)
 	}
 	if err := skills.Resolve(nil, []string{"x"}); !errors.Is(err, skills.ErrUnknownSkill) {

@@ -22,15 +22,22 @@ import (
 var xlTranslated = []string{
 	"internal/core/config",
 	"internal/core/executor",
+	"internal/core/gate",
 	"internal/core/gitx",
 	"internal/core/proc",
+	"internal/core/sandbox",
+	"internal/core/skills",
 	"internal/core/stand",
+	"internal/core/store",
 }
 
 // xlModelText — места «текст для модели»: путь файла (от корня репозитория) → имена
 // объявлений верхнего уровня (функция, метод как Тип.Метод, переменная, константа, тип)
 // либо "*" для файла целиком. Литералы с кириллицей допустимы только здесь.
-var xlModelText = map[string][]string{}
+var xlModelText = map[string][]string{
+	// Заголовок блока скиллов в тексте задачи — его читает модель.
+	"internal/core/skills/skills.go": {"skillBlockHeader"},
+}
 
 // xlFinding — литерал с кириллицей вне разрешённых объявлений.
 type xlFinding struct {

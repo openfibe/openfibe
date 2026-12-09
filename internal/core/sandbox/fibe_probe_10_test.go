@@ -58,7 +58,7 @@ func TestProbeBuiltinCleanupDeepLockedAndSymlink(t *testing.T) {
 	if m, _ := filepath.Glob(w + ".tainted-*"); len(m) != 0 {
 		t.Fatalf("карантин не убран: %v", m)
 	}
-	if strings.Contains(err.Error(), "остаток карантина") {
+	if strings.Contains(err.Error(), "quarantine leftover") {
 		t.Fatalf("остатка нет: %v", err)
 	}
 	fi, e := os.Lstat(outside)

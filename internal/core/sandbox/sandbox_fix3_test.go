@@ -113,7 +113,7 @@ func TestSrReadOnlyNestedRepoLeavesNothing(t *testing.T) {
 	if left := srHolders(t, w); len(left) != 0 {
 		t.Fatalf("карантин не удалён: %v", left)
 	}
-	if strings.Contains(err.Error(), "остаток карантина") {
+	if strings.Contains(err.Error(), "quarantine leftover") {
 		t.Fatalf("остатка нет, а ошибка о нём говорит: %v", err)
 	}
 }
@@ -176,7 +176,7 @@ func TestSrLeftoverIsWrappedAndNamed(t *testing.T) {
 	if len(asked) != 1 || asked[0] != holder {
 		t.Fatalf("уборка должна получить путь обёртки %s один раз: %v", holder, asked)
 	}
-	if !strings.Contains(err.Error(), "остаток карантина: "+holder) {
+	if !strings.Contains(err.Error(), "quarantine leftover: "+holder) {
 		t.Fatalf("ошибка заражения должна назвать остаток %s: %v", holder, err)
 	}
 	if names := srNames(t, holder); len(names) != 1 || names[0] != ".git" {
@@ -269,7 +269,7 @@ func TestSrHolderCannotBeCreatedNamesDir(t *testing.T) {
 	if !errors.Is(err, ErrTainted) || !errors.Is(err, errSqCommand) {
 		t.Fatalf("нужны ошибка заражения и ошибка команды: %v", err)
 	}
-	if !strings.Contains(err.Error(), "заражённая копия осталась: "+w) {
+	if !strings.Contains(err.Error(), "tainted copy remains: "+w) {
 		t.Fatalf("ошибка должна назвать оставшуюся копию %s: %v", w, err)
 	}
 	if _, statErr := os.Lstat(w); statErr != nil {

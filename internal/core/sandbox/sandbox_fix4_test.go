@@ -55,7 +55,7 @@ func TestSvNotMovedIsCleanedInPlaceAndLocked(t *testing.T) {
 	if !errors.Is(err, ErrTainted) || !errors.Is(err, errSqCommand) || res.ExitCode != 1 {
 		t.Fatalf("нужны ошибка заражения, ошибка команды и её результат: %v %+v", err, res)
 	}
-	if !strings.Contains(err.Error(), "карантин не создан: ") || !strings.Contains(err.Error(), "заражённая копия осталась: "+w) {
+	if !strings.Contains(err.Error(), "quarantine was not created: ") || !strings.Contains(err.Error(), "tainted copy remains: "+w) {
 		t.Fatalf("ошибка должна назвать оставшуюся копию %s: %v", w, err)
 	}
 	if perm := svPerm(t, w); perm != 0 {
@@ -101,10 +101,10 @@ func TestSvNotMovedAndFullyRemovedSaysSo(t *testing.T) {
 		t.Fatalf("уборка должна получить путь копии %s один раз: %v", w, asked)
 	}
 	sqGone(t, w)
-	if !strings.Contains(err.Error(), "карантин не создан: ") || !strings.Contains(err.Error(), "заражённая копия удалена на месте") {
+	if !strings.Contains(err.Error(), "quarantine was not created: ") || !strings.Contains(err.Error(), "tainted copy was removed in place") {
 		t.Fatalf("ошибка должна сказать, что копия удалена на месте: %v", err)
 	}
-	if strings.Contains(err.Error(), "осталась") {
+	if strings.Contains(err.Error(), "remains") {
 		t.Fatalf("копии нет, а ошибка говорит, что она осталась: %v", err)
 	}
 }
@@ -163,7 +163,7 @@ func TestSvNotMovedNotCleanedIsLockedFromHostGit(t *testing.T) {
 	if len(asked) != 1 || asked[0] != w {
 		t.Fatalf("уборка должна получить путь копии %s один раз: %v", w, asked)
 	}
-	if !strings.Contains(err.Error(), "заражённая копия осталась: "+w) {
+	if !strings.Contains(err.Error(), "tainted copy remains: "+w) {
 		t.Fatalf("ошибка должна назвать оставшуюся копию %s: %v", w, err)
 	}
 	if perm := svPerm(t, w); perm != 0 {

@@ -179,7 +179,7 @@ func TestResolve(t *testing.T) {
 	if !errors.Is(err, ErrUnknownSkill) || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("неизвестное имя: %v", err)
 	}
-	if err := Resolve(cat, []string{"bad"}); !errors.Is(err, ErrUnknownSkill) || !strings.Contains(err.Error(), "не разобран") {
+	if err := Resolve(cat, []string{"bad"}); !errors.Is(err, ErrUnknownSkill) || !strings.Contains(err.Error(), "not parsed") {
 		t.Fatalf("проблемный скилл: %v", err)
 	}
 	if err := Resolve(nil, []string{"ok"}); !errors.Is(err, ErrUnknownSkill) {
