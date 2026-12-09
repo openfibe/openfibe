@@ -66,14 +66,14 @@ func TestLoadTasksValidSet(t *testing.T) {
 
 func TestLoadTasksDuplicateID(t *testing.T) {
 	_, err := LoadTasks(strings.NewReader(btaskLine2 + "\n" + btaskLine1 + "\n" + btaskLine2 + "\n"))
-	if err == nil || !strings.Contains(err.Error(), "строка 3") {
+	if err == nil || !strings.Contains(err.Error(), "line 3") {
 		t.Fatalf("ожидалась ошибка «строка 3», получено %v", err)
 	}
 }
 
 func TestLoadTasksBrokenLine(t *testing.T) {
 	_, err := LoadTasks(strings.NewReader(btaskLine1 + "\n" + btaskLine2 + "\n{не json\n"))
-	if err == nil || !strings.Contains(err.Error(), "строка 3") {
+	if err == nil || !strings.Contains(err.Error(), "line 3") {
 		t.Fatalf("ожидалась ошибка «строка 3», получено %v", err)
 	}
 }

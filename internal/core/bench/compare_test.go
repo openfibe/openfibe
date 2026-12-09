@@ -147,7 +147,7 @@ func TestCompareSliderMismatch(t *testing.T) {
 func TestCompareNoCommonTasks(t *testing.T) {
 	b := bcmpResult(run.SliderBalanced, bcmpTR("t1", 2, 1, 100))
 	cur := bcmpResult(run.SliderBalanced, bcmpTR("t2", 2, 1, 100))
-	if _, err := Compare(b, cur); err == nil || !strings.Contains(err.Error(), "нет общих задач") {
+	if _, err := Compare(b, cur); err == nil || !strings.Contains(err.Error(), "no common tasks") {
 		t.Fatalf("ожидалась ошибка «нет общих задач»: %v", err)
 	}
 }

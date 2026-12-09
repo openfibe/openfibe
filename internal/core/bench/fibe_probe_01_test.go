@@ -44,7 +44,7 @@ func TestProbeLoadTasksBoundaries(t *testing.T) {
 	for name, l := range bad {
 		if _, err := bench.LoadTasks(strings.NewReader(l + "\n")); err == nil {
 			t.Errorf("%s: набор должен отвергаться", name)
-		} else if !strings.HasPrefix(err.Error(), "строка 1: ") {
+		} else if !strings.HasPrefix(err.Error(), "line 1: ") {
 			t.Errorf("%s: ошибка без префикса «строка 1: »: %v", name, err)
 		}
 	}
@@ -55,7 +55,7 @@ func TestProbeLoadTasksLineNumberCountsBlankLines(t *testing.T) {
 	badLine := strings.Replace(probeLine("abcdef0", "lint", `["p/x_test.go"]`, `["./p"]`), `"t1"`, `"t2"`, 1)
 	in := good + "\n\n\n" + badLine + "\n"
 	_, err := bench.LoadTasks(strings.NewReader(in))
-	if err == nil || !strings.HasPrefix(err.Error(), "строка 4: ") {
+	if err == nil || !strings.HasPrefix(err.Error(), "line 4: ") {
 		t.Fatalf("ожидалась ошибка «строка 4: », получено %v", err)
 	}
 }

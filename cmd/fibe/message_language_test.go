@@ -20,10 +20,13 @@ import (
 // xlTranslated — каталоги пакетов (от корня репозитория), сообщения которых уже переведены.
 // Растёт от круга к кругу; в последнем круге — все пакеты cmd/ и internal/.
 var xlTranslated = []string{
+	"internal/core/bench",
 	"internal/core/config",
 	"internal/core/executor",
 	"internal/core/gate",
 	"internal/core/gitx",
+	"internal/core/native",
+	"internal/core/native/tools",
 	"internal/core/planner",
 	"internal/core/proc",
 	"internal/core/run",
@@ -40,6 +43,21 @@ var xlTranslated = []string{
 // объявлений верхнего уровня (функция, метод как Тип.Метод, переменная, константа, тип)
 // либо "*" для файла целиком. Литералы с кириллицей допустимы только здесь.
 var xlModelText = map[string][]string{
+	// Промпт задачи бенча.
+	"internal/core/bench/prompt.go": {"Prompt"},
+	// Заглушки конденсации в переписке с моделью.
+	"internal/core/native/condense.go": {"skillMarker", "condenseToolResult", "condenseSkillResult", "condenseAssistantContent", "condenseToolUseInput"},
+	// Системный промпт, тексты структурированного ответа и инструмента invoke_skill.
+	"internal/core/native/native.go": {
+		"systemPrompt", "schemaSystemNote", "structuredOutputDescription", "attemptCompletionWithSchemaNote",
+		"structuredOutputReminder", "skillCatalogSection", "invokeSkillSpec", "invokeSkillResult",
+		"truncateSkillBody", "checkStructuredInput",
+	},
+	// Описания, схемы и собственные ошибки инструментов (результат вызова для модели).
+	"internal/core/native/tools/tools.go": {
+		"schemas", "descriptions", "Set.exec", "badInput", "Set.resolve", "checkInside", "Set.readFile",
+		"Set.writeFile", "Set.editFile", "applyEdit", "errStopWalk", "Set.grep", "Set.glob", "Set.terminal", "truncate",
+	},
 	// Схема и промпт планировщика, подсказки классов.
 	"internal/core/planner/planner.go": {"schema", "BuildPrompt", "classHints"},
 	// Приписки к тексту задачи роя, замечания для repair(1), промпт критика-консультанта.
