@@ -57,7 +57,7 @@ var xlModelText = map[string][]string{
 	// Описания, схемы и собственные ошибки инструментов (результат вызова для модели).
 	"internal/core/native/tools/tools.go": {
 		"schemas", "descriptions", "Set.exec", "badInput", "Set.resolve", "checkInside", "Set.readFile",
-		"Set.writeFile", "Set.editFile", "applyEdit", "errStopWalk", "Set.grep", "Set.glob", "Set.terminal", "truncate",
+		"Set.writeFile", "Set.editFile", "applyEdit", "errStopWalk", "Set.grep", "Set.glob", "Set.terminal", "Set.checkTerminalArgs", "truncate",
 	},
 	// Схема и промпт планировщика, подсказки классов.
 	"internal/core/planner/planner.go": {"schema", "BuildPrompt", "classHints"},
