@@ -67,10 +67,10 @@ func ValidateCrossFamily(authorFamily, checkerFamily, checkerRole string) error 
 	a := strings.ToLower(strings.TrimSpace(authorFamily))
 	c := strings.ToLower(strings.TrimSpace(checkerFamily))
 	if a == "" || c == "" {
-		return fmt.Errorf("Cross-Family Rule: не задано семейство модели (author=%q, %s=%q)", authorFamily, checkerRole, checkerFamily)
+		return fmt.Errorf("Cross-Family Rule: model family is not set (author=%q, %s=%q)", authorFamily, checkerRole, checkerFamily)
 	}
 	if a == c {
-		return fmt.Errorf("нарушение Cross-Family Rule: роль %s (family=%q) не может проверять код того же семейства (family=%q)", checkerRole, c, a)
+		return fmt.Errorf("Cross-Family Rule violation: role %s (family=%q) cannot check code of the same family (family=%q)", checkerRole, c, a)
 	}
 	return nil
 }
@@ -151,7 +151,7 @@ func NewRunner(repo *gitx.Repo, exec AgentExecutor) *Runner {
 // соблюдая лимит параллельности OptimalJobs, проверяет заморозку тестов и прогоняет гейт.
 func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]CandidateResult, error) {
 	if opts.N <= 0 {
-		return nil, fmt.Errorf("число кандидатов N должно быть > 0, получили %d", opts.N)
+		return nil, fmt.Errorf("number of candidates N must be > 0, got %d", opts.N)
 	}
 	maxJobs := opts.OptimalJobs
 	if maxJobs <= 0 {
@@ -272,6 +272,10 @@ func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (Candida
 	return r.runOne(ctx, opts.Base, idx, "escalate", LensContract, opts.PaidProfile, "", opts.Feedback)
 }
 
+// repairFeedbackHeader — заголовок блока замечаний предыдущей проверки в промпте
+// дожима/эскалации; читается моделью, поэтому остаётся русским.
+const repairFeedbackHeader = "\n\nЗамечания предыдущей проверки (исправь все указанные дефекты):\n"
+
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
 	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:           opts.TaskID,
@@ -280,19 +284,19 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		IsolatedSnapshot: opts.IsolatedSnapshot,
 	})
 	if err != nil {
-		return CandidateResult{}, fmt.Errorf("создание рабочей копии %s: %w", name, err)
+		return CandidateResult{}, fmt.Errorf("create working copy %s: %w", name, err)
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
 	if strings.TrimSpace(seedPatch) != "" {
 		if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(seedPatch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
-			return CandidateResult{}, fmt.Errorf("применение seed-патча для %s: %w", name, applyErr)
+			return CandidateResult{}, fmt.Errorf("apply seed patch for %s: %w", name, applyErr)
 		}
 	}
 
 	prompt := opts.TaskPrompt
 	if len(feedback) > 0 && strings.TrimSpace(feedback[0]) != "" {
-		prompt += "\n\nЗамечания предыдущей проверки (исправь все указанные дефекты):\n" + feedback[0]
+		prompt += repairFeedbackHeader + feedback[0]
 	}
 
 	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
@@ -323,7 +327,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 				GateOutput:  err.Error(),
 			}, nil
 		}
-		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
+		return CandidateResult{}, fmt.Errorf("run candidate %s: %w", name, err)
 	}
 
 	cand := CandidateResult{
@@ -346,7 +350,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 	diff, err := ws.Diff(ctx)
 	if err != nil {
-		return cand, fmt.Errorf("снятие диффа %s: %w", name, err)
+		return cand, fmt.Errorf("take diff of %s: %w", name, err)
 	}
 	cand.Patch = diff.Patch
 	cand.DiffLines = diff.DiffLines
@@ -354,7 +358,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 	tampered, err := gate.VerifyManifest(ws.Path, opts.Manifest)
 	if err != nil {
-		return cand, fmt.Errorf("проверка замороженных тестов %s: %w", name, err)
+		return cand, fmt.Errorf("check frozen tests of %s: %w", name, err)
 	}
 	if len(tampered) > 0 {
 		cand.DQ = gate.DQTestTampered
@@ -377,7 +381,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 			cand.GateOutput = gRes.Output + "\n" + err.Error()
 			return cand, nil
 		}
-		return cand, fmt.Errorf("запуск гейта %s: %w", name, err)
+		return cand, fmt.Errorf("run gate for %s: %w", name, err)
 	}
 	cand.GatePassed = gRes.Passed
 	cand.GateOutput = gRes.Output
