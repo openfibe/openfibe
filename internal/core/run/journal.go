@@ -93,9 +93,10 @@ func journalEntry(rep *RunReport, repo string) store.Entry {
 	if rep.Judge != nil {
 		e.JudgeVerdict = rep.Judge.Verdict
 	}
-	// Отбраковка зелёных: вердикт all_incomplete или запущенный repair(1)
-	// (после repair в отчёте остаётся только вердикт по repair-кандидату).
-	e.JudgeRejectedGreen = e.CandidatesGreen > 0 && (e.JudgeVerdict == "all_incomplete" || rep.Repair != nil)
+	// Отбраковка зелёных: вердикт all_incomplete, отказ судьи при взятии платного
+	// кандидата или запущенный repair(1) (после repair в отчёте остаётся только
+	// вердикт по repair-кандидату).
+	e.JudgeRejectedGreen = e.CandidatesGreen > 0 && (e.JudgeVerdict == "all_incomplete" || rep.PaidPick == PaidPickJudgeRejected || rep.Repair != nil)
 	return e
 }
 
