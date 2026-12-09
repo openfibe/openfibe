@@ -10,8 +10,8 @@
 
 ## 1а. Круг правок по ревью `cf828fe`
 
-- [ ] 1.6 `Workspace.baseSHA`, `check`, повторная проверка после отказа git; `Diff` от `baseSHA`, проверка коммита снимка (design §1, «Круг правок»)
-- [ ] 1.7 Замороженные тесты зелёные: `internal/core/gitx/workspace_boundaries_fix1_test.go`, `internal/core/swarm/workspace_lost_fix1_test.go`
+- [x] 1.6 `Workspace.baseSHA`, `check`, повторная проверка после отказа git; `Diff` от `baseSHA`, проверка коммита снимка (design §1, «Круг правок»)
+- [x] 1.7 Замороженные тесты зелёные: `internal/core/gitx/workspace_boundaries_fix1_test.go`, `internal/core/swarm/workspace_lost_fix1_test.go`
 
 ## 2. Документы
 
