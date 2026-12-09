@@ -8,9 +8,13 @@
 - **THEN** git с окружением процесса MUST видеть `safe.bareRepository` = `explicit`
 
 #### Scenario: Настройки пользователя в окружении
-- **WHEN** в окружении `fibe` заданы `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.abbrev`, `GIT_CONFIG_VALUE_0=12`
+- **WHEN** в окружении `fibe` заданы `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.abbrev`, `GIT_CONFIG_VALUE_0=12`, и запрос сделан в режиме песочницы
 - **THEN** git с окружением процесса MUST видеть и `core.abbrev` = `12`, и `safe.bareRepository` = `explicit`
 
+#### Scenario: Повторный выбор
+- **WHEN** исполнитель `cli` получает запрос без песочницы, но с требованием не читать настройки репозитория (судья `fibe select` после прогона в песочнице)
+- **THEN** git с окружением процесса MUST видеть `safe.bareRepository` = `explicit`
+
 #### Scenario: Без песочницы
-- **WHEN** тот же запрос сделан без песочницы
+- **WHEN** запрос сделан без песочницы и без этого требования
 - **THEN** `GIT_CONFIG_COUNT` в окружении процесса MUST остаться таким, каким был у `fibe`

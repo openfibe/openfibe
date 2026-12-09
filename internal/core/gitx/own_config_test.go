@@ -135,6 +135,19 @@ func TestOwnGitIgnoresExternalDiffEnv(t *testing.T) {
 	ocCycle(t, dir)
 }
 
+// Настройки передаются и парами GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n.
+func TestOwnGitIgnoresConfigEnv(t *testing.T) {
+	dir := ocRepo(t, nil)
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "diff.noprefix")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+	t.Setenv("GIT_CONFIG_KEY_1", "core.hooksPath")
+	hooks := t.TempDir()
+	ocWrite(t, filepath.Join(hooks, "commit-msg"), "#!/bin/sh\nexit 1\n", 0o755)
+	t.Setenv("GIT_CONFIG_VALUE_1", hooks)
+	ocCycle(t, dir)
+}
+
 // CommitFiles возвращает дифф для отчёта: он тоже не зависит от вида вывода, а diff.relative
 // не отбрасывает файлы вне подкаталога, из которого запущен fibe.
 func TestOwnGitCommitFilesPatch(t *testing.T) {
