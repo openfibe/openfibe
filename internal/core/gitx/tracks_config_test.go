@@ -168,3 +168,46 @@ func TestTracksFibeConfigStatError(t *testing.T) {
 		t.Fatalf("нужна ошибка: %v", err)
 	}
 }
+
+// Каталог запуска записан в git и в другом виде: сверяется весь индекс, а не его часть
+// под текущим каталогом.
+func TestTracksFibeConfigSubdirectoryOtherName(t *testing.T) {
+	for _, tc := range []struct{ name, dir, tracked string }{
+		{"регистр", "Sub", "sub"},
+		{"лигатура", "config", "con\uFB01g"},
+		{"два уровня", "Sub/Deep", "sub/deep"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tcRepo(t)
+			tcWrite(t, filepath.Join(dir, filepath.FromSlash(tc.dir), "x"), "x")
+			tcGit(t, dir, "", "add", tc.dir)
+			tcIndex(t, dir, "100644", tc.tracked+"/.fibe/profiles.yaml")
+			root := filepath.Join(dir, filepath.FromSlash(tc.dir))
+			tcWrite(t, filepath.Join(root, ".fibe", "profiles.yaml"), "x")
+			if !strings.EqualFold(tc.dir, tc.tracked) {
+				if _, err := os.Stat(filepath.Join(dir, tc.tracked)); err != nil {
+					t.Skip("файловая система различает эти имена")
+				}
+			}
+			if got, err := NewRepo(root).TracksFibeConfig(context.Background()); err != nil || !got {
+				t.Fatalf("TracksFibeConfig = %v, %v; ожидали true", got, err)
+			}
+		})
+	}
+}
+
+// Чужой отслеживаемый конфиг — не конфиг каталога запуска.
+func TestTracksFibeConfigSubdirectoryOwnFile(t *testing.T) {
+	dir := tcRepo(t)
+	for _, p := range []string{".fibe/profiles.yaml", "other/.fibe/profiles.yaml", "sub/deep/.fibe/profiles.yaml", "sub/x"} {
+		tcWrite(t, filepath.Join(dir, filepath.FromSlash(p)), "x")
+		tcGit(t, dir, "", "add", "-f", p)
+	}
+	tcWrite(t, filepath.Join(dir, "sub", ".fibe", "profiles.yaml"), "x")
+	if got, err := NewRepo(filepath.Join(dir, "sub")).TracksFibeConfig(context.Background()); err != nil || got {
+		t.Fatalf("TracksFibeConfig = %v, %v; ожидали false", got, err)
+	}
+	if got, err := NewRepo(dir).TracksFibeConfig(context.Background()); err != nil || !got {
+		t.Fatalf("корень: TracksFibeConfig = %v, %v; ожидали true", got, err)
+	}
+}

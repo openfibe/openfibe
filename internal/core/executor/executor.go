@@ -188,7 +188,14 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 
 	if req.Profile.Kind == config.KindLocalStand {
 		model := req.Profile.Model
-		args = append(args, "--bare", "--model", model)
+		args = append(args, "--bare")
+		// --bare не читает хуки и .mcp.json, но применяет env из .claude/settings.json
+		// репозитория; в песочнице список источников пуст: настройки репозитория
+		// и разрешения пользователя не действуют.
+		if req.Sandbox != nil || req.IgnoreRepoSettings {
+			args = append(args, "--setting-sources", "")
+		}
+		args = append(args, "--model", model)
 		maxCtx := req.Profile.ContextWindow
 		if maxCtx <= 0 {
 			maxCtx = 600000
@@ -225,12 +232,14 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		args = append(args, "--append-system-prompt", req.SystemAppend)
 	}
 
+	// git diff заранее не разрешается: с --output он пишет файл по любому пути. Читающий
+	// git diff claude пропускает сам, проверяя флаги (design cli-git-diff-output §1).
 	switch req.Mode {
 	case ModeReadOnly:
 		args = append(args,
 			"--allowedTools",
 			"Read", "Grep", "Glob",
-			"Bash(git diff*)", "Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
+			"Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
 			"--disallowedTools",
 			"Edit", "Write", "NotebookEdit",
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
@@ -249,13 +258,13 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		var allowed []string
 		if req.Sandbox == nil {
 			allowed = []string{
-				"Bash(go *)", "Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
+				"Bash(go *)", "Bash(gofmt *)", "Bash(git status*)",
 				"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
 				"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
 			}
 		} else {
 			allowed = []string{
-				"Bash(git diff*)", "Bash(git status*)",
+				"Bash(git status*)",
 				"Bash(ls *)", "Bash(cat *)", "Bash(grep *)",
 				"Bash(head *)", "Bash(tail *)", "Bash(wc *)",
 			}
