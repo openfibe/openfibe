@@ -10,4 +10,4 @@
 
 ## 2. Документы
 
-- [ ] 2.1 README (коды выхода `fibe bench`), `DECISIONS.md` D-044
+- [x] 2.1 README (коды выхода `fibe bench`), `DECISIONS.md` D-044

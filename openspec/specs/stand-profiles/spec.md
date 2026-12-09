@@ -31,6 +31,14 @@
 - **WHEN** запрос к `/v1/models` завершается ошибкой сети или таймаутом
 - **THEN** запуск роя MUST завершиться ошибкой до создания worktree и до расхода платных вызовов
 
+#### Scenario: Ошибка опроса различима
+- **WHEN** опрос стенда в `RunTask` или `PlanTask` вернул ошибку `model server http://127.0.0.1:8004 is unavailable: connection refused`, а контекст не отменён
+- **THEN** вызов MUST вернуть ошибку без отчёта и плана, для которой `errors.Is(err, run.ErrStandUnavailable)` истинно, `errors.Is` с исходной ошибкой опроса истинно, а текст равен `query local model server: model server http://127.0.0.1:8004 is unavailable: connection refused`; агенты MUST NOT запускаться
+
+#### Scenario: Прерывание во время опроса
+- **WHEN** заглушка опроса стенда отменяет контекст и возвращает ошибку
+- **THEN** `RunTask` и `PlanTask` MUST вернуть ошибку, для которой `errors.Is(err, context.Canceled)` истинно, а `errors.Is(err, run.ErrStandUnavailable)` ложно
+
 ### Requirement: Диагностика стенда и гейта (`fibe doctor`)
 Команда `fibe doctor` SHALL проверять доступность локального стенда, выводить активный `model_id`, проверять наличие `git`/`go`/`claude` CLI и запускаемость настроенной команды гейта.
 

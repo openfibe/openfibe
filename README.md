@@ -107,6 +107,12 @@ its patch is not lost: it is saved as `cN.patch` (or `escalate.patch`) in
 `.fibe/runs/<id>/`, the unfinished gate is marked `gate_interrupted` in `report.json`,
 and the summary prints the path. The patch has not passed the gate — check it by hand.
 
+**Exit codes of `fibe bench`:** 0 — the set ran (with a baseline: no regression);
+4 — regression against the baseline; 1 — the benchmark itself failed, including a stop
+because the local model server became unavailable (`stand_unavailable` in `bench.json`;
+the message lists the tasks left for `--only`, and the rerun needs a new `--out`);
+2 — usage errors; 130 — interrupted. A failed task alone does not change the exit code.
+
 ## Configuration
 
 Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
