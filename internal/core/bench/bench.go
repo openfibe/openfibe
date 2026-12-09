@@ -41,23 +41,28 @@ type Options struct {
 
 // Result — содержимое bench.json.
 type Result struct {
-	Executor    string       `json:"executor"`
-	Slider      run.Slider   `json:"slider"`
-	N           int          `json:"n"`
-	TasksPath   string       `json:"tasks_path"`
-	SrcRepo     string       `json:"src_repo"`
-	StartedAt   time.Time    `json:"started_at"`
-	Interrupted bool         `json:"interrupted"`
-	Tasks       []TaskResult `json:"tasks"`
-	Summary     Summary      `json:"summary"`
-	Comparison  *Comparison  `json:"comparison,omitempty"`
+	Executor    string     `json:"executor"`
+	Slider      run.Slider `json:"slider"`
+	N           int        `json:"n"`
+	TasksPath   string     `json:"tasks_path"`
+	SrcRepo     string     `json:"src_repo"`
+	StartedAt   time.Time  `json:"started_at"`
+	Interrupted bool       `json:"interrupted"`
+	// StandUnavailable — бенч остановлен: локальный стенд стал недоступен
+	// (прерывание контекста важнее: при Interrupted признак ложен).
+	StandUnavailable bool         `json:"stand_unavailable"`
+	Tasks            []TaskResult `json:"tasks"`
+	Summary          Summary      `json:"summary"`
+	Comparison       *Comparison  `json:"comparison,omitempty"`
 }
 
 // Run прогоняет задачи через TaskRunner: на каждую — снимок в OutDir/tasks/<id>/repo
 // и RunTask; после каждой задачи BenchWriter получает результат и bench.json
 // перезаписывается атомарно. Ошибка задачи (снимок или RunTask) записывается в её
 // результат, бенч продолжается; прерывание контекста записывает задачу со статусом
-// INTERRUPTED и останавливает цикл без ошибки.
+// INTERRUPTED и останавливает цикл без ошибки; недоступный стенд
+// (run.ErrStandUnavailable при неотменённом контексте) также останавливает цикл
+// без ошибки, поднимая StandUnavailable результата.
 func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*Result, error) {
 	// Проверка песочницы — один раз до первой задачи и до создания каталога бенча:
 	// отказ не оставляет после себя каталог и не прогоняет ни одной задачи.
@@ -135,10 +140,20 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 		if res.Executor == "" && rep != nil && rep.LocalExecutor != "" {
 			res.Executor = rep.LocalExecutor
 		}
-		tr := NewTaskResult(t.ID, rep, snapErrOr(runErr, snapErr))
+		taskErr := snapErrOr(runErr, snapErr)
+		tr := NewTaskResult(t.ID, rep, taskErr)
 		if ctx.Err() != nil {
 			tr.Status = string(run.StatusInterrupted)
 			res.Interrupted = true
+			// Ошибка задачи — отмена контекста: называем прерывание, а не шаг,
+			// на котором отмена застала задачу; чужие ошибки и пустая остаются.
+			if errors.Is(taskErr, context.Canceled) {
+				tr.Error = "run interrupted: context canceled"
+			}
+		} else if errors.Is(runErr, run.ErrStandUnavailable) {
+			// Стенд недоступен при неотменённом контексте: задача записана,
+			// оставшиеся не запускаются.
+			res.StandUnavailable = true
 		}
 		res.Tasks = append(res.Tasks, tr)
 		if opts.OnTaskDone != nil {
@@ -147,7 +162,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 		if err := save(); err != nil {
 			return res, err
 		}
-		if res.Interrupted {
+		if res.Interrupted || res.StandUnavailable {
 			break
 		}
 	}

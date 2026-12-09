@@ -209,6 +209,25 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		fmt.Fprintln(stderr, "fibe bench: run interrupted")
 		return 130
 	}
+	// Стенд недоступен: называем задачу остановки и список для повторного прогона;
+	// сводка, JSON и сравнение с эталоном не печатаются — как при прерывании.
+	if res.StandUnavailable {
+		lastID := res.Tasks[len(res.Tasks)-1].ID
+		idx := 0
+		for i, t := range selected {
+			if t.ID == lastID {
+				idx = i
+				break
+			}
+		}
+		ids := make([]string, 0, len(selected)-idx)
+		for _, t := range selected[idx:] {
+			ids = append(ids, t.ID)
+		}
+		fmt.Fprintf(stderr, "fibe bench: model server unavailable: stopped at task %s (%d of %d); rerun with --only %s\n",
+			lastID, idx+1, len(selected), strings.Join(ids, ","))
+		return 1
+	}
 
 	var comparison *bench.Comparison
 	if baseline != nil {
