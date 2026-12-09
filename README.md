@@ -182,8 +182,16 @@ looks like an outside path (`grep /api/ …`). The model has a separate `grep` t
 
 **The `cli` executor** relies on the limits of `claude` itself. `fibe` passes it lists of
 allowed tools (file edits, `go`, read-only shell commands) and denied ones (`git commit`,
-`push`, `checkout`, `reset`, `stash`, `switch`, `clean`). `fibe` adds **no** secret-file
-filter and **no** path check for it, and `find -exec` / `find -delete` are not blocked.
+`push`, `checkout`, `reset`, `stash`, `switch`, `clean`). It also denies reading and editing
+the secret files listed above, anywhere on the disk. `claude` applies these rules to its file
+tools and to shell commands that name such a file, so these still reveal secrets:
+
+- shell globs (`cat .env*`) and `xargs`;
+- recursive search (`grep -r`, `rg --hidden`);
+- `git` output (`git diff`, `git show HEAD:.env`, `git log -p`);
+- programs that open the file themselves (`go test`, `go run`).
+
+`fibe` adds **no** path check of its own for the `cli` executor.
 
 **Not protected at all**
 

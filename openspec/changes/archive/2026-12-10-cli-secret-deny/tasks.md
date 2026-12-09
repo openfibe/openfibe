@@ -4,4 +4,4 @@
 
 ## 2. Документы
 
-- [ ] 2.1 README (раздел об исполнителе `cli`), `DECISIONS.md`
+- [x] 2.1 README (раздел об исполнителе `cli`), `DECISIONS.md`
