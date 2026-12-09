@@ -185,7 +185,13 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 
 	if req.Profile.Kind == config.KindLocalStand {
 		model := req.Profile.Model
-		args = append(args, "--bare", "--model", model)
+		args = append(args, "--bare")
+		// --bare не читает хуки и .mcp.json, но применяет env из .claude/settings.json
+		// репозитория; в песочнице остаются только настройки пользователя.
+		if req.Sandbox != nil || req.IgnoreRepoSettings {
+			args = append(args, "--setting-sources", "user")
+		}
+		args = append(args, "--model", model)
 		maxCtx := req.Profile.ContextWindow
 		if maxCtx <= 0 {
 			maxCtx = 600000
