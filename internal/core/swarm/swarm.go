@@ -110,6 +110,9 @@ type CandidateResult struct {
 	// SkillsInvoked — имена скиллов, загруженных агентом через invoke_skill
 	// (пусто — поле отсутствует в report.json).
 	SkillsInvoked []string `json:"skills_invoked,omitempty"`
+	// GateInterrupted — гейт платного кандидата прерван сигналом: патч оплачен и сохранён,
+	// но гейт не завершён (keep-paid-patch-on-interrupt).
+	GateInterrupted bool `json:"gate_interrupted,omitempty"`
 }
 
 // BestOfNOptions задаёт параметры прогона роя best_of_n.
@@ -226,6 +229,11 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 					firstErr = err
 				}
 				errMu.Unlock()
+				// Кандидат с прерванным гейтом стоит денег: оплаченный патч
+				// сохраняется в результаты даже при ошибке роя (итог не сообщается).
+				if res.GateInterrupted {
+					results[pos] = res
+				}
 				return
 			}
 			results[pos] = res
@@ -278,6 +286,10 @@ func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (Candida
 // repairFeedbackHeader — заголовок блока замечаний предыдущей проверки в промпте
 // дожима/эскалации; читается моделью, поэтому остаётся русским.
 const repairFeedbackHeader = "\n\nЗамечания предыдущей проверки (исправь все указанные дефекты):\n"
+
+// paidDiffTimeout — срок снятия диффа платного кандидата на неотменяемом контексте:
+// git add -A и два git diff на практике занимают доли секунды (design §2).
+const paidDiffTimeout = 30 * time.Second
 
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
 	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
@@ -352,7 +364,15 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		SkillsInvoked: execRes.SkillsInvoked,
 	}
 
-	diff, err := ws.Diff(ctx)
+	// Дифф платного кандидата снимается на неотменяемом контексте со сроком:
+	// сигнал между ответом исполнителя и гейтом не должен обрывать оплаченную работу.
+	diffCtx := ctx
+	if profile.Lane == config.LanePaid {
+		var cancelDiff context.CancelFunc
+		diffCtx, cancelDiff = context.WithTimeout(context.WithoutCancel(ctx), paidDiffTimeout)
+		defer cancelDiff()
+	}
+	diff, err := ws.Diff(diffCtx)
 	if err != nil {
 		return cand, fmt.Errorf("take diff of %s: %w", name, err)
 	}
@@ -384,6 +404,12 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 			cand.DQ = gate.DQSandboxTainted
 			cand.GateOutput = gRes.Output + "\n" + err.Error()
 			return cand, nil
+		}
+		// Гейт платного кандидата прерван сигналом: проверяем контекст, а не тип ошибки
+		// (с снятым контейнером в песочнице возможна sandbox.ErrRuntime); оплаченный
+		// патч сохраняется, но честно помечается как непроверенный (design §1).
+		if ctx.Err() != nil && profile.Lane == config.LanePaid {
+			cand.GateInterrupted = true
 		}
 		return cand, fmt.Errorf("run gate for %s: %w", name, err)
 	}

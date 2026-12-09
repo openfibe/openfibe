@@ -562,6 +562,18 @@ func testAuthorNotes(rep *run.RunReport) []string {
 	return notes
 }
 
+// summaryGate — статус гейта в строке итога: прерванный сигналом платный кандидат
+// показывается как gate=interrupted, остальные — прежнее true|false.
+func summaryGate(passed, interrupted bool) string {
+	if interrupted {
+		return "interrupted"
+	}
+	if passed {
+		return "true"
+	}
+	return "false"
+}
+
 func printRunSummary(rep *run.RunReport) {
 	fmt.Printf("Task: %s | Status: %s | Slider: %s | Time: %.1f s\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
 	if rep.Sandbox != nil {
@@ -580,8 +592,8 @@ func printRunSummary(rep *run.RunReport) {
 		}
 	}
 	for _, c := range rep.Candidates {
-		fmt.Printf("  c%d [%s/%s]: gate=%v dq=%q lines=%d turns=%d dur=%s\n",
-			c.Index, c.Lens, c.Model, c.GatePassed, c.DQ, c.DiffLines, c.Turns, c.Duration.Round(time.Second))
+		fmt.Printf("  c%d [%s/%s]: gate=%s dq=%q lines=%d turns=%d dur=%s\n",
+			c.Index, c.Lens, c.Model, summaryGate(c.GatePassed, c.GateInterrupted), c.DQ, c.DiffLines, c.Turns, c.Duration.Round(time.Second))
 	}
 	if rep.Repair != nil {
 		fmt.Printf("  repair1: gate=%v dq=%q lines=%d\n", rep.Repair.GatePassed, rep.Repair.DQ, rep.Repair.DiffLines)
@@ -591,10 +603,19 @@ func printRunSummary(rep *run.RunReport) {
 	}
 	if rep.Escalated {
 		if rep.Escalation != nil {
-			fmt.Printf("  escalate(1) [%s]: gate=%v dq=%q lines=%d\n", rep.Escalation.Model, rep.Escalation.GatePassed, rep.Escalation.DQ, rep.Escalation.DiffLines)
+			fmt.Printf("  escalate(1) [%s]: gate=%s dq=%q lines=%d\n", rep.Escalation.Model, summaryGate(rep.Escalation.GatePassed, rep.Escalation.GateInterrupted), rep.Escalation.DQ, rep.Escalation.DiffLines)
 		} else {
-			fmt.Printf("  escalate(1): not run (paid call budget exhausted)\n")
+			fmt.Printf("  escalate(1): no result (paid call counted)\n")
 		}
+	}
+	// Оплаченные патчи с прерванным гейтом: путь к каждому (кандидаты по порядку, затем эскалация).
+	for _, c := range rep.Candidates {
+		if c.GateInterrupted {
+			fmt.Printf("  paid patch kept (gate not finished): %s\n", filepath.Join(rep.RunDir, fmt.Sprintf("c%d.patch", c.Index)))
+		}
+	}
+	if rep.Escalation != nil && rep.Escalation.GateInterrupted {
+		fmt.Printf("  paid patch kept (gate not finished): %s\n", filepath.Join(rep.RunDir, "escalate.patch"))
 	}
 	if rep.Judge != nil {
 		fmt.Printf("Judge: verdict=%s winner=#%d (%s)\n", rep.Judge.Verdict, rep.Judge.WinnerIndex, rep.Judge.Summary)

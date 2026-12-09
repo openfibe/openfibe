@@ -763,6 +763,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.PaidCalls++
 			report.Escalated = true
 			if ctxErr := ctx.Err(); ctxErr != nil {
+				// Оплаченный патч не теряем: эскалация, вернувшаяся целиком в момент
+				// сигнала, или эскалация с прерванным гейтом попадает в отчёт
+				// (design §4); событие итога при прерывании не порождается.
+				if eErr == nil || esc.GateInterrupted {
+					report.Escalation = &esc
+				}
 				return interruptedReport(report, ctxErr, t0)
 			}
 			if eErr != nil {

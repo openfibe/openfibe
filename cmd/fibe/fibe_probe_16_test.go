@@ -67,7 +67,7 @@ func TestProbe16SummaryAndCommandMessages(t *testing.T) {
 		"Local model: m (family=f, optimal_jobs=4)\n",
 		"Warning: slow\n",
 		"  repair(1): error: bad\n",
-		"  escalate(1): not run (paid call budget exhausted)\n",
+		"  escalate(1): no result (paid call counted)\n",
 		"Judge: verdict=pick winner=#2 (ok)\n",
 		"Winner author: family=qwen\n",
 		"Advisory critic (no veto): hm\n",
