@@ -130,12 +130,14 @@ func TestXfRepeatDoesNotDuplicate(t *testing.T) {
 }
 
 func TestXfAlreadyExcludedByUserFileUntouched(t *testing.T) {
+	// Строки сравниваются по правилам git: завершающий \r и пробелы в конце не в счёт.
 	for i, content := range []string{
 		"# мои правила\n.fibe/\n",
 		".fibe\n*.log\n",
-		"*.log\n  .fibe/  \n", // пробелы по краям не в счёт
-		"*.log\n\t.fibe\r\n",  // табуляция и CRLF
-		"*.log\n.fibe/",       // без завершающего перевода строки
+		"*.log\n.fibe/  \n",    // пробелы в конце
+		"*.log\r\n.fibe\r\n",   // CRLF
+		"*.log\r\n.fibe/ \r\n", // пробел в конце и CRLF
+		"*.log\n.fibe/",        // без завершающего перевода строки
 	} {
 		t.Run(fmt.Sprintf("вариант-%d", i), func(t *testing.T) {
 			repo, root := xfRepo(t)
@@ -150,6 +152,38 @@ func TestXfAlreadyExcludedByUserFileUntouched(t *testing.T) {
 			if !bytes.Equal(raw, []byte(content)) {
 				t.Fatalf("файл не должен меняться:\nбыло  %q\nстало %q", content, raw)
 			}
+			xfAssertNoFibeInStatus(t, root) // строка действительно исключает каталог для git
+		})
+	}
+}
+
+// Строки, которые git исключающими не считает (начало строки значимо, табуляция в конце
+// не обрезается, \r считается только последним символом строки), — строка дописывается.
+func TestXfLinesGitDoesNotHonorDoNotCount(t *testing.T) {
+	for i, content := range []string{
+		"  .fibe/\n",  // пробелы в начале
+		"\t.fibe\n",   // табуляция в начале
+		".fibe/\t\n",  // табуляция в конце
+		".fibe/\r \n", // \r не последний символ строки
+		" .fibe/  \n", // пробелы с обеих сторон
+	} {
+		t.Run(fmt.Sprintf("вариант-%d", i), func(t *testing.T) {
+			repo, root := xfRepo(t)
+			if err := os.WriteFile(xfExclude(root), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			xfWorkspace(t, repo, "c1")
+			raw, err := os.ReadFile(xfExclude(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(raw), content) {
+				t.Fatalf("прежнее содержимое должно сохраниться:\n%q", raw)
+			}
+			if n := xfCount(t, xfExclude(root)); n != 1 {
+				t.Fatalf("строк %q: %d, ожидали 1:\n%q", xfLine, n, raw)
+			}
+			xfAssertNoFibeInStatus(t, root)
 		})
 	}
 }
@@ -314,6 +348,39 @@ func TestXfSubdirectoryRootIsExcluded(t *testing.T) {
 	}
 	if n := xfCount(t, xfExclude(top)); n != 1 {
 		t.Fatalf("строк %q в info/exclude: %d, ожидали 1", xfLine, n)
+	}
+	xfAssertNoFibeInStatus(t, top)
+}
+
+// Корень задан через символическую ссылку на подкаталог рабочего дерева: git отсчитывает
+// относительный путь info/exclude от физического каталога, и строка должна попасть в этот
+// репозиторий, а не в каталог над ним.
+func TestXfSymlinkedSubdirectoryRootIsExcluded(t *testing.T) {
+	_, top := xfRepo(t)
+	sub := filepath.Join(top, "svc", "api")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "s.txt"), []byte("s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(top, "link")
+	if err := os.Symlink(filepath.Join("svc", "api"), link); err != nil {
+		t.Skipf("символические ссылки недоступны: %v", err)
+	}
+	xfGit(t, top, "add", "-A")
+	xfGit(t, top, "commit", "-qm", "sub")
+
+	repo := gitx.NewRepo(link)
+	xfWorkspace(t, repo, "c1")
+	if _, err := os.Stat(filepath.Join(sub, ".fibe", "wt", "xf-c1")); err != nil {
+		t.Fatalf("рабочая копия должна лежать под .fibe/wt подкаталога: %v", err)
+	}
+	if n := xfCount(t, xfExclude(top)); n != 1 {
+		t.Fatalf("строк %q в info/exclude репозитория: %d, ожидали 1", xfLine, n)
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(top), ".git")); !os.IsNotExist(err) {
+		t.Fatalf("вне репозитория не должно появиться каталога .git (lstat: %v)", err)
 	}
 	xfAssertNoFibeInStatus(t, top)
 }
