@@ -11,7 +11,7 @@ func TestProbeSkillsExtraArgsListed(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var out, errb bytes.Buffer
 	code := cmdSkills([]string{"--repo", t.TempDir(), "альфа", "бета"}, &out, &errb)
-	if code != 2 || !strings.Contains(errb.String(), "fibe skills: лишние аргументы: альфа бета") {
+	if code != 2 || !strings.Contains(errb.String(), "fibe skills: extra arguments: альфа бета") {
 		t.Fatalf("код %d, stderr: %q", code, errb.String())
 	}
 	out.Reset()

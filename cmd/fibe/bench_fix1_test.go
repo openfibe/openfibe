@@ -78,7 +78,7 @@ func TestBenchCmdConfigErrorExit1(t *testing.T) {
 	bcliBrokenHome(t)
 	r := &bcliRunner{green: 1}
 	code, _, stderr := bcliRun(t, benchDeps{Runner: r}, "--tasks", tasks, "--repo", src, "--out", filepath.Join(t.TempDir(), "b"))
-	if code != 1 || !strings.Contains(stderr, "конфиг") {
+	if code != 1 || !strings.Contains(stderr, "load config") {
 		t.Fatalf("сбой конфига: код %d, stderr %q", code, stderr)
 	}
 	if len(r.specs) != 0 {

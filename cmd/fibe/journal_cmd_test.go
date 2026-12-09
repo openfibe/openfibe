@@ -101,7 +101,7 @@ func TestJournalNote(t *testing.T) {
 		t.Fatalf("без сбоя журнала строки нет, получили %q", got)
 	}
 	got := journalNote(&run.RunReport{JournalError: "диск полон"})
-	if got != "Внимание: запись в журнал не удалась: диск полон" {
+	if got != "Warning: journal write failed: диск полон" {
 		t.Fatalf("journalNote = %q", got)
 	}
 }
@@ -126,7 +126,7 @@ func TestCmdReportMissingJournalIsEmpty(t *testing.T) {
 	path := jcSetJournal(t)
 	dir, _ := jcRepo(t)
 	code, stdout, stderr := jcReport(t, "--repo", dir)
-	if code != 0 || !strings.Contains(stdout+stderr, "журнал пуст") && !strings.Contains(stdout+stderr, "Журнал пуст") {
+	if code != 0 || !strings.Contains(stdout+stderr, "Journal is empty") {
 		t.Fatalf("пустой журнал: код %d, вывод %q / %q", code, stdout, stderr)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -194,7 +194,7 @@ func TestCmdReportTextTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("код %d: %s", code, stderr)
 	}
-	for _, want := range []string{"feature", "класс не указан", "qwen/M", "1 (50%)", "мало данных", path} {
+	for _, want := range []string{"feature", "class not set", "qwen/M", "1 (50%)", "not enough data", path} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("таблица должна содержать %q:\n%s", want, stdout)
 		}
@@ -208,7 +208,7 @@ func TestCmdReportReliableMarker(t *testing.T) {
 		jcUpsert(t, path, jcEntry(fmt.Sprintf("r%d", i), key, "bugfix", "M", "READY_FOR_REVIEW"))
 	}
 	code, stdout, _ := jcReport(t, "--repo", dir)
-	if code != 0 || strings.Contains(stdout, "мало данных") {
+	if code != 0 || strings.Contains(stdout, "not enough data") {
 		t.Fatalf("ячейка из 10 строк — без пометки «мало данных»: код %d\n%s", code, stdout)
 	}
 	code, stdout, _ = jcReport(t, "--repo", dir, "--json")

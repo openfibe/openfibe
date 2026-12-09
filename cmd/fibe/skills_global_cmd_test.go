@@ -22,12 +22,12 @@ func TestCmdSkillsRepoSkillInAllowShell(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("код %d: %s", code, stderr)
 	}
-	for _, want := range []string{"заглушка (1)", "allow_shell без скилла в ~/.claude/skills: ver"} {
+	for _, want := range []string{"stub (1)", "allow_shell without a skill in ~/.claude/skills: ver"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("вывод должен содержать %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "разрешён") {
+	if strings.Contains(out, "allowed") {
 		t.Fatalf("скиллу репозитория shell не разрешается:\n%s", out)
 	}
 }

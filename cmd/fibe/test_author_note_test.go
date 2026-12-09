@@ -15,7 +15,7 @@ func taReport() *run.RunReport {
 	return &run.RunReport{TaskID: "x", Status: run.StatusReadyForReview, TestAuthor: &run.TestAuthorReport{
 		Files: []string{"pkg/foo_test.go"},
 		Attempts: []testauthor.Attempt{
-			{Attempt: 1, Lane: config.LaneFree, ProfileName: "basalt", Failure: "новых тестов нет"},
+			{Attempt: 1, Lane: config.LaneFree, ProfileName: "basalt", Failure: "no new tests"},
 			{Attempt: 2, Lane: config.LanePaid, ProfileName: "claude-sonnet", Accepted: true, Files: []string{"pkg/foo_test.go"}, IgnoredFiles: []string{"pkg/foo.go"}},
 		},
 	}}
@@ -52,7 +52,7 @@ func TestTestAuthorNotesRejectedThenAccepted(t *testing.T) {
 			t.Fatalf("каждый элемент — одна строка без перевода строки: %q", n)
 		}
 		switch {
-		case strings.Contains(n, "новых тестов нет"):
+		case strings.Contains(n, "no new tests"):
 			rejected = n
 		case strings.Contains(n, "pkg/foo.go") && !strings.Contains(n, "pkg/foo_test.go"):
 			ignored = n
@@ -94,7 +94,7 @@ func TestTestAuthorNotesNoIgnoredLine(t *testing.T) {
 
 func TestPrintRunSummaryShowsTestAuthorNotes(t *testing.T) {
 	out := captureSummary(t, func() { printRunSummary(taReport()) })
-	for _, want := range []string{"новых тестов нет", "pkg/foo_test.go", "pkg/foo.go"} {
+	for _, want := range []string{"no new tests", "pkg/foo_test.go", "pkg/foo.go"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("сводка должна содержать %q:\n%s", want, out)
 		}
