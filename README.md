@@ -171,11 +171,14 @@ filter and **no** path check for it, and `find -exec` / `find -delete` are not b
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
-  with raw `terminal` output. To keep them out of your commits, `fibe` adds the line
-  `.fibe/` to the repository's `.git/info/exclude` before it creates anything there — a
-  local file that is never committed. Your `.gitignore` is not touched. The whole
-  directory is excluded, `.fibe/profiles.yaml` included: use `git add -f` if you want to
-  commit that file. `git clean -fdx` removes ignored files, run artifacts among them.
+  with raw `terminal` output: `cN.raw.json` is the history as the model last saw it, and
+  when a long run made `fibe` condense that history, `cN.full.json` next to it keeps the
+  uncondensed one. Both are readable by the owner only. To keep them out of your commits,
+  `fibe` adds the line `.fibe/` to the repository's `.git/info/exclude` before it creates
+  anything there — a local file that is never committed. Your `.gitignore` is not
+  touched. The whole directory is excluded, `.fibe/profiles.yaml` included: use
+  `git add -f` if you want to commit that file. `git clean -fdx` removes ignored files,
+  run artifacts among them.
 - **Code and task text go to the paid model** whenever the paid lane is used: the judge,
   the probe author, the test author (as a fallback, or always with `--quality`), the
   planner, escalation, the paid candidate of
