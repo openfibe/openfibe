@@ -1241,6 +1241,18 @@ func saveArtifacts(rep *RunReport) error {
 			_ = os.Remove(rawPath)
 			_ = os.WriteFile(rawPath, c.RawOutput, 0o600)
 		}
+		// Полный транскрипт содержит исходный вывод инструментов без сжатия
+		// (add-full-transcript §3): права те же 0600, старый файл удаляется до записи.
+		// Кандидат без сжатия (RawOutput есть, FullOutput пуст) — устаревший файл
+		// прошлого прогона с тем же id удаляется. Без RawOutput файлы не трогаем.
+		fullPath := filepath.Join(rep.RunDir, prefix+".full.json")
+		switch {
+		case len(c.FullOutput) > 0:
+			_ = os.Remove(fullPath)
+			_ = os.WriteFile(fullPath, c.FullOutput, 0o600)
+		case len(c.RawOutput) > 0:
+			_ = os.Remove(fullPath)
+		}
 	}
 	// Файлы repair-кандидата читает fibe select после repair(1) — их сбой записи
 	// так же возвращается как сбой сохранения и не прерывает сохранение остальных файлов.

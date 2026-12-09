@@ -241,7 +241,18 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 
 	endpoint := strings.TrimRight(req.Profile.BaseURL, "/") + "/v1/messages"
-	messages := []chatMessage{{Role: "user", Content: stringContent(req.Prompt)}}
+	firstMessage := chatMessage{Role: "user", Content: stringContent(req.Prompt)}
+	messages := []chatMessage{firstMessage}
+	// full — копия истории без сжатия (add-full-transcript §1): в неё дописываются
+	// те же сообщения, что и в messages, но сжатие её не трогает. Срезы независимы:
+	// condenseHistory копирует messages и подменяет Content в копии, общую память
+	// между срезами делить нельзя.
+	full := []chatMessage{firstMessage}
+	// appendMessage — единственная точка дозаписи истории, чтобы срезы не разошлись.
+	appendMessage := func(msg chatMessage) {
+		messages = append(messages, msg)
+		full = append(full, msg)
+	}
 
 	var (
 		structured    json.RawMessage
@@ -278,11 +289,21 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		if err != nil {
 			raw = nil
 		}
+		// Полный транскрипт собирается только при сжатии: без сжатия RawOutput уже
+		// полный, дублировать его не нужно (add-full-transcript §1).
+		var fullOut []byte
+		if condensations > 0 {
+			fullRaw, ferr := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: full, ResultText: text, IsError: isError, Condensations: condensations})
+			if ferr == nil {
+				fullOut = fullRaw
+			}
+		}
 		return executor.ExecResult{
 			ExitCode:         exitCode,
 			TimedOut:         timedOut,
 			Duration:         time.Since(start),
 			RawOutput:        raw,
+			FullOutput:       fullOut,
 			StructuredOutput: structured,
 			ResultText:       text,
 			Turns:            turns,
@@ -331,7 +352,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
 		outputTokens += resp.Usage.OutputTokens
 		// ответ ассистента возвращается модели как есть, включая thinking (дизайн §4);
-		messages = append(messages, chatMessage{Role: "assistant", Content: resp.Content})
+		appendMessage(chatMessage{Role: "assistant", Content: resp.Content})
 
 		var toolUses []toolUseBlock
 		var textParts []string
@@ -398,7 +419,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			if err != nil {
 				return buildResult(fmt.Sprintf("build tool results: %v", err), true, false), nil
 			}
-			messages = append(messages, chatMessage{Role: "user", Content: rawResults})
+			appendMessage(chatMessage{Role: "user", Content: rawResults})
 			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
@@ -412,7 +433,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		if hasSchema && !reminded {
 			reminded = true
-			messages = append(messages, chatMessage{Role: "user", Content: stringContent(structuredOutputReminder)})
+			appendMessage(chatMessage{Role: "user", Content: stringContent(structuredOutputReminder)})
 			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
