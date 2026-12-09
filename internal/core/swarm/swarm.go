@@ -101,9 +101,12 @@ type CandidateResult struct {
 	SourceFiles   []string      `json:"source_files,omitempty"`
 	GateOutput    string        `json:"-"`
 	RawOutput     []byte        `json:"-"`
-	Turns         int           `json:"turns"`
-	InputTokens   int           `json:"input_tokens"`
-	OutputTokens  int           `json:"output_tokens"`
+	// FullOutput — полный транскрипт кандидата без сжатия истории (add-full-transcript);
+	// пусто, если сжатие не срабатывало или исполнитель его не заполняет.
+	FullOutput   []byte `json:"-"`
+	Turns        int    `json:"turns"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
 	// SkillsInvoked — имена скиллов, загруженных агентом через invoke_skill
 	// (пусто — поле отсутствует в report.json).
 	SkillsInvoked []string `json:"skills_invoked,omitempty"`
@@ -342,6 +345,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		ExitCode:      execRes.ExitCode,
 		Duration:      execRes.Duration,
 		RawOutput:     execRes.RawOutput,
+		FullOutput:    execRes.FullOutput,
 		Turns:         execRes.Turns,
 		InputTokens:   execRes.InputTokens,
 		OutputTokens:  execRes.OutputTokens,

@@ -51,10 +51,13 @@ type ExecRequest struct {
 
 // ExecResult содержит нормализованный результат работы агента.
 type ExecResult struct {
-	ExitCode         int             `json:"exit_code"`
-	TimedOut         bool            `json:"timed_out"`
-	Duration         time.Duration   `json:"duration"`
-	RawOutput        []byte          `json:"-"`
+	ExitCode  int           `json:"exit_code"`
+	TimedOut  bool          `json:"timed_out"`
+	Duration  time.Duration `json:"duration"`
+	RawOutput []byte        `json:"-"`
+	// FullOutput — полный транскрипт без сжатия истории; заполняется исполнителем
+	// native только при срабатывании порога сжатия, иначе пуст (add-full-transcript).
+	FullOutput       []byte          `json:"-"`
 	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
 	ResultText       string          `json:"result_text,omitempty"`
 	Turns            int             `json:"turns"`
