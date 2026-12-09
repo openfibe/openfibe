@@ -1003,7 +1003,13 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			defer func() { _ = ws.Cleanup(context.Background()) }()
 			gateDir = ws.Path
 		}
-		gRes, err := gate.RunIn(ctx, opts.Sandbox, gateDir, gateCmd, timeout)
+		gateEnv := opts.Sandbox
+		if gateEnv == nil {
+			// Без песочницы гейт идёт в самом репозитории пользователя:
+			// его git и go.work выше каталога ему доступны (design workspace-boundaries §2).
+			gateEnv = sandbox.Host{InPlace: true}
+		}
+		gRes, err := gate.RunIn(ctx, gateEnv, gateDir, gateCmd, timeout)
 		switch {
 		case err != nil:
 			add("gate", false, err.Error())
