@@ -882,6 +882,9 @@ func searchArgs(words []string) []string {
 		args = append(args, "--no-config")
 	}
 	args = append(args, words[1:split]...)
+	// Копия первого исключения: висячий флаг модели, ждущий отдельного значения
+	// (--label, --exclude-dir, -e), забирает её себе, и все шаблоны остаются в силе.
+	args = append(args, excludes[0])
 	args = append(args, excludes...)
 	args = append(args, words[split:]...)
 	return args
@@ -917,6 +920,12 @@ func shortFlagHas(w, letters string) bool {
 	return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, letters)
 }
 
+// isDereferenceFlag — --dereference-recursive или его сокращение: GNU grep
+// принимает любое однозначное начало длинного флага (от --de).
+func isDereferenceFlag(w string) bool {
+	return len(w) >= len("--de") && strings.HasPrefix("--dereference-recursive", w)
+}
+
 // hasDangerousFlags отклоняет флаги разрешённых команд, которые исполняют
 // программы, пишут файлы или переходят по ссылкам: find -exec/-delete,
 // rg --pre*/--follow, git --output*, grep -R/-S.
@@ -928,7 +937,7 @@ func hasDangerousFlags(words []string) bool {
 		})
 	case "grep":
 		return slices.ContainsFunc(words[1:], func(w string) bool {
-			return w == "--dereference-recursive" || shortFlagHas(w, "RS")
+			return isDereferenceFlag(w) || shortFlagHas(w, "RS")
 		})
 	case "rg":
 		return slices.ContainsFunc(words[1:], func(w string) bool {

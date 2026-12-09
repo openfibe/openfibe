@@ -18,8 +18,8 @@
 
 ## 1в. Круг правок по приёмке `d00fe6f`
 
-- [ ] 1.11 `searchArgs`: первое исключение вставляется дважды (design §2)
-- [ ] 1.12 `grep`: запрет сокращений `--dereference-recursive` (design §3)
+- [x] 1.11 `searchArgs`: первое исключение вставляется дважды (design §2)
+- [x] 1.12 `grep`: запрет сокращений `--dereference-recursive` (design §3)
 
 ## 2. Документы
 
