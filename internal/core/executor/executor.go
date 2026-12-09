@@ -181,11 +181,21 @@ func secretDenyRules() []string {
 func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	args := []string{"-p"}
 	env := append([]string{}, os.Environ()...)
+	// Агент работает в рабочей копии: git и go не поднимаются в репозиторий
+	// пользователя (design workspace-boundaries §2).
+	env = append(env, sandbox.HostEnv(req.WorkDir)...)
 	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
 	if req.Profile.Kind == config.KindLocalStand {
 		model := req.Profile.Model
-		args = append(args, "--bare", "--model", model)
+		args = append(args, "--bare")
+		// --bare не читает хуки и .mcp.json, но применяет env из .claude/settings.json
+		// репозитория; в песочнице список источников пуст: настройки репозитория
+		// и разрешения пользователя не действуют.
+		if req.Sandbox != nil || req.IgnoreRepoSettings {
+			args = append(args, "--setting-sources", "")
+		}
+		args = append(args, "--model", model)
 		maxCtx := req.Profile.ContextWindow
 		if maxCtx <= 0 {
 			maxCtx = 600000

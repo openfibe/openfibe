@@ -45,16 +45,64 @@ func (r *Repo) ResolveRef(ctx context.Context, ref string) (string, error) {
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
-// TracksFibeConfig сообщает, отслеживает ли git .fibe/profiles.yaml каталога Root.
-// В счёт идут и имя в другом регистре, и отслеживаемая ссылка или подмодуль .fibe.
+// TracksFibeConfig сообщает, отслеживает ли git .fibe/profiles.yaml каталога запуска.
+// Root бывает подкаталогом рабочего дерева: список — весь индекс (ls-files --full-name -- :/),
+// а имена сверяются с приставкой Root относительно корня. В счёт идут и имя в другом
+// регистре, и отслеживаемая ссылка или подмодуль .fibe, и любое имя, которое файловая
+// система считает тем же файлом на диске.
 func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
-	res, err := r.git(ctx, r.Root, "ls-files", "-z", "--", ":(icase).fibe")
+	// Root может быть подкаталогом: корень и имя каталога берутся отдельными командами,
+	// отрезается один завершающий перевод строки (имя каталога может кончаться пробелом).
+	topRes, err := r.git(ctx, r.Root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(topRes.Stderr)))
+	}
+	top := strings.TrimSuffix(string(topRes.Stdout), "\n")
+	preRes, err := r.git(ctx, r.Root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(preRes.Stderr)))
+	}
+	prefix := strings.TrimSuffix(string(preRes.Stdout), "\n")
+	// --full-name и :/ — весь индекс, пути от корня: без них из подкаталога «Sub»
+	// не показываются пути, записанные в git как «sub/…» (ревью cf50ce0).
+	res, err := r.git(ctx, r.Root, "ls-files", "-z", "--full-name", "--", ":/")
 	if err != nil {
 		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
+	// Файлы сверки на диске: Lstat (не Stat) — ссылка сверяется сама, а не цель.
+	// От корня рабочего дерева. Файла нет — сверять не с чем, остаётся имя;
+	// другая ошибка — ошибка.
+	prefixSlashes := strings.Count(prefix, "/")
+	fibeName := prefix + ".fibe"
+	var fibeInfo, profilesInfo os.FileInfo
+	fibeInfo, err = os.Lstat(filepath.Join(top, fibeName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
+	profilesInfo, err = os.Lstat(filepath.Join(top, fibeName, "profiles.yaml"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
 	for _, p := range strings.Split(string(res.Stdout), "\x00") {
-		if strings.EqualFold(p, ".fibe") || strings.EqualFold(p, ".fibe/profiles.yaml") {
+		if p == "" {
+			continue
+		}
+		// Путь сверяется только той же глубины: столько же слэшей, сколько в
+		// приставке, — ссылка или подмодуль; на один больше — конфиг.
+		name, info := fibeName, fibeInfo
+		if slashes := strings.Count(p, "/"); slashes == prefixSlashes+1 {
+			name, info = fibeName+"/profiles.yaml", profilesInfo
+		} else if slashes != prefixSlashes {
+			continue
+		}
+		if strings.EqualFold(p, name) {
 			return true, nil
+		}
+		// Другое имя того же файла на диске (например, лигатура вместо «fi»).
+		if info != nil {
+			if fi, lErr := os.Lstat(filepath.Join(top, p)); lErr == nil && os.SameFile(info, fi) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
@@ -228,7 +276,13 @@ type Workspace struct {
 	Path             string
 	BaseCommit       string
 	IsolatedSnapshot bool
+	gitDir           string // служебный каталог git копии, запомненный при создании
+	baseSHA          string // коммит, на котором копия создана; база диффа
 }
+
+// ErrWorkspaceLost — рабочая копия потеряна: каталог исчез или лишён git-метаданных
+// (design workspace-boundaries §1). Команды git в такой копии не запускаются.
+var ErrWorkspaceLost = errors.New("working copy is lost")
 
 // DiffInfo содержит дифф и статистику изменений кандидата относительно базы.
 type DiffInfo struct {
@@ -268,13 +322,68 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 			_ = os.RemoveAll(wsPath)
 			return nil, err
 		}
-		return ws, nil
-	}
-
-	if res, err := r.addWorktree(ctx, wsPath, baseSHA); err != nil {
+	} else if res, err := r.addWorktree(ctx, wsPath, baseSHA); err != nil {
 		return nil, fmt.Errorf("git worktree add: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
+
+	// Служебный каталог git запоминается при создании (design workspace-boundaries §1):
+	// команды копии идут через GIT_DIR и не зависят от .git внутри копии.
+	res, err := r.git(ctx, wsPath, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		_ = ws.Cleanup(context.WithoutCancel(ctx))
+		return nil, fmt.Errorf("resolve git directory of working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	ws.gitDir = strings.TrimSpace(string(res.Stdout))
+
+	// Коммит, на котором копия создана, запоминается вместе с gitDir: дифф
+	// снимается от него, и закоммиченное кандидатом не теряется.
+	res, err = r.git(ctx, wsPath, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		_ = ws.Cleanup(context.WithoutCancel(ctx))
+		return nil, fmt.Errorf("resolve base commit of working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	ws.baseSHA = strings.TrimSpace(string(res.Stdout))
 	return ws, nil
+}
+
+// check проверяет, что каталог копии и её служебный каталог git на месте:
+// Lstat, потому что символическая ссылка каталогом не считается (design
+// workspace-boundaries §1). Нарушено — ошибка ErrWorkspaceLost.
+func (w *Workspace) check() error {
+	if fi, err := os.Lstat(w.Path); err != nil || !fi.IsDir() {
+		return fmt.Errorf("%w: %s", ErrWorkspaceLost, w.Path)
+	}
+	if fi, err := os.Lstat(w.gitDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("%w: %s", ErrWorkspaceLost, w.gitDir)
+	}
+	if _, err := os.Lstat(filepath.Join(w.gitDir, "HEAD")); err != nil {
+		return fmt.Errorf("%w: %s", ErrWorkspaceLost, w.gitDir)
+	}
+	return nil
+}
+
+// git запускает git в каталоге копии через запомненный служебный каталог:
+// каталог копии или его git-метаданные потеряны — ошибка ErrWorkspaceLost
+// до запуска git (design workspace-boundaries §1). Окружение процесса
+// дополняется GIT_DIR и GIT_WORK_TREE: git не поднимается в репозиторий
+// пользователя даже при подменённой записи .git внутри копии. После отказа
+// команды копия проверяется ещё раз: регистрацию мог убрать prune соседа.
+func (w *Workspace) git(ctx context.Context, args ...string) (proc.Result, error) {
+	if err := w.check(); err != nil {
+		return proc.Result{}, err
+	}
+	workTree := w.Path
+	if abs, aErr := filepath.Abs(w.Path); aErr == nil {
+		workTree = abs
+	}
+	env := append(os.Environ(), "GIT_DIR="+w.gitDir, "GIT_WORK_TREE="+workTree)
+	res, err := proc.Run(ctx, w.Path, env, nil, proc.DefaultGracePeriod, "git", args...)
+	if err != nil && ctx.Err() == nil {
+		if checkErr := w.check(); checkErr != nil {
+			return res, checkErr
+		}
+	}
+	return res, err
 }
 
 // TaskSnapshot создаёт в dstDir однокоммитный снимок задачи бенча без истории:
@@ -423,15 +532,27 @@ func extractTar(r io.Reader, dstDir string) error {
 
 // Diff индексирует все изменения в рабочей копии и возвращает патч, число изменённых
 // строк в исходниках (без *_test.go и testdata/) и список затронутых исходных файлов.
+// Патч снимается относительно коммита, на котором копия создана (baseSHA): правка,
+// закоммиченная кандидатом в копии, не теряется.
 func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
-	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
+	// У снимка служебный каталог git внутри копии: код кандидата мог создать
+	// там чужой репозиторий без базового коммита (design workspace-boundaries §1).
+	if w.IsolatedSnapshot {
+		if _, err := w.git(ctx, "cat-file", "-e", w.baseSHA+"^{commit}"); err != nil {
+			if ctx.Err() != nil {
+				return DiffInfo{}, fmt.Errorf("check working copy commit: %w", ctx.Err())
+			}
+			return DiffInfo{}, fmt.Errorf("%w: %s", ErrWorkspaceLost, w.gitDir)
+		}
+	}
+	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "HEAD")
+	diffRes, err := w.git(ctx, "diff", "--cached", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
-	numRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--numstat", "HEAD")
+	numRes, err := w.git(ctx, "diff", "--cached", "--numstat", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
@@ -480,10 +601,10 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 	if w.IsolatedSnapshot {
 		return WorkspaceChanges{}, errors.New("ChangesSince is unavailable for an isolated snapshot: probes do not run in this mode")
 	}
-	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
+	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--name-status", "--no-renames", "-z", base)
+	diffRes, err := w.git(ctx, "diff", "--cached", "--name-status", "--no-renames", "-z", base)
 	if err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("list changes since %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
@@ -509,7 +630,7 @@ func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) 
 	if w.IsolatedSnapshot {
 		return nil, errors.New("ReadStaged is unavailable for an isolated snapshot: files are read from the index")
 	}
-	lsRes, err := w.repo.git(ctx, w.Path, "ls-files", "--stage", "-z", "--", ":(literal)"+rel)
+	lsRes, err := w.git(ctx, "ls-files", "--stage", "-z", "--", ":(literal)"+rel)
 	if err != nil {
 		return nil, fmt.Errorf("read %s from the index: %w (%s)", rel, err, strings.TrimSpace(string(lsRes.Stderr)))
 	}
@@ -520,7 +641,7 @@ func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) 
 	if len(fields) == 0 || (fields[0] != "100644" && fields[0] != "100755") {
 		return nil, fmt.Errorf("%s: %w", rel, ErrNotRegularFile)
 	}
-	blobRes, err := w.repo.git(ctx, w.Path, "cat-file", "blob", fields[1])
+	blobRes, err := w.git(ctx, "cat-file", "blob", fields[1])
 	if err != nil {
 		return nil, fmt.Errorf("read %s from the index: %w (%s)", rel, err, strings.TrimSpace(string(blobRes.Stderr)))
 	}

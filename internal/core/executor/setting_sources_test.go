@@ -47,8 +47,8 @@ func TestCLISettingSources(t *testing.T) {
 	}
 }
 
-// Локальная полоса идёт с --bare; с песочницей — только с настройками пользователя,
-// иначе env из .claude/settings.json репозитория меняет адрес стенда и программы.
+// Локальная полоса идёт с --bare; с песочницей источники настроек пусты:
+// env репозитория меняет адрес стенда и программы, разрешения пользователя открывают команды.
 func TestCLILocalStandSettingSources(t *testing.T) {
 	e := NewCLIExecutor("")
 	for _, mode := range []Mode{ModeImplement, ModeTestOnly, ModeReadOnly} {
@@ -64,7 +64,7 @@ func TestCLILocalStandSettingSources(t *testing.T) {
 		ignore.IgnoreRepoSettings = true
 		for name, req := range map[string]ExecRequest{"песочница": boxed, "IgnoreRepoSettings": ignore} {
 			args, _ := e.buildInvocation(req)
-			if got := settingSources(t, args); got != "user" || !slices.Contains(args, "--bare") {
+			if got := settingSources(t, args); got != "" || !slices.Contains(args, "--bare") {
 				t.Errorf("%s, %s: --setting-sources = %q, аргументы %q", mode, name, got, args)
 			}
 		}

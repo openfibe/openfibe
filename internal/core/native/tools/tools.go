@@ -741,16 +741,23 @@ var modeWhitelist = map[executor.Mode][]string{
 // Сеть у go выключена: модули не скачиваются, база контрольных сумм не опрашивается.
 var goOfflineEnv = []string{"GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off"}
 
-// goWork — значение GOWORK для команд на машине: go.work в корне рабочей копии или off.
-// Копия лежит внутри репозитория пользователя, и без этого go нашёл бы и правил его go.work.
-// Ссылка не берётся: команды go work писали бы через неё.
+// goWork — значение GOWORK для команд на машине: off, если go.work в корне
+// рабочей копии есть и это не обычный файл либо его там нет и go.work есть выше
+// копии (design workspace-boundaries §2); во всех остальных случаях — пустая
+// строка (пустое значение go считает unset: go.work копии обнаруживается сам,
+// а go.work и GOWORK из окружения пользователя не действуют).
 func goWork(root string) string {
 	p := filepath.Join(root, "go.work")
-	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsRegular() {
+	if fi, err := os.Lstat(p); err == nil {
+		if fi.Mode().IsRegular() {
+			return ""
+		}
 		return "off"
 	}
-	return p
+	if sandbox.GoWorkAbove(root) {
+		return "off"
+	}
+	return ""
 }
 
 var findBadFlags = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -879,9 +886,12 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 			return strings.HasPrefix(kv, "POSIXLY_CORRECT=") || strings.HasPrefix(kv, "GREP_OPTIONS=")
 		})
 		env = append(env, "GIT_PAGER=cat", "PAGER=cat")
+		// Копия внутри репозитория пользователя: git и go не поднимаются в него
+		// (design workspace-boundaries §2). GOWORK остаётся последним — он перекрывает
+		// GOWORK из HostEnv и окружения fibe.
+		env = append(env, sandbox.HostEnv(s.root)...)
 		// Сеть у go выключена: добавленное в конец перекрывает окружение процесса.
 		env = append(env, goOfflineEnv...)
-		// Копия внутри репозитория пользователя: без GOWORK go правил бы его go.work.
 		env = append(env, "GOWORK="+goWork(s.root))
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}

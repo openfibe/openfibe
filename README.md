@@ -172,10 +172,18 @@ and every flag value is checked as if it were a path:
 and `go tool` are not on the list, flags that rewrite your Go settings or wipe your caches
 (`go env -w`, `go clean -modcache`) are rejected, and modules are never downloaded
 (`GOPROXY=off`) — a new dependency is yours to add. A `go.work` above the working copy is
-ignored; the gate still sees it.
+ignored.
 
 The check does not know the grammar of each command, so it also rejects a search pattern that
 looks like an outside path (`grep /api/ …`). The model has a separate `grep` tool for those.
+
+Working copies live inside your repository, under `.fibe/wt/`, so `fibe` keeps commands that
+run in them from climbing up into your checkout. This applies to both executors and to the
+gate: `git` does not search for a repository above the working copy, and an untracked
+`go.work` of yours is not used. `fibe` takes a candidate's diff through git metadata it
+recorded when it created the copy. If a candidate destroys that metadata or the copy itself,
+it is disqualified with `DQ_WORKSPACE_LOST` and the run goes on with the others. This guards
+against accidents, not against code that leaves the copy on purpose.
 
 **This is not a sandbox.** Through `terminal` the model can still:
 

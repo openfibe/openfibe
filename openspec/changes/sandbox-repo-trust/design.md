@@ -9,14 +9,14 @@
 
 ## §2. Отслеживается ли файл
 
-`func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error)` в `gitx`: `git ls-files -z` в `r.Root`, без отбора по пути — отбор git сравнивает имена побайтно, в лучшем случае без регистра ASCII. `true`, если среди путей есть хотя бы один:
+`func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error)` в `gitx`: `r.Root` бывает подкаталогом рабочего дерева, поэтому сначала в нём берутся `git rev-parse --show-toplevel` (корень) и `git rev-parse --show-prefix` (приставка: пусто или `sub/dir/`), двумя командами; у вывода отрезается один завершающий перевод строки. Затем `git ls-files -z --full-name -- :/` — все пути индекса от корня. Отбора по имени нет: git сравнивает имена побайтно, в лучшем случае без регистра ASCII, а `ls-files` без `:/` из каталога `Sub` не показывает пути, записанные как `sub/…` (ревью `cf50ce0`). `true`, если среди путей есть хотя бы один:
 
-- из одной части (ссылка или подмодуль): равен `.fibe` без учёта регистра (`strings.EqualFold`) или на диске это тот же файл, что `.fibe`;
-- из двух частей: то же для `.fibe/profiles.yaml`.
+- в котором частей на одну больше, чем в приставке (ссылка или подмодуль): равен `<приставка>.fibe` без учёта регистра (`strings.EqualFold`) или на диске это тот же файл;
+- в котором частей на две больше: то же для `<приставка>.fibe/profiles.yaml`.
 
-Тот же файл — `os.Lstat` обоих путей от `r.Root` и `os.SameFile`. Пути из трёх частей и длиннее не проверяются и `Lstat` для них не вызывается. Отслеживаемый путь, которого на диске нет, сверяется только по имени. Если нет на диске `.fibe` или `.fibe/profiles.yaml` (`os.ErrNotExist`), сверять не с чем — остаётся имя; другая ошибка их `Lstat` возвращается.
+Тот же файл — `os.Lstat` обоих путей от корня и `os.SameFile`. Пути другой глубины не проверяются и `Lstat` для них не вызывается. Отслеживаемый путь, которого на диске нет, сверяется только по имени. Если нет на диске `.fibe` или `.fibe/profiles.yaml` (`os.ErrNotExist`), сверять не с чем — остаётся имя; другая ошибка их `Lstat` возвращается.
 
-Ошибка git — `check whether .fibe/profiles.yaml is tracked: %w (%s)`, ошибка `Lstat` — `check whether .fibe/profiles.yaml is tracked: %w`.
+Ошибка любой из трёх команд git — `check whether .fibe/profiles.yaml is tracked: %w (%s)`, ошибка `Lstat` — `check whether .fibe/profiles.yaml is tracked: %w`.
 
 ## §3. Проверка
 
@@ -34,7 +34,7 @@
 
 ## §4. Источники настроек `claude`
 
-`ExecRequest` получает поле `IgnoreRepoSettings bool`. В `buildInvocation`, ветка не `KindLocalStand`: при `req.Sandbox != nil || req.IgnoreRepoSettings` — `--setting-sources` с пустой строкой отдельным аргументом, иначе `project,local`. Ветка `KindLocalStand`: при том же условии сразу после `--bare` добавляется `--setting-sources user`, иначе флага нет, как прежде. `--bare` не читает хуки и `.mcp.json`, но раздел `env` из `.claude/settings.json` и `.claude/settings.local.json` репозитория применяет; со значением `user` — нет (проверено 2026-12-10 на `claude` 2.1.322 с двумя серверами-заглушками).
+`ExecRequest` получает поле `IgnoreRepoSettings bool`. В `buildInvocation`, ветка не `KindLocalStand`: при `req.Sandbox != nil || req.IgnoreRepoSettings` — `--setting-sources` с пустой строкой отдельным аргументом, иначе `project,local`. Ветка `KindLocalStand`: при том же условии сразу после `--bare` добавляется `--setting-sources` с пустой строкой, иначе флага нет, как прежде. `--bare` не читает хуки и `.mcp.json`, но раздел `env` из `.claude/settings.json` и `.claude/settings.local.json` репозитория применяет; с пустым списком — нет (проверено 2026-12-10 на `claude` 2.1.322 с двумя серверами-заглушками). Значение `user` тоже закрывает `env`, но приносит разрешения пользователя (proposal, решение 5).
 
 Поле ставят два вызова, у которых песочницы в запросе нет:
 
