@@ -1,0 +1,14 @@
+# Tasks
+
+## 1. Проверка аргументов терминала
+
+- [ ] 1.1 `Set.checkTerminalArgs`: граница путей для слов и значений флагов, пути записи у `gofmt` (design §1)
+- [ ] 1.2 Секреты в словах: имя слова, имя цели ссылки, часть после `:` (design §1)
+- [ ] 1.3 Исключения файлов секретов для `grep` и `rg` (design §2)
+- [ ] 1.4 Флаги перехода по ссылкам у `grep` и `rg` в `hasDangerousFlags` (design §3)
+- [ ] 1.5 Описание инструмента `terminal` для модели (design §4)
+- [ ] 1.6 Замороженные тесты зелёные: `internal/core/native/tools/terminal_paths_test.go`, `internal/core/native/tools/sandbox_tools_test.go`
+
+## 2. Документы
+
+- [ ] 2.1 README (модель безопасности и раздел о песочнице: что `terminal` теперь проверяет и что нет), `DECISIONS.md` D-046

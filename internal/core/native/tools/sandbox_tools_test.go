@@ -87,12 +87,20 @@ func TestTerminalSandboxRunsInEnv(t *testing.T) {
 func TestTerminalSandboxReadsInEnv(t *testing.T) {
 	env := &tsbxEnv{}
 	s, _ := tsbxSet(t, env)
-	r := tsbxTerminal(t, s, "cat /etc/hosts")
+	r := tsbxTerminal(t, s, "cat notes.txt")
 	if len(env.calls) != 1 || env.calls[0].name != "cat" {
 		t.Fatalf("cat должен исполняться в среде: %+v, ответ %q", env.calls, r.Content)
 	}
 	if !strings.Contains(r.Content, "из контейнера") {
 		t.Fatalf("ответ не из среды: %q", r.Content)
+	}
+	// Путь вне рабочей копии отклоняется до запуска контейнера (check-terminal-paths).
+	r = tsbxTerminal(t, s, "cat /etc/hosts")
+	if !r.IsError || !strings.Contains(r.Content, "вне рабочей копии") {
+		t.Fatalf("ожидали отказ «вне рабочей копии», получили %+v", r)
+	}
+	if len(env.calls) != 1 {
+		t.Fatalf("при отказе среда не должна вызываться: %+v", env.calls)
 	}
 }
 
