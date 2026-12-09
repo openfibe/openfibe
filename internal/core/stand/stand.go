@@ -46,30 +46,30 @@ type modelsResponse struct {
 func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResult, error) {
 	baseURL := strings.TrimRight(profile.BaseURL, "/")
 	if baseURL == "" {
-		return nil, fmt.Errorf("у профиля %q не задан base_url", profile.Name)
+		return nil, fmt.Errorf("profile %q has no base_url", profile.Name)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/models", nil)
 	if err != nil {
-		return nil, fmt.Errorf("сборка запроса к стенду: %w", err)
+		return nil, fmt.Errorf("build model server request: %w", err)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("стенд %s недоступен: %w", baseURL, err)
+		return nil, fmt.Errorf("model server %s is unavailable: %w", baseURL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("стенд %s вернул HTTP %d на /v1/models", baseURL, resp.StatusCode)
+		return nil, fmt.Errorf("model server %s returned HTTP %d for /v1/models", baseURL, resp.StatusCode)
 	}
 
 	var body modelsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("разбор ответа /v1/models стенда %s: %w", baseURL, err)
+		return nil, fmt.Errorf("parse /v1/models response of model server %s: %w", baseURL, err)
 	}
 	if len(body.Data) == 0 || strings.TrimSpace(body.Data[0].ID) == "" {
-		return nil, fmt.Errorf("стенд %s вернул пустой список моделей", baseURL)
+		return nil, fmt.Errorf("model server %s returned an empty model list", baseURL)
 	}
 
 	modelID := strings.TrimSpace(body.Data[0].ID)
@@ -94,7 +94,7 @@ func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResul
 	if res.Family == "" {
 		res.Family = inferFamily(modelID)
 	}
-	res.Warning = fmt.Sprintf("модель %q не описана в профиле %q; используется безопасный лимит optimal_jobs=1 — запустите fibe doctor", modelID, profile.Name)
+	res.Warning = fmt.Sprintf("model %q is not described in profile %q; using the safe limit optimal_jobs=1 — run fibe doctor", modelID, profile.Name)
 	return res, nil
 }
 

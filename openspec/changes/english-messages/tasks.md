@@ -9,7 +9,7 @@
 
 ## 2. Круг 1 — нижние пакеты
 
-- [ ] 2.1 `gitx`, `proc`, `executor`, `stand`, `config`: литералы переведены, пакеты в `xlTranslated`
+- [x] 2.1 `gitx`, `proc`, `executor`, `stand`, `config`: литералы переведены, пакеты в `xlTranslated`
 
 ## 3. Круг 2 — проверки и хранилище
 

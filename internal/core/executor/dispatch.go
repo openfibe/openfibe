@@ -18,12 +18,12 @@ type Dispatch struct {
 func (d Dispatch) Run(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	if req.Profile.Executor == config.ExecutorNative {
 		if d.Native == nil {
-			return ExecResult{}, fmt.Errorf("исполнитель native не подключён")
+			return ExecResult{}, fmt.Errorf("native executor is not wired in")
 		}
 		return d.Native.Run(ctx, req)
 	}
 	if d.CLI == nil {
-		return ExecResult{}, fmt.Errorf("исполнитель cli не подключён")
+		return ExecResult{}, fmt.Errorf("cli executor is not wired in")
 	}
 	return d.CLI.Run(ctx, req)
 }

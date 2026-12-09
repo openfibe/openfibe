@@ -63,10 +63,10 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 	}
 	_ = os.RemoveAll(wtDir)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
-		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
+		return "", "", fmt.Errorf("create worktree directory: %w", err)
 	}
 	if res, err := r.addWorktree(ctx, wtDir, baseSHA); err != nil {
-		return "", "", fmt.Errorf("создание frozenbase worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", "", fmt.Errorf("create frozenbase worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	defer func() {
 		r.removeWorktree(context.Background(), wtDir)
@@ -78,7 +78,7 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 		if filepath.IsAbs(clean) {
 			rRel, rErr := filepath.Rel(r.Root, clean)
 			if rErr != nil {
-				return "", "", fmt.Errorf("путь замороженного теста %s вне репозитория: %w", rel, rErr)
+				return "", "", fmt.Errorf("frozen test path %s is outside the repository: %w", rel, rErr)
 			}
 			clean = rRel
 		}
@@ -86,13 +86,13 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 		dst := filepath.Join(wtDir, clean)
 		data, rErr := os.ReadFile(src)
 		if rErr != nil {
-			return "", "", fmt.Errorf("чтение замороженного теста %s: %w", clean, rErr)
+			return "", "", fmt.Errorf("read frozen test %s: %w", clean, rErr)
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", "", fmt.Errorf("создание каталога для %s: %w", clean, err)
+			return "", "", fmt.Errorf("create directory for %s: %w", clean, err)
 		}
 		if err := os.WriteFile(dst, data, 0o644); err != nil {
-			return "", "", fmt.Errorf("запись замороженного теста %s: %w", clean, err)
+			return "", "", fmt.Errorf("write frozen test %s: %w", clean, err)
 		}
 	}
 
@@ -132,10 +132,10 @@ type CommitFilesOptions struct {
 // абсолютен или выходит за корень («..»), — ошибка до любой записи.
 func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, patch string, err error) {
 	if opts.TaskID == "" || opts.Name == "" {
-		return "", "", errors.New("TaskID и Name обязательны для коммита файлов")
+		return "", "", errors.New("TaskID and Name are required to commit files")
 	}
 	if len(opts.Files) == 0 {
-		return "", "", errors.New("набор файлов для коммита пуст")
+		return "", "", errors.New("no files to commit")
 	}
 	// Валидация путей до любой записи: абсолютный путь и выход за корень отбрасываются.
 	cleaned := make(map[string][]byte, len(opts.Files))
@@ -143,7 +143,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	for rel, data := range opts.Files {
 		clean := filepath.Clean(filepath.FromSlash(rel))
 		if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return "", "", fmt.Errorf("недопустимый путь файла %q: путь должен быть относительным и внутри корня", rel)
+			return "", "", fmt.Errorf("invalid file path %q: must be relative and inside the root", rel)
 		}
 		cleaned[rel] = data
 		rels = append(rels, rel)
@@ -161,10 +161,10 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	}
 	_ = os.RemoveAll(wtDir) // остаток прошлого прогона с тем же --id не мешает
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
-		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
+		return "", "", fmt.Errorf("create worktree directory: %w", err)
 	}
 	if res, err := r.addWorktree(ctx, wtDir, parentSHA); err != nil {
-		return "", "", fmt.Errorf("создание рабочей копии %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
+		return "", "", fmt.Errorf("create working copy %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	defer func() {
 		r.removeWorktree(context.Background(), wtDir)
@@ -174,15 +174,15 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	for _, rel := range rels {
 		dst := filepath.Join(wtDir, filepath.Clean(filepath.FromSlash(rel)))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", "", fmt.Errorf("создание каталога для %s: %w", rel, err)
+			return "", "", fmt.Errorf("create directory for %s: %w", rel, err)
 		}
 		if err := os.WriteFile(dst, cleaned[rel], 0o644); err != nil {
-			return "", "", fmt.Errorf("запись файла %s: %w", rel, err)
+			return "", "", fmt.Errorf("write file %s: %w", rel, err)
 		}
 	}
 
 	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
-		return "", "", fmt.Errorf("git add файлов %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
+		return "", "", fmt.Errorf("git add of files %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", opts.Message); err != nil {
 		return "", "", fmt.Errorf("git commit %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
@@ -194,7 +194,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	sha = strings.TrimSpace(string(shaRes.Stdout))
 	diffRes, err := r.git(ctx, r.Root, "diff", "--binary", parentSHA, sha)
 	if err != nil {
-		return "", "", fmt.Errorf("дифф %s..%s: %w (%s)", parentSHA, sha, err, strings.TrimSpace(string(diffRes.Stderr)))
+		return "", "", fmt.Errorf("diff %s..%s: %w (%s)", parentSHA, sha, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
 	return sha, string(diffRes.Stdout), nil
 }
@@ -225,7 +225,7 @@ type DiffInfo struct {
 // CreateWorkspace создаёт изолированный каталог (worktree либо однокоммитный снимок).
 func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, error) {
 	if opts.TaskID == "" || opts.Name == "" {
-		return nil, errors.New("TaskID и Name обязательны для создания рабочей копии")
+		return nil, errors.New("TaskID and Name are required to create a working copy")
 	}
 	baseSHA, err := r.ResolveRef(ctx, opts.BaseCommit)
 	if err != nil {
@@ -238,7 +238,7 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 	}
 	_ = os.RemoveAll(wsPath)
 	if err := os.MkdirAll(filepath.Dir(wsPath), 0o755); err != nil {
-		return nil, fmt.Errorf("создание каталога .fibe/wt: %w", err)
+		return nil, fmt.Errorf("create directory .fibe/wt: %w", err)
 	}
 
 	ws := &Workspace{
@@ -270,90 +270,90 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 // Возвращает SHA единственного коммита снимка.
 func (r *Repo) TaskSnapshot(ctx context.Context, dstDir, baseRef, overlayRef string, overlayPaths []string) (string, error) {
 	if dstDir == "" {
-		return "", errors.New("каталог снимка пуст")
+		return "", errors.New("snapshot directory is not set")
 	}
 	for _, p := range overlayPaths {
 		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
-			return "", fmt.Errorf("недопустимый путь оверлея %q: путь должен быть относительным", p)
+			return "", fmt.Errorf("invalid overlay path %q: must be relative", p)
 		}
 		for _, comp := range strings.Split(filepath.ToSlash(p), "/") {
 			if comp == ".." {
-				return "", fmt.Errorf("недопустимый путь оверлея %q: путь не должен выходить за корень", p)
+				return "", fmt.Errorf("invalid overlay path %q: must not leave the root", p)
 			}
 		}
 	}
 	if fi, err := os.Stat(dstDir); err == nil {
 		if !fi.IsDir() {
-			return "", fmt.Errorf("каталог снимка %s не является каталогом", dstDir)
+			return "", fmt.Errorf("snapshot directory %s is not a directory", dstDir)
 		}
 		entries, err := os.ReadDir(dstDir)
 		if err != nil {
-			return "", fmt.Errorf("чтение каталога снимка %s: %w", dstDir, err)
+			return "", fmt.Errorf("read snapshot directory %s: %w", dstDir, err)
 		}
 		if len(entries) > 0 {
-			return "", fmt.Errorf("каталог снимка %s не пуст", dstDir)
+			return "", fmt.Errorf("snapshot directory %s is not empty", dstDir)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("проверка каталога снимка %s: %w", dstDir, err)
+		return "", fmt.Errorf("check snapshot directory %s: %w", dstDir, err)
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return "", fmt.Errorf("создание каталога снимка: %w", err)
+		return "", fmt.Errorf("create snapshot directory: %w", err)
 	}
 	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", baseRef)
 	if err != nil {
 		return "", fmt.Errorf("git archive %s: %w (%s)", baseRef, err, strings.TrimSpace(string(archRes.Stderr)))
 	}
 	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
-		return "", fmt.Errorf("распаковка снимка задачи: %w", err)
+		return "", fmt.Errorf("unpack task snapshot: %w", err)
 	}
 	for _, p := range overlayPaths {
 		blobRes, err := r.git(ctx, r.Root, "cat-file", "blob", overlayRef+":"+p)
 		if err != nil {
-			return "", fmt.Errorf("файл %s отсутствует в %s: %w (%s)", p, overlayRef, err, strings.TrimSpace(string(blobRes.Stderr)))
+			return "", fmt.Errorf("file %s is missing in %s: %w (%s)", p, overlayRef, err, strings.TrimSpace(string(blobRes.Stderr)))
 		}
 		target := filepath.Join(dstDir, filepath.Clean(p))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return "", fmt.Errorf("создание каталога для %s: %w", p, err)
+			return "", fmt.Errorf("create directory for %s: %w", p, err)
 		}
 		if err := os.WriteFile(target, blobRes.Stdout, 0o644); err != nil {
-			return "", fmt.Errorf("запись оверлея %s: %w", p, err)
+			return "", fmt.Errorf("write overlay %s: %w", p, err)
 		}
 	}
 	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
-		return "", fmt.Errorf("git init снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", fmt.Errorf("git init of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
-		return "", fmt.Errorf("git add снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", fmt.Errorf("git add of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
-		return "", fmt.Errorf("git commit снимка задачи: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", fmt.Errorf("git commit of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	shaRes, err := r.git(ctx, dstDir, "rev-parse", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse снимка задачи: %w", err)
+		return "", fmt.Errorf("git rev-parse of task snapshot: %w", err)
 	}
 	return strings.TrimSpace(string(shaRes.Stdout)), nil
 }
 
 func (r *Repo) createIsolatedSnapshot(ctx context.Context, dstDir, commitSHA string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return fmt.Errorf("создание каталога снимка: %w", err)
+		return fmt.Errorf("create snapshot directory: %w", err)
 	}
 	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", commitSHA)
 	if err != nil {
 		return fmt.Errorf("git archive %s: %w (%s)", commitSHA, err, strings.TrimSpace(string(archRes.Stderr)))
 	}
 	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
-		return fmt.Errorf("распаковка снимка: %w", err)
+		return fmt.Errorf("unpack snapshot: %w", err)
 	}
 	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
-		return fmt.Errorf("git init снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return fmt.Errorf("git init of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
-		return fmt.Errorf("git add снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return fmt.Errorf("git add of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
-		return fmt.Errorf("git commit снимка: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return fmt.Errorf("git commit of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return nil
 }
@@ -410,11 +410,11 @@ func extractTar(r io.Reader, dstDir string) error {
 // строк в исходниках (без *_test.go и testdata/) и список затронутых исходных файлов.
 func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
-		return DiffInfo{}, fmt.Errorf("git add в рабочей копии: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "HEAD")
 	if err != nil {
-		return DiffInfo{}, fmt.Errorf("git diff в рабочей копии: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
+		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
 	numRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--numstat", "HEAD")
 	if err != nil {
@@ -463,14 +463,14 @@ type WorkspaceChanges struct {
 // Для снимка без git (IsolatedSnapshot) возвращается ошибка.
 func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceChanges, error) {
 	if w.IsolatedSnapshot {
-		return WorkspaceChanges{}, errors.New("ChangesSince недоступен для изолированного снимка: зонды в таком режиме не запускаются")
+		return WorkspaceChanges{}, errors.New("ChangesSince is unavailable for an isolated snapshot: probes do not run in this mode")
 	}
 	if res, err := w.repo.git(ctx, w.Path, "add", "-A"); err != nil {
-		return WorkspaceChanges{}, fmt.Errorf("git add в рабочей копии: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return WorkspaceChanges{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	diffRes, err := w.repo.git(ctx, w.Path, "diff", "--cached", "--name-status", "--no-renames", "-z", base)
 	if err != nil {
-		return WorkspaceChanges{}, fmt.Errorf("перечень изменений относительно %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
+		return WorkspaceChanges{}, fmt.Errorf("list changes since %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
 
 	return parseNameStatus(diffRes.Stdout)
@@ -479,7 +479,7 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 // ErrNotRegularFile — путь в индексе рабочей копии не является обычным файлом:
 // символическая ссылка (режим 120000), вложенный репозиторий (160000) либо
 // путь вообще отсутствует в индексе.
-var ErrNotRegularFile = errors.New("путь в индексе не является обычным файлом")
+var ErrNotRegularFile = errors.New("path in the index is not a regular file")
 
 // ReadStaged возвращает содержимое пути из индекса рабочей копии, а не с диска:
 // режим — из git ls-files --stage, содержимое — из git cat-file blob. Путь должен
@@ -492,11 +492,11 @@ var ErrNotRegularFile = errors.New("путь в индексе не являет
 // как у ChangesSince.
 func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) {
 	if w.IsolatedSnapshot {
-		return nil, errors.New("ReadStaged недоступен для изолированного снимка: файлы читаются из индекса")
+		return nil, errors.New("ReadStaged is unavailable for an isolated snapshot: files are read from the index")
 	}
 	lsRes, err := w.repo.git(ctx, w.Path, "ls-files", "--stage", "-z", "--", ":(literal)"+rel)
 	if err != nil {
-		return nil, fmt.Errorf("чтение %s из индекса: %w (%s)", rel, err, strings.TrimSpace(string(lsRes.Stderr)))
+		return nil, fmt.Errorf("read %s from the index: %w (%s)", rel, err, strings.TrimSpace(string(lsRes.Stderr)))
 	}
 	// Запись формата «<mode> <sha> <stage>\t<path>\0»; путь не используется —
 	// он тот, что запрошен. Пустой вывод — пути в индексе нет.
@@ -507,7 +507,7 @@ func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) 
 	}
 	blobRes, err := w.repo.git(ctx, w.Path, "cat-file", "blob", fields[1])
 	if err != nil {
-		return nil, fmt.Errorf("чтение %s из индекса: %w (%s)", rel, err, strings.TrimSpace(string(blobRes.Stderr)))
+		return nil, fmt.Errorf("read %s from the index: %w (%s)", rel, err, strings.TrimSpace(string(blobRes.Stderr)))
 	}
 	return blobRes.Stdout, nil
 }
@@ -526,14 +526,14 @@ func parseNameStatus(out []byte) (WorkspaceChanges, error) {
 			// пары «статус — путь» сдвинуты, вывод некорректен.
 			for _, f := range fields[i+1:] {
 				if f != "" {
-					return WorkspaceChanges{}, errors.New("некорректный вывод git diff --name-status -z")
+					return WorkspaceChanges{}, errors.New("malformed output of git diff --name-status -z")
 				}
 			}
 			continue
 		}
 		// Пустой путь после статуса — обрезанный вывод.
 		if i+1 >= len(fields) || fields[i+1] == "" {
-			return WorkspaceChanges{}, errors.New("некорректный вывод git diff --name-status -z")
+			return WorkspaceChanges{}, errors.New("malformed output of git diff --name-status -z")
 		}
 		path := fields[i+1]
 		i++
@@ -545,7 +545,7 @@ func parseNameStatus(out []byte) (WorkspaceChanges, error) {
 		case 'D':
 			ch.Deleted = append(ch.Deleted, path)
 		default:
-			return WorkspaceChanges{}, fmt.Errorf("неизвестный статус %q изменения %s в git diff --name-status", status, path)
+			return WorkspaceChanges{}, fmt.Errorf("unknown status %q of change %s in git diff --name-status", status, path)
 		}
 	}
 	sort.Strings(ch.Added)
@@ -568,7 +568,7 @@ func (w *Workspace) Cleanup(ctx context.Context) error {
 		w.repo.removeWorktree(ctx, w.Path)
 	}
 	if err := os.RemoveAll(w.Path); err != nil {
-		return fmt.Errorf("удаление рабочей копии %s: %w", w.Path, err)
+		return fmt.Errorf("remove working copy %s: %w", w.Path, err)
 	}
 	return nil
 }
@@ -589,12 +589,12 @@ type ResultBranchOptions struct {
 // коммит 2 (если ProbeFiles не пуст) содержит прошедшие файлы зондов.
 func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions) (branchName string, commits int, err error) {
 	if opts.TaskID == "" {
-		return "", 0, errors.New("TaskID обязателен для создания ветки результата")
+		return "", 0, errors.New("TaskID is required to create the result branch")
 	}
 	branchName = "fibe/" + opts.TaskID
 
 	if _, checkErr := r.git(ctx, r.Root, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName); checkErr == nil {
-		return "", 0, fmt.Errorf("ветка %s уже существует", branchName)
+		return "", 0, fmt.Errorf("branch %s already exists", branchName)
 	}
 
 	baseSHA, err := r.ResolveRef(ctx, opts.BaseCommit)
@@ -615,10 +615,10 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 	}
 	_ = os.RemoveAll(wtDir)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
-		return "", 0, fmt.Errorf("создание каталога result worktree: %w", err)
+		return "", 0, fmt.Errorf("create result worktree directory: %w", err)
 	}
 	if res, err := r.addWorktree(ctx, wtDir, baseSHA); err != nil {
-		return "", 0, fmt.Errorf("создание result worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", 0, fmt.Errorf("create result worktree: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	defer func() {
 		r.removeWorktree(context.Background(), wtDir)
@@ -629,23 +629,23 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 	if frozenSHA != baseSHA {
 		fDiff, err := r.git(ctx, r.Root, "diff", "--binary", baseSHA, frozenSHA)
 		if err != nil {
-			return "", 0, fmt.Errorf("получение диффа frozenBase: %w", err)
+			return "", 0, fmt.Errorf("get frozenBase diff: %w", err)
 		}
 		if len(fDiff.Stdout) > 0 {
 			if res, err := r.gitWithStdin(ctx, wtDir, fDiff.Stdout, "apply", "--whitespace=nowarn"); err != nil {
-				return "", 0, fmt.Errorf("применение замороженных тестов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+				return "", 0, fmt.Errorf("apply frozen tests: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 			}
 		}
 	}
 
 	if strings.TrimSpace(opts.WinnerPatch) != "" {
 		if res, err := r.gitWithStdin(ctx, wtDir, []byte(opts.WinnerPatch), "apply", "--whitespace=nowarn"); err != nil {
-			return "", 0, fmt.Errorf("применение патча победителя: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+			return "", 0, fmt.Errorf("apply winner patch: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 	}
 
 	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
-		return "", 0, fmt.Errorf("git add коммита 1: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return "", 0, fmt.Errorf("git add of commit 1: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	msg1 := opts.CommitMsg
 	if msg1 == "" {
@@ -665,32 +665,32 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 		for _, rel := range keys {
 			dst := filepath.Join(wtDir, filepath.Clean(rel))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return "", 0, fmt.Errorf("создание каталога для зонда %s: %w", rel, err)
+				return "", 0, fmt.Errorf("create directory for probe %s: %w", rel, err)
 			}
 			if err := os.WriteFile(dst, opts.ProbeFiles[rel], 0o644); err != nil {
-				return "", 0, fmt.Errorf("запись зонда %s: %w", rel, err)
+				return "", 0, fmt.Errorf("write probe %s: %w", rel, err)
 			}
 		}
 		if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
-			return "", 0, fmt.Errorf("git add коммита зондов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+			return "", 0, fmt.Errorf("git add of probes commit: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 		msg2 := opts.ProbesCommitMsg
 		if msg2 == "" {
 			msg2 = "test(fibe): edge-case probes for " + opts.TaskID
 		}
 		if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", msg2); err != nil {
-			return "", 0, fmt.Errorf("git commit зондов: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+			return "", 0, fmt.Errorf("git commit of probes: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 		commits = 2
 	}
 
 	headRes, err := r.git(ctx, wtDir, "rev-parse", "HEAD")
 	if err != nil {
-		return "", 0, fmt.Errorf("чтение SHA итогового коммита: %w", err)
+		return "", 0, fmt.Errorf("read SHA of the final commit: %w", err)
 	}
 	finalSHA := strings.TrimSpace(string(headRes.Stdout))
 	if res, err := r.git(ctx, r.Root, "branch", branchName, finalSHA); err != nil {
-		return "", 0, fmt.Errorf("создание ветки %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
+		return "", 0, fmt.Errorf("create branch %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return branchName, commits, nil
 }
@@ -708,7 +708,7 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 
 	res, err := r.git(ctx, r.Root, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
-		return fmt.Errorf("определение пути info/exclude: %w", err)
+		return fmt.Errorf("resolve info/exclude path: %w", err)
 	}
 	exPath := strings.TrimSpace(string(res.Stdout))
 	if !filepath.IsAbs(exPath) {
@@ -717,12 +717,12 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 		// за пределы репозитория. Приводим через раскрытый корень.
 		physRoot, symErr := filepath.EvalSymlinks(r.Root)
 		if symErr != nil {
-			return fmt.Errorf("определение пути info/exclude: %w", symErr)
+			return fmt.Errorf("resolve info/exclude path: %w", symErr)
 		}
 		exPath = filepath.Join(physRoot, exPath)
 	}
 	fail := func(e error) error {
-		return fmt.Errorf("не удалось исключить .fibe/ в %s: %w", exPath, e)
+		return fmt.Errorf("cannot exclude .fibe/ in %s: %w", exPath, e)
 	}
 
 	data, readErr := os.ReadFile(exPath)

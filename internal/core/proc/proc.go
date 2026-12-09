@@ -49,7 +49,7 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 
 	t0 := time.Now()
 	if err := cmd.Start(); err != nil {
-		return Result{Duration: time.Since(t0)}, fmt.Errorf("запуск %s: %w", name, err)
+		return Result{Duration: time.Since(t0)}, fmt.Errorf("start %s: %w", name, err)
 	}
 
 	done := make(chan error, 1)

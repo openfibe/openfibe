@@ -147,13 +147,13 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		// Отмена контекста важнее кода выхода: агент, вышедший по SIGTERM,
 		// не должен превращаться в «результат агента».
 		if errors.Is(err, context.Canceled) {
-			return res, fmt.Errorf("выполнение агента %s прервано: %w", bin, err)
+			return res, fmt.Errorf("agent %s interrupted: %w", bin, err)
 		}
 		// Ненулевой exit code процесса возвращаем в ExecResult, системную ошибку — только если запуск не удался.
 		if pr.ExitCode > 0 {
 			return res, nil
 		}
-		return res, fmt.Errorf("запуск %s: %w (%s)", bin, err, strings.TrimSpace(string(pr.Stderr)))
+		return res, fmt.Errorf("run %s: %w (%s)", bin, err, strings.TrimSpace(string(pr.Stderr)))
 	}
 	return res, nil
 }
