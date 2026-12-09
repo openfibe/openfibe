@@ -65,6 +65,15 @@ func NewTaskResult(id string, rep *run.RunReport, err error) TaskResult {
 		tr.JudgeVerdict = rep.Judge.Verdict
 		tr.JudgeAccepted = rep.Judge.Verdict == "winner" && rep.Judge.WinnerIndex > 0
 	}
+	// Платный кандидат без согласия судьи: вердикт судьи не приписываем,
+	// при отказе судьи фиксируем all_incomplete.
+	if rep.PaidPick != "" {
+		tr.JudgeAccepted = false
+		tr.JudgeVerdict = ""
+		if rep.PaidPick == run.PaidPickJudgeRejected {
+			tr.JudgeVerdict = "all_incomplete"
+		}
+	}
 	// Зонды считаются как в journalEntry: всего зондов и pass победителя.
 	if rep.Probes != nil {
 		tr.ProbesTotal = len(rep.Probes.FileNames)
