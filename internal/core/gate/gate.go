@@ -74,7 +74,7 @@ func BuildManifest(dir string, extraFrozen []string) (*Manifest, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("обход тестов для SHA-256 манифеста: %w", err)
+		return nil, fmt.Errorf("walk tests for the SHA-256 manifest: %w", err)
 	}
 
 	for _, extra := range extraFrozen {
@@ -82,14 +82,14 @@ func BuildManifest(dir string, extraFrozen []string) (*Manifest, error) {
 		if filepath.IsAbs(extra) {
 			r, err := filepath.Rel(dir, extra)
 			if err != nil {
-				return nil, fmt.Errorf("путь %s вне каталога %s: %w", extra, dir, err)
+				return nil, fmt.Errorf("path %s is outside directory %s: %w", extra, dir, err)
 			}
 			rel = filepath.ToSlash(r)
 		}
 		full := filepath.Join(dir, filepath.FromSlash(rel))
 		sum, err := hashFile(full)
 		if err != nil {
-			return nil, fmt.Errorf("хэширование замороженного файла %s: %w", rel, err)
+			return nil, fmt.Errorf("hash frozen file %s: %w", rel, err)
 		}
 		hashes[rel] = sum
 	}
@@ -112,7 +112,7 @@ func VerifyManifest(dir string, m *Manifest) ([]string, error) {
 				tampered = append(tampered, rel)
 				continue
 			}
-			return nil, fmt.Errorf("проверка замороженного файла %s: %w", rel, err)
+			return nil, fmt.Errorf("check frozen file %s: %w", rel, err)
 		}
 		if actual != expected {
 			tampered = append(tampered, rel)
@@ -156,7 +156,7 @@ func Run(ctx context.Context, dir, gateCmd string, timeout time.Duration) (Resul
 // не запустился), а не красный результат, хотя код выхода может быть положительным.
 func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout time.Duration) (Result, error) {
 	if strings.TrimSpace(gateCmd) == "" {
-		return Result{}, errors.New("команда гейта пуста")
+		return Result{}, errors.New("gate command is empty")
 	}
 	if env == nil {
 		env = sandbox.Host{}
@@ -192,7 +192,7 @@ func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout ti
 	}
 	// Отмена контекста важнее кода выхода: прерванный гейт — ошибка отмены, а не красный результат.
 	if err != nil && errors.Is(err, context.Canceled) {
-		return res, fmt.Errorf("выполнение гейта прервано: %w", err)
+		return res, fmt.Errorf("gate interrupted: %w", err)
 	}
 	// Ненулевой код возврата команды гейта — штатный красный результат, не системная ошибка.
 	if err != nil && pr.ExitCode > 0 {
@@ -202,18 +202,18 @@ func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout ti
 }
 
 // ErrGateTimeout — гейт не завершился до истечения срока.
-var ErrGateTimeout = errors.New("гейт не уложился в срок")
+var ErrGateTimeout = errors.New("gate timed out")
 
 // timeoutGateError оформляет истёкший срок предполётного гейта: называет срок
 // и способ его увеличить. Проверка стоит до разбора Passed, поэтому истёкший
 // срок не выдаётся ни за RED, ни за красный базовый коммит.
 func timeoutGateError(timeout time.Duration) error {
-	return fmt.Errorf("предполётный гейт: %w %s: увеличьте --gate-timeout или gate_timeout_min", ErrGateTimeout, timeout)
+	return fmt.Errorf("preflight gate: %w after %s: raise --gate-timeout or gate_timeout_min", ErrGateTimeout, timeout)
 }
 
 // ErrBaseGreen — в режиме red_green гейт на базовом коммите зелёный: падающего теста нет.
 // Вызывающий (run) распознаёт этот исход через errors.Is и запускает шаг test_author.
-var ErrBaseGreen = errors.New("гейт уже зелёный на базовом коммите в режиме red_green")
+var ErrBaseGreen = errors.New("gate is already green on the base commit in red_green mode")
 
 // Preflight проверяет инвариант базового коммита до старта кандидатов
 // на машине пользователя.
@@ -228,36 +228,36 @@ func PreflightIn(ctx context.Context, env sandbox.Env, dir string, mode Mode, ga
 	case ModeRedGreen, "":
 		res, err := RunIn(ctx, env, dir, gateCmd, timeout)
 		if err != nil {
-			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
+			return res, fmt.Errorf("run preflight gate: %w", err)
 		}
 		if ctx.Err() != nil {
-			return res, fmt.Errorf("выполнение гейта прервано: %w", ctx.Err())
+			return res, fmt.Errorf("gate interrupted: %w", ctx.Err())
 		}
 		if res.TimedOut {
 			return res, timeoutGateError(timeout)
 		}
 		if res.Passed {
-			return res, fmt.Errorf("%w: нужен падающий тест или --gate-mode regression", ErrBaseGreen)
+			return res, fmt.Errorf("%w: a failing test or --gate-mode regression is required", ErrBaseGreen)
 		}
 		return res, nil
 	case ModeRegression:
 		res, err := RunIn(ctx, env, dir, gateCmd, timeout)
 		if err != nil {
-			return res, fmt.Errorf("запуск предполётного гейта: %w", err)
+			return res, fmt.Errorf("run preflight gate: %w", err)
 		}
 		if ctx.Err() != nil {
-			return res, fmt.Errorf("выполнение гейта прервано: %w", ctx.Err())
+			return res, fmt.Errorf("gate interrupted: %w", ctx.Err())
 		}
 		if res.TimedOut {
 			return res, timeoutGateError(timeout)
 		}
 		if !res.Passed {
-			return res, fmt.Errorf("базовый коммит не проходит гейт в режиме regression (exit=%d)", res.ExitCode)
+			return res, fmt.Errorf("base commit does not pass the gate in regression mode (exit=%d)", res.ExitCode)
 		}
 		return res, nil
 	case ModeNone:
-		return Result{}, errors.New("best_of_n запрещён при gate_mode=none: требуется запускаемый гейт")
+		return Result{}, errors.New("best_of_n is not allowed with gate_mode=none: a runnable gate is required")
 	default:
-		return Result{}, fmt.Errorf("неизвестный режим гейта: %q", mode)
+		return Result{}, fmt.Errorf("unknown gate mode: %q", mode)
 	}
 }
