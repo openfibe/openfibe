@@ -258,7 +258,7 @@ const wtDirName = "wt"
 
 // makeTaintHolder создаёт обёртку карантина holder = dir+".tainted-<16 hex>"
 // и каталог holder/.git с правами 0700 (design §13 шаг 3): остаток ляжет
-// внутри .git, куда git пользователя не заходит. При сбое создаются пустые
+// внутри .git, куда git пользователя не заходит. При сбое созданные пустые
 // каталоги убираются, обёртки нет.
 func makeTaintHolder(dir string) (string, error) {
 	b := make([]byte, 8)
@@ -300,26 +300,48 @@ func removeQuarantineBuiltIn(holder string) error {
 	return os.RemoveAll(holder)
 }
 
+// disposeTaintedInPlace обезвреживает заражённую копию на месте во всех исходах
+// «увести не удалось» (design §13 шаг 3): код в контейнере может вызвать отказ
+// сам (например, заполнив диск), а удаление и chmod работают и на полном диске.
+// Пустые каталоги обёртки убираются (если она создавалась), затем та же уборка
+// (Options.RemoveQuarantine либо встроенная) вызывается один раз с путём самой
+// копии dir — её ошибка сама по себе ни на что не влияет. Если dir после уборки
+// ещё существует (os.Lstat), ему ставятся права 0000 (ошибку игнорируем): в
+// такой каталог git пользователя не заходит, и вызывающий не запустит в нём git.
+// Возвращает ошибку ErrTainted с текстом причины сбоя карантина и исходом
+// обезвреживания, присоединённую к ошибке команды.
+func (c *Container) disposeTaintedInPlace(dir, holder, reason string, cause, cmdErr error) error {
+	if holder != "" {
+		removeEmptyHolder(holder)
+	}
+	c.removeQuarantine(dir)
+	if _, lErr := os.Lstat(dir); lErr != nil {
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия удалена на месте", ErrTainted, reason, cause))
+	}
+	_ = os.Chmod(dir, 0)
+	return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s (права 0000)", ErrTainted, reason, cause, dir))
+}
+
 // quarantineTaintedDir уводит заражённый каталог в карантин (design §13 шаг 3):
 // обёртка holder = dir+".tainted-<16 hex>" с каталогом holder/.git (0700),
 // копия переносится в holder/.git/wt. Git не обходит каталоги с именем .git
 // и не берёт такие пути в индекс, поэтому даже остаток, который не удалось
 // удалить, не опасен для git пользователя. Обёртка убирается c.removeQuarantine;
 // если она ещё существует после уборки, к тексту ошибки дописывается путь
-// остатка. Если обёртку создать или перенести не удалось — пустые каталоги
-// обёртки убираются, копия остаётся на месте, и ошибка называет её путь.
+// остатка. Если обёртку создать или перенести не удалось — копия обезвреживается
+// на месте (c.disposeTaintedInPlace): уборкой снимается содержимое, оставшийся
+// каталог закрывается правами 0000, и ошибка называет его путь.
 // Возвращает ошибку ErrTainted с текстом причины, присоединённую к ошибке команды.
 func (c *Container) quarantineTaintedDir(dir, reason string, cmdErr error) error {
 	holder, mkErr := makeTaintHolder(dir)
 	if mkErr != nil {
-		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s", ErrTainted, reason, mkErr, dir))
+		return c.disposeTaintedInPlace(dir, holder, reason, mkErr, cmdErr)
 	}
 	// Перенос каталога к другому родителю требует права записи в сам каталог
 	// (на macOS без него EACCES), а команда могла его снять: ошибка игнорируется.
 	_ = os.Chmod(dir, 0o700)
 	if mvErr := os.Rename(dir, filepath.Join(holder, gitMetaName, wtDirName)); mvErr != nil {
-		removeEmptyHolder(holder)
-		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s", ErrTainted, reason, mvErr, dir))
+		return c.disposeTaintedInPlace(dir, holder, reason, mvErr, cmdErr)
 	}
 	c.removeQuarantine(holder)
 	if _, lErr := os.Lstat(holder); lErr == nil {
