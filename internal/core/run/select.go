@@ -146,8 +146,8 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	// Набор для судьи: если repair существует, судится только repair-кандидат
 	// (повторный судья не должен перевешивать уже вынесенный all_incomplete по кандидатам роя);
-	// иначе — кандидаты роя.
-	judgeSet := candidates
+	// иначе — локальные кандидаты роя: платный патч судье не передаётся (Cross-Family).
+	judgeSet := localCandidates(candidates)
 	if report.Repair != nil {
 		judgeSet = repairCands
 	}

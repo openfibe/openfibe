@@ -609,7 +609,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	// 5. Отбор победителя (+ слепые зонды + judge) и при необходимости repair(1).
-	groups := selector.Deduplicate(candidates)
+	// Платные роли видят только локальные патчи (Cross-Family); report.Candidates — полный список.
+	local := localCandidates(candidates)
+	groups := selector.Deduplicate(local)
 	var verdict *selector.JudgeVerdict
 	var probes *selector.ProbeMatrix
 
@@ -688,10 +690,33 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		}
 	}
 
-	// 6. Локальный дожим repair(1), если 0 зелёных ИЛИ judge вернул all_incomplete.
-	needRepair := len(groups) == 0 || (verdict != nil && verdict.Verdict == "all_incomplete")
+	// 5.5 Платный кандидат роя (--quality) — готовая эскалация: если ни один локальный
+	// не принят, зелёный платный берётся без repair(1) и нового платного вызова.
+	if !winnerAccepted(verdict) {
+		if paid, ok := greenPaidCandidate(candidates); ok {
+			verdict = &selector.JudgeVerdict{
+				Verdict:     "winner",
+				WinnerLabel: "P",
+				WinnerIndex: paid.Index,
+				Summary:     "no local candidate was accepted: the paid candidate passed the gate",
+			}
+			report.Judge = verdict
+			// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
+			if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
+				report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, paid.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox)
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return interruptedReport(report, ctxErr, t0)
+				}
+			}
+		}
+	}
+
+	// 6. Локальный дожим repair(1), если 0 зелёных ИЛИ judge вернул all_incomplete;
+	// платный кандидат принят — дожим не нужен.
+	needRepair := !winnerAccepted(verdict) && (len(groups) == 0 || (verdict != nil && verdict.Verdict == "all_incomplete"))
 	if needRepair {
-		seedPatch, feedback := buildRepairInput(candidates, verdict)
+		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
+		seedPatch, feedback := buildRepairInput(local, verdict)
 		em.start(StageRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
 			Base:      swarmOpts,
@@ -1071,6 +1096,29 @@ func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.Judg
 		}
 	}
 	return "", allAttemptsFailedNote
+}
+
+// localCandidates — кандидаты, чей код вправе проверять платные роли (Cross-Family):
+// без кандидата платной полосы. Полоса, а не семейство: в --cheap семейства не сверяются.
+func localCandidates(candidates []swarm.CandidateResult) []swarm.CandidateResult {
+	out := make([]swarm.CandidateResult, 0, len(candidates))
+	for _, c := range candidates {
+		if c.Lane == config.LanePaid {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// greenPaidCandidate возвращает платного кандидата роя, прошедшего гейт без дисквалификации.
+func greenPaidCandidate(candidates []swarm.CandidateResult) (swarm.CandidateResult, bool) {
+	for _, c := range candidates {
+		if c.Lane == config.LanePaid && c.GatePassed && c.DQ == "" && strings.TrimSpace(c.Patch) != "" {
+			return c, true
+		}
+	}
+	return swarm.CandidateResult{}, false
 }
 
 func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation *swarm.CandidateResult, idx int) (swarm.CandidateResult, bool) {
