@@ -24,8 +24,8 @@ func TestProbeSettingSourcesBothTogether(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("флагов %d, ждали 1: %q", n, args)
 	}
-	if i := slices.Index(args, "--setting-sources"); args[i+1] != "user" {
-		t.Fatalf("значение %q, ждали user", args[i+1])
+	if i := slices.Index(args, "--setting-sources"); args[i+1] != "" {
+		t.Fatalf("значение %q, ждали пустое", args[i+1])
 	}
 
 	paid := esbxRequest(ModeImplement, sandbox.Host{})
