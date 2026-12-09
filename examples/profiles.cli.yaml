@@ -17,6 +17,13 @@ keep_probes: true
 #   runtime: docker          # docker | podman (default: docker)
 #   image: golang:1.27       # required; pull it beforehand (docker pull <image>)
 
+# Container sandbox for `--sandbox` (fibe run/do/bench/doctor). Works only in the shared
+# config (~/.config/fibe/profiles.yaml); in a repository config this section is an error.
+# The image must already be pulled: fibe never pulls it.
+# sandbox:
+#   runtime: docker        # docker | podman
+#   image: golang:1.27
+
 profiles:
   basalt:
     kind: local_stand

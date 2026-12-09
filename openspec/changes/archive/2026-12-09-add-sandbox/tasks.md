@@ -50,4 +50,4 @@
 
 ## 10. Документы
 
-- [ ] 10.1 README, `examples/*.yaml`, дизайн §5.14, `DECISIONS.md` D-039 (design §12)
+- [x] 10.1 README, `examples/*.yaml`, дизайн §5.14, `DECISIONS.md` D-039 (design §12)

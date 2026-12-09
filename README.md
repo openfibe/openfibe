@@ -44,6 +44,8 @@ It is a single static Go binary: no daemon, no external runtime.
   On the reference set of 12 tasks both executors produced the same result
   (`experiment/results/bench-v1b/`).
 
+- Optional: Docker (or Podman) and a Go image, for `--sandbox`.
+
 Without the `claude` CLI only `fibe run --cheap` with the `native` executor works.
 `fibe doctor` still reports the missing CLI as a failure.
 
@@ -89,7 +91,8 @@ gate logs and `report.json`. A human reviews and merges the branch.
 | `fibe report` | Journal statistics by task class and model. |
 | `fibe skills` | Lists the `SKILL.md` files found, their triggers and `allow_shell` status. |
 
-Flags: `fibe <command> -h`. Most commands accept `--json`.
+Flags: `fibe <command> -h`. Most commands accept `--json`. `fibe run`, `fibe do`,
+`fibe bench` and `fibe doctor` accept `--sandbox` (see “Security model”).
 
 **Cost slider** (for `fibe run`): `--cheap` — 2 candidates, no judge, no paid calls;
 `--balanced` (default) — 3 candidates and a judge; `--quality` — adds a paid candidate
@@ -118,7 +121,9 @@ overrides the path.
 ## Security model
 
 `fibe` runs model-written code on your machine. The guardrails below protect against an
-agent's **mistakes**, not against **hostile** code. There is no OS sandbox yet.
+agent's **mistakes**, not against **hostile** code. For hostile code there is an optional
+container sandbox, the `--sandbox` flag described below; without it nothing here isolates
+the run from your machine.
 
 **Always in place**
 
@@ -155,14 +160,15 @@ filter and **no** path check for it, and `find -exec` / `find -delete` are not b
 
 **Not protected at all**
 
-- **The gate and `go test` execute candidate code with your user's rights and with
-  network access.** A test written by the model can read any of your files and send them
-  anywhere.
+- **Without `--sandbox`, the gate and `go test` execute candidate code with your user's
+  rights and with network access.** A test written by the model can read any of your
+  files and send them anywhere.
 - **The target repository's own configuration is trusted.** Its `.fibe/profiles.yaml`
   overrides the shared config (except `allow_shell`): `gate_cmd` is an arbitrary shell
   command, `program` replaces the `claude` binary, `base_url` decides where code and task
-  text are sent. `fibe doctor` runs `gate_cmd` in the main working copy. The paid lane
-  also loads the repository's `.claude/settings.json` (hooks and permissions included).
+  text are sent. `fibe doctor` runs `gate_cmd` in the main working copy (with `--sandbox` —
+  in a container, in a temporary working copy of `HEAD`). The paid lane also loads the
+  repository's `.claude/settings.json` (hooks and permissions included).
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
@@ -172,9 +178,92 @@ filter and **no** path check for it, and `find -exec` / `find -delete` are not b
   planner, escalation, the paid candidate of
   `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there.
 
-**Bottom line.** Run `fibe` on your own, trusted repositories. For someone else's code or
-skills, wrap the whole run in a container or a virtual machine with no network and no
-access to your secrets. A built-in `--sandbox` profile is planned but not implemented.
+**The `--sandbox` flag** (`fibe run`, `fibe do`, `fibe bench`, `fibe doctor`)
+
+With `--sandbox`, candidate code runs in a throwaway container instead of on your machine.
+Each command gets its own container: no network (`--network none`), all capabilities
+dropped, your UID and GID, a process limit. Only the candidate's working copy is mounted
+read-write; the host Go module cache is mounted read-only; the build cache is a separate
+directory (`<user cache dir>/fibe/sandbox/gocache`). The environment of `fibe` is not passed
+in, and proxy variables that the runtime would inject from its own settings are blanked.
+
+Git metadata is protected. Every `.git` file or directory that exists in the mounted
+directory before the command — the working copy's own and any nested one — is mounted
+read-only. If the command leaves a new `.git` entry behind, or a directory that `fibe`
+cannot walk, the whole working copy is treated as **tainted**: it is moved out of the way
+and deleted, and `git` on your machine never runs in it again. Otherwise code in the
+container could plant a repository whose settings `git` would execute. A tainted candidate
+is disqualified with `DQ_SANDBOX_TAINTED` and the run goes on with the others; a tainted
+preflight, test-author or `doctor` gate is an error. `fibe` does this only to working
+copies it created itself, never to your checkout.
+
+If a tainted copy cannot be deleted, what is left sits in
+`.fibe/wt/<name>.tainted-<random>/.git/wt` — inside a directory named `.git`, where your
+own `git add` and `git status` never look. The error message, and the candidate's
+`c<N>.gate.log`, name the path. If the copy could not even be moved (a full disk, for
+example), `fibe` empties it in place and, if the directory itself survives, leaves it with
+mode `0000`, which `git` does not enter. Do not `cd` into such leftovers or run `git`
+there; remove them with `chmod -R u+w <path>` followed by `rm -rf <path>`. Keeping `.fibe/`
+in `.gitignore` protects against any leftover under it.
+
+Configure it in the **shared** config only — a `sandbox` section in a repository config is
+an error:
+
+```yaml
+sandbox:
+  runtime: docker        # docker | podman, default docker
+  image: golang:1.27     # must already be pulled; fibe never pulls
+```
+
+Run `fibe doctor --sandbox` first: it checks the image and runs the gate in the container.
+The gate runs in a temporary working copy of `HEAD` (created under `.fibe/wt/` and removed
+afterwards), so it needs a repository with at least one commit and does not see
+uncommitted changes.
+
+What runs in the container:
+
+- every gate: the preflight check, candidates, the test author, probes, repair, escalation,
+  and the gate of `fibe doctor --sandbox`;
+- `terminal` commands of the built-in executor (`native`), except `git`.
+
+What still runs on your machine, even with `--sandbox`:
+
+- `git` commands of the `terminal` tool (their arguments are not checked);
+- the file tools of the built-in executor — they are confined to the working copy by the
+  rules above, not by the container;
+- `claude` itself — the `cli` executor and the whole paid lane — with its own file tools
+  and the repository's `.claude/settings.json`, hooks included. In sandbox mode `fibe`
+  removes `go`, `gofmt`, `find`, `rg` and `sed` from its allowed tools, so a `cli` candidate
+  cannot run the tests or format the code itself. Prefer the `native` executor with
+  `--sandbox`;
+- everything the repository config decides: `program`, `base_url` and `default_local` are
+  still trusted — a repository config can point the run at another program or server
+  (`gate_cmd` runs inside the container);
+- skill shell snippets allowed through `skills.allow_shell`;
+- `fibe select`: it runs no gates, and the judge's read-only commands run on the machine.
+
+Limits to know about:
+
+- There is no network in the container, so the gate cannot download modules. Dependencies
+  must already be in the host module cache (`go mod download` beforehand).
+- The image must contain everything the gate needs (`go`, `git`, a shell). Tools missing
+  from the image (`rg`, for example) fail with exit code 127.
+- The build cache is shared between runs and candidates. Hostile code could poison it;
+  delete the directory after running code you do not trust.
+- No memory or CPU limits are set.
+- If the gate itself creates a `.git` directory inside the working copy (a test that runs
+  `git init` in the package directory, for example), the working copy counts as tainted
+  and the candidate is disqualified. Tests that need a repository should create it in a
+  temporary directory (`t.TempDir()`).
+- A container is not a virtual machine: it shares the kernel with the host (on macOS, with
+  the Docker VM).
+- Tested with Docker. Podman support is implemented but has not been tested.
+
+**Bottom line.** Run `fibe` on your own, trusted repositories. `--sandbox` takes the gate
+and the built-in executor's commands off your machine, but not `git`, not `claude` and not
+the repository's own configuration. For someone else's code or skills, still wrap the
+whole run in a container or a virtual machine with no network and no access to your
+secrets.
 
 ## For developers
 
