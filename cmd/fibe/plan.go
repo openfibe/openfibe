@@ -28,15 +28,15 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		taskID     = fs.String("id", "", "идентификатор задачи (по умолчанию t-<timestamp>)")
-		repoDir    = fs.String("repo", ".", "корень git-репозитория")
-		baseRef    = fs.String("base", "HEAD", "базовая git-ссылка")
-		specPath   = fs.String("spec", "", "путь к файлу с текстом задачи")
-		cheap      = fs.Bool("cheap", false, "режим --cheap (одна попытка планировщика)")
-		balanced   = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
-		quality    = fs.Bool("quality", false, "режим --quality")
-		timeoutMin = fs.Int("timeout", 20, "таймаут вызова планировщика в минутах")
-		jsonOut    = fs.Bool("json", false, "вывести сохранённый план в формате JSON")
+		taskID     = fs.String("id", "", "task identifier (default t-<timestamp>)")
+		repoDir    = fs.String("repo", ".", "git repository root")
+		baseRef    = fs.String("base", "HEAD", "base git ref")
+		specPath   = fs.String("spec", "", "path to the file with the task text")
+		cheap      = fs.Bool("cheap", false, "--cheap mode (one planner attempt)")
+		balanced   = fs.Bool("balanced", false, "--balanced mode (default)")
+		quality    = fs.Bool("quality", false, "--quality mode")
+		timeoutMin = fs.Int("timeout", 20, "timeout of the planner call in minutes")
+		jsonOut    = fs.Bool("json", false, "print the saved plan as JSON")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -53,7 +53,7 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
 	if err != nil {
-		fmt.Fprintf(stderr, "fibe plan: загрузка конфига: %v\n", err)
+		fmt.Fprintf(stderr, "fibe plan: load config: %v\n", err)
 		return 1
 	}
 	history := planHistory(absRepo, cfg, stderr)
@@ -94,34 +94,34 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("do", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		taskID         = fs.String("id", "", "идентификатор задачи (по умолчанию t-<timestamp>)")
-		repoDir        = fs.String("repo", ".", "корень git-репозитория")
-		baseRef        = fs.String("base", "HEAD", "базовая git-ссылка")
-		specPath       = fs.String("spec", "", "путь к файлу с текстом задачи")
-		planPath       = fs.String("plan", "", "файл сохранённого плана (исполняется без планировщика)")
-		cheap          = fs.Bool("cheap", false, "режим --cheap")
-		balanced       = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
-		quality        = fs.Bool("quality", false, "режим --quality")
-		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
-		timeoutMin     = fs.Int("timeout", 20, "таймаут одного вызова в минутах")
-		forceProbes    = fs.Bool("probes", false, "принудительно включить слепые зонды")
-		noKeepProbe    = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
-		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
-		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		taskID         = fs.String("id", "", "task identifier (default t-<timestamp>)")
+		repoDir        = fs.String("repo", ".", "git repository root")
+		baseRef        = fs.String("base", "HEAD", "base git ref")
+		specPath       = fs.String("spec", "", "path to the file with the task text")
+		planPath       = fs.String("plan", "", "saved plan file (executed without the planner)")
+		cheap          = fs.Bool("cheap", false, "--cheap mode")
+		balanced       = fs.Bool("balanced", false, "--balanced mode (default)")
+		quality        = fs.Bool("quality", false, "--quality mode")
+		gateTimeoutMin = fs.Int("gate-timeout", 0, "gate timeout in minutes (0 — gate_timeout_min from the config, otherwise 5)")
+		timeoutMin     = fs.Int("timeout", 20, "timeout of one call in minutes")
+		forceProbes    = fs.Bool("probes", false, "force blind probes on")
+		noKeepProbe    = fs.Bool("no-keep-probes", false, "do not keep passed probes as a second commit")
+		sandboxFlag    = fs.Bool("sandbox", false, "run candidate code in a disposable container without network (sandbox from the shared config)")
+		jsonOut        = fs.Bool("json", false, "print the report as JSON")
 		skillNames     multiFlag
 	)
-	fs.Var(&skillNames, "skill", "имя скилла для внедрения в текст задачи (можно повторять или через запятую)")
+	fs.Var(&skillNames, "skill", "name of a skill to inject into the task text (repeatable or comma-separated)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *gateTimeoutMin < 0 {
-		fmt.Fprintf(stderr, "fibe do: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
+		fmt.Fprintf(stderr, "fibe do: --gate-timeout must not be negative: %d\n", *gateTimeoutMin)
 		return 2
 	}
 	planFile := strings.TrimSpace(*planPath)
 	text := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if planFile != "" && (text != "" || strings.TrimSpace(*specPath) != "") {
-		fmt.Fprintln(stderr, "fibe do: --plan несовместим с текстом задачи или --spec")
+		fmt.Fprintln(stderr, "fibe do: --plan cannot be combined with the task text or --spec")
 		return 2
 	}
 	request := ""
@@ -146,12 +146,12 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 	if planFile != "" {
 		data, rErr := os.ReadFile(planFile)
 		if rErr != nil {
-			fmt.Fprintf(stderr, "fibe do: чтение --plan %s: %v\n", planFile, rErr)
+			fmt.Fprintf(stderr, "fibe do: read --plan %s: %v\n", planFile, rErr)
 			return 1
 		}
 		var sp planner.Saved
 		if uErr := json.Unmarshal(data, &sp); uErr != nil {
-			fmt.Fprintf(stderr, "fibe do: разбор --plan %s: %v\n", planFile, uErr)
+			fmt.Fprintf(stderr, "fibe do: parse --plan %s: %v\n", planFile, uErr)
 			return 1
 		}
 		savedPlan = &sp
@@ -172,7 +172,7 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
 	if err != nil {
-		fmt.Fprintf(stderr, "fibe do: загрузка конфига: %v\n", err)
+		fmt.Fprintf(stderr, "fibe do: load config: %v\n", err)
 		return 1
 	}
 	// Песочница собирается до любых действий прогона: отказ не создаёт .fibe
@@ -219,7 +219,7 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 	})
 
 	if rep != nil {
-		fmt.Fprintf(stderr, "План: class=%s workflow=%s гейт: %s (платных вызовов на план: %d)\n",
+		fmt.Fprintf(stderr, "Plan: class=%s workflow=%s gate: %s (paid calls for the plan: %d)\n",
 			rep.TaskClass, planner.WorkflowBestOfN, rep.GateCmd, rep.PlanPaidCalls)
 		if *jsonOut {
 			enc := json.NewEncoder(stdout)
@@ -249,7 +249,7 @@ func planTaskText(fs *flag.FlagSet, specPath string, stderr io.Writer, prefix st
 	if strings.TrimSpace(specPath) != "" {
 		data, err := os.ReadFile(specPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "%s: чтение --spec %s: %v\n", prefix, specPath, err)
+			fmt.Fprintf(stderr, "%s: read --spec %s: %v\n", prefix, specPath, err)
 			return "", 1
 		}
 		if request != "" {
@@ -258,7 +258,7 @@ func planTaskText(fs *flag.FlagSet, specPath string, stderr io.Writer, prefix st
 		request += strings.TrimSpace(string(data))
 	}
 	if strings.TrimSpace(request) == "" {
-		fmt.Fprintf(stderr, "%s: нужен текст задачи (аргументом или --spec)\n", prefix)
+		fmt.Fprintf(stderr, "%s: task text is required (as an argument or with --spec)\n", prefix)
 		return "", 2
 	}
 	return request, 0
@@ -281,12 +281,12 @@ func planSlider(cheap, balanced, quality bool) run.Slider {
 func planHistory(repoDir string, cfg *config.Config, stderr io.Writer) []store.Cell {
 	key, err := store.RepoKey(repoDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "Внимание: журнал не прочитан: %v\n", err)
+		fmt.Fprintf(stderr, "Warning: journal was not read: %v\n", err)
 		return nil
 	}
 	cells, err := openJournal().Stats(context.Background(), key, store.ResolveMinN(cfg.JournalMinN))
 	if err != nil {
-		fmt.Fprintf(stderr, "Внимание: журнал не прочитан: %v\n", err)
+		fmt.Fprintf(stderr, "Warning: journal was not read: %v\n", err)
 		return nil
 	}
 	return cells
@@ -307,13 +307,13 @@ func writePlan(w io.Writer, s *planner.Saved, jsonOut bool) {
 // planSummary — текстовая сводка плана для stdout.
 func planSummary(s *planner.Saved) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "План %s: %s / %s (%s)\n", s.TaskID, s.Plan.Class, s.Plan.Workflow, s.Plan.GateMode)
-	fmt.Fprintf(&b, "Гейт: %s\n", s.Plan.GateCommand())
-	fmt.Fprintf(&b, "Задача: %s\n", s.Plan.Task)
+	fmt.Fprintf(&b, "Plan %s: %s / %s (%s)\n", s.TaskID, s.Plan.Class, s.Plan.Workflow, s.Plan.GateMode)
+	fmt.Fprintf(&b, "Gate: %s\n", s.Plan.GateCommand())
+	fmt.Fprintf(&b, "Task: %s\n", s.Plan.Task)
 	if strings.TrimSpace(s.Plan.Rationale) != "" {
-		fmt.Fprintf(&b, "Обоснование: %s\n", s.Plan.Rationale)
+		fmt.Fprintf(&b, "Rationale: %s\n", s.Plan.Rationale)
 	}
-	fmt.Fprintf(&b, "Ползунок: %s; платных вызовов на план: %d\n", s.Slider, s.PaidCalls)
+	fmt.Fprintf(&b, "Slider: %s; paid calls for the plan: %d\n", s.Slider, s.PaidCalls)
 	return b.String()
 }
 
@@ -321,6 +321,6 @@ func planSummary(s *planner.Saved) string {
 // (кандидаты, test_author, судья, зонды — design §5) и строка платных вызовов с планом.
 func printDoSummary(w io.Writer, rep *run.RunReport) {
 	printRunSummary(rep)
-	fmt.Fprintf(w, "Всего платных вызовов с планом: %d (на план: %d, потолок прогона: %d)\n",
+	fmt.Fprintf(w, "Total paid calls with the plan: %d (for the plan: %d, run ceiling: %d)\n",
 		rep.PaidCalls+rep.PlanPaidCalls, rep.PlanPaidCalls, rep.MaxPaidCalls)
 }

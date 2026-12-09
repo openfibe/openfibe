@@ -70,7 +70,7 @@ func TestCmdSkillsTextListing(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("проблема разбора не меняет код: %d %s", code, stderr)
 	}
-	for _, want := range []string{"go-style", "global", "golang", "**/*.go", "заглушка (1)", "Перекрыты:", "Проблемы:", "bad", "allow_shell без скилла", "ghost"} {
+	for _, want := range []string{"go-style", "global", "golang", "**/*.go", "stub (1)", "Shadowed:", "Problems:", "bad", "allow_shell without a skill", "ghost"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("вывод должен содержать %q:\n%s", want, out)
 		}
@@ -88,7 +88,7 @@ func TestCmdSkillsTextListing(t *testing.T) {
 func TestCmdSkillsEmptyText(t *testing.T) {
 	scHome(t)
 	code, out, _ := scRun("--repo", t.TempDir())
-	if code != 0 || !strings.Contains(out, "Скиллы не найдены") {
+	if code != 0 || !strings.Contains(out, "No skills found") {
 		t.Fatalf("пустой список: %d\n%s", code, out)
 	}
 }
@@ -128,7 +128,7 @@ func TestSkillNotes(t *testing.T) {
 		Skills:        []skills.Applied{{Name: "go-style", Reason: "explicit"}, {Name: "sql-style", Reason: "trigger:SQL"}},
 		SkillWarnings: []string{"скилл net: 1 shell-вставок заменено заглушкой"},
 	}), "\n")
-	for _, want := range []string{"Скиллы:", "go-style", "explicit", "sql-style", "trigger:SQL", "Предупреждение скилла", "скилл net"} {
+	for _, want := range []string{"Skills:", "go-style", "explicit", "sql-style", "trigger:SQL", "Skill warning", "скилл net"} {
 		if !strings.Contains(notes, want) {
 			t.Fatalf("строки сводки должны содержать %q:\n%s", want, notes)
 		}

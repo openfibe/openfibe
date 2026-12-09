@@ -18,7 +18,7 @@ import (
 // не-тестового кода переведённых пакетов — без кириллицы, кроме текстов для модели.
 
 // xlTranslated — каталоги пакетов (от корня репозитория), сообщения которых уже переведены.
-// Растёт от круга к кругу; в последнем круге — все пакеты cmd/ и internal/.
+// Здесь все пакеты cmd/ и internal/: каталог с не-тестовыми .go вне списка — сбой теста.
 var xlTranslated = []string{
 	"cmd/fibe",
 	"internal/core/bench",
@@ -72,15 +72,6 @@ var xlModelText = map[string][]string{
 	"internal/core/swarm/swarm.go": {"LensInstruction", "repairFeedbackHeader"},
 	// Промпт автора тестов.
 	"internal/core/testauthor/testauthor.go": {"authorPrompt"},
-}
-
-// xlPending — файлы переведённого пакета, очередь которых ещё не подошла (круг 7): до тех пор
-// литералы с кириллицей в них допустимы. К концу change'а списка нет.
-var xlPending = []string{
-	"cmd/fibe/bench.go",
-	"cmd/fibe/plan.go",
-	"cmd/fibe/report.go",
-	"cmd/fibe/skills.go",
 }
 
 // xlFinding — литерал с кириллицей вне разрешённых объявлений.
@@ -273,18 +264,64 @@ func xlCheckTree(root string, translated []string, modelText map[string][]string
 	return problems
 }
 
+// xlUncovered возвращает каталоги под tops (от корня root) с не-тестовыми файлами .go, которых
+// нет в translated. Каталоги testdata и с именем на "." или "_" пропускаются, как их пропускает go.
+func xlUncovered(root string, tops, translated []string) ([]string, error) {
+	covered := map[string]bool{}
+	for _, dir := range translated {
+		covered[dir] = true
+	}
+	found := map[string]bool{}
+	for _, top := range tops {
+		start := filepath.Join(root, filepath.FromSlash(top))
+		err := filepath.WalkDir(start, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if p != start && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, filepath.Dir(p))
+			if err != nil {
+				return err
+			}
+			if rel = filepath.ToSlash(rel); !covered[rel] {
+				found[rel] = true
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("обход %s: %w", top, err)
+		}
+	}
+	dirs := make([]string, 0, len(found))
+	for dir := range found {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
 // Переведённые пакеты чисты: ни одного литерала с кириллицей вне перечня «текст для модели»,
 // и сам перечень не устарел.
 func TestMessageLanguage(t *testing.T) {
-	allowed := make(map[string][]string, len(xlModelText)+len(xlPending))
-	for rel, names := range xlModelText {
-		allowed[rel] = names
-	}
-	for _, rel := range xlPending {
-		allowed[rel] = []string{"*"}
-	}
-	for _, p := range xlCheckTree(xlRepoRoot(t), xlTranslated, allowed) {
+	root := xlRepoRoot(t)
+	for _, p := range xlCheckTree(root, xlTranslated, xlModelText) {
 		t.Error(p)
+	}
+	missing, err := xlUncovered(root, []string{"cmd", "internal"}, xlTranslated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range missing {
+		t.Errorf("xlTranslated: каталога %s нет в списке, а в нём есть не-тестовые файлы .go — сообщения нового пакета тоже пишутся по-английски", dir)
 	}
 }
 
@@ -347,6 +384,40 @@ func TestXlCheckTreeProblems(t *testing.T) {
 		"xlModelText[\"a/c.go\"]: пустая запись")
 	xlWantProblems(t, xlCheckTree(root, []string{"e", "nodir", "s"}, nil),
 		"xlTranslated: в каталоге e нет не-тестовых файлов .go", "xlTranslated: каталог nodir", "разбор s/s.go")
+}
+
+// Сценарий «Пакет вне списка переведённых»: каталог с не-тестовым .go под cmd/ или internal/,
+// которого нет в списке, назван; testdata, скрытые каталоги и каталоги из одних тестов не в счёт.
+func TestXlUncovered(t *testing.T) {
+	root := xlTree(t, map[string]string{
+		"a/a.go":              "package a\n",
+		"a/sub/s.go":          "package sub\n",
+		"a/sub/z/deep.go":     "package z\n",
+		"a/sub/testdata/t.go": "package t\n",
+		"a/only/x_test.go":    "package only\n",
+		"a/_skip/k.go":        "package k\n",
+		"a/.hid/h.go":         "package h\n",
+		"a/docs/readme.txt":   "не исходник",
+		"a/zz.go":             "package a\n",
+		"b/b.go":              "package b\n",
+		"c/c.go":              "package c\n",
+	})
+	check := func(tops, translated []string, want string) {
+		t.Helper()
+		got, err := xlUncovered(root, tops, translated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(got, " ") != want {
+			t.Fatalf("tops=%v translated=%v: получили %v, ожидали %q", tops, translated, got, want)
+		}
+	}
+	check([]string{"a", "b"}, []string{"a"}, "a/sub a/sub/z b")
+	check([]string{"b", "a"}, nil, "a a/sub a/sub/z b")
+	check([]string{"a", "b"}, []string{"a", "a/sub", "a/sub/z", "b", "c"}, "")
+	if _, err := xlUncovered(root, []string{"a", "nodir"}, nil); err == nil {
+		t.Fatal("отсутствующий каталог верхнего уровня — ошибка, а не «всё покрыто»")
+	}
 }
 
 const xlSample = `package sample

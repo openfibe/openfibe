@@ -24,7 +24,7 @@ func TestCmdReportSplitsByExecutor(t *testing.T) {
 		t.Fatalf("ячейки: %+v", cs)
 	}
 	code, out, _ = jcReport(t, "--repo", dir)
-	if code != 0 || !strings.Contains(out, "исполнитель") || !strings.Contains(out, "native") {
+	if code != 0 || !strings.Contains(out, "executor") || !strings.Contains(out, "native") {
 		t.Fatalf("текст отчёта без колонки исполнителя:\n%s", out)
 	}
 }

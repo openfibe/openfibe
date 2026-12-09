@@ -32,7 +32,7 @@ func journalNote(rep *run.RunReport) string {
 	if rep == nil || rep.JournalError == "" {
 		return ""
 	}
-	return "Внимание: запись в журнал не удалась: " + rep.JournalError
+	return "Warning: journal write failed: " + rep.JournalError
 }
 
 // cmdReport реализует fibe report [--repo <путь>] [--all] [--json]:
@@ -42,15 +42,15 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		repoDir = fs.String("repo", ".", "корень git-репозитория (по умолчанию текущий каталог)")
-		all     = fs.Bool("all", false, "свести строки всех репозиториев")
-		jsonOut = fs.Bool("json", false, "вывести сводку в формате JSON")
+		repoDir = fs.String("repo", ".", "git repository root (default: the current directory)")
+		all     = fs.Bool("all", false, "aggregate rows of all repositories")
+		jsonOut = fs.Bool("json", false, "print the summary as JSON")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "fibe report: лишние аргументы: %s\n", strings.Join(fs.Args(), " "))
+		fmt.Fprintf(stderr, "fibe report: extra arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
 	repoSet := false
@@ -60,7 +60,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		}
 	})
 	if *all && repoSet {
-		fmt.Fprintln(stderr, "fibe report: --all несовместим с --repo")
+		fmt.Fprintln(stderr, "fibe report: --all cannot be combined with --repo")
 		return 2
 	}
 
@@ -87,7 +87,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, repoRoot)
 	if err != nil {
-		fmt.Fprintf(stderr, "fibe report: загрузка конфига: %v\n", err)
+		fmt.Fprintf(stderr, "fibe report: load config: %v\n", err)
 		return 1
 	}
 	minN := store.ResolveMinN(cfg.JournalMinN)
@@ -105,24 +105,24 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		}
 		enc := json.NewEncoder(stdout)
 		if encErr := enc.Encode(cells); encErr != nil {
-			fmt.Fprintf(stderr, "fibe report: разбор сводки: %v\n", encErr)
+			fmt.Fprintf(stderr, "fibe report: parse summary: %v\n", encErr)
 			return 1
 		}
 		return 0
 	}
 
 	if len(cells) == 0 {
-		fmt.Fprintf(stdout, "Журнал пуст: %s\n", path)
+		fmt.Fprintf(stdout, "Journal is empty: %s\n", path)
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "Журнал: %s; порог достаточности N >= %d\n", path, minN)
+	fmt.Fprintf(stdout, "Journal: %s; sufficiency threshold N >= %d\n", path, minN)
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "класс\tворкфлоу\tмодель\tисполнитель\tN\tготово\tбез судьи\tNEEDS_HUMAN\tждёт select\tпрервано\tотбраковка\trepair\tэскалация\tср. платных\tср. время\tданные")
+	fmt.Fprintln(w, "class\tworkflow\tmodel\texecutor\tN\tready\tunjudged\tNEEDS_HUMAN\tawaits select\tinterrupted\trejected\trepair\tescalation\tavg paid\tavg time\tdata")
 	for _, c := range cells {
 		class := c.Class
 		if class == "" {
-			class = "класс не указан"
+			class = "class not set"
 		}
 		model := c.LocalModel
 		if model == "" {
@@ -130,9 +130,9 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		}
 		data := ""
 		if !c.Reliable {
-			data = "мало данных"
+			data = "not enough data"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.1f\t%.1f с\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.1f\t%.1f s\t%s\n",
 			class, c.Workflow, model, c.Executor, c.N,
 			c.Statuses["READY_FOR_REVIEW"], c.Statuses["READY_FOR_REVIEW_UNJUDGED"],
 			c.Statuses["NEEDS_HUMAN"], c.Statuses["JUDGE_UNAVAILABLE"], c.Statuses["INTERRUPTED"],
