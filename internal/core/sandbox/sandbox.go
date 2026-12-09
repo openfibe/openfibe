@@ -33,12 +33,73 @@ type Info struct {
 	Image   string `json:"image"`
 }
 
-// Host — машина пользователя: proc.Run без изменений, Check всегда nil.
-type Host struct{}
+// Host — машина пользователя: proc.Run, Check всегда nil.
+type Host struct {
+	// InPlace — команда идёт в самом репозитории пользователя, а не в рабочей
+	// копии: окружение не меняется (design workspace-boundaries §2). Его ставит
+	// только Doctor.
+	InPlace bool
+}
 
-// Run исполняет команду на машине пользователя через proc.Run.
-func (Host) Run(ctx context.Context, dir, name string, args ...string) (proc.Result, error) {
-	return proc.Run(ctx, dir, nil, nil, proc.DefaultGracePeriod, name, args...)
+// Run исполняет команду на машине пользователя через proc.Run: в рабочей копии
+// — с окружением HostEnv, при InPlace — без изменений.
+func (h Host) Run(ctx context.Context, dir, name string, args ...string) (proc.Result, error) {
+	if h.InPlace {
+		return proc.Run(ctx, dir, nil, nil, proc.DefaultGracePeriod, name, args...)
+	}
+	return proc.Run(ctx, dir, append(os.Environ(), HostEnv(dir)...), nil, proc.DefaultGracePeriod, name, args...)
+}
+
+// HostEnv — переменные, добавляемые к окружению программы, запущенной в рабочей
+// копии dir на машине пользователя (design workspace-boundaries §2):
+//
+//   - PWD=<dir>: exec подставляет его сам только при окружении по умолчанию;
+//   - GIT_CEILING_DIRECTORIES: каталог над dir; непустое значение из окружения
+//     процесса сохраняется перед ним через os.PathListSeparator (пустой элемент
+//     списка меняет смысл следующих записей — git перестаёт раскрывать в них ссылки);
+//   - GOWORK=off: если в dir нет записи go.work, а в одном из каталогов выше она есть.
+func HostEnv(dir string) []string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	env := []string{"PWD=" + dir}
+	ceiling := filepath.Dir(abs)
+	if cur := os.Getenv("GIT_CEILING_DIRECTORIES"); cur != "" {
+		ceiling = cur + string(os.PathListSeparator) + ceiling
+	}
+	env = append(env, "GIT_CEILING_DIRECTORIES="+ceiling)
+	if _, lErr := os.Lstat(filepath.Join(dir, "go.work")); lErr != nil && GoWorkAbove(dir) {
+		env = append(env, "GOWORK=off")
+	}
+	return env
+}
+
+// GoWorkAbove — есть ли go.work в одном из каталогов ВЫШЕ dir. Перебор идёт
+// по абсолютному пути dir и по тому же пути, раскрытому filepath.EvalSymlinks;
+// ошибку раскрытия ссылок второй перебор пропускает (design workspace-boundaries §2).
+func GoWorkAbove(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	paths := []string{abs}
+	if resolved, rErr := filepath.EvalSymlinks(abs); rErr == nil {
+		paths = append(paths, resolved)
+	}
+	for _, p := range paths {
+		for d := filepath.Dir(p); ; {
+			if _, lErr := os.Lstat(filepath.Join(d, "go.work")); lErr == nil {
+				return true
+			}
+			parent := filepath.Dir(d)
+			if parent == d {
+				break
+			}
+			d = parent
+		}
+	}
+	return false
 }
 
 // Check на машине пользователя проверять нечего.
