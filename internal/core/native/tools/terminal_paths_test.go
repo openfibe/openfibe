@@ -216,15 +216,55 @@ func TestTerminalSecretInGitArguments(t *testing.T) {
 	}
 }
 
-func TestTerminalSecretNameInFlagValue(t *testing.T) {
+func TestTerminalSecretInFlagValue(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, ".env", "TOKEN=abc\n")
+	put(t, root, "f.txt", "hello\n")
+	s := newSet(t, root, executor.ModeImplement)
+	for _, cmd := range []string{
+		"grep --file=.env f.txt",
+		"grep -r --include=.env TOKEN .",
+		"wc --files0-from=.env",
+		"rg --iglob=.env TOKEN .",
+		"grep --exclude-from=.env hello f.txt",
+		"grep --file=!x.pem f.txt",
+	} {
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc")
+	}
+}
+
+func TestTerminalSecretSymlinkInFlagValue(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, ".env", "TOKEN=abc\n")
+	put(t, root, "f.txt", "hello\n")
+	if err := os.Symlink(".env", filepath.Join(root, "notes")); err != nil {
+		t.Skipf("символические ссылки недоступны: %v", err)
+	}
+	s := newSet(t, root, executor.ModeImplement)
+	cmd := "grep --file=notes f.txt"
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc")
+}
+
+func TestTerminalExcludeFlagMayNameSecret(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "f.txt", "hello\n")
 	s := newSet(t, root, executor.ModeImplement)
-	cmd := "grep --exclude=.env -n hello f.txt"
-	r := tpTerminal(t, s, cmd)
-	tpWantRun(t, cmd, r)
-	if !strings.Contains(r.Content, "hello") {
-		t.Fatalf("%q: нет совпадения: %s", cmd, r.Content)
+	for _, cmd := range []string{
+		"grep --exclude=.env -n hello f.txt",
+		"grep --exclude-dir=.env -n hello f.txt",
+	} {
+		r := tpTerminal(t, s, cmd)
+		tpWantRun(t, cmd, r)
+		if !strings.Contains(r.Content, "hello") {
+			t.Fatalf("%q: нет совпадения: %s", cmd, r.Content)
+		}
+	}
+	// Исключающий шаблон rg (значение с «!») секретом не считается; rg может быть
+	// не установлен — тогда ошибка запуска, но не отказ «секрет».
+	for _, cmd := range []string{"rg --iglob=!*.pem hello .", "rg --glob=!*.key hello ."} {
+		if r := tpTerminal(t, s, cmd); strings.Contains(r.Content, "секрет") {
+			t.Fatalf("%q: исключающий шаблон принят за секрет: %s", cmd, r.Content)
+		}
 	}
 }
 
@@ -255,36 +295,128 @@ func TestTerminalRecursiveGrepSkipsSecrets(t *testing.T) {
 	}
 }
 
-func TestTerminalSearchExcludesReachSandbox(t *testing.T) {
+// tpSandboxArgs вызывает команду в наборе со средой-заглушкой и возвращает
+// аргументы единственного вызова среды.
+func tpSandboxArgs(t *testing.T, cmd, name string) []string {
+	t.Helper()
 	env := &tsbxEnv{}
 	s, _ := tsbxSet(t, env)
-	for _, tc := range []struct{ cmd, name, first, last string }{
-		{"grep -r TOKEN .", "grep", "--exclude=", "."},
-		{"rg TOKEN .", "rg", "--iglob=!", "."},
-	} {
-		env.calls = nil
-		if r := tsbxTerminal(t, s, tc.cmd); r.IsError {
-			t.Fatalf("%q: ошибка инструмента: %s", tc.cmd, r.Content)
-		}
-		if len(env.calls) != 1 || env.calls[0].name != tc.name {
-			t.Fatalf("%q: ожидали один вызов среды %s, получили %+v", tc.cmd, tc.name, env.calls)
-		}
-		args := env.calls[0].args
-		if len(args) < 4 || !strings.HasPrefix(args[0], tc.first) || args[len(args)-1] != tc.last {
-			t.Fatalf("%q: исключения секретов не дошли до среды: %v", tc.cmd, args)
-		}
-		// Аргументы модели идут после исключений в прежнем порядке.
-		tail := strings.Join(args[len(args)-len(strings.Fields(tc.cmd))+1:], " ")
-		if tail != strings.Join(strings.Fields(tc.cmd)[1:], " ") {
-			t.Fatalf("%q: аргументы модели изменены: %v", tc.cmd, args)
+	if r := tsbxTerminal(t, s, cmd); r.IsError {
+		t.Fatalf("%q: ошибка инструмента: %s", cmd, r.Content)
+	}
+	if len(env.calls) != 1 || env.calls[0].name != name {
+		t.Fatalf("%q: ожидали один вызов среды %s, получили %+v", cmd, name, env.calls)
+	}
+	return env.calls[0].args
+}
+
+// tpWantExcludes — все слова — исключения с префиксом prefix, их не меньше семи.
+func tpWantExcludes(t *testing.T, cmd string, words []string, prefix string) {
+	t.Helper()
+	if len(words) < 7 {
+		t.Fatalf("%q: исключений меньше семи: %v", cmd, words)
+	}
+	for _, w := range words {
+		if !strings.HasPrefix(w, prefix) {
+			t.Fatalf("%q: среди исключений чужое слово %q: %v", cmd, w, words)
 		}
 	}
+}
+
+func TestTerminalSearchExcludesReachSandbox(t *testing.T) {
+	// Исключения стоят после аргументов модели: её флаги их не отменяют.
+	cmd := "grep -r TOKEN ."
+	args := tpSandboxArgs(t, cmd, "grep")
+	if len(args) < 3 || strings.Join(args[:3], " ") != "-r TOKEN ." {
+		t.Fatalf("%q: аргументы модели изменены: %v", cmd, args)
+	}
+	tpWantExcludes(t, cmd, args[3:], "--exclude=")
+
+	// rg: первым идёт --no-config, затем аргументы модели, затем исключения.
+	cmd = "rg TOKEN ."
+	args = tpSandboxArgs(t, cmd, "rg")
+	if len(args) < 3 || strings.Join(args[:3], " ") != "--no-config TOKEN ." {
+		t.Fatalf("%q: ожидали --no-config и аргументы модели: %v", cmd, args)
+	}
+	tpWantExcludes(t, cmd, args[3:], "--iglob=!")
+
+	// Слово «--»: исключения перед ним, иначе grep принял бы их за имена файлов.
+	cmd = "grep -r -e TOKEN -- ."
+	args = tpSandboxArgs(t, cmd, "grep")
+	n := len(args)
+	if n < 5 || strings.Join(args[:3], " ") != "-r -e TOKEN" || strings.Join(args[n-2:], " ") != "-- ." {
+		t.Fatalf("%q: порядок аргументов: %v", cmd, args)
+	}
+	tpWantExcludes(t, cmd, args[3:n-2], "--exclude=")
+
 	// Другие команды уходят в среду без добавок.
-	env.calls = nil
-	tsbxTerminal(t, s, "cat notes.txt")
-	if len(env.calls) != 1 || len(env.calls[0].args) != 1 || env.calls[0].args[0] != "notes.txt" {
-		t.Fatalf("cat: лишние аргументы: %+v", env.calls)
+	args = tpSandboxArgs(t, "cat notes.txt", "cat")
+	if len(args) != 1 || args[0] != "notes.txt" {
+		t.Fatalf("cat: лишние аргументы: %v", args)
 	}
+}
+
+func TestTerminalModelFlagCannotCancelExcludes(t *testing.T) {
+	root := t.TempDir()
+	tpSecrets(t, root)
+	s := newSet(t, root, executor.ModeImplement)
+	for _, cmd := range []string{"grep -r --include=* TOKEN .", "grep -r --include=* -e TOKEN -- ."} {
+		tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+	}
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Log("rg не установлен — половина сценария пропущена")
+		return
+	}
+	cmd := "rg --hidden --iglob=* TOKEN ."
+	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+}
+
+func TestTerminalSearchIgnoresPosixlyCorrect(t *testing.T) {
+	t.Setenv("POSIXLY_CORRECT", "1")
+	root := t.TempDir()
+	tpSecrets(t, root)
+	s := newSet(t, root, executor.ModeImplement)
+	cmd := "grep -r TOKEN ."
+	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+}
+
+func TestTerminalKeepsEnvironment(t *testing.T) {
+	t.Setenv("GOFLAGS", "-tags=tpmark")
+	s := newSet(t, t.TempDir(), executor.ModeImplement)
+	cmd := "go env GOFLAGS"
+	if r := tpTerminal(t, s, cmd); !strings.Contains(r.Content, "tpmark") {
+		t.Fatalf("%q: окружение процесса не дошло до команды: %s", cmd, r.Content)
+	}
+}
+
+func TestTerminalRgIgnoresUserConfig(t *testing.T) {
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Skip("rg не установлен")
+	}
+	cfg := filepath.Join(t.TempDir(), "ripgreprc")
+	if err := os.WriteFile(cfg, []byte("--follow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RIPGREP_CONFIG_PATH", cfg)
+	root := t.TempDir()
+	tpSecrets(t, root)
+	if _, err := os.Lstat(filepath.Join(root, "notes")); err != nil {
+		t.Skipf("символические ссылки недоступны: %v", err)
+	}
+	s := newSet(t, root, executor.ModeImplement)
+	cmd := "rg --hidden TOKEN ."
+	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+}
+
+func TestTerminalGitNoIndexRejected(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "cfg/.env.local", "TOKEN=def\n")
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := newSet(t, root, executor.ModeImplement)
+	cmd := "git diff --no-index cfg empty"
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "команда не разрешена", "def")
 }
 
 func TestTerminalRgSkipsSecrets(t *testing.T) {

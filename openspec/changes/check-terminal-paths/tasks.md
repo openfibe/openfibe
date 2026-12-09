@@ -9,6 +9,13 @@
 - [x] 1.5 Описание инструмента `terminal` для модели (design §4)
 - [x] 1.6 Замороженные тесты зелёные: `internal/core/native/tools/terminal_paths_test.go`, `internal/core/native/tools/sandbox_tools_test.go`
 
+## 1б. Круг правок по ревью `f6962ed`
+
+- [ ] 1.7 Значение флага проверяется на секрет, кроме флагов исключения (design §1)
+- [ ] 1.8 `searchArgs`: исключения после аргументов модели и перед `--`, `rg --no-config` (design §2)
+- [ ] 1.9 Запуск на машине без `POSIXLY_CORRECT` (design §2)
+- [ ] 1.10 `git --no-index` в `hasDangerousFlags` (design §3)
+
 ## 2. Документы
 
 - [ ] 2.1 README (модель безопасности и раздел о песочнице: что `terminal` теперь проверяет и что нет), `DECISIONS.md` D-046
