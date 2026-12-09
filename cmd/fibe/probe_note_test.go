@@ -39,7 +39,7 @@ func captureSummary(t *testing.T, fn func()) string {
 func tamperLines(out string) []string {
 	var lines []string
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, "проигнорированы") {
+		if strings.Contains(l, "were ignored") {
 			lines = append(lines, l)
 		}
 	}
@@ -67,7 +67,7 @@ func TestProbeTamperNoteListsAllPaths(t *testing.T) {
 		TamperedFiles: []string{"a/fibe_probe_01_test.go", "b/util.go"},
 	}}
 	got := probeTamperNote(rep)
-	for _, want := range []string{"проигнорированы", "a/fibe_probe_01_test.go", "b/util.go"} {
+	for _, want := range []string{"were ignored", "a/fibe_probe_01_test.go", "b/util.go"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("строка %q должна содержать %q", got, want)
 		}

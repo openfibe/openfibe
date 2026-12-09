@@ -13,7 +13,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/run"
 )
 
-const unsavedMarker = "Внимание: артефакты прогона сохранены не полностью"
+const unsavedMarker = "Warning: run artifacts were not saved completely"
 
 func hintReport(st run.Status) *run.RunReport {
 	return &run.RunReport{
@@ -52,7 +52,7 @@ func TestWriteSelectHintWarnsOnSaveFailure(t *testing.T) {
 				t.Fatalf("первой должна идти строка предупреждения %q, получили:\n%s", unsavedMarker, out)
 			}
 			warn := lines[0]
-			if !strings.Contains(warn, "2 из 4") {
+			if !strings.Contains(warn, "2 of 4") {
 				t.Fatalf("предупреждение должно называть фактическое число платных вызовов и потолок (2 из 4): %q", warn)
 			}
 			if !strings.Contains(warn, filepath.Join(rep.RunDir, "report.json")) {
@@ -89,7 +89,7 @@ func TestWriteSelectHintWithoutSaveFailure(t *testing.T) {
 			if out != selectHint(rep)+"\n" {
 				t.Fatalf("ожидали ровно прежнюю подсказку, получили:\n%s", out)
 			}
-			if strings.Contains(out, "сохранены не полностью") {
+			if strings.Contains(out, "were not saved completely") {
 				t.Fatalf("без сбоя сохранения предупреждения быть не должно:\n%s", out)
 			}
 		})
@@ -124,7 +124,7 @@ func TestUnsavedReportNote(t *testing.T) {
 		t.Fatalf("предупреждение должно называть поле paid_calls для сверки: %q", note)
 	}
 	rep.PaidCalls, rep.MaxPaidCalls = 3, 7
-	if n := unsavedReportNote(rep, saveFailure()); !strings.Contains(n, "3 из 7") {
+	if n := unsavedReportNote(rep, saveFailure()); !strings.Contains(n, "3 of 7") {
 		t.Fatalf("числа берутся из отчёта (3 из 7): %q", n)
 	}
 	for name, err := range map[string]error{"nil": nil, "отмена": context.Canceled, "посторонняя": errors.New("сбой")} {

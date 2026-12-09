@@ -66,7 +66,7 @@ func TestTestAuthorNotesRejectedThenAccepted(t *testing.T) {
 	if accepted == "" || !strings.Contains(accepted, "paid") {
 		t.Fatalf("нужна строка о принятой попытке с полосой paid и путём теста:\n%s", joined)
 	}
-	if ignored == "" || !strings.Contains(ignored, "отброшены") {
+	if ignored == "" || !strings.Contains(ignored, "were discarded") {
 		t.Fatalf("нужна строка, называющая pkg/foo.go отброшенным:\n%s", joined)
 	}
 	if !strings.Contains(rejected, "1") || !strings.Contains(accepted, "2") {
@@ -87,7 +87,7 @@ func TestTestAuthorNotesNoIgnoredLine(t *testing.T) {
 	if len(notes) != 1 {
 		t.Fatalf("одна принятая попытка без отброшенных файлов — одна строка, получили %q", notes)
 	}
-	if strings.Contains(notes[0], "отброшены") {
+	if strings.Contains(notes[0], "were discarded") {
 		t.Fatalf("без отброшенных файлов строки об отброшенном нет: %q", notes[0])
 	}
 }
