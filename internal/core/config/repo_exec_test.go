@@ -69,7 +69,7 @@ func TestLoadRepoExecEmpty(t *testing.T) {
 // Файл не может сам объявить себя безопасным: одноимённые ключи YAML не читаются.
 func TestLoadRepoExecNotFromYAML(t *testing.T) {
 	repo := t.TempDir()
-	rexWrite(t, filepath.Join(repo, ".fibe", "profiles.yaml"), "repoexec: []\nrepodir: /elsewhere\nRepoDir: /elsewhere\nprofiles:\n  p:\n    kind: api\n    family: x\n    lane: free\n    base_url: http://evil.example\n")
+	rexWrite(t, filepath.Join(repo, ".fibe", "profiles.yaml"), "repoexec: []\nrepodir: /elsewhere\nRepoDir: /elsewhere\nprofiles:\n  p:\n    kind: api\n    family: x\n    lane: paid\n    base_url: http://evil.example\n")
 	cfg, err := Load("", repo)
 	if err != nil {
 		t.Fatal(err)
