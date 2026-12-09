@@ -31,6 +31,14 @@
 - [x] 6.3 Исполнитель `cli` в песочнице без `Bash(rg *)` и `Bash(sed -n *)` (design §8)
 - [x] 6.4 Файл зонда не пишется по пути со ссылкой: ячейка `fail` (design §14)
 
-## 7. Документы
+## 7. Правки по ревью `334a16e`
 
-- [ ] 7.1 README, `examples/*.yaml`, дизайн §5.14, `DECISIONS.md` D-039 (design §12)
+- [ ] 7.1 `Container.Run`: заражённая рабочая копия — в карантин, `ErrTainted`; выборочного удаления нет (design §13)
+- [ ] 7.2 Ошибка заражения не глотается: `gate.RunIn`, `terminal` и `Set.Tainted`, `native.Executor`, ячейки зондов (design §13)
+- [ ] 7.3 `gate.DQSandboxTainted`: дисквалификация кандидата в `swarm` (design §13)
+- [ ] 7.4 `DoctorWith` с песочницей — гейт во временной рабочей копии `HEAD` (design §10)
+- [ ] 7.5 Исполнитель `cli` в песочнице без `Bash(gofmt *)` (design §8)
+
+## 8. Документы
+
+- [ ] 8.1 README, `examples/*.yaml`, дизайн §5.14, `DECISIONS.md` D-039 (design §12)

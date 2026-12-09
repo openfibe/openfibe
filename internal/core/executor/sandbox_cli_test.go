@@ -44,7 +44,7 @@ func TestCLISandboxDropsCodeExecutionTools(t *testing.T) {
 				t.Errorf("%s: %s не запрещён в песочнице: %v", mode, tool, denied)
 			}
 		}
-		if !slices.Contains(allowed, "Bash(gofmt *)") || !slices.Contains(denied, "Bash(git commit*)") {
+		if !slices.Contains(allowed, "Bash(grep *)") || !slices.Contains(denied, "Bash(git commit*)") {
 			t.Errorf("%s: остальные инструменты не должны меняться: %v / %v", mode, allowed, denied)
 		}
 	}

@@ -101,109 +101,6 @@ func TestSfxNoGitNoExtraVolumes(t *testing.T) {
 	}
 }
 
-func TestSfxGitCreatedByCommandIsRemoved(t *testing.T) {
-	w := t.TempDir()
-	sfxWrite(t, filepath.Join(w, ".git"), "gitdir: /где-то\n")
-	stub := &sbxStub{run: func(context.Context, []string) (proc.Result, error) {
-		sfxWrite(t, filepath.Join(w, "x", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/pwned\n")
-		sfxWrite(t, filepath.Join(w, "x", "a.txt"), "payload")
-		return proc.Result{ExitCode: 1, Stdout: []byte("FAIL\n")}, errors.New("exit status 1")
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	res, err := c.Run(context.Background(), w, "sh", "-c", "go test ./...")
-	if err == nil || err.Error() != "exit status 1" || res.ExitCode != 1 || string(res.Stdout) != "FAIL\n" {
-		t.Fatalf("результат команды изменён: %+v, err=%v", res, err)
-	}
-	if sfxExists(filepath.Join(w, "x", ".git")) {
-		t.Fatal("запись .git, созданная командой, не удалена")
-	}
-	if !sfxExists(filepath.Join(w, "x", "a.txt")) {
-		t.Fatal("остальные файлы каталога должны остаться")
-	}
-	if !sfxExists(filepath.Join(w, ".git")) {
-		t.Fatal("прежняя корневая запись .git удалена")
-	}
-}
-
-func TestSfxRootGitCreatedByCommandIsRemoved(t *testing.T) {
-	w := t.TempDir()
-	stub := &sbxStub{run: func(context.Context, []string) (proc.Result, error) {
-		sfxWrite(t, filepath.Join(w, ".git", "config"), "[core]\n")
-		return proc.Result{}, nil
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	if _, err := c.Run(context.Background(), w, "true"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if sfxExists(filepath.Join(w, ".git")) {
-		t.Fatal("корневая запись .git, созданная командой, не удалена")
-	}
-}
-
-func TestSfxUpperCaseGitIsRemoved(t *testing.T) {
-	w := t.TempDir()
-	stub := &sbxStub{run: func(context.Context, []string) (proc.Result, error) {
-		sfxWrite(t, filepath.Join(w, "x", ".GIT", "config"), "[core]\n")
-		sfxWrite(t, filepath.Join(w, "y", ".Git"), "gitdir: /evil\n")
-		return proc.Result{}, nil
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	if _, err := c.Run(context.Background(), w, "true"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if sfxExists(filepath.Join(w, "x", ".GIT")) || sfxExists(filepath.Join(w, "y", ".Git")) {
-		t.Fatal("запись .git в другом регистре не удалена")
-	}
-}
-
-func TestSfxSymlinkGitCreatedByCommandIsRemoved(t *testing.T) {
-	w := t.TempDir()
-	outside := t.TempDir()
-	sfxWrite(t, filepath.Join(outside, "config"), "[core]\n")
-	stub := &sbxStub{run: func(context.Context, []string) (proc.Result, error) {
-		if err := os.MkdirAll(filepath.Join(w, "x"), 0o755); err != nil {
-			t.Error(err)
-		}
-		if err := os.Symlink(outside, filepath.Join(w, "x", ".git")); err != nil {
-			t.Error(err)
-		}
-		return proc.Result{}, nil
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	if _, err := c.Run(context.Background(), w, "true"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if sfxExists(filepath.Join(w, "x", ".git")) {
-		t.Fatal("ссылка .git, созданная командой, не удалена")
-	}
-	if !sfxExists(filepath.Join(outside, "config")) {
-		t.Fatal("удалена цель ссылки, а не сама ссылка")
-	}
-}
-
-func TestSfxSwappedDirKeepsOldGitRemovesNew(t *testing.T) {
-	w := t.TempDir()
-	sfxWrite(t, filepath.Join(w, "sub", ".git", "config"), "[core]\n\t; прежний\n")
-	stub := &sbxStub{run: func(context.Context, []string) (proc.Result, error) {
-		if err := os.Rename(filepath.Join(w, "sub"), filepath.Join(w, "old")); err != nil {
-			t.Error(err)
-		}
-		sfxWrite(t, filepath.Join(w, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/pwned\n")
-		return proc.Result{}, nil
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	if _, err := c.Run(context.Background(), w, "true"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if sfxExists(filepath.Join(w, "sub", ".git")) {
-		t.Fatal("новая запись на прежнем пути не удалена")
-	}
-	data, err := os.ReadFile(filepath.Join(w, "old", ".git", "config"))
-	if err != nil || !strings.Contains(string(data), "прежний") {
-		t.Fatalf("прежняя запись, переехавшая вместе с каталогом, должна остаться: %v", err)
-	}
-}
-
 func TestSfxSymlinkGitIsErrorBeforeRuntime(t *testing.T) {
 	w := t.TempDir()
 	if err := os.Symlink(t.TempDir(), filepath.Join(w, ".git")); err != nil {
@@ -242,26 +139,6 @@ func TestSfxUnreadableDirIsErrorBeforeRuntime(t *testing.T) {
 	if n := len(stub.snapshot()); n != 0 {
 		t.Fatalf("рантайм вызван %d раз", n)
 	}
-}
-
-func TestSfxCancelStillRemovesCreatedGit(t *testing.T) {
-	w := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	stub := &sbxStub{run: func(ctx context.Context, _ []string) (proc.Result, error) {
-		sfxWrite(t, filepath.Join(w, "x", ".git", "config"), "[core]\n")
-		cancel()
-		<-ctx.Done()
-		return proc.Result{ExitCode: -1}, ctx.Err()
-	}}
-	c := sbxNew(t, sbxOptions(stub))
-	_, err := c.Run(ctx, w, "sh", "-c", "sleep 60")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("ошибка отмены: %v", err)
-	}
-	if sfxExists(filepath.Join(w, "x", ".git")) {
-		t.Fatal("после отмены запись .git, созданная командой, не удалена")
-	}
-	sbxRemoval(t, stub.snapshot())
 }
 
 func TestSfxProxyVariablesAreBlank(t *testing.T) {

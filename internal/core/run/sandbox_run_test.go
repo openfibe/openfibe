@@ -330,13 +330,12 @@ func rsbxCheck(rep *DoctorReport, name string) (DoctorCheck, bool) {
 }
 
 func TestDoctorSandboxReady(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte("package demo\n\nfunc Add(a, b int) int { return a + b }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Гейт doctor в песочнице идёт во временной рабочей копии HEAD, а не в корне
+	// репозитория (design §10): каталог команды можно увести в карантин.
+	repoDir := initDemoRepo(t)
 	env := &rsbxEnv{}
 	rep := NewEngine(winnerExec(), uxProber()).DoctorWith(context.Background(), DoctorOptions{
-		RepoRoot:    dir,
+		RepoRoot:    repoDir,
 		Config:      testConfig(),
 		GateCmd:     rsbxGateCmd,
 		GateTimeout: time.Minute,
@@ -347,12 +346,22 @@ func TestDoctorSandboxReady(t *testing.T) {
 		t.Fatalf("проверка sandbox: %+v (есть=%v)", sb, ok)
 	}
 	g, ok := rsbxCheck(rep, "gate")
-	if !ok || !g.OK || !strings.Contains(g.Details, "passed=true") {
-		t.Fatalf("гейт doctor должен пройти через среду (на машине он красный): %+v (есть=%v)", g, ok)
+	if !ok || !g.OK || !strings.Contains(g.Details, "запускается") {
+		t.Fatalf("гейт doctor должен пройти через среду: %+v (есть=%v)", g, ok)
 	}
 	calls := env.snapshot()
-	if len(calls) != 1 || calls[0].dir != dir || !slices.Equal(calls[0].args, []string{"-c", rsbxGateCmd}) {
+	if len(calls) != 1 || !slices.Equal(calls[0].args, []string{"-c", rsbxGateCmd}) {
 		t.Fatalf("вызовы среды: %+v", calls)
+	}
+	real, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls[0].dir == repoDir || calls[0].dir == real {
+		t.Fatalf("гейт doctor --sandbox запущен в корне репозитория, а не во временной рабочей копии: %s", calls[0].dir)
+	}
+	if _, statErr := os.Stat(calls[0].dir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("временная рабочая копия doctor не удалена: %s (stat: %v)", calls[0].dir, statErr)
 	}
 }
 

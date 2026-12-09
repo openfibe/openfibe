@@ -131,14 +131,29 @@ func TestCmdDoctorSandboxRunsGateInContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gitMeta, gitReal := filepath.Join(repo, ".git"), filepath.Join(real, ".git")
 	for _, line := range cwfCalls(t, log) {
-		if strings.HasPrefix(line, "run ") && strings.HasSuffix(line, "sh -c echo doctor-gate-marker") {
-			if !strings.Contains(line, "-v "+gitMeta+":"+gitMeta+":ro") && !strings.Contains(line, "-v "+gitReal+":"+gitReal+":ro") {
-				t.Fatalf("гейт doctor в контейнере без тома .git только на чтение: %s", line)
-			}
-			return
+		if !strings.HasPrefix(line, "run ") || !strings.HasSuffix(line, "sh -c echo doctor-gate-marker") {
+			continue
 		}
+		fields := strings.Fields(line)
+		wd := ""
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "--workdir" {
+				wd = fields[i+1]
+			}
+		}
+		// Гейт doctor идёт во временной рабочей копии HEAD, не в корне репозитория (design §10).
+		if wd == "" || wd == repo || wd == real {
+			t.Fatalf("гейт doctor --sandbox запущен в корне репозитория: %s", line)
+		}
+		gitMeta := filepath.Join(wd, ".git")
+		if !strings.Contains(line, "-v "+gitMeta+":"+gitMeta+":ro") {
+			t.Fatalf("гейт doctor в контейнере без тома .git только на чтение: %s", line)
+		}
+		if _, statErr := os.Stat(wd); !os.IsNotExist(statErr) {
+			t.Fatalf("временная рабочая копия doctor не удалена: %s", wd)
+		}
+		return
 	}
 	t.Fatalf("гейт fibe doctor --sandbox не ушёл в контейнер: %v", cwfCalls(t, log))
 }
