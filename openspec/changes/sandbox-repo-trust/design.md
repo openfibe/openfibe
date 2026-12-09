@@ -9,7 +9,14 @@
 
 ## §2. Отслеживается ли файл
 
-`func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error)` в `gitx`: `git ls-files -z -- ":(icase).fibe"` в `r.Root`; `true`, если среди путей есть (без учёта регистра, `strings.EqualFold`) `.fibe` (ссылка или подмодуль) или `.fibe/profiles.yaml`. Ошибка git возвращается (`check whether .fibe/profiles.yaml is tracked: %w (%s)`).
+`func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error)` в `gitx`: `git ls-files -z` в `r.Root`, без отбора по пути — отбор git сравнивает имена побайтно, в лучшем случае без регистра ASCII. `true`, если среди путей есть хотя бы один:
+
+- из одной части (ссылка или подмодуль): равен `.fibe` без учёта регистра (`strings.EqualFold`) или на диске это тот же файл, что `.fibe`;
+- из двух частей: то же для `.fibe/profiles.yaml`.
+
+Тот же файл — `os.Lstat` обоих путей от `r.Root` и `os.SameFile`. Пути из трёх частей и длиннее не проверяются и `Lstat` для них не вызывается. Отслеживаемый путь, которого на диске нет, сверяется только по имени. Если нет на диске `.fibe` или `.fibe/profiles.yaml` (`os.ErrNotExist`), сверять не с чем — остаётся имя; другая ошибка их `Lstat` возвращается.
+
+Ошибка git — `check whether .fibe/profiles.yaml is tracked: %w (%s)`, ошибка `Lstat` — `check whether .fibe/profiles.yaml is tracked: %w`.
 
 ## §3. Проверка
 
@@ -27,7 +34,7 @@
 
 ## §4. Источники настроек `claude`
 
-`ExecRequest` получает поле `IgnoreRepoSettings bool`. В `buildInvocation`, ветка не `KindLocalStand`: при `req.Sandbox != nil || req.IgnoreRepoSettings` — `--setting-sources` с пустой строкой отдельным аргументом, иначе `project,local`. Локальная полоса идёт с `--bare`, она хуки и `.mcp.json` не читает (проверено) и не меняется.
+`ExecRequest` получает поле `IgnoreRepoSettings bool`. В `buildInvocation`, ветка не `KindLocalStand`: при `req.Sandbox != nil || req.IgnoreRepoSettings` — `--setting-sources` с пустой строкой отдельным аргументом, иначе `project,local`. Ветка `KindLocalStand`: при том же условии сразу после `--bare` добавляется `--setting-sources user`, иначе флага нет, как прежде. `--bare` не читает хуки и `.mcp.json`, но раздел `env` из `.claude/settings.json` и `.claude/settings.local.json` репозитория применяет; со значением `user` — нет (проверено 2026-12-10 на `claude` 2.1.322 с двумя серверами-заглушками).
 
 Поле ставят два вызова, у которых песочницы в запросе нет:
 

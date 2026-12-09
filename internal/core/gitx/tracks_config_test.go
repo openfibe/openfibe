@@ -73,6 +73,19 @@ func TestTracksFibeConfig(t *testing.T) {
 		{"каталог — подмодуль", func(t *testing.T, dir string) { tcIndex(t, dir, "160000", ".fibe") }, true},
 		{"другой регистр каталога", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".Fibe/profiles.yaml") }, true},
 		{"другой регистр файла", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe/Profiles.YAML") }, true},
+		{"ссылка в другом регистре", func(t *testing.T, dir string) { tcIndex(t, dir, "120000", ".Fibe") }, true},
+		{"файл пользователя рядом с отслеживаемым", func(t *testing.T, dir string) {
+			tcWrite(t, filepath.Join(dir, ".fibe", "notes.md"), "x")
+			tcGit(t, dir, "", "add", "-f", ".fibe/notes.md")
+			tcWrite(t, filepath.Join(dir, ".fibe", "profiles.yaml"), "x")
+		}, false},
+		{"неотслеживаемая ссылка на отслеживаемый каталог", func(t *testing.T, dir string) {
+			tcWrite(t, filepath.Join(dir, "cfg", "profiles.yaml"), "x")
+			tcGit(t, dir, "", "add", "cfg")
+			if err := os.Symlink("cfg", filepath.Join(dir, ".fibe")); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
 		{"другой файл каталога", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe/notes.md") }, false},
 		{"такой же путь глубже", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", "sub/.fibe/profiles.yaml") }, false},
 		{"похожее имя", func(t *testing.T, dir string) { tcIndex(t, dir, "100644", ".fibe-old/profiles.yaml") }, false},
@@ -105,5 +118,53 @@ func TestTracksFibeConfigNotARepo(t *testing.T) {
 	_, err := NewRepo(t.TempDir()).TracksFibeConfig(context.Background())
 	if err == nil || !strings.Contains(err.Error(), ".fibe/profiles.yaml is tracked") {
 		t.Fatalf("вне репозитория git нужна ошибка: %v", err)
+	}
+}
+
+// Другое имя того же файла: APFS отождествляет лигатуру «ﬁ» (U+FB01) и «fi», а git и
+// strings.EqualFold — нет. Там, где файловая система различает имена, проверять нечего.
+func TestTracksFibeConfigSameFileOtherName(t *testing.T) {
+	for _, tc := range []struct {
+		name, tracked string
+		link          bool
+	}{
+		{"каталог", ".\uFB01be/profiles.yaml", false},
+		{"файл", ".fibe/pro\uFB01les.yaml", false},
+		{"ссылка", ".\uFB01be", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tcRepo(t)
+			if tc.link {
+				tcWrite(t, filepath.Join(dir, "cfg", "profiles.yaml"), "x")
+				if err := os.Symlink("cfg", filepath.Join(dir, tc.tracked)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				tcWrite(t, filepath.Join(dir, tc.tracked), "x")
+			}
+			tcGit(t, dir, "", "add", "-f", tc.tracked)
+			if _, err := os.Stat(filepath.Join(dir, ".fibe", "profiles.yaml")); err != nil {
+				t.Skip("файловая система различает эти имена")
+			}
+			if got, err := NewRepo(dir).TracksFibeConfig(context.Background()); err != nil || !got {
+				t.Fatalf("TracksFibeConfig = %v, %v; ожидали true", got, err)
+			}
+		})
+	}
+}
+
+// Не удалось посмотреть на сам конфиг — ошибка, а не «не отслеживается».
+func TestTracksFibeConfigStatError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root читает любой каталог")
+	}
+	dir := tcRepo(t)
+	tcWrite(t, filepath.Join(dir, ".fibe", "profiles.yaml"), "x")
+	if err := os.Chmod(filepath.Join(dir, ".fibe"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, ".fibe"), 0o755) })
+	if _, err := NewRepo(dir).TracksFibeConfig(context.Background()); err == nil || !strings.Contains(err.Error(), ".fibe/profiles.yaml is tracked") {
+		t.Fatalf("нужна ошибка: %v", err)
 	}
 }

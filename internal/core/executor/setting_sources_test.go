@@ -47,14 +47,26 @@ func TestCLISettingSources(t *testing.T) {
 	}
 }
 
-// Локальная полоса идёт с --bare и источников не задаёт, с песочницей и без неё.
-func TestCLILocalStandKeepsBare(t *testing.T) {
+// Локальная полоса идёт с --bare; с песочницей — только с настройками пользователя,
+// иначе env из .claude/settings.json репозитория меняет адрес стенда и программы.
+func TestCLILocalStandSettingSources(t *testing.T) {
 	e := NewCLIExecutor("")
-	req := esbxRequest(ModeImplement, sandbox.Host{})
-	req.Profile = config.Profile{Name: "basalt", Kind: config.KindLocalStand, Family: "qwen", Lane: config.LaneFree, BaseURL: "http://127.0.0.1:8004", Model: "m"}
-	req.IgnoreRepoSettings = true
-	args, _ := e.buildInvocation(req)
-	if !slices.Contains(args, "--bare") || slices.Contains(args, "--setting-sources") {
-		t.Fatalf("локальная полоса: %q", args)
+	for _, mode := range []Mode{ModeImplement, ModeTestOnly, ModeReadOnly} {
+		plain := esbxRequest(mode, nil)
+		plain.Profile = config.Profile{Name: "basalt", Kind: config.KindLocalStand, Family: "qwen", Lane: config.LaneFree, BaseURL: "http://127.0.0.1:8004", Model: "m"}
+		args, _ := e.buildInvocation(plain)
+		if !slices.Contains(args, "--bare") || slices.Contains(args, "--setting-sources") {
+			t.Errorf("%s, без песочницы: %q", mode, args)
+		}
+
+		boxed, ignore := plain, plain
+		boxed.Sandbox = sandbox.Host{}
+		ignore.IgnoreRepoSettings = true
+		for name, req := range map[string]ExecRequest{"песочница": boxed, "IgnoreRepoSettings": ignore} {
+			args, _ := e.buildInvocation(req)
+			if got := settingSources(t, args); got != "user" || !slices.Contains(args, "--bare") {
+				t.Errorf("%s, %s: --setting-sources = %q, аргументы %q", mode, name, got, args)
+			}
+		}
 	}
 }
