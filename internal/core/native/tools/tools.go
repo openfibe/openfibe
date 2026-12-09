@@ -183,7 +183,7 @@ var descriptions = map[string]string{
 	"edit_file":          "Заменить фрагмент old_string на new_string в файле: точная замена, при отсутствии точного вхождения — единственный блок строк без учёта отступов.",
 	"grep":               "Поиск по содержимому файлов рабочей копии регулярным выражением Go; результат — строки путь:номер:текст.",
 	"glob":               "Поиск файлов по шаблону пути; сегмент ** совпадает с любым числом каталогов.",
-	"terminal":           "Исполнить одну команду в корне рабочей копии со сроком; команда исполняется без шелла: кавычки, `$` и шаблоны `*` не поддерживаются, композиции (;, &&, |, >) запрещены, команды — из белого списка.",
+	"terminal":           "Исполнить одну команду в корне рабочей копии со сроком; команда исполняется без шелла: кавычки, `$` и шаблоны `*` не поддерживаются, композиции (;, &&, |, >) запрещены, команды — из белого списка; пути в аргументах — только внутри рабочей копии, файлы секретов недоступны.",
 	"attempt_completion": "Завершить работу агента, сообщив итог.",
 }
 
@@ -732,6 +732,48 @@ var modeWhitelist = map[executor.Mode][]string{
 
 var findBadFlags = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
+// Исключения файлов секретов для рекурсивного поиска: регистронезависимые
+// образцы, чтобы ловить .ENV, server.PEM, X.KEY и на нечувствительной к регистру ФС.
+var grepSecretExcludes = []string{
+	"--exclude=.[eE][nN][vV]", "--exclude=.[eE][nN][vV].*",
+	"--exclude=*.[pP][eE][mM]", "--exclude=*.[kK][eE][yY]",
+	"--exclude=[iI][dD]_[rR][sS][aA]*", "--exclude=[iI][dD]_[eE][dD]25519*", "--exclude=[iI][dD]_[eE][cC][dD][sS][aA]*",
+}
+
+var rgSecretExcludes = []string{
+	"--iglob=!.env", "--iglob=!.env.*", "--iglob=!*.pem", "--iglob=!*.key",
+	"--iglob=!id_rsa*", "--iglob=!id_ed25519*", "--iglob=!id_ecdsa*",
+}
+
+// checkTerminalArgs проверяет слова команды: путь — внутри рабочей копии,
+// секрет — под запретом чтения. Значение флага проверяется только на границу.
+func (s *Set) checkTerminalArgs(words []string) error {
+	write := words[0] == "gofmt"
+	for _, w := range words[1:] {
+		if strings.HasPrefix(w, "-") {
+			if i := strings.Index(w, "="); i >= 0 && w[i+1:] != "" {
+				if _, err := s.resolve(w[i+1:], false); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		abs, err := s.resolve(w, write)
+		if err != nil {
+			return err
+		}
+		// Имя разрешённого пути (у ссылки — имя цели) либо часть после последнего
+		// «:» (git show HEAD:.env): filepath.Base не режет по «:».
+		if isSecret(filepath.Base(abs)) {
+			return fmt.Errorf("файл %q — секрет: чтение запрещено", w)
+		}
+		if i := strings.LastIndex(w, ":"); i >= 0 && isSecret(filepath.Base(w[i+1:])) {
+			return fmt.Errorf("файл %q — секрет: чтение запрещено", w)
+		}
+	}
+	return nil
+}
+
 func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	var in terminalInput
 	if bad := badInput("terminal", input, &in); bad != nil {
@@ -757,6 +799,18 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	if !commandAllowed(words, allow) || hasDangerousFlags(words) {
 		return errRes(fmt.Errorf("команда не разрешена: %q", cmd))
 	}
+	// Слова проверяются у всех команд и до запуска: и на машине, и в песочнице.
+	if err := s.checkTerminalArgs(words); err != nil {
+		return errRes(err)
+	}
+	// У поиска перед аргументами модели встают исключения файлов секретов.
+	args := words[1:]
+	switch words[0] {
+	case "grep":
+		args = append(slices.Clone(grepSecretExcludes), args...)
+	case "rg":
+		args = append(slices.Clone(rgSecretExcludes), args...)
+	}
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,
@@ -766,10 +820,10 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	var res proc.Result
 	var err error
 	if s.sandboxEnv != nil && words[0] != "git" {
-		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], words[1:]...)
+		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], args...)
 	} else {
 		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
-		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
+		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	// Заражение рабочей копии проверяется первым — при любом коде выхода и сроке
@@ -810,17 +864,28 @@ func commandAllowed(words, allow []string) bool {
 	return false
 }
 
+// shortFlagHas — короткий флаг (одно «-») содержит хоть одну из букв.
+func shortFlagHas(w, letters string) bool {
+	return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, letters)
+}
+
 // hasDangerousFlags отклоняет флаги разрешённых команд, которые исполняют
-// программы или пишут файлы: find -exec/-delete, rg --pre*, git --output*.
+// программы, пишут файлы или переходят по ссылкам: find -exec/-delete,
+// rg --pre*/--follow, git --output*, grep -R/-S.
 func hasDangerousFlags(words []string) bool {
 	switch words[0] {
 	case "find":
 		return slices.ContainsFunc(words[1:], func(w string) bool {
 			return slices.Contains(findBadFlags, w)
 		})
+	case "grep":
+		return slices.ContainsFunc(words[1:], func(w string) bool {
+			return w == "--dereference-recursive" || shortFlagHas(w, "RS")
+		})
 	case "rg":
 		return slices.ContainsFunc(words[1:], func(w string) bool {
-			return strings.HasPrefix(w, "--pre") || strings.HasPrefix(w, "--hostname-bin")
+			return strings.HasPrefix(w, "--pre") || strings.HasPrefix(w, "--hostname-bin") ||
+				w == "--follow" || shortFlagHas(w, "L")
 		})
 	case "git":
 		return slices.ContainsFunc(words[1:], func(w string) bool { return strings.HasPrefix(w, "--output") })
