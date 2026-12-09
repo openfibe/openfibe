@@ -24,19 +24,31 @@ var xlTranslated = []string{
 	"internal/core/executor",
 	"internal/core/gate",
 	"internal/core/gitx",
+	"internal/core/planner",
 	"internal/core/proc",
 	"internal/core/sandbox",
+	"internal/core/selector",
 	"internal/core/skills",
 	"internal/core/stand",
 	"internal/core/store",
+	"internal/core/swarm",
+	"internal/core/testauthor",
 }
 
 // xlModelText — места «текст для модели»: путь файла (от корня репозитория) → имена
 // объявлений верхнего уровня (функция, метод как Тип.Метод, переменная, константа, тип)
 // либо "*" для файла целиком. Литералы с кириллицей допустимы только здесь.
 var xlModelText = map[string][]string{
+	// Схема и промпт планировщика, подсказки классов.
+	"internal/core/planner/planner.go": {"schema", "BuildPrompt", "classHints"},
+	// Промпты автора зондов и судьи.
+	"internal/core/selector/selector.go": {"probeAuthorPrompt", "buildJudgePrompt"},
 	// Заголовок блока скиллов в тексте задачи — его читает модель.
 	"internal/core/skills/skills.go": {"skillBlockHeader"},
+	// Ракурсы роя и заголовок замечаний предыдущей проверки.
+	"internal/core/swarm/swarm.go": {"LensInstruction", "repairFeedbackHeader"},
+	// Промпт автора тестов.
+	"internal/core/testauthor/testauthor.go": {"authorPrompt"},
 }
 
 // xlFinding — литерал с кириллицей вне разрешённых объявлений.

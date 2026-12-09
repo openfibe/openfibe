@@ -347,7 +347,7 @@ func TestRunTaskTestAuthorPaidFallbackAccepted(t *testing.T) {
 	if len(atts) != 2 {
 		t.Fatalf("ожидали две попытки, получили %v", atts)
 	}
-	if atts[0]["accepted"] != false || !strings.Contains(fmt.Sprint(atts[0]["failure"]), "новых тестов нет") || atts[0]["lane"] != "free" {
+	if atts[0]["accepted"] != false || !strings.Contains(fmt.Sprint(atts[0]["failure"]), "no new tests") || atts[0]["lane"] != "free" {
 		t.Fatalf("первая попытка: %v", atts[0])
 	}
 	if atts[1]["accepted"] != true || atts[1]["lane"] != "paid" {

@@ -70,7 +70,7 @@ func TestProbeJudgeUnavailableVariants(t *testing.T) {
 	}
 	v, err = selector.Judge(context.Background(), repo,
 		&probeExec{res: executor.ExecResult{TimedOut: true, ExitCode: -1}}, opts)
-	if v != nil || !errors.Is(err, selector.ErrAgentUnavailable) || !strings.Contains(err.Error(), "таймаут") {
+	if v != nil || !errors.Is(err, selector.ErrAgentUnavailable) || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("TimedOut: получили %+v, %v", v, err)
 	}
 }

@@ -36,13 +36,13 @@ func TestJudgeNonZeroExitWithoutJSONIsUnavailable(t *testing.T) {
 			if err == nil || !errors.Is(err, ErrAgentUnavailable) {
 				t.Fatalf("код выхода 1 без JSON должен давать ErrAgentUnavailable, получили v=%+v err=%v", v, err)
 			}
-			if !strings.Contains(err.Error(), "код выхода 1") {
+			if !strings.Contains(err.Error(), "exit code 1") {
 				t.Fatalf("причина должна называть код выхода: %v", err)
 			}
 			if text != "" && !strings.Contains(err.Error(), text) {
 				t.Fatalf("причина должна содержать текст ответа: %v", err)
 			}
-			if strings.Contains(err.Error(), "разбор JSON") {
+			if strings.Contains(err.Error(), "parse judge JSON") {
 				t.Fatalf("недоступность не должна выглядеть ошибкой разбора: %v", err)
 			}
 		})

@@ -20,7 +20,7 @@ func TestProbe02SyntaxErrorEmptyPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "синтаксическая ошибка") {
+	if a.Accepted || !strings.Contains(a.Failure, "syntax error") {
 		t.Fatalf("ожидали синтаксическую ошибку: %v %q", a.Accepted, a.Failure)
 	}
 	if a.Patch != "" || a.CommitSHA != "" {

@@ -61,7 +61,7 @@ func TestRunSymlinkTestOnlyIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ссылка вместо теста — не системная ошибка: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "новых тестов нет") {
+	if a.Accepted || !strings.Contains(a.Failure, "no new tests") {
 		t.Fatalf("единственная «тестовая» ссылка не учитывается — отказ «новых тестов нет», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	if contains(a.Files, "x_test.go") || !contains(a.IgnoredFiles, "x_test.go") {
@@ -166,7 +166,7 @@ func TestRunGateRejectedKeepsPatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "не падают") {
+	if a.Accepted || !strings.Contains(a.Failure, "do not fail") {
 		t.Fatalf("зелёный тест — отказ, получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	if a.CommitSHA != "" {
