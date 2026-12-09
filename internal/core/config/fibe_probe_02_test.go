@@ -22,7 +22,7 @@ func TestProbeJournalMinNOnlyKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(g, "profiles.yaml"), []byte("journal_min_n: -1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.Load(g, ""); err == nil || !strings.Contains(err.Error(), "journal_min_n должен быть неотрицательным: -1") {
+	if _, err := config.Load(g, ""); err == nil || !strings.Contains(err.Error(), "journal_min_n must not be negative: -1") {
 		t.Fatalf("%v", err)
 	}
 }

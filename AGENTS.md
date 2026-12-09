@@ -1,33 +1,33 @@
-# Правила репозитория OpenFibe (`AGENTS.md`)
+# OpenFibe repository rules (`AGENTS.md`)
 
-Этот файл обязателен для всех агентов (планировщика, локального роя `Qwen 4 35B-A3B`, `test_author`, `probe_author`, `judge` и ревьюеров).
+This file is binding for every agent: the planner, the local swarm (`Qwen 4 35B-A3B`), `test_author`, `probe_author`, `judge` and the reviewers.
 
-## 1. Архитектура и границы пакетов
-- Язык: **Go** (модуль `github.com/openfibe/openfibe`, один статический бинарник без cgo; SQLite через `modernc.org/sqlite`).
-- **Library-first:** вся бизнес-логика живёт в `internal/core/...` и **никогда** не зависит от `cmd/fibe`, CLI-флагов, stdout/stderr или ANSI-рендеринга. `cmd/fibe` — тонкая оболочка.
-- **Ручной DI без кодогенерации (`google/wire` не используется):** узкие интерфейсы объявляются на стороне потребителя, зависимости передаются явно через конструкторы `New(...)`, сборка графа живёт в композиционном корне (`internal/core/run`), никаких пакетных синглтонов и `init()`.
-- Все публичные методы `internal/core` возвращают **типизированные структуры** (DAG плана, результаты кандидатов, хунки диффов, матрицу зондов, JSON-вердикт судьи, строки журнала) — никакого предотрендеренного текста.
-- Граница исполнителей: `Executor.Run(ctx, ExecRequest) (ExecResult, error)`.
+## 1. Architecture and package boundaries
+- Language: **Go** (module `github.com/openfibe/openfibe`, a single static binary without cgo; SQLite through `modernc.org/sqlite`).
+- **Library-first:** all business logic lives in `internal/core/...` and **never** depends on `cmd/fibe`, CLI flags, stdout/stderr or ANSI rendering. `cmd/fibe` is a thin shell.
+- **Manual DI without code generation (`google/wire` is not used):** narrow interfaces are declared on the consumer side, dependencies are passed explicitly through `New(...)` constructors, the graph is assembled in the composition root (`internal/core/run`); no package-level singletons and no `init()`.
+- Every public method of `internal/core` returns **typed structures** (the plan DAG, candidate results, diff hunks, the probe matrix, the judge's JSON verdict, journal rows) — never pre-rendered text.
+- The executor boundary: `Executor.Run(ctx, ExecRequest) (ExecResult, error)`.
 
-## 2. Ненарушаемые инварианты продукта
-1. **Протокол `RED → GREEN`:** для `bugfix`/`feature` гейт обязан быть **RED** на базовом коммите с замороженными тестами до старта кандидатов. Исключение — только явный `gate_mode: regression` (рефакторинг).
-2. **Заморозка тестов (`Hash Lock`):** существующие `*_test.go`, `testdata/**` и `--frozen-tests` фиксируются по SHA-256. Их изменение/удаление кандидатом = мгновенная дисквалификация `DQ_TEST_TAMPERED`.
-3. **Никакого `min(diff_lines)` для выбора победителя** (11/11 анти-выборов в эксперименте).
-4. **Правило `Cross-Family`:** ни одна проверяющая роль (`critic`, `judge`, `probe_author`, `reviewer`) не может принадлежать тому же `family`, что автор проверяемого кода.
-5. **Одиночный локальный критик не имеет права жёсткого `veto`.**
-6. **Не более 1 платной эскалации на задачу**; автоматическое слияние в `dev`/`main` запрещено.
+## 2. Product invariants that must not be broken
+1. **The `RED → GREEN` protocol:** for `bugfix`/`feature` the gate must be **RED** on the base commit with the frozen tests before candidates start. The only exception is an explicit `gate_mode: regression` (refactoring).
+2. **Frozen tests (`Hash Lock`):** existing `*_test.go`, `testdata/**` and `--frozen-tests` are pinned by SHA-256. A candidate that changes or deletes them is disqualified at once with `DQ_TEST_TAMPERED`.
+3. **Never pick the winner by `min(diff_lines)`** (11 wrong picks out of 11 in the experiment).
+4. **The `Cross-Family` rule:** no checking role (`critic`, `judge`, `probe_author`, `reviewer`) may belong to the same `family` as the author of the code it checks.
+5. **A single local critic has no hard `veto`.**
+6. **At most 1 paid escalation per task**; automatic merging into `dev`/`main` is forbidden.
 
-## 3. Протокол работы со спеками и решениями
-- **Спеки — источник истины.** Перед реализацией задачи должен существовать change в `openspec/changes/<name>/` (или актуальная спека в `openspec/specs/`).
-- Если в ходе реализации или прогонов обнаружен новый факт, ограничение стенда или требуется изменить контракт:
-  1. обновить соответствующую спеку в `openspec/changes/...` или `openspec/specs/...`,
-  2. при изменении инварианта верхнего уровня — обновить [2026-12-03-openfibe-design.md](2026-12-03-openfibe-design.md),
-  3. записать краткую запись с причиной в [DECISIONS.md](DECISIONS.md).
-- Не оставлять принятые изменения контрактов «только в чате».
+## 3. Working with specs and decisions
+- **Specs are the source of truth.** Before a task is implemented, a change must exist in `openspec/changes/<name>/` (or an up-to-date spec in `openspec/specs/`).
+- When implementation or a run reveals a new fact or a limit of the model server, or a contract has to change:
+  1. update the spec in `openspec/changes/...` or `openspec/specs/...`,
+  2. if a top-level invariant changes, update [2026-12-03-openfibe-design.md](2026-12-03-openfibe-design.md),
+  3. add a short entry with the reason to [DECISIONS.md](DECISIONS.md).
+- Never leave an accepted contract change "only in the chat".
 
-## 4. Код, тесты и стиль Go
-- Все изменения обязаны проходить `go build ./... && go vet ./... && go test -count=1 ./...`.
-- Детерминированная логика (`validator`, `gate`, `gitx`, `selector`, `scheduler`, `store`) тестируется быстрыми юнит- и интеграционными тестами на `t.TempDir()` и стабах `Executor` — **без GPU и без внешней сети**.
-- Внешние процессы запускаются в собственной группе процессов (`Setpgid: true`) и завершаются сигналом всей группе (`TERM`, затем `KILL`) по отмене `context.Context` — никаких подвисших дочерних процессов.
-- Ошибки заворачиваются через `fmt.Errorf("...: %w", err)`, без проглатывания.
-- Комментарии и тексты ошибок в проекте — на русском языке, лаконично и по существу (как в спеках и дизайне).
+## 4. Code, tests and Go style
+- Every change must pass `go build ./... && go vet ./... && go test -count=1 ./...`.
+- Deterministic logic (`validator`, `gate`, `gitx`, `selector`, `scheduler`, `store`) is covered by fast unit and integration tests on `t.TempDir()` and `Executor` stubs — **no GPU and no external network**.
+- External processes start in their own process group (`Setpgid: true`) and are stopped by a signal to the whole group (`TERM`, then `KILL`) when the `context.Context` is cancelled — no stray child processes.
+- Errors are wrapped with `fmt.Errorf("...: %w", err)` and never swallowed.
+- **Language.** Messages and error texts shown to the user are written in English: lower-case first letter, no trailing period, the action first (`create worktree directory: %w`). Code comments and specs (`openspec/`) are written in Russian, short and to the point. Texts sent to a model (prompts, tool descriptions and tool results) keep the language they have. The guard test `cmd/fibe/message_language_test.go` enforces the rule for message literals.

@@ -138,7 +138,7 @@ func TestFix1TerminalLaunchFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, call(t, s, "terminal", map[string]any{"command": "zz-no-such-program"}), "запуск")
+	wantErr(t, call(t, s, "terminal", map[string]any{"command": "zz-no-such-program"}), "start zz-no-such-program")
 }
 
 func TestFix1SecretsCaseInsensitive(t *testing.T) {

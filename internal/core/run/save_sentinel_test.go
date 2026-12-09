@@ -93,7 +93,7 @@ func TestRunTaskStepErrorSaveFailureIsSentinel(t *testing.T) {
 	}}
 	_, err := NewEngine(ex, uxProber()).RunTask(context.Background(), uxSpec(repoDir, taskID))
 	assertSaveSentinel(t, err)
-	if !strings.Contains(err.Error(), "уже существует") {
+	if !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("исходная ошибка сборки ветки не должна теряться, получили %v", err)
 	}
 }
@@ -115,7 +115,7 @@ func TestRunTaskStepErrorWithoutSaveFailureIsNotSentinel(t *testing.T) {
 		return executor.ExecResult{ExitCode: 0}, nil
 	}}
 	_, err := NewEngine(ex, uxProber()).RunTask(context.Background(), uxSpec(repoDir, taskID))
-	if err == nil || !strings.Contains(err.Error(), "уже существует") {
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("ожидали ошибку сборки ветки, получили %v", err)
 	}
 	if errors.Is(err, ErrSaveArtifacts) {
