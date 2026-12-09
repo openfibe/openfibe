@@ -25,6 +25,7 @@ import (
 type Repo struct {
 	Root string
 	wtMu sync.Mutex // сериализует команды git worktree этого репозитория
+	exMu sync.Mutex // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
 }
 
 // NewRepo создаёт обёртку над git-репозиторием в root.
@@ -57,6 +58,9 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 	}
 
 	wtDir := filepath.Join(r.Root, ".fibe", "wt", taskID+"-frozenbase")
+	if err := r.excludeFibeDir(ctx); err != nil {
+		return "", "", err
+	}
 	_ = os.RemoveAll(wtDir)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
@@ -152,6 +156,9 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	}
 
 	wtDir := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-"+opts.Name)
+	if err := r.excludeFibeDir(ctx); err != nil {
+		return "", "", err
+	}
 	_ = os.RemoveAll(wtDir) // остаток прошлого прогона с тем же --id не мешает
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return "", "", fmt.Errorf("создание каталога worktree: %w", err)
@@ -226,6 +233,9 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 	}
 
 	wsPath := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-"+opts.Name)
+	if err := r.excludeFibeDir(ctx); err != nil {
+		return nil, err
+	}
 	_ = os.RemoveAll(wsPath)
 	if err := os.MkdirAll(filepath.Dir(wsPath), 0o755); err != nil {
 		return nil, fmt.Errorf("создание каталога .fibe/wt: %w", err)
@@ -600,6 +610,9 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 	}
 
 	wtDir := filepath.Join(r.Root, ".fibe", "wt", opts.TaskID+"-result")
+	if err := r.excludeFibeDir(ctx); err != nil {
+		return "", 0, err
+	}
 	_ = os.RemoveAll(wtDir)
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return "", 0, fmt.Errorf("создание каталога result worktree: %w", err)
@@ -680,6 +693,63 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 		return "", 0, fmt.Errorf("создание ветки %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return branchName, commits, nil
+}
+
+// excludeFibeDir дописывает «.fibe/» в info/exclude репозитория, если каталог ещё не исключён:
+// git не заходит в него при status, add -A и stash -u, а вложенные репозитории под .fibe/
+// остаются неразвитыми. Путь файла отдаёт сам git (связанная рабочая копия — общий каталог).
+// Если каталог уже исключён строкой «.fibe/» или «.fibe» (пробелы по краям не в счёт; строки
+// с якорем «/.fibe/» и «/.fibe» не считаются — корень может быть подкаталогом рабочего
+// дерева), файл не открывается на запись и не меняется. Прежнее содержимое сохраняется байт
+// в байт; дозапись одним Write атомарна в рамках O_APPEND.
+func (r *Repo) excludeFibeDir(ctx context.Context) error {
+	r.exMu.Lock()
+	defer r.exMu.Unlock()
+
+	res, err := r.git(ctx, r.Root, "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return fmt.Errorf("определение пути info/exclude: %w", err)
+	}
+	exPath := strings.TrimSpace(string(res.Stdout))
+	if !filepath.IsAbs(exPath) {
+		exPath = filepath.Join(r.Root, exPath)
+	}
+	fail := func(e error) error {
+		return fmt.Errorf("не удалось исключить .fibe/ в %s: %w", exPath, e)
+	}
+
+	data, readErr := os.ReadFile(exPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fail(readErr)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed == ".fibe/" || trimmed == ".fibe" {
+			return nil // уже исключён: файл не трогаем (может быть без права записи)
+		}
+	}
+
+	// Прежняя строка без завершающего перевода строки — сначала добавляем перевод.
+	var addition []byte
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		addition = append(addition, '\n')
+	}
+	addition = append(addition, "# fibe\n.fibe/\n"...)
+
+	if err := os.MkdirAll(filepath.Dir(exPath), 0o755); err != nil {
+		return fail(err)
+	}
+	f, err := os.OpenFile(exPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := f.Write(addition); err != nil {
+		_ = f.Close()
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		return fail(err)
+	}
+	return nil
 }
 
 // addWorktree очищает устаревшие регистрации и создаёт рабочую копию dir на коммите sha.
