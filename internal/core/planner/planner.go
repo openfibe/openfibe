@@ -110,15 +110,15 @@ type Policy struct {
 func CheckPolicy(p Plan, pol Policy) []error {
 	var errs []error
 	if p.GateMode == "regression" && (p.Class == "bugfix" || p.Class == "feature") {
-		errs = append(errs, fmt.Errorf("gate_mode: regression недопустим для класса %s — нужен red_green (RED на базе)", p.Class))
+		errs = append(errs, fmt.Errorf("gate_mode: regression is not allowed for class %s — red_green is required (RED on the base)", p.Class))
 	}
 	if cmd := strings.TrimSpace(p.GateCmd); cmd != "" {
 		want := strings.TrimSpace(pol.ConfigGateCmd)
 		switch {
 		case want == "":
-			errs = append(errs, errors.New("gate_cmd: в конфигурации нет gate_cmd — задайте гейт через pkgs"))
+			errs = append(errs, errors.New("gate_cmd: the config has no gate_cmd — set the gate through pkgs"))
 		case cmd != want:
-			errs = append(errs, fmt.Errorf("gate_cmd: допустим только gate_cmd конфигурации %q", want))
+			errs = append(errs, fmt.Errorf("gate_cmd: only the config gate_cmd %q is allowed", want))
 		}
 	}
 	return errs
@@ -130,7 +130,7 @@ func Validate(p Plan, repoDir string) []error {
 	var errs []error
 	// 1. class: непустой и из перечня журнала.
 	if strings.TrimSpace(p.Class) == "" {
-		errs = append(errs, errors.New("class: класс задачи обязателен"))
+		errs = append(errs, errors.New("class: task class is required"))
 	} else if err := store.ValidateClass(p.Class); err != nil {
 		errs = append(errs, fmt.Errorf("class: %w", err))
 	}
@@ -138,22 +138,22 @@ func Validate(p Plan, repoDir string) []error {
 	switch {
 	case p.Workflow == WorkflowBestOfN:
 	case containsString(DesignWorkflows, p.Workflow):
-		errs = append(errs, fmt.Errorf("workflow: узел %q не поддерживается в этой версии (поддерживается: best_of_n)", p.Workflow))
+		errs = append(errs, fmt.Errorf("workflow: node %q is not supported in this version (supported: best_of_n)", p.Workflow))
 	default:
-		errs = append(errs, fmt.Errorf("workflow: неизвестный узел %q", p.Workflow))
+		errs = append(errs, fmt.Errorf("workflow: unknown node %q", p.Workflow))
 	}
 	// 3. gate_mode: только red_green или regression.
 	if p.GateMode != "red_green" && p.GateMode != "regression" {
-		errs = append(errs, fmt.Errorf("gate_mode: ожидается red_green или regression, получено %q", p.GateMode))
+		errs = append(errs, fmt.Errorf("gate_mode: expected red_green or regression, got %q", p.GateMode))
 	}
 	// 4. гейт: ровно одно из непустого pkgs и непустого gate_cmd.
 	hasPkgs := len(p.Pkgs) > 0
 	hasCmd := strings.TrimSpace(p.GateCmd) != ""
 	switch {
 	case hasPkgs && hasCmd:
-		errs = append(errs, errors.New("гейт: задайте либо pkgs, либо gate_cmd, а не оба"))
+		errs = append(errs, errors.New("gate: set either pkgs or gate_cmd, not both"))
 	case !hasPkgs && !hasCmd:
-		errs = append(errs, errors.New("гейт: нужен pkgs или gate_cmd"))
+		errs = append(errs, errors.New("gate: pkgs or gate_cmd is required"))
 	}
 	// 5. каждый пакет — относительный путь внутри репозитория с .go-файлами.
 	for _, pkg := range p.Pkgs {
@@ -163,7 +163,7 @@ func Validate(p Plan, repoDir string) []error {
 	}
 	// 6. task: текст задачи для роя непуст.
 	if strings.TrimSpace(p.Task) == "" {
-		errs = append(errs, errors.New("task: текст задачи для роя пуст"))
+		errs = append(errs, errors.New("task: swarm task text is empty"))
 	}
 	return errs
 }
@@ -174,15 +174,15 @@ func Validate(p Plan, repoDir string) []error {
 // .git, .fibe, vendor, testdata), иначе — прямо в каталоге.
 func validatePkg(pkg, repoDir string) error {
 	if !strings.HasPrefix(pkg, "./") {
-		return errors.New("пакет должен начинаться с ./")
+		return errors.New("package must start with ./")
 	}
 	for _, seg := range strings.Split(filepath.ToSlash(pkg), "/") {
 		if seg == ".." {
-			return errors.New("пакет не должен содержать сегмента ..")
+			return errors.New("package must not contain a .. segment")
 		}
 	}
 	if strings.Contains(pkg, " ") || strings.ContainsAny(pkg, forbiddenPkgChars) || !pkgCharsRe.MatchString(pkg) {
-		return fmt.Errorf("пакет не должен содержать пробелов и символов, кроме букв, цифр и . _ / - (%s запрещены)", forbiddenPkgChars)
+		return fmt.Errorf("package must not contain spaces or characters other than letters, digits and . _ / - (%s are forbidden)", forbiddenPkgChars)
 	}
 	recursive := strings.HasSuffix(pkg, "/...")
 	dir := filepath.Join(repoDir, strings.TrimSuffix(pkg, "/..."))
@@ -199,18 +199,18 @@ func validatePkg(pkg, repoDir string) error {
 func checkGoFilesFlat(dir string) error {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return errors.New("каталог пакета не найден в репозитории")
+		return errors.New("package directory not found in the repository")
 	}
 	entries, rErr := os.ReadDir(dir)
 	if rErr != nil {
-		return fmt.Errorf("чтение каталога пакета: %w", rErr)
+		return fmt.Errorf("read package directory: %w", rErr)
 	}
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
 			return nil
 		}
 	}
-	return errors.New("в пакете нет .go-файлов")
+	return errors.New("package has no .go files")
 }
 
 // checkGoFilesRecursive проверяет, что в каталоге dir (рекурсивно, пропуская
@@ -218,7 +218,7 @@ func checkGoFilesFlat(dir string) error {
 func checkGoFilesRecursive(dir string) error {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return errors.New("каталог пакета не найден в репозитории")
+		return errors.New("package directory not found in the repository")
 	}
 	found := false
 	wErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -239,10 +239,10 @@ func checkGoFilesRecursive(dir string) error {
 		return nil
 	})
 	if wErr != nil && !found {
-		return fmt.Errorf("чтение каталога пакета: %w", wErr)
+		return fmt.Errorf("read package directory: %w", wErr)
 	}
 	if !found {
-		return errors.New("в пакете нет .go-файлов")
+		return errors.New("package has no .go files")
 	}
 	return nil
 }
@@ -263,16 +263,16 @@ func Parse(res executor.ExecResult) (Plan, error) {
 	if len(res.StructuredOutput) > 0 {
 		var p Plan
 		if err := json.Unmarshal(res.StructuredOutput, &p); err != nil {
-			return Plan{}, fmt.Errorf("разбор структурированного ответа планировщика: %w", err)
+			return Plan{}, fmt.Errorf("parse structured planner response: %w", err)
 		}
 		return p, nil
 	}
 	if strings.TrimSpace(res.ResultText) == "" {
-		return Plan{}, errors.New("планировщик вернул пустой ответ")
+		return Plan{}, errors.New("planner returned an empty response")
 	}
 	var p Plan
 	if err := json.Unmarshal([]byte(res.ResultText), &p); err != nil {
-		return Plan{}, fmt.Errorf("разбор текстового ответа планировщика: %w", err)
+		return Plan{}, fmt.Errorf("parse text planner response: %w", err)
 	}
 	return p, nil
 }
@@ -392,11 +392,11 @@ func insideRepo(dir, repoDir string) error {
 	}
 	root, err := filepath.EvalSymlinks(repoDir)
 	if err != nil {
-		return fmt.Errorf("разрешение корня репозитория: %w", err)
+		return fmt.Errorf("resolve repository root: %w", err)
 	}
 	rel, err := filepath.Rel(root, real)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("каталог пакета вне репозитория (символическая ссылка наружу)")
+		return errors.New("package directory is outside the repository (symbolic link pointing out)")
 	}
 	return nil
 }

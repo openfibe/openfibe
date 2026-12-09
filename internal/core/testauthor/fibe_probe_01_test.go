@@ -20,7 +20,7 @@ func TestProbe01GateTimeoutKeepsPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "срок") {
+	if a.Accepted || !strings.Contains(a.Failure, "timed out") {
 		t.Fatalf("ожидали отказ по сроку: %v %q", a.Accepted, a.Failure)
 	}
 	if a.CommitSHA != "" {

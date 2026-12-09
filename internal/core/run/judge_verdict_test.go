@@ -125,7 +125,7 @@ func TestRunTaskJudgeNonZeroExitIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("недоступность судьи — штатный исход без ошибки, получили %v", err)
 	}
-	if rep.Status != StatusJudgeUnavailable || !strings.Contains(rep.JudgeUnavailable, "код выхода 1") {
+	if rep.Status != StatusJudgeUnavailable || !strings.Contains(rep.JudgeUnavailable, "exit code 1") {
 		t.Fatalf("ожидали JUDGE_UNAVAILABLE с кодом выхода в причине: status=%s judge_unavailable=%q", rep.Status, rep.JudgeUnavailable)
 	}
 }

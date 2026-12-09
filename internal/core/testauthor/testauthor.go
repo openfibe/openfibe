@@ -65,9 +65,9 @@ type Attempt struct {
 func unavailableReason(res executor.ExecResult) string {
 	reason := strings.TrimSpace(res.ResultText)
 	if reason == "" {
-		reason = "таймаут"
+		reason = "timeout"
 		if !res.TimedOut {
-			reason = "флаг ошибки исполнителя"
+			reason = "executor error flag"
 		}
 	}
 	// Обрезаем по рунам, а не по байтам: кириллический текст не должен
@@ -82,6 +82,25 @@ func unavailableReason(res executor.ExecResult) string {
 // isNewTestPath — путь нового тестового файла: суффикс _test.go или сегмент testdata/.
 func isNewTestPath(slashed string) bool {
 	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
+}
+
+// authorPrompt строит промпт автора воспроизводящих тестов; текст читает модель,
+// поэтому он остаётся русским.
+func authorPrompt(task string) string {
+	return fmt.Sprintf(`Ты — автор воспроизводящих тестов (test_author).
+Напиши падающий тест, воспроизводящий задачу: требуемое поведение ещё не реализовано.
+
+Задача:
+%s
+
+Правила:
+- Создавай только новые файлы *_test.go и новые файлы в testdata/.
+- Существующие файлы не изменяй и не удаляй.
+- Реализацию не пиши.
+- Тест должен падать на текущем коде, потому что требуемого поведения ещё нет.
+- Новые символы называй так, как они названы в задаче.
+- Не запускай git commit.
+- Не создавай символические ссылки.`, task)
 }
 
 // Run выполняет одну попытку test_author. Отклонённая попытка — Accepted == false
@@ -117,26 +136,13 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	})
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()
-		return a, fmt.Errorf("создание рабочей копии %s: %w", name, err)
+		return a, fmt.Errorf("create working copy %s: %w", name, err)
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
 	// 2. Промпт начинается маркером (test_author): тесты-стабы отличают вызов
 	// test_author от probe_author по этой подстроке.
-	prompt := fmt.Sprintf(`Ты — автор воспроизводящих тестов (test_author).
-Напиши падающий тест, воспроизводящий задачу: требуемое поведение ещё не реализовано.
-
-Задача:
-%s
-
-Правила:
-- Создавай только новые файлы *_test.go и новые файлы в testdata/.
-- Существующие файлы не изменяй и не удаляй.
-- Реализацию не пиши.
-- Тест должен падать на текущем коде, потому что требуемого поведения ещё нет.
-- Новые символы называй так, как они названы в задаче.
-- Не запускай git commit.
-- Не создавай символические ссылки.`, opts.TaskPrompt)
+	prompt := authorPrompt(opts.TaskPrompt)
 
 	// 3. Запуск агента.
 	res, err := exec.Run(ctx, executor.ExecRequest{
@@ -153,13 +159,13 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		// Отмена контекста — ошибка вызывающего, а не отказ попытки.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			a.DurationSec = time.Since(start).Seconds()
-			return a, fmt.Errorf("запуск агента test_author прерван: %w", ctxErr)
+			return a, fmt.Errorf("test_author agent interrupted: %w", ctxErr)
 		}
 		// Упавший локальный стенд не должен мешать платной попытке: отказ попытки.
-		return reject(fmt.Sprintf("запуск агента: %v", err))
+		return reject(fmt.Sprintf("run agent: %v", err))
 	}
 	if res.IsError || res.TimedOut {
-		return reject("агент недоступен: " + unavailableReason(res))
+		return reject("agent unavailable: " + unavailableReason(res))
 	}
 
 	// 4. Учитываются только новые файлы *_test.go и testdata/; правки базы и
@@ -167,7 +173,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	changes, err := ws.ChangesSince(ctx, opts.BaseCommit)
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()
-		return a, fmt.Errorf("перечень изменений test_author: %w", err)
+		return a, fmt.Errorf("list test_author changes: %w", err)
 	}
 	ignored := append(append([]string{}, changes.Modified...), changes.Deleted...)
 	fileMap := make(map[string][]byte, len(changes.Added))
@@ -187,7 +193,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		}
 		if rErr != nil {
 			a.DurationSec = time.Since(start).Seconds()
-			return a, fmt.Errorf("чтение нового файла %s: %w", rel, rErr)
+			return a, fmt.Errorf("read new file %s: %w", rel, rErr)
 		}
 		a.Files = append(a.Files, rel)
 		fileMap[rel] = data
@@ -206,7 +212,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		}
 	}
 	if !hasTest {
-		return reject("новых тестов нет")
+		return reject("no new tests")
 	}
 	fset := token.NewFileSet()
 	for _, rel := range a.Files {
@@ -214,7 +220,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 			continue
 		}
 		if _, pErr := parser.ParseFile(fset, rel, fileMap[rel], parser.SkipObjectResolution); pErr != nil {
-			return reject(fmt.Sprintf("синтаксическая ошибка в %s: %v", rel, pErr))
+			return reject(fmt.Sprintf("syntax error in %s: %v", rel, pErr))
 		}
 	}
 
@@ -229,7 +235,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	})
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()
-		return a, fmt.Errorf("коммит тестов test_author: %w", err)
+		return a, fmt.Errorf("commit test_author tests: %w", err)
 	}
 	a.CommitSHA = sha
 	a.Patch = commitPatch
@@ -242,7 +248,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	})
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()
-		return a, fmt.Errorf("создание рабочей копии %s-gate: %w", name, err)
+		return a, fmt.Errorf("create working copy %s-gate: %w", name, err)
 	}
 	defer func() { _ = gateWS.Cleanup(context.Background()) }()
 
@@ -251,16 +257,16 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			a.DurationSec = time.Since(start).Seconds()
-			return a, fmt.Errorf("выполнение гейта test_author прервано: %w", ctxErr)
+			return a, fmt.Errorf("test_author gate interrupted: %w", ctxErr)
 		}
 		a.DurationSec = time.Since(start).Seconds()
-		return a, fmt.Errorf("выполнение гейта попытки test_author: %w", err)
+		return a, fmt.Errorf("run gate of test_author attempt: %w", err)
 	}
 	switch {
 	case gRes.TimedOut:
-		return reject(fmt.Sprintf("гейт не уложился в срок %s", opts.GateTimeout))
+		return reject(fmt.Sprintf("gate timed out after %s", opts.GateTimeout))
 	case gRes.Passed:
-		return reject("тесты не падают на базе: задача не воспроизведена")
+		return reject("tests do not fail on the base: task is not reproduced")
 	}
 
 	a.Accepted = true

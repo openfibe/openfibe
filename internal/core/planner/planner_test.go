@@ -139,7 +139,7 @@ func TestValidateWorkflows(t *testing.T) {
 		p := validPlan()
 		p.Workflow = w
 		errs := Validate(p, repo)
-		if len(errs) != 1 || !strings.Contains(errs[0].Error(), w) || !strings.Contains(errs[0].Error(), "не поддерживается в этой версии") {
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), w) || !strings.Contains(errs[0].Error(), "is not supported in this version") {
 			t.Fatalf("узел %s: ожидали одну ошибку «не поддерживается в этой версии», получили %v", w, errs)
 		}
 	}

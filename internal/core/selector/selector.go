@@ -35,16 +35,16 @@ type AgentExecutor interface {
 
 // ErrAgentUnavailable — сентинел: платный агент вернул отказ (флаг ошибки, в том числе
 // лимит подписки) либо таймаут вместо ответа. Вызывающий различает это через errors.Is.
-var ErrAgentUnavailable = errors.New("агент недоступен")
+var ErrAgentUnavailable = errors.New("agent unavailable")
 
 // agentUnavailableReason возвращает причину отказа платного агента: обрезанный текст
 // ответа либо «таймаут». Используется только при IsError || TimedOut.
 func agentUnavailableReason(res executor.ExecResult) string {
 	reason := strings.TrimSpace(res.ResultText)
 	if reason == "" {
-		reason = "таймаут"
+		reason = "timeout"
 		if !res.TimedOut {
-			reason = "флаг ошибки исполнителя"
+			reason = "executor error flag"
 		}
 	}
 	// Обрезаем по рунам, а не по байтам: кириллический текст не должен
@@ -60,7 +60,7 @@ func agentUnavailableReason(res executor.ExecResult) string {
 // исполнителя без разбираемого ответа: код выхода и текст ответа (обрезанный
 // до 300 рун через agentUnavailableReason), если текст непуст.
 func judgeExitReason(res executor.ExecResult) string {
-	reason := fmt.Sprintf("код выхода %d", res.ExitCode)
+	reason := fmt.Sprintf("exit code %d", res.ExitCode)
 	if strings.TrimSpace(res.ResultText) != "" {
 		reason += ": " + agentUnavailableReason(res)
 	}
@@ -137,7 +137,7 @@ func Deduplicate(candidates []swarm.CandidateResult) []UniqueGroup {
 func SelectCheap(candidates []swarm.CandidateResult) (*JudgeVerdict, error) {
 	groups := Deduplicate(candidates)
 	if len(groups) == 0 {
-		return nil, errors.New("нет ни одного зелёного кандидата")
+		return nil, errors.New("no green candidates")
 	}
 	rank := func(l swarm.Lens) int {
 		switch l {
@@ -162,7 +162,7 @@ func SelectCheap(candidates []swarm.CandidateResult) (*JudgeVerdict, error) {
 		WinnerLabel: best.Label,
 		WinnerIndex: best.Representative.Index,
 		Unjudged:    true,
-		Summary:     fmt.Sprintf("режим --cheap (UNJUDGED): выбран ракурс %s без вызова судьи", best.Representative.Lens),
+		Summary:     fmt.Sprintf("--cheap mode (UNJUDGED): angle %s selected without calling the judge", best.Representative.Lens),
 	}, nil
 }
 
@@ -227,6 +227,23 @@ type ProbeOptions struct {
 	Sandbox sandbox.Env
 }
 
+// probeAuthorPrompt строит промпт автора зондов; текст читает модель, поэтому
+// он остаётся русским.
+func probeAuthorPrompt(task string) string {
+	return fmt.Sprintf(`Ты независимый автор проверочных тестов-зондов (probe_author).
+Напиши дополнительные граничные тесты по условию задачи, не видя реализаций кандидатов.
+
+Задача:
+%s
+
+Правила:
+- Существующие файлы кода и *_test.go НЕ изменяй.
+- Существующие файлы fibe_probe_*_test.go — зонды прошлых задач: их нельзя изменять и удалять; новым файлам давай свободные номера (в пределах каталога).
+- Создай от 2 до 5 отдельных файлов — строго ПО ОДНОМУ ЗОНДУ НА ФАЙЛ с именами вида fibe_probe_01_test.go, fibe_probe_02_test.go в целевом пакете.
+- Предпочитай внешний пакет (package <pkg>_test), опирайся только на публичный API пакета и требования задачи.
+- Не запускай git commit.`, task)
+}
+
 // RunBlindProbes запускает probe_author на чистой базе (без патчей кандидатов),
 // собирает файлы fibe_probe_*_test.go и проверяет каждый файл отдельно на каждом зелёном кандидате.
 func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts ProbeOptions) (*ProbeMatrix, error) {
@@ -240,22 +257,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		BaseCommit: opts.FrozenBase,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("создание worktree для probe_author: %w", err)
+		return nil, fmt.Errorf("create worktree for probe_author: %w", err)
 	}
 	defer func() { _ = probeWS.Cleanup(context.Background()) }()
 
-	prompt := fmt.Sprintf(`Ты независимый автор проверочных тестов-зондов (probe_author).
-Напиши дополнительные граничные тесты по условию задачи, не видя реализаций кандидатов.
-
-Задача:
-%s
-
-Правила:
-- Существующие файлы кода и *_test.go НЕ изменяй.
-- Существующие файлы fibe_probe_*_test.go — зонды прошлых задач: их нельзя изменять и удалять; новым файлам давай свободные номера (в пределах каталога).
-- Создай от 2 до 5 отдельных файлов — строго ПО ОДНОМУ ЗОНДУ НА ФАЙЛ с именами вида fibe_probe_01_test.go, fibe_probe_02_test.go в целевом пакете.
-- Предпочитай внешний пакет (package <pkg>_test), опирайся только на публичный API пакета и требования задачи.
-- Не запускай git commit.`, opts.TaskPrompt)
+	prompt := probeAuthorPrompt(opts.TaskPrompt)
 
 	execRes, err := exec.Run(ctx, executor.ExecRequest{
 		WorkDir: probeWS.Path,
@@ -266,19 +272,19 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		Sandbox: opts.Sandbox,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("запуск probe_author: %w", err)
+		return nil, fmt.Errorf("run probe_author: %w", err)
 	}
 
 	// Отказ платного агента распознаём до разбора и до сбора файлов зондов.
 	if execRes.IsError || execRes.TimedOut {
-		return nil, fmt.Errorf("probe_author недоступен: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
+		return nil, fmt.Errorf("probe_author unavailable: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
 	}
 
 	// Зондами прогона считаются только новые относительно FrozenBase файлы;
 	// правки probe_author в файлах базы игнорируются, но фиксируются в отчёте.
 	changes, err := probeWS.ChangesSince(ctx, opts.FrozenBase)
 	if err != nil {
-		return nil, fmt.Errorf("перечень изменений probe_author: %w", err)
+		return nil, fmt.Errorf("list probe_author changes: %w", err)
 	}
 
 	pm := &ProbeMatrix{
@@ -307,7 +313,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			continue
 		}
 		if rErr != nil {
-			return nil, fmt.Errorf("чтение нового зонда %s: %w", rel, rErr)
+			return nil, fmt.Errorf("read new probe %s: %w", rel, rErr)
 		}
 		rawProbes[rel] = data
 	}
@@ -338,12 +344,12 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			BaseCommit: opts.FrozenBase,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("worktree оценки зондов для c%d: %w", idx, err)
+			return nil, fmt.Errorf("probe evaluation worktree for c%d: %w", idx, err)
 		}
 		candWS[idx] = ws
 		if strings.TrimSpace(g.Representative.Patch) != "" {
 			if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(g.Representative.Patch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
-				return nil, fmt.Errorf("применение патча c%d для оценки зондов: %w", idx, applyErr)
+				return nil, fmt.Errorf("apply patch of c%d for probe evaluation: %w", idx, applyErr)
 			}
 		}
 	}
@@ -407,7 +413,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				// Сбой песочницы — отказ шага зондов, а не «зонд не компилируется»:
 				// иначе исправный зонд молча ушёл бы в skipped_files.
 				if errors.Is(runErr, sandbox.ErrRuntime) {
-					return nil, fmt.Errorf("ячейка зонда %s на c%d: %w", rel, idx, runErr)
+					return nil, fmt.Errorf("probe cell %s on c%d: %w", rel, idx, runErr)
 				}
 				resByCand[idx] = "compile_error"
 				continue
@@ -593,26 +599,9 @@ type JudgeOptions struct {
 	Sandbox sandbox.Env
 }
 
-// Judge запускает кросс-семейного судью в ModeReadOnly внутри чистого базового worktree
-// со всеми анонимизированными диффами бок о бок и возвращает структурированный вердикт.
-func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeOptions) (*JudgeVerdict, error) {
-	if len(opts.Groups) == 0 {
-		return nil, errors.New("нет зелёных кандидатов для судьи")
-	}
-	if err := swarm.ValidateCrossFamily(opts.AuthorFamily, opts.JudgeProfile.Family, "judge"); err != nil {
-		return nil, err
-	}
-
-	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
-		TaskID:     opts.TaskID,
-		Name:       "judge",
-		BaseCommit: opts.FrozenBase,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("создание базового worktree для judge: %w", err)
-	}
-	defer func() { _ = ws.Cleanup(context.Background()) }()
-
+// buildJudgePrompt строит промпт судьи-компаратора; текст читает модель, поэтому
+// он остаётся русским.
+func buildJudgePrompt(opts JudgeOptions, wsPath string) string {
 	var sb strings.Builder
 	sb.WriteString("Ты независимый судья-компаратор решений в Go-репозитории.\n")
 	sb.WriteString("Тесты гейта уже зелёные у всех кандидатов ниже. Твоя задача — сравнить кандидатов бок о бок против условия задачи и правил репозитория (при необходимости читай окружающий код через Read/Grep/Glob в текущем базовом каталоге).\n")
@@ -621,7 +610,7 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 	sb.WriteString(opts.TaskPrompt)
 	sb.WriteString("\n\n")
 
-	if agentsBytes, rErr := os.ReadFile(filepath.Join(ws.Path, "AGENTS.md")); rErr == nil && len(agentsBytes) > 0 {
+	if agentsBytes, rErr := os.ReadFile(filepath.Join(wsPath, "AGENTS.md")); rErr == nil && len(agentsBytes) > 0 {
 		sb.WriteString("Правила репозитория (AGENTS.md):\n")
 		sb.Write(agentsBytes)
 		sb.WriteString("\n\n")
@@ -640,18 +629,44 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		sb.WriteString("\n")
 	}
 
-	labelToIndex := make(map[string]int, len(opts.Groups))
 	for _, g := range opts.Groups {
-		labelToIndex[g.Label] = g.Representative.Index
 		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, g.Representative.Patch))
 	}
 
 	sb.WriteString("Пиши `summary` и `defects` по-русски; `verdict`, `winner`, `status` — значения схемы, не переводи их.\n")
 	sb.WriteString("Если есть хотя бы один кандидат, полностью и корректно решающий задачу без существенных дефектов — верни verdict=\"winner\" и его метку в winner. Если у каждого кандидата есть существенный пропуск или баг — верни verdict=\"all_incomplete\", winner=\"\" и конкретный список дефектов.\n")
 
+	return sb.String()
+}
+
+// Judge запускает кросс-семейного судью в ModeReadOnly внутри чистого базового worktree
+// со всеми анонимизированными диффами бок о бок и возвращает структурированный вердикт.
+func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeOptions) (*JudgeVerdict, error) {
+	if len(opts.Groups) == 0 {
+		return nil, errors.New("no green candidates for the judge")
+	}
+	if err := swarm.ValidateCrossFamily(opts.AuthorFamily, opts.JudgeProfile.Family, "judge"); err != nil {
+		return nil, err
+	}
+
+	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     opts.TaskID,
+		Name:       "judge",
+		BaseCommit: opts.FrozenBase,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create base worktree for judge: %w", err)
+	}
+	defer func() { _ = ws.Cleanup(context.Background()) }()
+
+	labelToIndex := make(map[string]int, len(opts.Groups))
+	for _, g := range opts.Groups {
+		labelToIndex[g.Label] = g.Representative.Index
+	}
+
 	execRes, err := exec.Run(ctx, executor.ExecRequest{
 		WorkDir:    ws.Path,
-		Prompt:     sb.String(),
+		Prompt:     buildJudgePrompt(opts, ws.Path),
 		Profile:    opts.JudgeProfile,
 		Mode:       executor.ModeReadOnly,
 		JSONSchema: JudgeJSONSchema,
@@ -659,12 +674,12 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		Sandbox:    opts.Sandbox,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("вызов судьи: %w", err)
+		return nil, fmt.Errorf("call judge: %w", err)
 	}
 
 	// Отказ платного агента (в том числе лимит подписки) — недоступность судьи, а не разбор JSON.
 	if execRes.IsError || execRes.TimedOut {
-		return nil, fmt.Errorf("судья недоступен: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
+		return nil, fmt.Errorf("judge unavailable: %w: %s", ErrAgentUnavailable, agentUnavailableReason(execRes))
 	}
 
 	raw := execRes.StructuredOutput
@@ -677,9 +692,9 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		// сбитая авторизация: исполнитель возвращает такой исход без флага ошибки),
 		// а не ошибка разбора. Разобравшийся ответ принимается при любом коде.
 		if execRes.ExitCode != 0 {
-			return nil, fmt.Errorf("судья недоступен: %w: %s", ErrAgentUnavailable, judgeExitReason(execRes))
+			return nil, fmt.Errorf("judge unavailable: %w: %s", ErrAgentUnavailable, judgeExitReason(execRes))
 		}
-		return nil, fmt.Errorf("разбор JSON-вердикта судьи: %w (сырой ответ: %s)", err, string(raw))
+		return nil, fmt.Errorf("parse judge JSON verdict: %w (raw response: %s)", err, string(raw))
 	}
 	v.ExecResult = execRes
 
@@ -687,13 +702,13 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 	case "winner":
 		idx, ok := labelToIndex[v.WinnerLabel]
 		if !ok {
-			return nil, fmt.Errorf("судья вернул неизвестную метку победителя %q", v.WinnerLabel)
+			return nil, fmt.Errorf("judge returned unknown winner label %q", v.WinnerLabel)
 		}
 		v.WinnerIndex = idx
 	case "all_incomplete":
 		v.WinnerIndex = 0
 	default:
-		return nil, fmt.Errorf("некорректный verdict судьи: %q", v.Verdict)
+		return nil, fmt.Errorf("invalid judge verdict: %q", v.Verdict)
 	}
 
 	return &v, nil

@@ -303,7 +303,7 @@ func TestRunRejectsNoNewTests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "новых тестов нет") {
+	if a.Accepted || !strings.Contains(a.Failure, "no new tests") {
 		t.Fatalf("без новых тестов — отказ «новых тестов нет», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	if gateRan(marker) {
@@ -322,7 +322,7 @@ func TestRunRejectsTestdataOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "новых тестов нет") {
+	if a.Accepted || !strings.Contains(a.Failure, "no new tests") {
 		t.Fatalf("только testdata без *_test.go — отказ «новых тестов нет», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 }
@@ -334,7 +334,7 @@ func TestRunRejectsGitignoredTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "новых тестов нет") {
+	if a.Accepted || !strings.Contains(a.Failure, "no new tests") {
 		t.Fatalf("тест под .gitignore не учитывается — отказ «новых тестов нет», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 }
@@ -350,7 +350,7 @@ func TestRunRejectsSyntaxError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "синтаксическая ошибка") || !strings.Contains(a.Failure, "pkg/bad_test.go") {
+	if a.Accepted || !strings.Contains(a.Failure, "syntax error") || !strings.Contains(a.Failure, "pkg/bad_test.go") {
 		t.Fatalf("синтаксическая ошибка — отказ с путём файла, получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	if gateRan(marker) {
@@ -368,7 +368,7 @@ func TestRunRejectsGreenTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "не падают") {
+	if a.Accepted || !strings.Contains(a.Failure, "do not fail") {
 		t.Fatalf("зелёный тест — отказ «не падают», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	if a.CommitSHA != "" {
@@ -393,7 +393,7 @@ func TestRunRejectsGateTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed >= 5*time.Second {
 		t.Fatalf("гейт должен сниматься по сроку, прошло %v", elapsed)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "срок") || !strings.Contains(a.Failure, "300ms") {
+	if a.Accepted || !strings.Contains(a.Failure, "timed out") || !strings.Contains(a.Failure, "300ms") {
 		t.Fatalf("истёкший срок гейта — отказ со сроком, получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	assertNoWorkspaces(t, repoDir, "ta-slow")
@@ -415,7 +415,7 @@ func TestRunRejectsAgentUnavailable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("отказ агента — отклонённая попытка, не ошибка: %v", err)
 			}
-			if a.Accepted || !strings.Contains(a.Failure, "агент недоступен") {
+			if a.Accepted || !strings.Contains(a.Failure, "agent unavailable") {
 				t.Fatalf("ожидали отказ «агент недоступен», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 			}
 			if gateRan(marker) {
@@ -454,7 +454,7 @@ func TestRunRejectsExecError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ошибка запуска агента без отмены — отклонённая попытка, не ошибка: %v", err)
 	}
-	if a.Accepted || !strings.Contains(a.Failure, "запуск агента") || !strings.Contains(a.Failure, "стенд не отвечает") {
+	if a.Accepted || !strings.Contains(a.Failure, "run agent") || !strings.Contains(a.Failure, "стенд не отвечает") {
 		t.Fatalf("ожидали отказ «запуск агента: …», получили accepted=%v failure=%q", a.Accepted, a.Failure)
 	}
 	assertNoWorkspaces(t, repoDir, "ta-exec")
