@@ -6,10 +6,20 @@
 
 Новый метод `func (w *Workspace) git(ctx context.Context, args ...string) (proc.Result, error)`:
 
-1. проверяет, что `w.Path` — каталог и что `<gitDir>/HEAD` существует (`os.Lstat`); нет — `fmt.Errorf("%w: %s", ErrWorkspaceLost, <отсутствующий путь>)`, git не запускается;
+1. проверяет копию (`check`, ниже); нарушено — `ErrWorkspaceLost`, git не запускается;
 2. запускает git в `w.Path` с окружением процесса, поверх которого стоят `GIT_DIR=<gitDir>` и `GIT_WORK_TREE=<абсолютный путь копии>`.
 
 Через него идут все команды git в `Diff`, `ChangesSince` и `ReadStaged`. `CreateWorkspace`, `PrepareFrozenBase`, `CommitFiles`, `CreateResultBranch` работают с копиями, в которых код кандидата ещё не исполнялся, и не меняются.
+
+### Круг правок по ревью `cf828fe`
+
+У изолированного снимка (`fibe bench`) служебный каталог лежит в самой копии, и запомненный путь от подмены не защищал: `.git`-ссылка на репозиторий пользователя меняла его индекс, `git init` ронял весь рой, `git init` с коммитом давал пустой патч у зелёного кандидата.
+
+- `Workspace` получает второе неэкспортируемое поле `baseSHA` — коммит, на котором копия создана: вывод `git rev-parse HEAD` в каталоге копии, там же, где определяется `gitDir`, с той же уборкой при ошибке. У связанной копии он равен `BaseCommit`, у снимка — его единственный коммит.
+- Метод `func (w *Workspace) check() error`: `w.Path` и `w.gitDir` — каталоги по `os.Lstat` (ссылка — не каталог), `<gitDir>/HEAD` есть. Нарушено — `fmt.Errorf("%w: %s", ErrWorkspaceLost, <путь>)`.
+- `Workspace.git` вызывает `check` до команды и ещё раз, если команда завершилась ошибкой, а контекст не отменён: регистрацию мог убрать `git worktree prune` соседа. Второй отказ `check` возвращается вместо ошибки git, вместе с результатом команды.
+- `Diff` для снимка первой командой выполняет `git cat-file -e <baseSHA>^{commit}`. Отказ при неотменённом контексте — `fmt.Errorf("%w: %s", ErrWorkspaceLost, w.gitDir)`; при отменённом — `check working copy commit: %w` с ошибкой контекста.
+- `Diff` сравнивает индекс с `baseSHA`, а не с `HEAD`, для обеих разновидностей копии: правка, закоммиченная самим кандидатом, не теряется.
 
 `var ErrWorkspaceLost = errors.New("working copy is lost")`. Обёртки вызывающих (`git add in working copy: %w (…)`) сохраняются: `errors.Is` видит ошибку через них.
 
