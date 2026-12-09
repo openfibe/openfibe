@@ -21,7 +21,11 @@
 
 #### Scenario: Своя программа
 - **WHEN** профиль `own` с `kind: cli_template` и `program: /opt/agent` задаёт `lane: free`
-- **THEN** загрузка MUST пройти, а без `program` MUST вернуть ошибку, содержащую `own`
+- **THEN** загрузка MUST пройти, а полоса профиля MUST остаться `free`
+
+#### Scenario: Шаблон без своей программы
+- **WHEN** профиль `own` с `kind: cli_template` без `program` задаёт `lane: free`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `own` и `lane must be paid`
 
 ### Requirement: Локальный профиль по умолчанию бесплатный
 Загрузка конфига SHALL завершаться ошибкой, если после слияния слоёв `default_local` называет профиль платной полосы: прогон отправил бы ему весь рой, минуя бюджет платных вызовов.
@@ -31,8 +35,12 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `default_local` и `sonnet`
 
 #### Scenario: Платный сервер с локальным API
-- **WHEN** профиль `remote` с `kind: local_stand` задаёт `lane: paid`
-- **THEN** загрузка MUST пройти, если `default_local` называет другой профиль, и MUST вернуть ошибку с `remote`, если `default_local` — `remote`
+- **WHEN** профиль `remote` с `kind: local_stand` задаёт `lane: paid`, а `default_local` называет другой, бесплатный профиль
+- **THEN** загрузка MUST пройти
+
+#### Scenario: Платный сервер назначен локальным
+- **WHEN** профиль `remote` с `kind: local_stand` задаёт `lane: paid`, и `default_local` — `remote`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `default_local`, `remote` и `paid`
 
 #### Scenario: Профиля нет
 - **WHEN** `default_local` называет профиль, которого нет ни в одном слое
