@@ -741,6 +741,18 @@ var modeWhitelist = map[executor.Mode][]string{
 // Сеть у go выключена: модули не скачиваются, база контрольных сумм не опрашивается.
 var goOfflineEnv = []string{"GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off"}
 
+// goWork — значение GOWORK для команд на машине: go.work в корне рабочей копии или off.
+// Копия лежит внутри репозитория пользователя, и без этого go нашёл бы и правил его go.work.
+// Ссылка не берётся: команды go work писали бы через неё.
+func goWork(root string) string {
+	p := filepath.Join(root, "go.work")
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "off"
+	}
+	return p
+}
+
 var findBadFlags = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 
 // Исключения файлов секретов для рекурсивного поиска: регистронезависимые
@@ -798,8 +810,8 @@ func (s *Set) checkTerminalArgs(words []string) error {
 			flag, val, _ := strings.Cut(w, "=")
 			excluding = excludingFlag(flag, val)
 			// Значение флага — цепочка (-ldflags=-o=...): каждая часть
-			// проверяется как путь и как имя секрета.
-			for _, part := range strings.Split(val, "=") {
+			// и значение целиком проверяются как путь и как имя секрета.
+			for _, part := range append(strings.Split(val, "="), val) {
 				if part == "" || part == devNull {
 					continue
 				}
@@ -869,6 +881,8 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		env = append(env, "GIT_PAGER=cat", "PAGER=cat")
 		// Сеть у go выключена: добавленное в конец перекрывает окружение процесса.
 		env = append(env, goOfflineEnv...)
+		// Копия внутри репозитория пользователя: без GOWORK go правил бы его go.work.
+		env = append(env, "GOWORK="+goWork(s.root))
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
@@ -974,6 +988,9 @@ var goBadFlags = map[string][]string{
 	"env":   {"w", "u"},
 	"clean": {"i", "cache", "modcache", "testcache", "fuzzcache"},
 	"doc":   {"http"},
+	// -o у vendor задаёт каталог назначения: «-o .» стирает копию целиком.
+	"mod":  {"o"},
+	"work": {"o"},
 }
 
 // goFlagName — имя флага go: один или два дефиса, значение после «=» отброшено.
