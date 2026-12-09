@@ -46,8 +46,9 @@ It is a single static Go binary: no daemon, no external runtime.
 
 - Optional: Docker (or Podman) and a Go image, for `--sandbox`.
 
-Without the `claude` CLI only `fibe run --cheap` with the `native` executor works.
-`fibe doctor` still reports the missing CLI as a failure.
+Without the `claude` CLI only `fibe run --cheap` and `fibe bench --cheap` with the `native`
+executor work. Check that setup with `fibe doctor --cheap`; plain `fibe doctor` reports the
+missing CLI as a failure.
 
 ## Quick start
 
@@ -85,7 +86,7 @@ gate logs and `report.json`. A human reviews and merges the branch.
 | `fibe plan "<task>"` | The paid planner builds and validates a plan. |
 | `fibe do "<task>"` | Plan and run; `--plan <file>` executes a saved plan. |
 | `fibe select <id>` | Repeats the judge's choice from the artifacts of a run. |
-| `fibe doctor` | Checks the local model, the CLI and the gate. |
+| `fibe doctor` | Checks the local model, the CLI and the gate; `--cheap` — only what `--cheap` runs need. |
 | `fibe bench` | Runs a task set and compares it with a baseline (`fibe bench compare`). |
 | `fibe report` | Journal statistics by task class and model. |
 | `fibe skills` | Lists the `SKILL.md` files found, their triggers and `allow_shell` status. |
