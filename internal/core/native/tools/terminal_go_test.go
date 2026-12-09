@@ -147,6 +147,9 @@ func TestTerminalGoFlagsWithOwnWhitelist(t *testing.T) {
 	}
 	s, env := tgAllowGo(t)
 	tgPassedIn(t, s, env, "go tool cover -func=c.out")
+	// Одно слово: подкоманды нет, срезы слов не должны выходить за границу.
+	s, env = tgAllowGo(t)
+	tgPassedIn(t, s, env, "go")
 }
 
 func TestTerminalGoOrdinaryFlags(t *testing.T) {
