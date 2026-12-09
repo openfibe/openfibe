@@ -157,12 +157,23 @@ the run from your machine.
 Its `terminal` tool runs a command without a shell and only from an allowlist (`go`,
 `gofmt`, `ls`, `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`,
 `git diff|status|log|show`). Command chaining (`;`, `&&`, `|`, `>`) and dangerous `find`
-flags are rejected. **Arguments are not checked.** So through `terminal` the model can
-still:
+flags are rejected. Every argument and every flag value is checked as if it were a path:
 
-- read a secret file or any file outside the working copy (`cat .env`, `cat /abs/path`);
-- write outside the tools' rules (`go build -o .git/hooks/pre-commit`);
-- reach the network and run third-party code (`go get`, `go run pkg@version`).
+- paths outside the working copy, paths with a `..` component and the secret files listed
+  above are rejected (`cat .env`, `cat /abs/path`, `git show HEAD:.env`); `gofmt` cannot
+  write into `.git` or through symlinks;
+- `grep` and `rg` skip secret files, and their flags that follow symlinks are rejected.
+
+The check does not know the grammar of each command, so it also rejects a search pattern that
+looks like an outside path (`grep /api/ …`). The model has a separate `grep` tool for those.
+
+**This is not a sandbox.** Through `terminal` the model can still:
+
+- run its own code with `go test`, `go run` or `go generate`, and that code can read any of
+  your files and use the network — only `--sandbox` closes this;
+- write into `.git` through flags of `go` and `gofmt` (`go build -o .git/hooks/pre-commit`);
+- reach the network and run third-party code (`go get`, `go run pkg@version`);
+- read a secret that is already committed, through the history (`git log -p`).
 
 **The `cli` executor** relies on the limits of `claude` itself. `fibe` passes it lists of
 allowed tools (file edits, `go`, read-only shell commands) and denied ones (`git commit`,
@@ -247,7 +258,7 @@ What runs in the container:
 
 What still runs on your machine, even with `--sandbox`:
 
-- `git` commands of the `terminal` tool (their arguments are not checked);
+- `git` commands of the `terminal` tool — their arguments are checked by the rules above;
 - the file tools of the built-in executor — they are confined to the working copy by the
   rules above, not by the container;
 - `claude` itself — the `cli` executor and the whole paid lane — with its own file tools
