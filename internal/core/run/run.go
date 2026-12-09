@@ -165,6 +165,8 @@ type RunReport struct {
 	RepairError    string                 `json:"repair_error,omitempty"`
 	Probes         *selector.ProbeMatrix  `json:"probes,omitempty"`
 	Judge          *selector.JudgeVerdict `json:"judge,omitempty"`
+	// PaidPick — причина, по которой взят платный кандидат роя (без выбора поле отсутствует).
+	PaidPick       PaidPick               `json:"paid_pick,omitempty"`
 	Escalated      bool                   `json:"escalated,omitempty"`
 	Escalation     *swarm.CandidateResult `json:"escalation,omitempty"`
 	AuthorFamily   string                 `json:"author_family,omitempty"`
@@ -609,8 +611,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	// 5. Отбор победителя (+ слепые зонды + judge) и при необходимости repair(1).
-	// Платные роли видят только локальные патчи (Cross-Family); report.Candidates — полный список.
-	local := localCandidates(candidates)
+	// Платные роли видят только патчи семейства локального автора (Cross-Family);
+	// report.Candidates — полный список.
+	local := localCandidates(candidates, localProf.Family)
 	groups := selector.Deduplicate(local)
 	var verdict *selector.JudgeVerdict
 	var probes *selector.ProbeMatrix
@@ -693,12 +696,15 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// 5.5 Платный кандидат роя (--quality) — готовая эскалация: если ни один локальный
 	// не принят, зелёный платный берётся без repair(1) и нового платного вызова.
 	if !winnerAccepted(verdict) {
-		if paid, ok := greenPaidCandidate(candidates); ok {
+		if paid, ok := greenPaidCandidate(candidates, localProf.Family); ok {
+			// Причина — до подмены вердикта (design §2).
+			reason, summary := paidPick(len(groups), verdict)
+			report.PaidPick = reason
 			verdict = &selector.JudgeVerdict{
 				Verdict:     "winner",
 				WinnerLabel: "P",
 				WinnerIndex: paid.Index,
-				Summary:     "no local candidate was accepted: the paid candidate passed the gate",
+				Summary:     summary,
 			}
 			report.Judge = verdict
 			// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
@@ -1098,23 +1104,50 @@ func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.Judg
 	return "", allAttemptsFailedNote
 }
 
-// localCandidates — кандидаты, чей код вправе проверять платные роли (Cross-Family):
-// без кандидата платной полосы. Полоса, а не семейство: в --cheap семейства не сверяются.
-func localCandidates(candidates []swarm.CandidateResult) []swarm.CandidateResult {
+// PaidPick — причина, по которой взят платный кандидат роя (--quality).
+type PaidPick string
+
+const (
+	PaidPickNoGreen       PaidPick = "no_green"       // ни один локальный кандидат не прошёл гейт
+	PaidPickJudgeRejected PaidPick = "judge_rejected" // судья вернул all_incomplete
+	PaidPickNotJudged     PaidPick = "not_judged"     // бюджет платных вызовов кончился до судьи
+)
+
+// paidPick возвращает причину, по которой взят платный кандидат, и строку итога.
+// Порядок проверок важен: отказ судьи приоритетнее пустых групп и кончившегося бюджета.
+func paidPick(groups int, verdict *selector.JudgeVerdict) (PaidPick, string) {
+	if verdict != nil && verdict.Verdict == "all_incomplete" {
+		return PaidPickJudgeRejected, "the judge rejected every local candidate: took the paid candidate that passed the gate"
+	}
+	if groups == 0 {
+		return PaidPickNoGreen, "no local candidate passed the gate: took the paid candidate that did"
+	}
+	return PaidPickNotJudged, "paid call budget ran out before the judge: took the paid candidate, green local candidates were not reviewed"
+}
+
+// sameFamily сравнивает семейства так же, как swarm.ValidateCrossFamily:
+// без пробелов по краям и регистра.
+func sameFamily(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// localCandidates — кандидаты семейства локального автора: только их код вправе проверять
+// платные роли (Cross-Family). Полоса профиля в отборе не участвует.
+func localCandidates(candidates []swarm.CandidateResult, authorFamily string) []swarm.CandidateResult {
 	out := make([]swarm.CandidateResult, 0, len(candidates))
 	for _, c := range candidates {
-		if c.Lane == config.LanePaid {
-			continue
+		if sameFamily(c.Family, authorFamily) {
+			out = append(out, c)
 		}
-		out = append(out, c)
 	}
 	return out
 }
 
-// greenPaidCandidate возвращает платного кандидата роя, прошедшего гейт без дисквалификации.
-func greenPaidCandidate(candidates []swarm.CandidateResult) (swarm.CandidateResult, bool) {
+// greenPaidCandidate возвращает платного кандидата роя (не семейства локального автора),
+// прошедшего гейт без дисквалификации.
+func greenPaidCandidate(candidates []swarm.CandidateResult, authorFamily string) (swarm.CandidateResult, bool) {
 	for _, c := range candidates {
-		if c.Lane == config.LanePaid && c.GatePassed && c.DQ == "" && strings.TrimSpace(c.Patch) != "" {
+		if !sameFamily(c.Family, authorFamily) && c.GatePassed && c.DQ == "" && strings.TrimSpace(c.Patch) != "" {
 			return c, true
 		}
 	}

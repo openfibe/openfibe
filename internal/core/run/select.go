@@ -132,13 +132,8 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if report.Stand != nil {
 		authorFamily = report.Stand.Family
 	}
-	if authorFamily == "" {
-		for _, c := range candidates {
-			if c.Lane != config.LanePaid {
-				authorFamily = c.Family
-				break
-			}
-		}
+	if authorFamily == "" && len(report.Candidates) > 0 {
+		authorFamily = report.Candidates[0].Family // первый кандидат всегда локальный
 	}
 	if xErr := swarm.ValidateCrossFamily(authorFamily, paidProf.Family, "judge"); xErr != nil {
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, xErr)
@@ -146,8 +141,8 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	// Набор для судьи: если repair существует, судится только repair-кандидат
 	// (повторный судья не должен перевешивать уже вынесенный all_incomplete по кандидатам роя);
-	// иначе — локальные кандидаты роя: платный патч судье не передаётся (Cross-Family).
-	judgeSet := localCandidates(candidates)
+	// иначе — кандидаты семейства автора: патч платного семейства судье не передаётся (Cross-Family).
+	judgeSet := localCandidates(candidates, authorFamily)
 	if report.Repair != nil {
 		judgeSet = repairCands
 	}
