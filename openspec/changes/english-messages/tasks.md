@@ -29,7 +29,7 @@
 
 ## 7. Круги 6–7 — CLI
 
-- [ ] 7.1 `cmd/fibe`: `main.go` (справка, `run`, `select`, `doctor`)
+- [x] 7.1 `cmd/fibe`: `main.go` (справка, `run`, `select`, `doctor`)
 - [ ] 7.2 `cmd/fibe`: остальные файлы (`plan`, `do`, `bench`, `report`, `skills`, журнал); `xlTranslated` покрывает все пакеты, и сторожевой тест это проверяет (каждый каталог `cmd/` и `internal/` с не-тестовыми `.go` есть в списке)
 
 ## 8. Документы

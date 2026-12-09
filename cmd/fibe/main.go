@@ -50,23 +50,23 @@ func main() {
 	case "-h", "--help", "help":
 		printUsage()
 	default:
-		fmt.Fprintf(os.Stderr, "fibe: неизвестная подкоманда %q\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "fibe: unknown subcommand %q\n", os.Args[1])
 		printUsage()
 		os.Exit(2)
 	}
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `Использование:
-  fibe plan [флаги] "<задача>"  — построить и проверить план задачи (платный планировщик)
-  fibe do   [флаги] "<задача>"  — план + прогон роя (или --plan <файл>)
-  fibe run    [флаги]           — прямой запуск роя без LLM-планера
-  fibe select [флаги] <task-id> — повторный выбор судьи по артефактам .fibe/runs/<task-id>/
-  fibe doctor [флаги]           — проверка стенда (/v1/models), CLI и гейта
-  fibe bench  [флаги]           — бенчмарк набора задач: fibe bench --tasks <jsonl> --repo <git> [--json];
-                                  сравнение с эталоном: fibe bench compare <эталон> <текущий>
-  fibe report [флаги]           — статистика журнала прогонов по классам задач и моделям
-  fibe skills  [флаги]          — найденные SKILL.md, триггеры, статус allow_shell`)
+	fmt.Fprintln(os.Stderr, `Usage:
+  fibe plan [flags] "<task>"    — build and validate a task plan (paid planner)
+  fibe do   [flags] "<task>"    — plan + swarm run (or --plan <file>)
+  fibe run    [flags]           — run the swarm directly, without the LLM planner
+  fibe select [flags] <task-id> — repeat the judge selection on the artifacts in .fibe/runs/<task-id>/
+  fibe doctor [flags]           — check the model server (/v1/models), the CLI and the gate
+  fibe bench  [flags]           — benchmark a task set: fibe bench --tasks <jsonl> --repo <git> [--json];
+                                  compare with a baseline: fibe bench compare <baseline> <current>
+  fibe report [flags]           — run journal statistics by task class and model
+  fibe skills  [flags]          — SKILL.md files found, triggers, allow_shell status`)
 }
 
 // formatEvent рендерит одно событие прогресса в одну строку для stderr (локальное время ЧЧ:ММ:СС).
@@ -74,12 +74,12 @@ func formatEvent(ev run.Event) string {
 	ts := ev.Time.Local().Format("15:04:05")
 	switch ev.Kind {
 	case run.EventStageStart:
-		return fmt.Sprintf("[%s] шаг: %s", ts, ev.Stage)
+		return fmt.Sprintf("[%s] step: %s", ts, ev.Stage)
 	case run.EventCandidateStart:
-		return fmt.Sprintf("[%s] c%d [%s] старт", ts, ev.Index, ev.Lens)
+		return fmt.Sprintf("[%s] c%d [%s] start", ts, ev.Index, ev.Lens)
 	case run.EventCandidateDone:
 		if ev.Candidate == nil {
-			return fmt.Sprintf("[%s] c%d [%s] итог: нет данных", ts, ev.Index, ev.Lens)
+			return fmt.Sprintf("[%s] c%d [%s] result: no data", ts, ev.Index, ev.Lens)
 		}
 		line := fmt.Sprintf("[%s] c%d [%s] ", ts, ev.Index, ev.Lens)
 		if ev.Candidate.GatePassed {
@@ -93,7 +93,7 @@ func formatEvent(ev run.Event) string {
 		line += " " + ev.Candidate.Duration.Round(time.Second).String()
 		return line
 	case run.EventTaskDone:
-		line := fmt.Sprintf("[%s] задача завершена: %s", ts, ev.Status)
+		line := fmt.Sprintf("[%s] task finished: %s", ts, ev.Status)
 		if ev.Reason != "" {
 			line += ": " + strings.ReplaceAll(strings.TrimSpace(ev.Reason), "\n", " ")
 		}
@@ -172,7 +172,7 @@ func signalContext(parent context.Context, onSignal func(os.Signal)) (context.Co
 // onSignalNotice печатает в stderr единственную строку о первом сигнале
 // (stdout остаётся чистым для --json).
 func onSignalNotice(os.Signal) {
-	fmt.Fprintln(os.Stderr, "fibe: получен сигнал, останавливаю дочерние процессы…")
+	fmt.Fprintln(os.Stderr, "fibe: signal received, stopping child processes…")
 }
 
 // selectHint возвращает подсказку о повторном выборе для статуса JUDGE_UNAVAILABLE
@@ -183,9 +183,9 @@ func selectHint(rep *run.RunReport) string {
 	}
 	reason := rep.JudgeUnavailable
 	if strings.TrimSpace(reason) == "" {
-		reason = "судья вернул отказ"
+		reason = "judge returned a refusal"
 	}
-	return fmt.Sprintf("Судья недоступен: %s\nПовторный выбор по сохранённым патчам: fibe select %s", reason, rep.TaskID)
+	return fmt.Sprintf("Judge unavailable: %s\nReselect from the saved patches: fibe select %s", reason, rep.TaskID)
 }
 
 // unsavedReportNote возвращает предупреждение для статуса JUDGE_UNAVAILABLE,
@@ -195,7 +195,7 @@ func unsavedReportNote(rep *run.RunReport, err error) string {
 	if rep == nil || rep.Status != run.StatusJudgeUnavailable || !errors.Is(err, run.ErrSaveArtifacts) {
 		return ""
 	}
-	return fmt.Sprintf("Внимание: артефакты прогона сохранены не полностью. Фактически платных вызовов: %d из %d; перед повторным выбором сверьте paid_calls в %s",
+	return fmt.Sprintf("Warning: run artifacts were not saved completely. Actual paid calls: %d of %d; check paid_calls in %s before reselecting",
 		rep.PaidCalls, rep.MaxPaidCalls, filepath.Join(rep.RunDir, "report.json"))
 }
 
@@ -246,10 +246,10 @@ func parseSelectArgs(fs *flag.FlagSet, args []string) (string, error) {
 		return "", err
 	}
 	if fs.NArg() > 0 {
-		return "", fmt.Errorf("лишние аргументы: %s", strings.Join(fs.Args(), " "))
+		return "", fmt.Errorf("extra arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	if idFlag() != "" {
-		return "", fmt.Errorf("лишние аргументы: %s", id)
+		return "", fmt.Errorf("extra arguments: %s", id)
 	}
 	return id, nil
 }
@@ -273,17 +273,17 @@ func (m *multiFlag) Set(v string) error {
 // модулей); кэш сборки — <кэш пользователя>/fibe/sandbox/gocache с правами 0700.
 func sandboxEnvFor(cmd string, cfg *config.Config, stderr io.Writer) (sandbox.Env, bool) {
 	if cfg == nil || strings.TrimSpace(cfg.Sandbox.Image) == "" {
-		fmt.Fprintf(stderr, "fibe %s: --sandbox: в общем конфиге не задан sandbox.image\n", cmd)
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: sandbox.image is not set in the shared config\n", cmd)
 		return nil, false
 	}
 	userCache, uErr := os.UserCacheDir()
 	if uErr != nil {
-		fmt.Fprintf(stderr, "fibe %s: --sandbox: каталог пользовательского кэша: %v\n", cmd, uErr)
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: user cache directory: %v\n", cmd, uErr)
 		return nil, false
 	}
 	buildCache := filepath.Join(userCache, "fibe", "sandbox", "gocache")
 	if mErr := os.MkdirAll(buildCache, 0o700); mErr != nil {
-		fmt.Fprintf(stderr, "fibe %s: --sandbox: создание каталога кэша сборки %s: %v\n", cmd, buildCache, mErr)
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: create build cache directory %s: %v\n", cmd, buildCache, mErr)
 		return nil, false
 	}
 	opts := sandbox.Options{
@@ -307,31 +307,31 @@ func sandboxEnvFor(cmd string, cfg *config.Config, stderr io.Writer) (sandbox.En
 func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	var (
-		taskID         = fs.String("id", "", "идентификатор задачи (по умолчанию t-<timestamp>)")
-		repoDir        = fs.String("repo", ".", "корень git-репозитория")
-		specPath       = fs.String("spec", "", "путь к файлу спецификации задачи")
-		promptText     = fs.String("prompt", "", "текст задачи напрямую")
-		baseRef        = fs.String("base", "HEAD", "базовая git-ссылка")
-		pkgs           = fs.String("pkgs", "", "пакеты Go для дефолтного гейта (например, ./internal/core/gate)")
-		taskClass      = fs.String("class", "", "класс задачи: bugfix | feature | refactor | test | config_docs | perf_sec")
-		gateCmd        = fs.String("gate", "", "явная команда гейта")
-		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "режим гейта: red_green | regression")
-		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
-		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
-		n              = fs.Int("n", 0, "число локальных кандидатов (0 = по ползунку)")
-		cheap          = fs.Bool("cheap", false, "режим --cheap (без судьи)")
-		balanced       = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
-		quality        = fs.Bool("quality", false, "режим --quality (+1 Sonnet кандидат, всегда зонды)")
-		forceProbes    = fs.Bool("probes", false, "принудительно включить слепые зонды")
-		noKeepProbe    = fs.Bool("no-keep-probes", false, "не сохранять прошедшие зонды вторым коммитом")
-		isolated       = fs.Bool("isolated-snapshot", false, "изолированный однокоммитный снимок (для бенчмарка)")
-		timeoutMin     = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
-		jsonOut        = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		taskID         = fs.String("id", "", "task identifier (default t-<timestamp>)")
+		repoDir        = fs.String("repo", ".", "git repository root")
+		specPath       = fs.String("spec", "", "path to the task specification file")
+		promptText     = fs.String("prompt", "", "task text given directly")
+		baseRef        = fs.String("base", "HEAD", "base git ref")
+		pkgs           = fs.String("pkgs", "", "Go packages for the default gate (for example, ./internal/core/gate)")
+		taskClass      = fs.String("class", "", "task class: bugfix | feature | refactor | test | config_docs | perf_sec")
+		gateCmd        = fs.String("gate", "", "explicit gate command")
+		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "gate mode: red_green | regression")
+		gateTimeoutMin = fs.Int("gate-timeout", 0, "gate timeout in minutes (0 — gate_timeout_min from the config, otherwise 5)")
+		sandboxFlag    = fs.Bool("sandbox", false, "run candidate code in a disposable container without network (sandbox from the shared config)")
+		n              = fs.Int("n", 0, "number of local candidates (0 = by the slider)")
+		cheap          = fs.Bool("cheap", false, "--cheap mode (no judge)")
+		balanced       = fs.Bool("balanced", false, "--balanced mode (default)")
+		quality        = fs.Bool("quality", false, "--quality mode (+1 Sonnet candidate, probes always on)")
+		forceProbes    = fs.Bool("probes", false, "force blind probes on")
+		noKeepProbe    = fs.Bool("no-keep-probes", false, "do not keep passed probes as a second commit")
+		isolated       = fs.Bool("isolated-snapshot", false, "isolated single-commit snapshot (for the benchmark)")
+		timeoutMin     = fs.Int("timeout", 20, "timeout of one candidate in minutes")
+		jsonOut        = fs.Bool("json", false, "print the report as JSON")
 		frozen         multiFlag
 		skillNames     multiFlag
 	)
-	fs.Var(&frozen, "frozen-tests", "замороженные тестовые файлы (можно повторять или через запятую)")
-	fs.Var(&skillNames, "skill", "имя скилла для внедрения в текст задачи (можно повторять или через запятую)")
+	fs.Var(&frozen, "frozen-tests", "frozen test files (repeatable or comma-separated)")
+	fs.Var(&skillNames, "skill", "name of a skill to inject into the task text (repeatable or comma-separated)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -344,7 +344,7 @@ func cmdRun(args []string) int {
 	}
 
 	if *gateTimeoutMin < 0 {
-		fmt.Fprintf(os.Stderr, "fibe run: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
+		fmt.Fprintf(os.Stderr, "fibe run: --gate-timeout must not be negative: %d\n", *gateTimeoutMin)
 		return 2
 	}
 
@@ -358,7 +358,7 @@ func cmdRun(args []string) int {
 	if *specPath != "" {
 		data, rErr := os.ReadFile(*specPath)
 		if rErr != nil {
-			fmt.Fprintf(os.Stderr, "fibe run: чтение --spec %s: %v\n", *specPath, rErr)
+			fmt.Fprintf(os.Stderr, "fibe run: read --spec %s: %v\n", *specPath, rErr)
 			return 1
 		}
 		if prompt != "" {
@@ -385,7 +385,7 @@ func cmdRun(args []string) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fibe run: загрузка конфига: %v\n", err)
+		fmt.Fprintf(os.Stderr, "fibe run: load config: %v\n", err)
 		return 1
 	}
 
@@ -460,12 +460,12 @@ func cmdRun(args []string) int {
 func cmdSelect(args []string) int {
 	fs := flag.NewFlagSet("select", flag.ContinueOnError)
 	var (
-		repoDir    = fs.String("repo", ".", "корень git-репозитория")
-		specPath   = fs.String("spec", "", "путь к файлу спецификации задачи (переопределяет task.md прогона)")
-		timeoutMin = fs.Int("timeout", 20, "таймаут вызова судьи в минутах")
-		jsonOut    = fs.Bool("json", false, "вывести отчёт в формате JSON")
+		repoDir    = fs.String("repo", ".", "git repository root")
+		specPath   = fs.String("spec", "", "path to the task specification file (overrides task.md of the run)")
+		timeoutMin = fs.Int("timeout", 20, "timeout of the judge call in minutes")
+		jsonOut    = fs.Bool("json", false, "print the report as JSON")
 	)
-	fs.String("id", "", "идентификатор задачи (альтернатива позиционному аргументу)")
+	fs.String("id", "", "task identifier (alternative to the positional argument)")
 
 	id, parseErr := parseSelectArgs(fs, args)
 	if parseErr != nil {
@@ -473,7 +473,7 @@ func cmdSelect(args []string) int {
 		return 2
 	}
 	if id == "" {
-		fmt.Fprintln(os.Stderr, "fibe select: укажите <task-id> позиционным аргументом или через --id")
+		fmt.Fprintln(os.Stderr, "fibe select: pass <task-id> as a positional argument or with --id")
 		return 2
 	}
 
@@ -487,7 +487,7 @@ func cmdSelect(args []string) int {
 	if *specPath != "" {
 		data, rErr := os.ReadFile(*specPath)
 		if rErr != nil {
-			fmt.Fprintf(os.Stderr, "fibe select: чтение --spec %s: %v\n", *specPath, rErr)
+			fmt.Fprintf(os.Stderr, "fibe select: read --spec %s: %v\n", *specPath, rErr)
 			return 1
 		}
 		prompt = string(data)
@@ -496,7 +496,7 @@ func cmdSelect(args []string) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fibe select: загрузка конфига: %v\n", err)
+		fmt.Fprintf(os.Stderr, "fibe select: load config: %v\n", err)
 		return 1
 	}
 
@@ -540,7 +540,7 @@ func probeTamperNote(rep *run.RunReport) string {
 	if rep == nil || rep.Probes == nil || len(rep.Probes.TamperedFiles) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Изменения probe_author в файлах базы проигнорированы: %s", strings.Join(rep.Probes.TamperedFiles, ", "))
+	return fmt.Sprintf("Changes by probe_author in base files were ignored: %s", strings.Join(rep.Probes.TamperedFiles, ", "))
 }
 
 // testAuthorNotes возвращает строки сводки о шаге test_author (nil, если шаг не выполнялся).
@@ -551,21 +551,21 @@ func testAuthorNotes(rep *run.RunReport) []string {
 	var notes []string
 	for _, a := range rep.TestAuthor.Attempts {
 		if a.Accepted {
-			notes = append(notes, fmt.Sprintf("test_author (%s, попытка %d): тесты %s", a.Lane, a.Attempt, strings.Join(a.Files, ", ")))
+			notes = append(notes, fmt.Sprintf("test_author (%s, attempt %d): tests %s", a.Lane, a.Attempt, strings.Join(a.Files, ", ")))
 		} else {
-			notes = append(notes, fmt.Sprintf("test_author (%s, попытка %d) отклонён: %s", a.Lane, a.Attempt, a.Failure))
+			notes = append(notes, fmt.Sprintf("test_author (%s, attempt %d) rejected: %s", a.Lane, a.Attempt, a.Failure))
 		}
 		if len(a.IgnoredFiles) > 0 {
-			notes = append(notes, fmt.Sprintf("Изменения test_author вне новых тестов отброшены: %s", strings.Join(a.IgnoredFiles, ", ")))
+			notes = append(notes, fmt.Sprintf("Changes by test_author outside the new tests were discarded: %s", strings.Join(a.IgnoredFiles, ", ")))
 		}
 	}
 	return notes
 }
 
 func printRunSummary(rep *run.RunReport) {
-	fmt.Printf("Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
+	fmt.Printf("Task: %s | Status: %s | Slider: %s | Time: %.1f s\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
 	if rep.Sandbox != nil {
-		fmt.Printf("песочница: %s %s\n", rep.Sandbox.Runtime, rep.Sandbox.Image)
+		fmt.Printf("sandbox: %s %s\n", rep.Sandbox.Runtime, rep.Sandbox.Image)
 	}
 	for _, note := range testAuthorNotes(rep) {
 		fmt.Println(note)
@@ -574,9 +574,9 @@ func printRunSummary(rep *run.RunReport) {
 		fmt.Println(note)
 	}
 	if rep.Stand != nil {
-		fmt.Printf("Стенд: %s (family=%s, optimal_jobs=%d)\n", rep.Stand.ModelID, rep.Stand.Family, rep.Stand.OptimalJobs)
+		fmt.Printf("Local model: %s (family=%s, optimal_jobs=%d)\n", rep.Stand.ModelID, rep.Stand.Family, rep.Stand.OptimalJobs)
 		if rep.Stand.Warning != "" {
-			fmt.Printf("Предупреждение: %s\n", rep.Stand.Warning)
+			fmt.Printf("Warning: %s\n", rep.Stand.Warning)
 		}
 	}
 	for _, c := range rep.Candidates {
@@ -587,26 +587,26 @@ func printRunSummary(rep *run.RunReport) {
 		fmt.Printf("  repair1: gate=%v dq=%q lines=%d\n", rep.Repair.GatePassed, rep.Repair.DQ, rep.Repair.DiffLines)
 	}
 	if rep.RepairError != "" {
-		fmt.Printf("  repair(1): ошибка: %s\n", rep.RepairError)
+		fmt.Printf("  repair(1): error: %s\n", rep.RepairError)
 	}
 	if rep.Escalated {
 		if rep.Escalation != nil {
 			fmt.Printf("  escalate(1) [%s]: gate=%v dq=%q lines=%d\n", rep.Escalation.Model, rep.Escalation.GatePassed, rep.Escalation.DQ, rep.Escalation.DiffLines)
 		} else {
-			fmt.Printf("  escalate(1): не выполнена (исчерпан бюджет платных вызовов)\n")
+			fmt.Printf("  escalate(1): not run (paid call budget exhausted)\n")
 		}
 	}
 	if rep.Judge != nil {
-		fmt.Printf("Судья: verdict=%s winner=#%d (%s)\n", rep.Judge.Verdict, rep.Judge.WinnerIndex, rep.Judge.Summary)
+		fmt.Printf("Judge: verdict=%s winner=#%d (%s)\n", rep.Judge.Verdict, rep.Judge.WinnerIndex, rep.Judge.Summary)
 	}
 	if rep.AuthorFamily != "" {
-		fmt.Printf("Автор победителя: family=%s\n", rep.AuthorFamily)
+		fmt.Printf("Winner author: family=%s\n", rep.AuthorFamily)
 	}
 	if rep.AdvisoryCritic != "" {
-		fmt.Printf("Критик-консультант (advisory, без veto): %s\n", rep.AdvisoryCritic)
+		fmt.Printf("Advisory critic (no veto): %s\n", rep.AdvisoryCritic)
 	}
 	if rep.Branch != "" {
-		fmt.Printf("Ветка: %s (коммитов: %d) | Платных вызовов: %d | Артефакты: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)
+		fmt.Printf("Branch: %s (commits: %d) | Paid calls: %d | Artifacts: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)
 	}
 	if note := probeTamperNote(rep); note != "" {
 		fmt.Println(note)
@@ -615,16 +615,16 @@ func printRunSummary(rep *run.RunReport) {
 
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	repoDir := fs.String("repo", ".", "корень репозитория")
-	gateCmd := fs.String("gate", "", "команда гейта для проверки")
-	gateTimeoutMin := fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
-	sandboxFlag := fs.Bool("sandbox", false, "проверять песочницу и запускать гейт в контейнере без сети")
-	jsonOut := fs.Bool("json", false, "вывести в JSON")
+	repoDir := fs.String("repo", ".", "repository root")
+	gateCmd := fs.String("gate", "", "gate command to check")
+	gateTimeoutMin := fs.Int("gate-timeout", 0, "gate timeout in minutes (0 — gate_timeout_min from the config, otherwise 5)")
+	sandboxFlag := fs.Bool("sandbox", false, "check the sandbox and run the gate in a container without network")
+	jsonOut := fs.Bool("json", false, "print as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *gateTimeoutMin < 0 {
-		fmt.Fprintf(os.Stderr, "fibe doctor: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
+		fmt.Fprintf(os.Stderr, "fibe doctor: --gate-timeout must not be negative: %d\n", *gateTimeoutMin)
 		return 2
 	}
 	absRepo, err := filepath.Abs(*repoDir)
@@ -635,7 +635,7 @@ func cmdDoctor(args []string) int {
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "fibe doctor: загрузка конфига: %v\n", err)
+		fmt.Fprintf(os.Stderr, "fibe doctor: load config: %v\n", err)
 		return 1
 	}
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
