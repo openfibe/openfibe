@@ -597,6 +597,9 @@ type JudgeOptions struct {
 	// Sandbox — среда исполнения запроса судьи (design add-sandbox §6): среда
 	// уходит и в режим только чтения; nil — машина пользователя.
 	Sandbox sandbox.Env
+	// IgnoreRepoSettings — не читать настройки репозитория claude
+	// (design sandbox-repo-trust §4).
+	IgnoreRepoSettings bool
 }
 
 // buildJudgePrompt строит промпт судьи-компаратора; текст читает модель, поэтому
@@ -665,13 +668,14 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 	}
 
 	execRes, err := exec.Run(ctx, executor.ExecRequest{
-		WorkDir:    ws.Path,
-		Prompt:     buildJudgePrompt(opts, ws.Path),
-		Profile:    opts.JudgeProfile,
-		Mode:       executor.ModeReadOnly,
-		JSONSchema: JudgeJSONSchema,
-		Timeout:    opts.Timeout,
-		Sandbox:    opts.Sandbox,
+		WorkDir:            ws.Path,
+		Prompt:             buildJudgePrompt(opts, ws.Path),
+		Profile:            opts.JudgeProfile,
+		Mode:               executor.ModeReadOnly,
+		JSONSchema:         JudgeJSONSchema,
+		Timeout:            opts.Timeout,
+		Sandbox:            opts.Sandbox,
+		IgnoreRepoSettings: opts.IgnoreRepoSettings,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("call judge: %w", err)

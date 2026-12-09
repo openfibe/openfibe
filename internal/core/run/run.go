@@ -298,7 +298,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	// Проверка песочницы — после нормализации и до опроса стенда, git, скиллов
 	// и исполнителя: отказ не тратит ничего и не оставляет следов прогона.
 	if spec.Sandbox != nil {
-		if err := spec.Sandbox.Check(ctx); err != nil {
+		if err := CheckSandbox(ctx, spec.Sandbox, spec.Config); err != nil {
 			return nil, fmt.Errorf("fibe run: sandbox: %w", err)
 		}
 	}
@@ -973,7 +973,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	// с песочницей он всё равно пошёл бы в контейнер.
 	sandboxOK := true
 	if opts.Sandbox != nil {
-		if err := opts.Sandbox.Check(ctx); err != nil {
+		if err := CheckSandbox(ctx, opts.Sandbox, cfg); err != nil {
 			sandboxOK = false
 			add("sandbox", false, err.Error())
 		} else {

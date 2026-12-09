@@ -45,6 +45,21 @@ func (r *Repo) ResolveRef(ctx context.Context, ref string) (string, error) {
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
+// TracksFibeConfig сообщает, отслеживает ли git .fibe/profiles.yaml каталога Root.
+// В счёт идут и имя в другом регистре, и отслеживаемая ссылка или подмодуль .fibe.
+func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
+	res, err := r.git(ctx, r.Root, "ls-files", "-z", "--", ":(icase).fibe")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
+		if strings.EqualFold(p, ".fibe") || strings.EqualFold(p, ".fibe/profiles.yaml") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PrepareFrozenBase формирует базовый коммит frozenBase поверх baseRef с учётом
 // незакоммиченных или новых файлов frozenPaths из рабочего дерева репозитория.
 // Текущая ветка и HEAD пользователя не изменяются.
