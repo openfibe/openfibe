@@ -39,10 +39,10 @@ func skillNotes(rep *run.RunReport) []string {
 		for _, s := range rep.Skills {
 			parts = append(parts, fmt.Sprintf("%s (%s)", s.Name, s.Reason))
 		}
-		notes = append(notes, "Скиллы: "+strings.Join(parts, ", "))
+		notes = append(notes, "Skills: "+strings.Join(parts, ", "))
 	}
 	for _, w := range rep.SkillWarnings {
-		notes = append(notes, "Предупреждение скилла: "+w)
+		notes = append(notes, "Skill warning: "+w)
 	}
 	return notes
 }
@@ -53,9 +53,9 @@ func shellStatus(s skills.Skill) string {
 		return "-"
 	}
 	if s.ShellAllowed {
-		return fmt.Sprintf("разрешён (%d)", s.ShellCmds)
+		return fmt.Sprintf("allowed (%d)", s.ShellCmds)
 	}
-	return fmt.Sprintf("заглушка (%d)", s.ShellCmds)
+	return fmt.Sprintf("stub (%d)", s.ShellCmds)
 }
 
 // cmdSkills реализует fibe skills [флаги]: перечисляет найденные скиллы,
@@ -67,14 +67,14 @@ func cmdSkills(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("skills", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		repoDir = fs.String("repo", ".", "корень git-репозитория")
-		jsonOut = fs.Bool("json", false, "вывести каталог скиллов в формате JSON")
+		repoDir = fs.String("repo", ".", "git repository root")
+		jsonOut = fs.Bool("json", false, "print the skill catalog as JSON")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "fibe skills: лишние аргументы: %s\n", strings.Join(fs.Args(), " "))
+		fmt.Fprintf(stderr, "fibe skills: extra arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
 	absRepo, err := filepath.Abs(*repoDir)
@@ -98,7 +98,7 @@ func cmdSkills(args []string, stdout, stderr io.Writer) int {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(cat); err != nil {
-			fmt.Fprintf(stderr, "fibe skills: сборка JSON: %v\n", err)
+			fmt.Fprintf(stderr, "fibe skills: build JSON: %v\n", err)
 			return 1
 		}
 		return 0
@@ -115,10 +115,10 @@ func printSkillsTable(w io.Writer, cat *skills.Catalog, roots []skills.Root) {
 		for _, r := range roots {
 			dirs = append(dirs, r.Dir)
 		}
-		fmt.Fprintf(w, "Скиллы не найдены. Корни: %s\n", strings.Join(dirs, ", "))
+		fmt.Fprintf(w, "No skills found. Roots: %s\n", strings.Join(dirs, ", "))
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ИМЯ\tКОРЕНЬ\tТРИГГЕРЫ\tPATHS\tSHELL\tПУТЬ")
+		fmt.Fprintln(tw, "NAME\tROOT\tTRIGGERS\tPATHS\tSHELL\tPATH")
 		for _, s := range cat.Skills {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
 				s.Name, s.Root, strings.Join(s.Triggers, ", "), strings.Join(s.Paths, ", "),
@@ -127,18 +127,18 @@ func printSkillsTable(w io.Writer, cat *skills.Catalog, roots []skills.Root) {
 		_ = tw.Flush()
 	}
 	if len(cat.Shadowed) > 0 {
-		fmt.Fprintln(w, "Перекрыты:")
+		fmt.Fprintln(w, "Shadowed:")
 		for _, sh := range cat.Shadowed {
-			fmt.Fprintf(w, "  %s: %s (выигрывает %s)\n", sh.Name, sh.Dir, sh.By)
+			fmt.Fprintf(w, "  %s: %s (wins: %s)\n", sh.Name, sh.Dir, sh.By)
 		}
 	}
 	if len(cat.Problems) > 0 {
-		fmt.Fprintln(w, "Проблемы:")
+		fmt.Fprintln(w, "Problems:")
 		for _, p := range cat.Problems {
 			fmt.Fprintf(w, "  %s: %s\n", p.Dir, p.Error)
 		}
 	}
 	if len(cat.UnknownAllowShell) > 0 {
-		fmt.Fprintf(w, "allow_shell без скилла в ~/.claude/skills: %s\n", strings.Join(cat.UnknownAllowShell, ", "))
+		fmt.Fprintf(w, "allow_shell without a skill in ~/.claude/skills: %s\n", strings.Join(cat.UnknownAllowShell, ", "))
 	}
 }

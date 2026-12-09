@@ -39,20 +39,20 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		tasksPath      = fs.String("tasks", "", "файл набора задач JSONL (обязателен)")
-		repoPath       = fs.String("repo", "", "исходный git-репозиторий (обязателен)")
-		executorFlag   = fs.String("executor", "", "исполнитель локальной полосы: cli | native (по умолчанию — профиль)")
-		outDir         = fs.String("out", "", "каталог бенча (по умолчанию .fibe/bench/<исполнитель>-<timestamp>)")
-		only           = fs.String("only", "", "id задач через запятую")
-		n              = fs.Int("n", 0, "число кандидатов (0 — по ползунку)")
-		timeoutMin     = fs.Int("timeout", 20, "таймаут одного кандидата в минутах")
-		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — значение по умолчанию)")
-		baselinePath   = fs.String("baseline", "", "эталон bench.json для сравнения")
-		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
-		cheap          = fs.Bool("cheap", false, "ползунок cheap")
-		balanced       = fs.Bool("balanced", false, "ползунок balanced (по умолчанию)")
-		quality        = fs.Bool("quality", false, "ползунок quality")
-		jsonOut        = fs.Bool("json", false, "вывести bench.json в stdout")
+		tasksPath      = fs.String("tasks", "", "task set file in JSONL (required)")
+		repoPath       = fs.String("repo", "", "source git repository (required)")
+		executorFlag   = fs.String("executor", "", "executor of the local lane: cli | native (default — from the profile)")
+		outDir         = fs.String("out", "", "benchmark directory (default .fibe/bench/<executor>-<timestamp>)")
+		only           = fs.String("only", "", "task ids, comma-separated")
+		n              = fs.Int("n", 0, "number of candidates (0 — by the slider)")
+		timeoutMin     = fs.Int("timeout", 20, "timeout of one candidate in minutes")
+		gateTimeoutMin = fs.Int("gate-timeout", 0, "gate timeout in minutes (0 — the default value)")
+		baselinePath   = fs.String("baseline", "", "baseline bench.json to compare with")
+		sandboxFlag    = fs.Bool("sandbox", false, "run candidate code in a disposable container without network (sandbox from the shared config)")
+		cheap          = fs.Bool("cheap", false, "cheap slider")
+		balanced       = fs.Bool("balanced", false, "balanced slider (default)")
+		quality        = fs.Bool("quality", false, "quality slider")
+		jsonOut        = fs.Bool("json", false, "print bench.json to stdout")
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -63,27 +63,27 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 	// Лишний позиционный аргумент останавливает разбор флагов: всё после него
 	// (например, --cheap) молча потерялось бы, поэтому это ошибка использования.
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "fibe bench: лишние аргументы: %s\n", strings.Join(fs.Args(), " "))
+		fmt.Fprintf(stderr, "fibe bench: extra arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
 	if *tasksPath == "" || *repoPath == "" {
-		fmt.Fprintln(stderr, "fibe bench: обязательны --tasks и --repo")
+		fmt.Fprintln(stderr, "fibe bench: --tasks and --repo are required")
 		return 2
 	}
 	if *executorFlag != "" && *executorFlag != config.ExecutorCLI && *executorFlag != config.ExecutorNative {
-		fmt.Fprintf(stderr, "fibe bench: --executor должен быть cli или native: %q\n", *executorFlag)
+		fmt.Fprintf(stderr, "fibe bench: --executor must be cli or native: %q\n", *executorFlag)
 		return 2
 	}
 	if *n < 0 {
-		fmt.Fprintf(stderr, "fibe bench: --n должен быть неотрицательным: %d\n", *n)
+		fmt.Fprintf(stderr, "fibe bench: --n must not be negative: %d\n", *n)
 		return 2
 	}
 	if *timeoutMin < 0 {
-		fmt.Fprintf(stderr, "fibe bench: --timeout должен быть неотрицательным: %d\n", *timeoutMin)
+		fmt.Fprintf(stderr, "fibe bench: --timeout must not be negative: %d\n", *timeoutMin)
 		return 2
 	}
 	if *gateTimeoutMin < 0 {
-		fmt.Fprintf(stderr, "fibe bench: --gate-timeout должен быть неотрицательным: %d\n", *gateTimeoutMin)
+		fmt.Fprintf(stderr, "fibe bench: --gate-timeout must not be negative: %d\n", *gateTimeoutMin)
 		return 2
 	}
 
@@ -95,7 +95,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		}
 	}
 	if choices > 1 {
-		fmt.Fprintln(stderr, "fibe bench: укажите ровно один ползунок: --cheap | --balanced | --quality")
+		fmt.Fprintln(stderr, "fibe bench: pass exactly one slider: --cheap | --balanced | --quality")
 		return 2
 	}
 	switch {
@@ -142,10 +142,10 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 	// Каталог бенча должен быть новым или пустым: отказ как ошибка использования,
 	// до вызова движка.
 	if entries, err := os.ReadDir(out); err == nil && len(entries) > 0 {
-		fmt.Fprintf(stderr, "fibe bench: каталог %s не пуст\n", out)
+		fmt.Fprintf(stderr, "fibe bench: directory %s is not empty\n", out)
 		return 2
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(stderr, "fibe bench: проверка каталога %s: %v\n", out, err)
+		fmt.Fprintf(stderr, "fibe bench: check directory %s: %v\n", out, err)
 		return 2
 	}
 
@@ -155,7 +155,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		globalDir, _ := config.GlobalDir()
 		loaded, err := config.Load(globalDir, ".")
 		if err != nil {
-			fmt.Fprintf(stderr, "fibe bench: загрузка конфига: %v\n", err)
+			fmt.Fprintf(stderr, "fibe bench: load config: %v\n", err)
 			return 1
 		}
 		cfg = loaded
@@ -195,7 +195,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 			fmt.Fprintf(stderr, "[%d/%d] %s %s green %d/%d judge=%s %.0fs",
 				i, total, tr.ID, tr.Status, tr.Green, tr.Candidates, dashIfEmpty(tr.JudgeVerdict), tr.WallSec)
 			if tr.Error != "" {
-				fmt.Fprintf(stderr, " ошибка: %s", strings.ReplaceAll(tr.Error, "\n", " "))
+				fmt.Fprintf(stderr, " error: %s", strings.ReplaceAll(tr.Error, "\n", " "))
 			}
 			fmt.Fprintln(stderr)
 		},
@@ -206,7 +206,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		return 1
 	}
 	if res.Interrupted {
-		fmt.Fprintln(stderr, "fibe bench: прогон прерван")
+		fmt.Fprintln(stderr, "fibe bench: run interrupted")
 		return 130
 	}
 
@@ -227,7 +227,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 	if *jsonOut {
 		data, mErr := json.MarshalIndent(res, "", "  ")
 		if mErr != nil {
-			fmt.Fprintf(stderr, "fibe bench: сборка JSON: %v\n", mErr)
+			fmt.Fprintf(stderr, "fibe bench: build JSON: %v\n", mErr)
 			return 1
 		}
 		fmt.Fprintln(stdout, string(data))
@@ -247,7 +247,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 func benchCompare(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("bench compare", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	jsonOut := fs.Bool("json", false, "вывести сравнение в формате JSON")
+	jsonOut := fs.Bool("json", false, "print the comparison as JSON")
 	// Флаги разбираются и между файлами, и после них (как у fibe select):
 	// flag.Parse останавливается на первом позиционном аргументе.
 	var files []string
@@ -266,11 +266,11 @@ func benchCompare(args []string, stdout, stderr io.Writer) int {
 		rest = fs.Args()[1:]
 	}
 	if len(files) > 2 {
-		fmt.Fprintf(stderr, "fibe bench compare: лишние аргументы: %s\n", strings.Join(files[2:], " "))
+		fmt.Fprintf(stderr, "fibe bench compare: extra arguments: %s\n", strings.Join(files[2:], " "))
 		return 2
 	}
 	if len(files) != 2 {
-		fmt.Fprintln(stderr, "Использование: fibe bench compare <эталон.json> <текущий.json> [--json]")
+		fmt.Fprintln(stderr, "Usage: fibe bench compare <baseline.json> <current.json> [--json]")
 		return 2
 	}
 	base, err := bench.ReadResult(files[0])
@@ -291,7 +291,7 @@ func benchCompare(args []string, stdout, stderr io.Writer) int {
 	if *jsonOut {
 		data, mErr := json.MarshalIndent(comparison, "", "  ")
 		if mErr != nil {
-			fmt.Fprintf(stderr, "fibe bench compare: сборка JSON: %v\n", mErr)
+			fmt.Fprintf(stderr, "fibe bench compare: build JSON: %v\n", mErr)
 			return 1
 		}
 		fmt.Fprintln(stdout, string(data))
@@ -308,15 +308,15 @@ func benchCompare(args []string, stdout, stderr io.Writer) int {
 func loadTasksFile(path string) ([]bench.Task, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("чтение набора задач %s: %w", path, err)
+		return nil, fmt.Errorf("read task set %s: %w", path, err)
 	}
 	defer f.Close()
 	tasks, err := bench.LoadTasks(f)
 	if err != nil {
-		return nil, fmt.Errorf("набор задач %s: %w", path, err)
+		return nil, fmt.Errorf("task set %s: %w", path, err)
 	}
 	if len(tasks) == 0 {
-		return nil, fmt.Errorf("набор задач %s пуст", path)
+		return nil, fmt.Errorf("task set %s is empty", path)
 	}
 	return tasks, nil
 }
@@ -341,12 +341,12 @@ func selectTasks(tasks []bench.Task, only string) ([]bench.Task, error) {
 	for _, id := range want {
 		t, ok := byID[id]
 		if !ok {
-			return nil, fmt.Errorf("задача %q отсутствует в наборе", id)
+			return nil, fmt.Errorf("task %q is not in the set", id)
 		}
 		selected = append(selected, t)
 	}
 	if len(selected) == 0 {
-		return nil, errors.New("--only пуст")
+		return nil, errors.New("--only is empty")
 	}
 	return selected, nil
 }
@@ -360,27 +360,27 @@ func dashIfEmpty(s string) string {
 
 // printBenchSummary печатает сводку бенча простым текстом (без ANSI).
 func printBenchSummary(w io.Writer, s bench.Summary) {
-	fmt.Fprintf(w, "задачи: %d, ошибок: %d\n", s.Tasks, s.Errors)
-	fmt.Fprintf(w, "кандидаты: %d, зелёных: %d, dq: %d, таймаутов: %d\n", s.Candidates, s.Green, s.DQ, s.TimedOut)
+	fmt.Fprintf(w, "tasks: %d, errors: %d\n", s.Tasks, s.Errors)
+	fmt.Fprintf(w, "candidates: %d, green: %d, dq: %d, timeouts: %d\n", s.Candidates, s.Green, s.DQ, s.TimedOut)
 	fmt.Fprintf(w, "pass@1: %s, pass@N: %s\n", fmtOpt(s.PassAt1), fmtOpt(s.PassAtN))
-	fmt.Fprintf(w, "судья: %d/%d принят (%s)\n", s.JudgeAccepted, s.Judged, fmtOpt(s.JudgeAcceptRate))
-	fmt.Fprintf(w, "зонды: %d/%d (%s)\n", s.ProbesPassed, s.ProbesTotal, fmtOpt(s.ProbeCompleteness))
-	fmt.Fprintf(w, "медиана задачи: %s, медиана кандидата: %s, платных вызовов: %d\n",
+	fmt.Fprintf(w, "judge: %d/%d accepted (%s)\n", s.JudgeAccepted, s.Judged, fmtOpt(s.JudgeAcceptRate))
+	fmt.Fprintf(w, "probes: %d/%d (%s)\n", s.ProbesPassed, s.ProbesTotal, fmtOpt(s.ProbeCompleteness))
+	fmt.Fprintf(w, "median task: %s, median candidate: %s, paid calls: %d\n",
 		fmtSec(s.MedianTaskSec), fmtSec(s.MedianCandidateSec), s.PaidCalls)
 }
 
 // printComparison печатает таблицу проверок сравнения и итог.
 func printComparison(w io.Writer, c *bench.Comparison) {
-	fmt.Fprintf(w, "общих задач: %d, только эталон: %d, только текущий: %d\n",
+	fmt.Fprintf(w, "common tasks: %d, baseline only: %d, current only: %d\n",
 		len(c.Common), len(c.OnlyBaseline), len(c.OnlyCurrent))
-	fmt.Fprintf(w, "%-22s %-11s %-10s %-10s %s\n", "метрика", "статус", "эталон", "текущий", "правило")
+	fmt.Fprintf(w, "%-22s %-11s %-10s %-10s %s\n", "metric", "status", "baseline", "current", "rule")
 	for _, ch := range c.Checks {
 		fmt.Fprintf(w, "%-22s %-11s %-10s %-10s %s\n", ch.Metric, string(ch.Status), fmtOpt(ch.Baseline), fmtOpt(ch.Current), ch.Rule)
 	}
 	if c.OK {
-		fmt.Fprintln(w, "итог: без просадки")
+		fmt.Fprintln(w, "result: no regression")
 	} else {
-		fmt.Fprintln(w, "итог: просадка")
+		fmt.Fprintln(w, "result: regression")
 	}
 }
 
@@ -395,5 +395,5 @@ func fmtSec(v *float64) string {
 	if v == nil {
 		return "—"
 	}
-	return fmt.Sprintf("%.1fс", *v)
+	return fmt.Sprintf("%.1fs", *v)
 }
