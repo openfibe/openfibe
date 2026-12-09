@@ -183,7 +183,7 @@ var descriptions = map[string]string{
 	"edit_file":          "Заменить фрагмент old_string на new_string в файле: точная замена, при отсутствии точного вхождения — единственный блок строк без учёта отступов.",
 	"grep":               "Поиск по содержимому файлов рабочей копии регулярным выражением Go; результат — строки путь:номер:текст.",
 	"glob":               "Поиск файлов по шаблону пути; сегмент ** совпадает с любым числом каталогов.",
-	"terminal":           "Исполнить одну команду в корне рабочей копии со сроком; команда исполняется без шелла: кавычки, `$` и шаблоны `*` не поддерживаются, композиции (;, &&, |, >) запрещены, команды — из белого списка; пути в аргументах — только внутри рабочей копии, файлы секретов недоступны.",
+	"terminal":           "Исполнить одну команду в корне рабочей копии со сроком; команда исполняется без шелла: кавычки, `$` и шаблоны `*` не поддерживаются, композиции (;, &&, |, >) запрещены, команды — из белого списка; пути в аргументах — только внутри рабочей копии, файлы секретов недоступны; `go` работает без сети, `go get` и `go install` недоступны.",
 	"attempt_completion": "Завершить работу агента, сообщив итог.",
 }
 
@@ -724,10 +724,33 @@ func (s *Set) rel(p string) string {
 
 // --- terminal (дизайн §5) ----------------------------------------------------------------------
 
+// У go в списке только подкоманды: go get, go install, go tool и другие
+// записи не совпадают (commandAllowed сравнивает первые слова).
+var writeModeWhitelist = []string{
+	"go build", "go clean", "go doc", "go env", "go fix", "go fmt", "go generate", "go help",
+	"go list", "go mod", "go run", "go test", "go version", "go vet", "go work",
+	"gofmt", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "git diff", "git status", "git log", "git show",
+}
+
 var modeWhitelist = map[executor.Mode][]string{
-	executor.ModeImplement: {"go", "gofmt", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "git diff", "git status", "git log", "git show"},
-	executor.ModeTestOnly:  {"go", "gofmt", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "git diff", "git status", "git log", "git show"},
+	executor.ModeImplement: writeModeWhitelist,
+	executor.ModeTestOnly:  writeModeWhitelist,
 	executor.ModeReadOnly:  {"ls", "cat", "git diff", "git status"},
+}
+
+// Сеть у go выключена: модули не скачиваются, база контрольных сумм не опрашивается.
+var goOfflineEnv = []string{"GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off"}
+
+// goWork — значение GOWORK для команд на машине: go.work в корне рабочей копии или off.
+// Копия лежит внутри репозитория пользователя, и без этого go нашёл бы и правил его go.work.
+// Ссылка не берётся: команды go work писали бы через неё.
+func goWork(root string) string {
+	p := filepath.Join(root, "go.work")
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "off"
+	}
+	return p
 }
 
 var findBadFlags = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -744,6 +767,9 @@ var rgSecretExcludes = []string{
 	"--iglob=!.env", "--iglob=!.env.*", "--iglob=!*.pem", "--iglob=!*.key",
 	"--iglob=!id_rsa*", "--iglob=!id_ed25519*", "--iglob=!id_ecdsa*",
 }
+
+// devNull — слово, которое пропускается без проверки пути (go build -o /dev/null).
+const devNull = "/dev/null"
 
 // checkTerminalArgs проверяет слова команды: путь — внутри рабочей копии,
 // секрет — под запретом чтения, компонент ".." — под запретом (ОС идёт по
@@ -768,17 +794,34 @@ func (s *Set) checkTerminalArgs(words []string) error {
 		}
 		return nil
 	}
-	write := words[0] == "gofmt"
-	for _, w := range words[1:] {
+	// У go второе слово — подкоманда, а не путь (в корне могут быть ссылки
+	// с именами build, test); у остальных команд слова проверяются все.
+	args := words[1:]
+	if words[0] == "go" {
+		if len(words) < 2 {
+			return nil
+		}
+		args = words[2:]
+	}
+	write := words[0] == "gofmt" || words[0] == "go"
+	for _, w := range args {
 		excluding := false
 		if strings.HasPrefix(w, "-") {
 			flag, val, _ := strings.Cut(w, "=")
 			excluding = excludingFlag(flag, val)
-			if val != "" {
-				if err := check(val, false, excluding); err != nil {
+			// Значение флага — цепочка (-ldflags=-o=...): каждая часть
+			// и значение целиком проверяются как путь и как имя секрета.
+			for _, part := range append(strings.Split(val, "="), val) {
+				if part == "" || part == devNull {
+					continue
+				}
+				if err := check(part, write, excluding); err != nil {
 					return err
 				}
 			}
+		}
+		if w == devNull {
+			continue
 		}
 		if err := check(w, write, excluding); err != nil {
 			return err
@@ -836,6 +879,10 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 			return strings.HasPrefix(kv, "POSIXLY_CORRECT=") || strings.HasPrefix(kv, "GREP_OPTIONS=")
 		})
 		env = append(env, "GIT_PAGER=cat", "PAGER=cat")
+		// Сеть у go выключена: добавленное в конец перекрывает окружение процесса.
+		env = append(env, goOfflineEnv...)
+		// Копия внутри репозитория пользователя: без GOWORK go правил бы его go.work.
+		env = append(env, "GOWORK="+goWork(s.root))
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
@@ -935,11 +982,44 @@ func isDereferenceFlag(w string) bool {
 	return len(w) >= len("--de") && strings.HasPrefix("--dereference-recursive", w)
 }
 
+// Флаги go, меняющие машину пользователя: настройки, кэши, сервер документации.
+// Имя сравнивается целиком: -installsuffix и -modcacherw не попадают.
+var goBadFlags = map[string][]string{
+	"env":   {"w", "u"},
+	"clean": {"i", "cache", "modcache", "testcache", "fuzzcache"},
+	"doc":   {"http"},
+	// -o у vendor задаёт каталог назначения: «-o .» стирает копию целиком.
+	"mod":  {"o"},
+	"work": {"o"},
+}
+
+// goFlagName — имя флага go: один или два дефиса, значение после «=» отброшено.
+func goFlagName(w string) string {
+	if !strings.HasPrefix(w, "-") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(w, "-"), "-"), "=")
+	return name
+}
+
 // hasDangerousFlags отклоняет флаги разрешённых команд, которые исполняют
 // программы, пишут файлы или переходят по ссылкам: find -exec/-delete,
-// rg --pre*/--follow, git --output*, grep -R/-S.
+// rg --pre*/--follow, git --output*, grep -R/-S, у go — env/clean/doc.
 func hasDangerousFlags(words []string) bool {
 	switch words[0] {
+	case "go":
+		// Меньше двух слов отклонит белый список; флаг перед подкомандой
+		// скрыл бы её от проверки.
+		if len(words) < 2 {
+			return false
+		}
+		if strings.HasPrefix(words[1], "-") {
+			return true
+		}
+		bad := goBadFlags[words[1]]
+		return slices.ContainsFunc(words[2:], func(w string) bool {
+			return slices.Contains(bad, goFlagName(w))
+		})
 	case "find":
 		return slices.ContainsFunc(words[1:], func(w string) bool {
 			return slices.Contains(findBadFlags, w)
