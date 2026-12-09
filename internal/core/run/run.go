@@ -162,9 +162,9 @@ type RunReport struct {
 	Candidates    []swarm.CandidateResult `json:"candidates"`
 	Repair        *swarm.CandidateResult  `json:"repair,omitempty"`
 	// RepairError — текст ошибки repair(1) (без ошибки — поле отсутствует).
-	RepairError    string                 `json:"repair_error,omitempty"`
-	Probes         *selector.ProbeMatrix  `json:"probes,omitempty"`
-	Judge          *selector.JudgeVerdict `json:"judge,omitempty"`
+	RepairError string                 `json:"repair_error,omitempty"`
+	Probes      *selector.ProbeMatrix  `json:"probes,omitempty"`
+	Judge       *selector.JudgeVerdict `json:"judge,omitempty"`
 	// PaidPick — причина, по которой взят платный кандидат роя (без выбора поле отсутствует).
 	PaidPick       PaidPick               `json:"paid_pick,omitempty"`
 	Escalated      bool                   `json:"escalated,omitempty"`
