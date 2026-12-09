@@ -14,7 +14,7 @@ func TestProbeTamperNoteCommaSeparated(t *testing.T) {
 		TamperedFiles: []string{"a b/x_test.go", "c.go", "d/e.go"},
 	}}
 	got := probeTamperNote(rep)
-	if got == "" || strings.Contains(got, "\n") || !strings.Contains(got, "проигнорированы") {
+	if got == "" || strings.Contains(got, "\n") || !strings.Contains(got, "were ignored") {
 		t.Fatalf("неверная строка: %q", got)
 	}
 	if !strings.Contains(got, "a b/x_test.go, c.go, d/e.go") && !strings.Contains(got, "a b/x_test.go,c.go,d/e.go") {

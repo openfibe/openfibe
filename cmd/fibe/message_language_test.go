@@ -20,6 +20,7 @@ import (
 // xlTranslated — каталоги пакетов (от корня репозитория), сообщения которых уже переведены.
 // Растёт от круга к кругу; в последнем круге — все пакеты cmd/ и internal/.
 var xlTranslated = []string{
+	"cmd/fibe",
 	"internal/core/bench",
 	"internal/core/config",
 	"internal/core/executor",
@@ -71,6 +72,15 @@ var xlModelText = map[string][]string{
 	"internal/core/swarm/swarm.go": {"LensInstruction", "repairFeedbackHeader"},
 	// Промпт автора тестов.
 	"internal/core/testauthor/testauthor.go": {"authorPrompt"},
+}
+
+// xlPending — файлы переведённого пакета, очередь которых ещё не подошла (круг 7): до тех пор
+// литералы с кириллицей в них допустимы. К концу change'а списка нет.
+var xlPending = []string{
+	"cmd/fibe/bench.go",
+	"cmd/fibe/plan.go",
+	"cmd/fibe/report.go",
+	"cmd/fibe/skills.go",
 }
 
 // xlFinding — литерал с кириллицей вне разрешённых объявлений.
@@ -266,7 +276,14 @@ func xlCheckTree(root string, translated []string, modelText map[string][]string
 // Переведённые пакеты чисты: ни одного литерала с кириллицей вне перечня «текст для модели»,
 // и сам перечень не устарел.
 func TestMessageLanguage(t *testing.T) {
-	for _, p := range xlCheckTree(xlRepoRoot(t), xlTranslated, xlModelText) {
+	allowed := make(map[string][]string, len(xlModelText)+len(xlPending))
+	for rel, names := range xlModelText {
+		allowed[rel] = names
+	}
+	for _, rel := range xlPending {
+		allowed[rel] = []string{"*"}
+	}
+	for _, p := range xlCheckTree(xlRepoRoot(t), xlTranslated, allowed) {
 		t.Error(p)
 	}
 }

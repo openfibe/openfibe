@@ -33,7 +33,7 @@ func TestCmdSelectExtraArgs(t *testing.T) {
 	for _, args := range [][]string{{"demo", "other"}, {"--id", "a", "b"}, {"demo", "--json", "other"}} {
 		args := args
 		code, stderr := captureStderr(t, func() int { return cmdSelect(append([]string{"--repo", t.TempDir()}, args...)) })
-		if code != 2 || !strings.Contains(stderr, "лишние") {
+		if code != 2 || !strings.Contains(stderr, "extra arguments") {
 			t.Fatalf("%v: ожидали код 2 со словом «лишние», получили %d: %s", args, code, stderr)
 		}
 	}
@@ -80,11 +80,11 @@ func TestSummaryRepairError(t *testing.T) {
 	out := captureSummary(t, func() {
 		printRunSummary(&run.RunReport{TaskID: "x", Status: run.StatusNeedsHuman, RepairError: "исполнение кандидата repair1: обрыв соединения"})
 	})
-	if !strings.Contains(out, "repair(1): ошибка:") || !strings.Contains(out, "обрыв соединения") {
+	if !strings.Contains(out, "repair(1): error:") || !strings.Contains(out, "обрыв соединения") {
 		t.Fatalf("сводка должна сообщать об ошибке repair(1):\n%s", out)
 	}
 	plain := captureSummary(t, func() { printRunSummary(&run.RunReport{TaskID: "x", Status: run.StatusNeedsHuman}) })
-	if strings.Contains(plain, "repair(1): ошибка") {
+	if strings.Contains(plain, "repair(1): error") {
 		t.Fatalf("без ошибки repair(1) строки нет:\n%s", plain)
 	}
 }

@@ -49,7 +49,7 @@ func TestProbeParseSelectArgsErrors(t *testing.T) {
 	}
 	fs, _, _ := probe11FS()
 	_, err := parseSelectArgs(fs, []string{"a", "b", "c"})
-	if err == nil || !strings.Contains(err.Error(), "лишние аргументы") || !strings.Contains(err.Error(), "b") {
+	if err == nil || !strings.Contains(err.Error(), "extra arguments") || !strings.Contains(err.Error(), "b") {
 		t.Fatalf("ошибка: %v", err)
 	}
 }
