@@ -76,7 +76,7 @@ func TestProbePrepareLimitExcludesHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(res.Applied) != 0 || res.Block != "" || len(res.Warnings) != 1 ||
-		!strings.Contains(res.Warnings[0], "пропущен") || !strings.Contains(res.Warnings[0], "32768") {
+		!strings.Contains(res.Warnings[0], "skipped") || !strings.Contains(res.Warnings[0], "32768") {
 		t.Fatalf("на байт больше — пропуск с предупреждением: %+v %v", res.Applied, res.Warnings)
 	}
 }

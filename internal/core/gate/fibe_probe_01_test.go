@@ -25,7 +25,7 @@ func TestProbePreflightTimeoutMessageAndInTimeGates(t *testing.T) {
 				t.Errorf("%s: в тексте нет %q: %s", mode, want, msg)
 			}
 		}
-		if strings.Contains(msg, "не проходит гейт") || strings.Contains(msg, "уже зелёный") {
+		if strings.Contains(msg, "does not pass the gate") || strings.Contains(msg, "already green") {
 			t.Errorf("%s: лишний текст: %s", mode, msg)
 		}
 	}
@@ -37,7 +37,7 @@ func TestProbePreflightTimeoutMessageAndInTimeGates(t *testing.T) {
 		t.Fatalf("regression, зелёный гейт в срок: %v", err)
 	}
 	_, err := gate.Preflight(context.Background(), t.TempDir(), gate.ModeRegression, "exit 2", 5*time.Second)
-	if err == nil || errors.Is(err, gate.ErrGateTimeout) || !strings.Contains(err.Error(), "не проходит гейт") {
+	if err == nil || errors.Is(err, gate.ErrGateTimeout) || !strings.Contains(err.Error(), "does not pass the gate") {
 		t.Fatalf("regression, красный гейт в срок: %v", err)
 	}
 }

@@ -24,7 +24,7 @@ import (
 var Classes = []string{"bugfix", "feature", "refactor", "test", "config_docs", "perf_sec"}
 
 // ErrUnknownClass — класс задачи вне перечня Classes.
-var ErrUnknownClass = errors.New("неизвестный класс задачи")
+var ErrUnknownClass = errors.New("unknown task class")
 
 // ValidateClass проверяет класс задачи: "" и значения из Classes допустимы.
 func ValidateClass(c string) error {
@@ -36,14 +36,14 @@ func ValidateClass(c string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w %q: допустимы %s", ErrUnknownClass, c, strings.Join(Classes, ", "))
+	return fmt.Errorf("%w %q: allowed: %s", ErrUnknownClass, c, strings.Join(Classes, ", "))
 }
 
 // SchemaVersion — версия схемы, которую знает эта версия fibe.
 const SchemaVersion = 2
 
 // ErrSchemaTooNew — база создана более новой версией fibe.
-var ErrSchemaTooNew = errors.New("журнал создан более новой версией fibe")
+var ErrSchemaTooNew = errors.New("journal was created by a newer version of fibe")
 
 // DefaultMinN — порог достаточности данных ячейки по умолчанию (дизайн §5.12, §9.6).
 const DefaultMinN = 10
@@ -64,7 +64,7 @@ func DefaultPath() (string, error) {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("определение домашнего каталога: %w", err)
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".local", "share", "fibe", "journal.db"), nil
 }
@@ -73,11 +73,11 @@ func DefaultPath() (string, error) {
 func RepoKey(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", fmt.Errorf("абсолютный путь %q: %w", path, err)
+		return "", fmt.Errorf("absolute path %q: %w", path, err)
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("путь репозитория %q: %w", abs, err)
+		return "", fmt.Errorf("repository path %q: %w", abs, err)
 	}
 	return resolved, nil
 }
@@ -147,7 +147,7 @@ func (j *Journal) Path() string {
 
 // schemaTooNewError — ошибка базы более новой версии с обоими номерами версий.
 func schemaTooNewError(v int) error {
-	return fmt.Errorf("%w: версия схемы %d, эта версия fibe знает %d", ErrSchemaTooNew, v, SchemaVersion)
+	return fmt.Errorf("%w: schema version %d, this version of fibe knows %d", ErrSchemaTooNew, v, SchemaVersion)
 }
 
 // queryer — источник QueryRowContext: и база, и транзакция.
@@ -159,7 +159,7 @@ type queryer interface {
 func schemaVersion(ctx context.Context, q queryer) (int, error) {
 	var v int
 	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
-		return 0, fmt.Errorf("чтение версии схемы журнала: %w", err)
+		return 0, fmt.Errorf("read journal schema version: %w", err)
 	}
 	return v, nil
 }
@@ -207,7 +207,7 @@ const alterAddExecutor = `ALTER TABLE runs ADD COLUMN executor TEXT NOT NULL DEF
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("транзакция миграции журнала: %w", err)
+		return fmt.Errorf("journal migration transaction: %w", err)
 	}
 	v, err := schemaVersion(ctx, tx)
 	if err != nil {
@@ -222,21 +222,21 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if v == 0 {
 			if _, err := tx.Exec(schema0DDL); err != nil {
 				_ = tx.Rollback()
-				return fmt.Errorf("создание схемы журнала: %w", err)
+				return fmt.Errorf("create journal schema: %w", err)
 			}
 		}
 		// Шаг v1 → v2: колонка исполнителя (add-journal-executor, design §2).
 		if _, err := tx.Exec(alterAddExecutor); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("миграция журнала v1 → v2: %w", err)
+			return fmt.Errorf("journal migration v1 → v2: %w", err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("установка версии схемы журнала: %w", err)
+			return fmt.Errorf("set journal schema version: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("фиксация миграции журнала: %w", err)
+		return fmt.Errorf("commit journal migration: %w", err)
 	}
 	return nil
 }
@@ -271,17 +271,17 @@ func ensureFile(path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("проверка файла журнала: %w", err)
+		return fmt.Errorf("check journal file: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil
 		}
-		return fmt.Errorf("создание файла журнала: %w", err)
+		return fmt.Errorf("create journal file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("создание файла журнала: %w", err)
+		return fmt.Errorf("create journal file: %w", err)
 	}
 	return nil
 }
@@ -301,17 +301,17 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 // busy_timeout 5 с и транзакции IMMEDIATE.
 func openRW(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" {
-		return nil, errors.New("путь журнала не задан")
+		return nil, errors.New("journal path is not set")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("создание каталога журнала: %w", err)
+		return nil, fmt.Errorf("create journal directory: %w", err)
 	}
 	if err := ensureFile(path); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", dsn(path, "_pragma=busy_timeout(5000)&_txlock=immediate"))
 	if err != nil {
-		return nil, fmt.Errorf("открытие базы журнала: %w", err)
+		return nil, fmt.Errorf("open journal database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	return db, nil
@@ -357,7 +357,7 @@ func (j *Journal) Upsert(ctx context.Context, e Entry) error {
 		e.FinalStatus, e.LocalInTokens, e.LocalOutTokens, e.PaidCalls, e.WallSec,
 		e.StartedAt.UTC().Format(timeLayout), time.Now().UTC().Format(timeLayout))
 	if err != nil {
-		return fmt.Errorf("запись строки журнала %s: %w", e.RunID, err)
+		return fmt.Errorf("write journal row %s: %w", e.RunID, err)
 	}
 	return nil
 }
@@ -370,11 +370,11 @@ func openRO(ctx context.Context, j *Journal) (*sql.DB, bool, int, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, 0, nil
 		}
-		return nil, false, 0, fmt.Errorf("проверка файла журнала: %w", err)
+		return nil, false, 0, fmt.Errorf("check journal file: %w", err)
 	}
 	db, err := sql.Open("sqlite", dsn(j.path, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("открытие базы журнала: %w", err)
+		return nil, false, 0, fmt.Errorf("open journal database: %w", err)
 	}
 	v, err := schemaVersion(ctx, db)
 	if err != nil {
@@ -414,7 +414,7 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 		&usedJRG, &usedRep, &usedEsc, &e.FinalStatus, &e.LocalInTokens, &e.LocalOutTokens,
 		&e.PaidCalls, &e.WallSec, &startedAt, &updatedAt)
 	if err != nil {
-		return Entry{}, fmt.Errorf("чтение строки журнала: %w", err)
+		return Entry{}, fmt.Errorf("read journal row: %w", err)
 	}
 	e.UsedTestAuthor = usedTA != 0
 	e.JudgeRejectedGreen = usedJRG != 0
@@ -422,11 +422,11 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 	e.UsedEscalate = usedEsc != 0
 	started, err := time.Parse(time.RFC3339Nano, startedAt)
 	if err != nil {
-		return Entry{}, fmt.Errorf("разбор started_at журнала %q: %w", startedAt, err)
+		return Entry{}, fmt.Errorf("parse journal started_at %q: %w", startedAt, err)
 	}
 	updated, err := time.Parse(time.RFC3339Nano, updatedAt)
 	if err != nil {
-		return Entry{}, fmt.Errorf("разбор updated_at журнала %q: %w", updatedAt, err)
+		return Entry{}, fmt.Errorf("parse journal updated_at %q: %w", updatedAt, err)
 	}
 	e.StartedAt = started.UTC()
 	e.UpdatedAt = updated.UTC()
@@ -454,7 +454,7 @@ func (j *Journal) Entries(ctx context.Context, repo string) ([]Entry, error) {
 	}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("выборка строк журнала: %w", err)
+		return nil, fmt.Errorf("query journal rows: %w", err)
 	}
 	defer rows.Close()
 	var out []Entry
@@ -466,7 +466,7 @@ func (j *Journal) Entries(ctx context.Context, repo string) ([]Entry, error) {
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("чтение строк журнала: %w", err)
+		return nil, fmt.Errorf("read journal rows: %w", err)
 	}
 	return out, nil
 }

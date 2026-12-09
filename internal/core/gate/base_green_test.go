@@ -19,7 +19,7 @@ func TestPreflightBaseGreenSentinel(t *testing.T) {
 	if !strings.Contains(err.Error(), "--gate-mode regression") {
 		t.Fatalf("текст ошибки должен остаться прежним и подсказывать --gate-mode regression: %q", err.Error())
 	}
-	if !strings.Contains(err.Error(), "гейт уже зелёный на базовом коммите в режиме red_green") {
+	if !strings.Contains(err.Error(), "gate is already green on the base commit in red_green mode") {
 		t.Fatalf("текст ошибки должен остаться прежним: %q", err.Error())
 	}
 }

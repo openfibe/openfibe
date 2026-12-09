@@ -49,14 +49,14 @@ func (Host) Info() Info { return Info{} }
 
 // ErrRuntime — контейнер не запустился (код 125 рантайма): это ошибка
 // вызывающего, а не результат команды кандидата.
-var ErrRuntime = errors.New("песочница: контейнер не запустился")
+var ErrRuntime = errors.New("sandbox: container did not start")
 
 // ErrTainted — рабочая копия команды заражена git-метаданными: код в контейнере
 // создал новую запись .git либо каталог не удалось обойти целиком. Каталог
 // уводится в карантин, а ошибка заражения не должна глотаться вызывающим
 // (design add-sandbox §13): иначе git на машине пользователя запустился бы
 // в заражённой копии.
-var ErrTainted = errors.New("песочница: рабочая копия заражена git-метаданными")
+var ErrTainted = errors.New("sandbox: working copy is tainted with git metadata")
 
 // removalTimeout — срок принудительного снятия контейнера после отмены или срока команды.
 const removalTimeout = 10 * time.Second
@@ -99,13 +99,13 @@ func NewContainer(opts Options) (*Container, error) {
 		runtime = "docker"
 	}
 	if runtime != "docker" && runtime != "podman" {
-		return nil, fmt.Errorf("песочница: неизвестный рантайм %q (допустимы docker, podman)", runtime)
+		return nil, fmt.Errorf("sandbox: unknown runtime %q (allowed: docker, podman)", runtime)
 	}
 	if strings.TrimSpace(opts.Image) == "" {
-		return nil, errors.New("песочница: не задан образ контейнера (sandbox.image)")
+		return nil, errors.New("sandbox: container image is not set (sandbox.image)")
 	}
 	if strings.TrimSpace(opts.BuildCache) == "" {
-		return nil, errors.New("песочница: не задан каталог кэша сборки песочницы")
+		return nil, errors.New("sandbox: build cache directory is not set")
 	}
 	exec := opts.Exec
 	if exec == nil {
@@ -138,7 +138,7 @@ func (c *Container) Info() Info {
 func containerName() (string, error) {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("песочница: генерация имени контейнера: %w", err)
+		return "", fmt.Errorf("sandbox: generate container name: %w", err)
 	}
 	return "fibe-" + hex.EncodeToString(b), nil
 }
@@ -174,7 +174,7 @@ func scanGitEntries(dir string, strict bool) ([]gitEntry, error) {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("песочница: обход каталога команды %s: %w", dir, err)
+		return nil, fmt.Errorf("sandbox: walk command directory %s: %w", dir, err)
 	}
 	var out []gitEntry
 	for _, e := range entries {
@@ -183,11 +183,11 @@ func scanGitEntries(dir string, strict bool) ([]gitEntry, error) {
 		}
 		path := filepath.Join(dir, e.Name())
 		if strict && e.Type()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("песочница: %s — символическая ссылка: git-метаданные нельзя защитить", path)
+			return nil, fmt.Errorf("sandbox: %s is a symbolic link: git metadata cannot be protected", path)
 		}
 		info, ierr := e.Info()
 		if ierr != nil {
-			return nil, fmt.Errorf("песочница: обход каталога команды %s: %w", path, ierr)
+			return nil, fmt.Errorf("sandbox: walk command directory %s: %w", path, ierr)
 		}
 		out = append(out, gitEntry{path: path, info: info})
 	}
@@ -263,16 +263,16 @@ const wtDirName = "wt"
 func makeTaintHolder(dir string) (string, error) {
 	b := make([]byte, 8)
 	if _, rErr := rand.Read(b); rErr != nil {
-		return "", fmt.Errorf("генерация имени карантина: %w", rErr)
+		return "", fmt.Errorf("generate quarantine name: %w", rErr)
 	}
 	holder := dir + ".tainted-" + hex.EncodeToString(b)
 	if mkErr := os.Mkdir(holder, 0o700); mkErr != nil {
-		return "", fmt.Errorf("создание %s: %w", holder, mkErr)
+		return "", fmt.Errorf("create %s: %w", holder, mkErr)
 	}
 	gitDir := filepath.Join(holder, gitMetaName)
 	if mkErr := os.Mkdir(gitDir, 0o700); mkErr != nil {
 		_ = os.Remove(holder)
-		return "", fmt.Errorf("создание %s: %w", gitDir, mkErr)
+		return "", fmt.Errorf("create %s: %w", gitDir, mkErr)
 	}
 	return holder, nil
 }
@@ -316,10 +316,10 @@ func (c *Container) disposeTaintedInPlace(dir, holder, reason string, cause, cmd
 	}
 	c.removeQuarantine(dir)
 	if _, lErr := os.Lstat(dir); lErr != nil {
-		return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия удалена на месте", ErrTainted, reason, cause))
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s; quarantine was not created: %w; tainted copy was removed in place", ErrTainted, reason, cause))
 	}
 	_ = os.Chmod(dir, 0)
-	return errors.Join(cmdErr, fmt.Errorf("%w: %s; карантин не создан: %w; заражённая копия осталась: %s (права 0000)", ErrTainted, reason, cause, dir))
+	return errors.Join(cmdErr, fmt.Errorf("%w: %s; quarantine was not created: %w; tainted copy remains: %s (mode 0000)", ErrTainted, reason, cause, dir))
 }
 
 // quarantineTaintedDir уводит заражённый каталог в карантин (design §13 шаг 3):
@@ -345,7 +345,7 @@ func (c *Container) quarantineTaintedDir(dir, reason string, cmdErr error) error
 	}
 	c.removeQuarantine(holder)
 	if _, lErr := os.Lstat(holder); lErr == nil {
-		reason += "; остаток карантина: " + holder
+		reason += "; quarantine leftover: " + holder
 	}
 	return errors.Join(cmdErr, fmt.Errorf("%w: %s", ErrTainted, reason))
 }
@@ -449,7 +449,7 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 	if res.ExitCode == 125 && ctx.Err() == nil && !res.TimedOut {
 		stderr := strings.TrimSpace(string(res.Stderr))
 		if stderr == "" {
-			finalErr = fmt.Errorf("%w: рантайм %s вернул код 125", ErrRuntime, c.runtime)
+			finalErr = fmt.Errorf("%w: runtime %s returned code 125", ErrRuntime, c.runtime)
 		} else {
 			finalErr = fmt.Errorf("%w: %s", ErrRuntime, stderr)
 		}
@@ -480,7 +480,7 @@ func (c *Container) Check(ctx context.Context) error {
 		}
 	}
 	if detail == "" {
-		detail = fmt.Sprintf("код выхода %d", res.ExitCode)
+		detail = fmt.Sprintf("exit code %d", res.ExitCode)
 	}
-	return fmt.Errorf("песочница: образ %s недоступен (%s); выполните %s pull %s", c.image, detail, c.runtime, c.image)
+	return fmt.Errorf("sandbox: image %s is unavailable (%s); run %s pull %s", c.image, detail, c.runtime, c.image)
 }

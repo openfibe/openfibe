@@ -261,7 +261,7 @@ func TestCmdReportSchemaTooNewIsError(t *testing.T) {
 	// Подменяем версию схемы на более новую через сам драйвер SQLite.
 	setNewerSchema(t, path)
 	code, stdout, stderr := jcReport(t, "--repo", dir, "--json")
-	if code != 1 || stdout != "" || !strings.Contains(stderr, fmt.Sprintf("знает %d", store.SchemaVersion)) {
+	if code != 1 || stdout != "" || !strings.Contains(stderr, fmt.Sprintf("knows %d", store.SchemaVersion)) {
 		t.Fatalf("база новее — код 1, пустой stdout и ошибка с номерами версий: код %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

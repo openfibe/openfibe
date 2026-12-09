@@ -45,7 +45,7 @@ func TestProbeCleanupErrorAloneIsHarmless(t *testing.T) {
 	if res.ExitCode != 3 {
 		t.Fatalf("результат команды изменён: %+v", res)
 	}
-	if strings.Contains(err.Error(), "остаток карантина") || strings.Contains(err.Error(), "ложная ошибка") {
+	if strings.Contains(err.Error(), "quarantine leftover") || strings.Contains(err.Error(), "ложная ошибка") {
 		t.Fatalf("лишнее в ошибке: %v", err)
 	}
 	if len(calls) != 1 || !strings.HasPrefix(calls[0], w+".tainted-") {

@@ -103,7 +103,7 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("чтение корня скиллов %s: %w", root.Dir, err)
+			return nil, fmt.Errorf("read skills root %s: %w", root.Dir, err)
 		}
 		// ReadDir отдаёт записи по возрастанию имени: порядок обхода детерминирован.
 		for _, entry := range entries {
@@ -123,7 +123,7 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 			if statErr != nil {
 				// Запись есть в корне, но не открывается (висячая ссылка, нет прав):
 				// это сломанный скилл, его имя не должно перейти к копии из следующих корней.
-				problem(fmt.Errorf("каталог скилла недоступен: %w", statErr))
+				problem(fmt.Errorf("skill directory is unavailable: %w", statErr))
 				continue
 			}
 			if !info.IsDir() {
@@ -134,7 +134,7 @@ func Discover(roots []Root, allowShell []string) (*Catalog, error) {
 			if rErr != nil {
 				if errors.Is(rErr, os.ErrNotExist) {
 					if _, lErr := os.Lstat(skillPath); lErr == nil {
-						problem(errors.New("SKILL.md — висячая ссылка"))
+						problem(errors.New("SKILL.md is a dangling link"))
 					}
 					continue // каталог без SKILL.md — не скилл
 				}
@@ -181,25 +181,25 @@ func readSkillFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("SKILL.md не обычный файл: %s", info.Mode().Type())
+		return nil, fmt.Errorf("SKILL.md is not a regular file: %s", info.Mode().Type())
 	}
 	// O_NONBLOCK: FIFO, подложенный между Stat и открытием, не блокирует открытие.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("открытие SKILL.md: %w", err)
+		return nil, fmt.Errorf("open SKILL.md: %w", err)
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err != nil {
 		return nil, fmt.Errorf("SKILL.md: %w", err)
 	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("SKILL.md не обычный файл: %s", fi.Mode().Type())
+		return nil, fmt.Errorf("SKILL.md is not a regular file: %s", fi.Mode().Type())
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxSkillBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("чтение SKILL.md: %w", err)
+		return nil, fmt.Errorf("read SKILL.md: %w", err)
 	}
 	if len(data) > MaxSkillBytes {
-		return nil, fmt.Errorf("SKILL.md больше %d байт", MaxSkillBytes)
+		return nil, fmt.Errorf("SKILL.md is larger than %d bytes", MaxSkillBytes)
 	}
 	return data, nil
 }
@@ -265,7 +265,7 @@ func Parse(dirName string, data []byte) (Skill, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	if lines[0] != "---" {
-		return Skill{}, errors.New("нет YAML-фронтматтера")
+		return Skill{}, errors.New("no YAML front matter")
 	}
 	end := -1
 	for i := 1; i < len(lines); i++ {
@@ -275,18 +275,18 @@ func Parse(dirName string, data []byte) (Skill, error) {
 		}
 	}
 	if end < 0 {
-		return Skill{}, errors.New("фронтматтер не закрыт")
+		return Skill{}, errors.New("front matter is not closed")
 	}
 	var fm frontmatter
 	if err := yaml.Unmarshal([]byte(strings.Join(lines[1:end], "\n")), &fm); err != nil {
-		return Skill{}, fmt.Errorf("разбор фронтматтера: %w", err)
+		return Skill{}, fmt.Errorf("parse front matter: %w", err)
 	}
 	name := strings.TrimSpace(fm.Name)
 	if name == "" {
 		name = dirName
 	}
 	if !nameRe.MatchString(name) {
-		return Skill{}, fmt.Errorf("недопустимое имя %q: строчные латинские буквы, цифры и дефисы, до 64 символов", name)
+		return Skill{}, fmt.Errorf("invalid name %q: lower-case Latin letters, digits and hyphens, up to 64 characters", name)
 	}
 	var triggers []string
 	for _, t := range fm.Triggers {
@@ -327,7 +327,7 @@ const (
 )
 
 // ErrUnknownSkill — имя из --skill не найдено среди выбираемых скиллов.
-var ErrUnknownSkill = errors.New("скилл не найден")
+var ErrUnknownSkill = errors.New("skill not found")
 
 // ShellRunner исполняет разрешённую вставку в каталоге dir и возвращает stdout.
 type ShellRunner func(ctx context.Context, dir, cmd string) (string, error)
@@ -339,7 +339,7 @@ func DefaultShell(ctx context.Context, dir, cmd string) (string, error) {
 	defer cancel()
 	res, err := proc.Run(ctx, dir, nil, nil, 0, "sh", "-c", cmd)
 	if err != nil {
-		return "", fmt.Errorf("исполнение вставки %q: %w", cmd, err)
+		return "", fmt.Errorf("run shell insert %q: %w", cmd, err)
 	}
 	return string(res.Stdout), nil
 }
@@ -393,7 +393,7 @@ func Resolve(c *Catalog, explicit []string) error {
 		}
 		for _, p := range problems {
 			if p.Name == name {
-				return fmt.Errorf("%w: %q (не разобран: %s)", ErrUnknownSkill, name, p.Error)
+				return fmt.Errorf("%w: %q (not parsed: %s)", ErrUnknownSkill, name, p.Error)
 			}
 		}
 		return fmt.Errorf("%w: %q", ErrUnknownSkill, name)
@@ -479,7 +479,7 @@ func Prepare(ctx context.Context, req Request) (*Result, error) {
 		// Скилл, не помещающийся в лимит, пропускается; его прочие предупреждения не пишутся.
 		if total+len(item) > MaxInjectBytes {
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"скилл %s пропущен: блок скиллов превысил бы %d байт", sel.Skill.Name, MaxInjectBytes))
+				"skill %s skipped: skills block would exceed %d bytes", sel.Skill.Name, MaxInjectBytes))
 			continue
 		}
 		total += len(item)
@@ -527,21 +527,21 @@ func renderSkill(ctx context.Context, shell ShellRunner, repoRoot string, s Skil
 		out, err := shell(ctx, repoRoot, cmd)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// Прерывание во время вставки видно вызывающему сразу: рендеринг не продолжается.
-			err = fmt.Errorf("исполнение вставки скилла %s: %w", s.Name, ctxErr)
+			err = fmt.Errorf("run shell insert of skill %s: %w", s.Name, ctxErr)
 		}
 		if err != nil {
 			r.warnings = append(r.warnings, fmt.Sprintf(
-				"скилл %s: вставка !`%s` завершилась ошибкой: %v", s.Name, cmd, err))
+				"skill %s: shell insert !`%s` failed: %v", s.Name, cmd, err))
 			return "[shell command failed: " + err.Error() + "]"
 		}
 		return strings.TrimRight(out, "\n")
 	})
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return rendered{}, fmt.Errorf("рендеринг скиллов прерван: %w", ctxErr)
+		return rendered{}, fmt.Errorf("skill rendering interrupted: %w", ctxErr)
 	}
 	if r.stubbed > 0 {
 		r.warnings = append(r.warnings, fmt.Sprintf(
-			"скилл %s: %d shell-вставок заменено заглушкой (shell разрешается только скиллам из ~/.claude/skills, названным в skills.allow_shell)", s.Name, r.stubbed))
+			"skill %s: %d shell inserts replaced with a stub (shell is allowed only for skills from ~/.claude/skills named in skills.allow_shell)", s.Name, r.stubbed))
 	}
 	return r, nil
 }

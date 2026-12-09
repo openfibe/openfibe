@@ -105,7 +105,7 @@ func TestProblemSkillKeepsItsName(t *testing.T) {
 	if len(cat.UnknownAllowShell) != 1 || cat.UnknownAllowShell[0] != "ver" {
 		t.Fatalf("allow_shell без выбираемого скилла: %v", cat.UnknownAllowShell)
 	}
-	if err := Resolve(cat, []string{"ver"}); err == nil || !strings.Contains(err.Error(), "не разобран") {
+	if err := Resolve(cat, []string{"ver"}); err == nil || !strings.Contains(err.Error(), "not parsed") {
 		t.Fatalf("--skill ver — ошибка с причиной: %v", err)
 	}
 }
