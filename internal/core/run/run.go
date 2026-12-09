@@ -5,6 +5,7 @@ package run
 
 import (
 	"context"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -936,7 +937,21 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	if gateCmd != "" && opts.RepoRoot != "" && sandboxOK {
 		// Повторное разрешение положительный срок не меняет: Doctor передаёт уже разрешённый.
 		timeout := ResolveGateTimeout(opts.GateTimeout, cfg)
-		gRes, err := gate.RunIn(ctx, opts.Sandbox, opts.RepoRoot, gateCmd, timeout)
+		gateDir := opts.RepoRoot
+		if opts.Sandbox != nil {
+			// С песочницей гейт идёт во временной рабочей копии HEAD, а не в каталоге
+			// репозитория (design add-sandbox §10, §13): каталог команды — копия,
+			// которую можно увести в карантин, и код гейта не читает .git/config
+			// репозитория. Гейт проверяет коммит HEAD, а не незакоммиченные правки.
+			ws, wErr := createDoctorWorkspace(ctx, opts.RepoRoot)
+			if wErr != nil {
+				add("gate", false, fmt.Sprintf("гейт в песочнице идёт во временной рабочей копии HEAD: %v", wErr))
+				return rep
+			}
+			defer func() { _ = ws.Cleanup(context.Background()) }()
+			gateDir = ws.Path
+		}
+		gRes, err := gate.RunIn(ctx, opts.Sandbox, gateDir, gateCmd, timeout)
 		switch {
 		case err != nil:
 			add("gate", false, err.Error())
@@ -947,6 +962,27 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		}
 	}
 	return rep
+}
+
+// createDoctorWorkspace создаёт временную рабочую копию коммита HEAD для гейта
+// doctor с песочницей (design add-sandbox §10): каталог команды — копия, которую
+// можно увести в карантин. Не репозиторий или отсутствие коммита HEAD — ошибка,
+// гейт при этом не запускается.
+func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspace, error) {
+	repo := gitx.NewRepo(repoRoot)
+	head, err := repo.ResolveRef(ctx, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	suffix := make([]byte, 4)
+	if _, rErr := crand.Read(suffix); rErr != nil {
+		return nil, fmt.Errorf("генерация имени задачи карантина: %w", rErr)
+	}
+	return repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:     "doctor-" + hex.EncodeToString(suffix),
+		Name:       "gate",
+		BaseCommit: head,
+	})
 }
 
 func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf config.Profile, err error) {

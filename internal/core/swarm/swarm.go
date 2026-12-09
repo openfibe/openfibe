@@ -5,6 +5,7 @@ package swarm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -305,6 +306,21 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Sandbox:      opts.Sandbox,
 	})
 	if err != nil {
+		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация
+		// кандидата (design add-sandbox §13): копия уже уведена в карантин,
+		// дифф не снимается и гейт не запускается.
+		if errors.Is(err, sandbox.ErrTainted) {
+			return CandidateResult{
+				Index:       index,
+				Lens:        lens,
+				ProfileName: profile.Name,
+				Model:       profile.Model,
+				Family:      profile.Family,
+				Lane:        profile.Lane,
+				Executor:    candidateExecutor(profile),
+				DQ:          gate.DQSandboxTainted,
+			}, nil
+		}
 		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
 	}
 
@@ -351,6 +367,13 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 	gRes, err := gate.RunIn(ctx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
 	if err != nil {
+		// Заражение копии гейтом — так же дисквалификация кандидата, а не ошибка роя
+		// (design add-sandbox §13): git в этой копии на машине не запускается.
+		if errors.Is(err, sandbox.ErrTainted) {
+			cand.DQ = gate.DQSandboxTainted
+			cand.GateOutput = gRes.Output
+			return cand, nil
+		}
 		return cand, fmt.Errorf("запуск гейта %s: %w", name, err)
 	}
 	cand.GatePassed = gRes.Passed

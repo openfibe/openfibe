@@ -51,6 +51,13 @@ func (Host) Info() Info { return Info{} }
 // вызывающего, а не результат команды кандидата.
 var ErrRuntime = errors.New("песочница: контейнер не запустился")
 
+// ErrTainted — рабочая копия команды заражена git-метаданными: код в контейнере
+// создал новую запись .git либо каталог не удалось обойти целиком. Каталог
+// уводится в карантин, а ошибка заражения не должна глотаться вызывающим
+// (design add-sandbox §13): иначе git на машине пользователя запустился бы
+// в заражённой копии.
+var ErrTainted = errors.New("песочница: рабочая копия заражена git-метаданными")
+
 // removalTimeout — срок принудительного снятия контейнера после отмены или срока команды.
 const removalTimeout = 10 * time.Second
 
@@ -140,36 +147,18 @@ type gitEntry struct {
 // gitMetaName — имя git-метаданных, сопоставляемое без учёта регистра.
 const gitMetaName = ".git"
 
-// readGitScanDir читает каталог при обходе на записи .git. В строгом обходе
-// (до запуска) отказ на чтении — ошибка; в обходе после команды каталог получает
-// права 0700 и читается повторно, повторный отказ — ошибка.
-func readGitScanDir(dir string, strict bool) ([]os.DirEntry, error) {
-	entries, err := os.ReadDir(dir)
-	if err == nil {
-		return entries, nil
-	}
-	if os.IsNotExist(err) {
-		return nil, err
-	}
-	if strict {
-		return nil, err
-	}
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		return nil, err
-	}
-	return os.ReadDir(dir)
-}
-
 // scanGitEntries рекурсивно обходит каталог dir и собирает записи .git —
 // элементы каталога с именем, равным ".git" без учёта регистра (design §13).
 // По символическим ссылкам не ходит, в записи .git не заходит. Дополнительно
 // в каждом каталоге делается os.Lstat(<каталог>/.git): если ФС отдала запись
 // под этим именем, а по имени она не найдена (сравнение os.SameFile),
 // записью считается путь <каталог>/.git.
-// strict=true (обход до запуска): запись-ссылка и нечитаемый каталог — ошибка.
+// strict=true (обход до запуска): запись-ссылка — ошибка до вызова рантайма.
+// Любая ошибка обхода (нечитаемый каталог, путь длиннее предела ОС) — ошибка.
+// Права каталогов не меняются и записи не перечитываются.
 // Каталога dir нет вовсе — записей нет, ошибки нет (о нём скажет рантайм).
 func scanGitEntries(dir string, strict bool) ([]gitEntry, error) {
-	entries, err := readGitScanDir(dir, strict)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -222,15 +211,19 @@ func scanGitEntries(dir string, strict bool) ([]gitEntry, error) {
 	return out, nil
 }
 
-// cleanGitEntriesAfterRun удаляет записи .git, появившиеся за время команды
-// (design §13 шаг 2): запись, не совпадающая по os.SameFile ни с одной записью
-// обхода до запуска, удаляется os.RemoveAll (для ссылки удаляется сама ссылка,
-// не её цель). Прежние записи пользователя не трогаются.
-func cleanGitEntriesAfterRun(dir string, before []gitEntry) error {
+// findTaintAfterRun сравнивает обход после команды с обходом до запуска
+// (design §13 шаг 2). Каталог заражён, если найдена запись .git, не совпадающая
+// по os.SameFile ни с одной записью первого обхода (команда могла переименовать
+// каталог с прежней записью и создать новую на старом пути), либо обход
+// завершился любой ошибкой — нечитаемый каталог, путь длиннее предела ОС и т. п.
+// Выборочной очистки нет: прежние записи не удаляются и не исправляются.
+// Возвращает текст «что найдено»; пустая строка — копия чиста.
+func findTaintAfterRun(dir string, before []gitEntry) string {
 	after, err := scanGitEntries(dir, false)
 	if err != nil {
-		return err
+		return err.Error()
 	}
+	var fresh []string
 	for _, e := range after {
 		matched := false
 		for _, b := range before {
@@ -239,14 +232,34 @@ func cleanGitEntriesAfterRun(dir string, before []gitEntry) error {
 				break
 			}
 		}
-		if matched {
-			continue
-		}
-		if rerr := os.RemoveAll(e.path); rerr != nil {
-			return fmt.Errorf("удаление записи %s: %w", e.path, rerr)
+		if !matched {
+			fresh = append(fresh, e.path)
 		}
 	}
-	return nil
+	if len(fresh) > 0 {
+		return strings.Join(fresh, ", ")
+	}
+	return ""
+}
+
+// quarantineTaintedDir переименовывает заражённый каталог в
+// dir+".tainted-<16 hex>" (design §13 шаг 3), после чего карантин удаляется
+// как получится: ошибка RemoveAll игнорируется — дерево строил противник.
+// По прежнему пути каталога больше нет, и git на машине пользователя там
+// уже не запустится. Возвращает ошибку ErrTainted с текстом причины,
+// присоединённую к ошибке команды; если переименование не удалось — ту же
+// ошибку с текстом причины.
+func quarantineTaintedDir(dir, reason string, cmdErr error) error {
+	b := make([]byte, 8)
+	if _, rErr := rand.Read(b); rErr != nil {
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s: карантин не создан: %w", ErrTainted, reason, rErr))
+	}
+	quarantine := dir + ".tainted-" + hex.EncodeToString(b)
+	if mvErr := os.Rename(dir, quarantine); mvErr != nil {
+		return errors.Join(cmdErr, fmt.Errorf("%w: %s: карантин %s не создан: %w", ErrTainted, reason, quarantine, mvErr))
+	}
+	_ = os.RemoveAll(quarantine)
+	return errors.Join(cmdErr, fmt.Errorf("%w: %s", ErrTainted, reason))
 }
 
 // runArgs собирает аргументы команды рантайма по порядку design §2.
@@ -353,11 +366,12 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 			finalErr = fmt.Errorf("%w: %s", ErrRuntime, stderr)
 		}
 	}
-	// Записи .git, созданные командой, удаляем до возврата результата (design §13 шаг 2);
-	// ошибка очистки присоединяется к ошибке команды (design §13 шаг 3), успешная
-	// очистка не меняет ни результат, ни ошибку.
-	if cleanErr := cleanGitEntriesAfterRun(dir, before); cleanErr != nil {
-		finalErr = errors.Join(finalErr, fmt.Errorf("песочница: очистка git-метаданных в %s: %w", dir, cleanErr))
+	// После возврата Exec (и после снятия контейнера при отмене или сроке) обход
+	// повторяется (design §13 шаг 2–3): новая запись .git или ошибка обхода
+	// уводят каталог в карантин целиком, ошибка заражения присоединяется к ошибке
+	// команды. Чистая команда не меняет ни результат, ни ошибку, ни каталог.
+	if reason := findTaintAfterRun(dir, before); reason != "" {
+		finalErr = quarantineTaintedDir(dir, reason, finalErr)
 	}
 	return res, finalErr
 }

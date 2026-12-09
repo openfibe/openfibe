@@ -65,8 +65,9 @@ type Options struct {
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
-// Состояние неизменяемо после New, поэтому Set пригоден для одного
-// последовательного агентного цикла без гонок.
+// Состояние неизменяемо после New, кроме заражённой рабочей копии: набор
+// запоминает ошибку заражения terminal и отклоняет все последующие вызовы.
+// Set пригоден для одного последовательного агентного цикла без гонок.
 type Set struct {
 	root            string // корень после EvalSymlinks
 	rootRaw         string // корень как задан (до разрешения ссылок: на macOS /var → /private/var)
@@ -76,6 +77,9 @@ type Set struct {
 	allow           []string
 	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
 	sandboxEnv sandbox.Env
+	// tainted — ошибка заражения от terminal (design add-sandbox §13):
+	// запомнена до конца цикла, каждый следующий вызов отклоняется ею же.
+	tainted error
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -198,6 +202,10 @@ func (s *Set) Specs() []Spec {
 	return out
 }
 
+// Tainted возвращает запомненную ошибку заражения рабочей копии (она оборачивает
+// sandbox.ErrTainted); nil — копия чиста (design add-sandbox §13).
+func (s *Set) Tainted() error { return s.tainted }
+
 // Exec вызывает инструмент по имени. Любая ошибка — это Result с IsError:
 // Go-ошибки наружу не возвращаются. Content любого результата обрезается
 // по пределу набора.
@@ -208,6 +216,12 @@ func (s *Set) Exec(ctx context.Context, name string, input json.RawMessage) Resu
 }
 
 func (s *Set) exec(ctx context.Context, name string, input json.RawMessage) Result {
+	// После заражения рабочая копия уведена в карантин: ни git на машине,
+	// ни чтение и запись копии (design add-sandbox §13) — любой вызов любого
+	// инструмента сразу отклоняется запомненной ошибкой, ничего не исполняя.
+	if s.tainted != nil {
+		return errRes(s.tainted)
+	}
 	switch name {
 	case "read_file":
 		return s.readFile(input)
@@ -758,6 +772,12 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
+	// Заражение рабочей копии проверяется первым — при любом коде выхода и сроке
+	// (design add-sandbox §13): ошибка инструмента с её текстом, набор её запоминает.
+	if errors.Is(err, sandbox.ErrTainted) {
+		s.tainted = err
+		return errRes(err)
+	}
 	if res.TimedOut || errors.Is(err, context.DeadlineExceeded) {
 		return errRes(fmt.Errorf("срок %s истёк:\n%s", s.terminalTimeout, out))
 	}

@@ -353,6 +353,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		gateTimeout = 2 * time.Minute
 	}
 
+	// taintedCand — кандидаты, чья рабочая копия заразилась в ячейке зондов:
+	// все их следующие ячейки получают fail без записи файла и без гейта
+	// (design add-sandbox §13) — git на машине в такой копии не запускается.
+	taintedCand := make(map[int]bool, len(opts.Groups))
+
 	// Проверяем каждый файл зонда отдельно, чтобы ошибка компиляции одного файла не ломала остальные.
 	for _, rel := range probeNames {
 		content := rawProbes[rel]
@@ -364,6 +369,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
 			ws := candWS[idx]
+			if taintedCand[idx] {
+				resByCand[idx] = "fail"
+				allCompileErr = false
+				continue
+			}
 			// Путь зонда мог стать ссылкой: патч кандидата сделал каталог ссылкой
 			// наружу либо код кандидата в предыдущей ячейке занял имя следующего
 			// зонда. Пишем только внутрь рабочей копии (design add-sandbox §14):
@@ -385,6 +395,15 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			_ = os.Remove(target)
 
 			if runErr != nil {
+				// Заражение копии — fail этой ячейки, а не отказ шага
+				// (design add-sandbox §13): кандидат помечается, и все его
+				// следующие ячейки получают fail без записи и без гейта.
+				if errors.Is(runErr, sandbox.ErrTainted) {
+					taintedCand[idx] = true
+					resByCand[idx] = "fail"
+					allCompileErr = false
+					continue
+				}
 				// Сбой песочницы — отказ шага зондов, а не «зонд не компилируется»:
 				// иначе исправный зонд молча ушёл бы в skipped_files.
 				if errors.Is(runErr, sandbox.ErrRuntime) {

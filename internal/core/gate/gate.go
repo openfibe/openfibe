@@ -33,6 +33,9 @@ type DQReason string
 const (
 	DQTestTampered DQReason = "DQ_TEST_TAMPERED"
 	DQEmptyDiff    DQReason = "DQ_EMPTY_DIFF"
+	// DQSandboxTainted — рабочая копия кандидата заражена git-метаданными
+	// (design add-sandbox §13): кандидат дисквалифицирован, прогон продолжается.
+	DQSandboxTainted DQReason = "DQ_SANDBOX_TAINTED"
 )
 
 // Manifest хранит SHA-256 контрольные суммы всех замороженных тестовых файлов.
@@ -173,6 +176,12 @@ func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout ti
 		TimedOut: pr.TimedOut,
 		Output:   combined,
 		Duration: pr.Duration,
+	}
+	// Заражение рабочей копии проверяется первым — до признака срока и до кода
+	// выхода (design add-sandbox §13): гейт не превращает его ни в красный
+	// результат, ни в истёкший срок, иначе git на машине запустился бы в копии.
+	if err != nil && errors.Is(err, sandbox.ErrTainted) {
+		return res, err
 	}
 	if pr.TimedOut {
 		return res, nil
