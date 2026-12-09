@@ -371,6 +371,28 @@ func TestTerminalModelFlagCannotCancelExcludes(t *testing.T) {
 	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
 }
 
+// Последний флаг модели, ждущий отдельного значения, забирает следующее слово —
+// первое исключение. Все шаблоны при этом должны остаться в силе.
+func TestTerminalDanglingFlagKeepsExcludes(t *testing.T) {
+	root := t.TempDir()
+	tpSecrets(t, root)
+	s := newSet(t, root, executor.ModeImplement)
+	for _, cmd := range []string{
+		"grep -r TOKEN . --label",
+		"grep -r TOKEN . --exclude-dir",
+		"grep -r -e TOKEN . -e",
+		"grep -r -e TOKEN --label -- .",
+	} {
+		tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+	}
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Log("rg не установлен — половина сценария пропущена")
+		return
+	}
+	cmd := "rg --hidden -e TOKEN . -e"
+	tpWantSearch(t, cmd, tpTerminal(t, s, cmd))
+}
+
 func TestTerminalSearchIgnoresPosixlyCorrect(t *testing.T) {
 	t.Setenv("POSIXLY_CORRECT", "1")
 	root := t.TempDir()
@@ -441,6 +463,8 @@ func TestTerminalSearchFollowingSymlinksRejected(t *testing.T) {
 		"grep -R TOKEN .",
 		"grep -rnS TOKEN .",
 		"grep --dereference-recursive TOKEN .",
+		"grep --deref TOKEN .",
+		"grep --de TOKEN .",
 		"rg -L TOKEN .",
 		"rg -nL TOKEN .",
 		"rg --follow TOKEN .",
@@ -457,6 +481,7 @@ func TestTerminalOrdinarySearchFlags(t *testing.T) {
 		"grep -rn hello .",
 		"grep -L nope f.txt",
 		"grep --recursive hello .",
+		"grep -rn -e --debug .",
 	} {
 		if r := tpTerminal(t, s, cmd); r.IsError {
 			t.Fatalf("%q: ошибка инструмента: %s", cmd, r.Content)

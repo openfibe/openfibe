@@ -16,6 +16,11 @@
 - [x] 1.9 Запуск на машине без `POSIXLY_CORRECT` (design §2)
 - [x] 1.10 `git --no-index` в `hasDangerousFlags` (design §3)
 
+## 1в. Круг правок по приёмке `d00fe6f`
+
+- [ ] 1.11 `searchArgs`: первое исключение вставляется дважды (design §2)
+- [ ] 1.12 `grep`: запрет сокращений `--dereference-recursive` (design §3)
+
 ## 2. Документы
 
 - [ ] 2.1 README (модель безопасности и раздел о песочнице: что `terminal` теперь проверяет и что нет), `DECISIONS.md` D-046

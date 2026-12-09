@@ -77,7 +77,7 @@
 - **THEN** каждый результат MUST NOT содержать текста `секрет`
 
 ### Requirement: Поиск в терминале пропускает секреты
-`terminal` SHALL добавлять к командам `grep` и `rg` исключения файлов секретов (требование «Файлы секретов», без учёта регистра имени) после аргументов модели, а при слове `--` — перед ним, так что флаги модели их не отменяют. `rg` SHALL получать первым аргументом `--no-config`. Команда на машине SHALL запускаться без переменной окружения `POSIXLY_CORRECT`; остальные переменные сохраняются.
+`terminal` SHALL добавлять к командам `grep` и `rg` исключения файлов секретов (требование «Файлы секретов», без учёта регистра имени) после аргументов модели, а при слове `--` — перед ним, так что флаги модели их не отменяют; первое исключение SHALL повторяться дважды: последний флаг модели без значения забирает следующее слово себе.
 
 #### Scenario: Рекурсивный grep
 - **WHEN** в корне есть `.env` (`TOKEN=abc`), `cfg/.env.local` (`TOKEN=def`), `keys/server.pem` (`TOKEN=ghi`), `id_rsa` (`TOKEN=jkl`), `up/X.KEY` (`TOKEN=mno`), символическая ссылка `notes` на `.env` и `a.txt` (`TOKEN=public`), и вызваны команды `grep -r TOKEN .` и `grep -r -e TOKEN -- .`
@@ -95,6 +95,21 @@
 - **WHEN** в корне те же файлы, что в сценарии «Рекурсивный grep», и вызваны `grep -r --include=* TOKEN .`, `grep -r --include=* -e TOKEN -- .` и, если `rg` установлен, `rg --hidden --iglob=* TOKEN .`
 - **THEN** каждый результат MUST содержать `public` и MUST NOT содержать `abc`, `def`, `ghi`, `jkl` и `mno`
 
+#### Scenario: Висячий флаг модели
+- **WHEN** в корне те же файлы, что в сценарии «Рекурсивный grep», и вызваны `grep -r TOKEN . --label`, `grep -r TOKEN . --exclude-dir`, `grep -r -e TOKEN . -e`, `grep -r -e TOKEN --label -- .` и, если `rg` установлен, `rg --hidden -e TOKEN . -e`
+- **THEN** каждый результат MUST содержать `public` и MUST NOT содержать `abc`, `def`, `ghi`, `jkl` и `mno`
+
+#### Scenario: Поиск rg
+- **WHEN** `rg` установлен, в корне те же файлы, и вызвана команда `rg --hidden --no-ignore TOKEN .`
+- **THEN** результат MUST NOT иметь признака ошибки, MUST содержать `public` и MUST NOT содержать `abc`, `def`, `ghi`, `jkl` и `mno`
+
+#### Scenario: Файл с похожим именем
+- **WHEN** в корне есть `envoy.txt` с текстом `TOKEN=envoy` и `keys.txt` с текстом `TOKEN=keys`, и вызвана команда `grep -r TOKEN .`
+- **THEN** результат MUST содержать `envoy` и `keys`
+
+### Requirement: Настройки пользователя не меняют поиск в терминале
+`rg` SHALL получать первым аргументом `--no-config`. Команда на машине SHALL запускаться без переменной окружения `POSIXLY_CORRECT`; остальные переменные сохраняются.
+
 #### Scenario: Остальное окружение сохраняется
 - **WHEN** в окружении процесса задана `GOFLAGS=-tags=tpmark`, и вызвана команда `go env GOFLAGS`
 - **THEN** результат MUST содержать `tpmark`
@@ -107,18 +122,10 @@
 - **WHEN** `rg` установлен, переменная `RIPGREP_CONFIG_PATH` указывает на файл со строкой `--follow`, в корне те же файлы, и вызвана команда `rg --hidden TOKEN .`
 - **THEN** результат MUST содержать `public` и MUST NOT содержать `abc`
 
-#### Scenario: Поиск rg
-- **WHEN** `rg` установлен, в корне те же файлы, и вызвана команда `rg --hidden --no-ignore TOKEN .`
-- **THEN** результат MUST NOT иметь признака ошибки, MUST содержать `public` и MUST NOT содержать `abc`, `def`, `ghi`, `jkl` и `mno`
-
-#### Scenario: Файл с похожим именем
-- **WHEN** в корне есть `envoy.txt` с текстом `TOKEN=envoy` и `keys.txt` с текстом `TOKEN=keys`, и вызвана команда `grep -r TOKEN .`
-- **THEN** результат MUST содержать `envoy` и `keys`
-
 ## MODIFIED Requirements
 
 ### Requirement: Опасные флаги разрешённых команд
-`terminal` SHALL отклонять (`команда не разрешена`) у `find` слова `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprint0`, `-fprintf`, `-fls`; у `rg` — слово с префиксом `--pre` или `--hostname-bin`; у `git` — слово с префиксом `--output` и слово `--no-index` (сравнение произвольных файлов и каталогов мимо проверки секретов): они исполняют команды, пишут или читают в обход правил. Поиск с переходом по символическим ссылкам SHALL отклоняться так же: у `grep` — `--dereference-recursive` и короткий флаг с буквой `R` или `S`, у `rg` — `--follow` и короткий флаг с буквой `L`.
+`terminal` SHALL отклонять (`команда не разрешена`) у `find` слова `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprint0`, `-fprintf`, `-fls`; у `rg` — слово с префиксом `--pre` или `--hostname-bin`; у `git` — слово с префиксом `--output` и слово `--no-index` (сравнение произвольных файлов и каталогов мимо проверки секретов): они исполняют команды, пишут или читают в обход правил. Поиск с переходом по символическим ссылкам SHALL отклоняться так же: у `grep` — `--dereference-recursive` и его сокращения от `--de` (их принимает GNU grep) и короткий флаг с буквой `R` или `S`, у `rg` — `--follow` и короткий флаг с буквой `L`.
 
 #### Scenario: Флаг, исполняющий или пишущий
 - **WHEN** в корне есть файл `pkg/a.go`, и вызваны `find . -delete`, `find . -exec rm {} +`, `rg --pre=sh x` и `git diff --output=pkg/a.go`
@@ -129,9 +136,9 @@
 - **THEN** результат MUST иметь признак ошибки с текстом `команда не разрешена` и MUST NOT содержать `def`
 
 #### Scenario: Поиск с переходом по ссылкам
-- **WHEN** в корне есть `.env` с текстом `TOKEN=abc` и символическая ссылка `notes` на него, и вызваны `grep -R TOKEN .`, `grep -rnS TOKEN .`, `grep --dereference-recursive TOKEN .`, `rg -L TOKEN .`, `rg -nL TOKEN .` и `rg --follow TOKEN .`
+- **WHEN** в корне есть `.env` с текстом `TOKEN=abc` и символическая ссылка `notes` на него, и вызваны `grep -R TOKEN .`, `grep -rnS TOKEN .`, `grep --dereference-recursive TOKEN .`, `grep --deref TOKEN .`, `grep --de TOKEN .`, `rg -L TOKEN .`, `rg -nL TOKEN .` и `rg --follow TOKEN .`
 - **THEN** каждый результат MUST иметь признак ошибки с текстом `команда не разрешена` и MUST NOT содержать `abc`
 
 #### Scenario: Обычные флаги поиска
-- **WHEN** в корне есть `f.txt` с текстом `hello`, и вызваны `grep -rn hello .`, `grep -L nope f.txt` и `grep --recursive hello .`
+- **WHEN** в корне есть `f.txt` с текстом `hello`, и вызваны `grep -rn hello .`, `grep -L nope f.txt`, `grep --recursive hello .` и `grep -rn -e --debug .`
 - **THEN** каждый результат MUST NOT иметь признака ошибки
