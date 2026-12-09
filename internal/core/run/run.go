@@ -230,6 +230,9 @@ func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	return &Engine{exec: exec, prober: prober}
 }
 
+// frozenTestsNote — приписка к тексту задачи для модели (не сообщение пользователю).
+const frozenTestsNote = "\n\nЗамороженные тесты задачи (написал test_author, изменять их нельзя): "
+
 // RunTask выполняет полный цикл fibe run:
 // preflight стенда -> валидация Cross-Family -> frozenBase + RED гейт -> best_of_n ->
 // селектор (зонды + judge) -> repair(1) при необходимости -> ветка fibe/<id> + артефакты.
@@ -242,13 +245,13 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	}
 	// Исполнитель проверяется до стенда, git и журнала: неизвестное значение не запускает прогон.
 	if spec.ExecutorOverride != "" && spec.ExecutorOverride != config.ExecutorCLI && spec.ExecutorOverride != config.ExecutorNative {
-		return nil, fmt.Errorf("fibe run: неизвестный исполнитель %q", spec.ExecutorOverride)
+		return nil, fmt.Errorf("fibe run: unknown executor %q", spec.ExecutorOverride)
 	}
 	if spec.RepoRoot == "" {
-		return nil, errors.New("RepoRoot обязателен")
+		return nil, errors.New("RepoRoot is required")
 	}
 	if strings.TrimSpace(spec.TaskPrompt) == "" {
-		return nil, errors.New("текст задачи (--spec) пуст")
+		return nil, errors.New("task text (--spec) is empty")
 	}
 	if spec.TaskID == "" {
 		spec.TaskID = fmt.Sprintf("t-%s", time.Now().Format("20060102-150405"))
@@ -294,7 +297,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	// и исполнителя: отказ не тратит ничего и не оставляет следов прогона.
 	if spec.Sandbox != nil {
 		if err := spec.Sandbox.Check(ctx); err != nil {
-			return nil, fmt.Errorf("fibe run: песочница: %w", err)
+			return nil, fmt.Errorf("fibe run: sandbox: %w", err)
 		}
 	}
 
@@ -348,9 +351,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		probeRes, err = e.prober.Probe(ctx, localProf)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, fmt.Errorf("прогон прерван: %w", ctxErr)
+				return nil, fmt.Errorf("run interrupted: %w", ctxErr)
 			}
-			return nil, fmt.Errorf("опрос локального стенда: %w", err)
+			return nil, fmt.Errorf("query local model server: %w", err)
 		}
 		localProf.Model = probeRes.ModelID
 		if probeRes.Family != "" {
@@ -376,9 +379,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	baseSHA, frozenSHA, err := repo.PrepareFrozenBase(ctx, spec.TaskID, spec.BaseRef, spec.FrozenTests)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("прогон прерван: %w", ctxErr)
+			return nil, fmt.Errorf("run interrupted: %w", ctxErr)
 		}
-		return nil, fmt.Errorf("подготовка frozenBase: %w", err)
+		return nil, fmt.Errorf("prepare frozenBase: %w", err)
 	}
 	if err := interruptCheck(ctx); err != nil {
 		return nil, err
@@ -392,12 +395,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("создание preflight worktree: %w", err)
+		return nil, fmt.Errorf("create preflight worktree: %w", err)
 	}
 	manifest, mErr := gate.BuildManifest(preWS.Path, spec.FrozenTests)
 	if mErr != nil {
 		_ = preWS.Cleanup(context.Background())
-		return nil, fmt.Errorf("построение SHA-256 манифеста: %w", mErr)
+		return nil, fmt.Errorf("build SHA-256 manifest: %w", mErr)
 	}
 	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
 	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
@@ -405,7 +408,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if _, pErr := gate.PreflightIn(ctx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout); pErr != nil {
 		_ = preWS.Cleanup(context.Background())
 		if !errors.Is(pErr, gate.ErrBaseGreen) || len(spec.FrozenTests) != 0 {
-			return nil, fmt.Errorf("предполётная проверка гейта: %w", pErr)
+			return nil, fmt.Errorf("preflight gate check: %w", pErr)
 		}
 		needTestAuthor = true
 	}
@@ -503,20 +506,20 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				frozenSHA = a.CommitSHA
 				report.FrozenSHA = frozenSHA
 				report.TestAuthor.Files = a.Files
-				spec.TaskPrompt += "\n\nЗамороженные тесты задачи (написал test_author, изменять их нельзя): " + strings.Join(a.Files, ", ")
+				spec.TaskPrompt += frozenTestsNote + strings.Join(a.Files, ", ")
 				break
 			}
 		}
 		if stepErr != nil {
 			// Системный сбой шага (git, файловая система): прогон завершается ошибкой.
-			wrapped := fmt.Errorf("шаг test_author: %w", stepErr)
+			wrapped := fmt.Errorf("test_author step: %w", stepErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
 			return report, saveJoin(saveArtifacts, report, wrapped)
 		}
 		if !accepted {
 			// Рой не запускается: статус NEEDS_HUMAN по умолчанию, ошибки выполнения нет.
-			report.Error = "test_author: ни одна попытка не принята"
+			report.Error = "test_author: no attempt was accepted"
 			report.WallSeconds = time.Since(t0).Seconds()
 			return report, saveJoin(saveArtifacts, report, nil)
 		}
@@ -532,7 +535,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return interruptedReport(report, ctxErr, t0)
 			}
-			wrapped := fmt.Errorf("шаг test_author: %w", mErr)
+			wrapped := fmt.Errorf("test_author step: %w", mErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
 			return report, saveJoin(saveArtifacts, report, wrapped)
@@ -543,7 +546,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return interruptedReport(report, ctxErr, t0)
 			}
-			wrapped := fmt.Errorf("шаг test_author: %w", bErr)
+			wrapped := fmt.Errorf("test_author step: %w", bErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
 			return report, saveJoin(saveArtifacts, report, wrapped)
@@ -709,7 +712,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						WinnerLabel: "R",
 						WinnerIndex: rep.Index,
 						Unjudged:    true,
-						Summary:     "режим --cheap (UNJUDGED): repair(1) прошёл гейт",
+						Summary:     "--cheap mode (UNJUDGED): repair(1) passed the gate",
 					}
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
@@ -765,7 +768,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if eErr != nil {
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				return report, saveJoin(saveArtifacts, report, fmt.Errorf("платная эскалация escalate(1): %w", eErr))
+				return report, saveJoin(saveArtifacts, report, fmt.Errorf("paid escalation escalate(1): %w", eErr))
 			}
 			em.candDone(esc)
 			report.Escalation = &esc
@@ -774,7 +777,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Verdict:     "winner",
 					WinnerLabel: "E",
 					WinnerIndex: esc.Index,
-					Summary:     "эскалация escalate(1): платная модель прошла гейт",
+					Summary:     "escalation escalate(1): paid model passed the gate",
 				}
 				report.Judge = verdict
 				// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
@@ -793,7 +796,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if verdict != nil && verdict.Verdict == "winner" && verdict.WinnerIndex > 0 {
 		winner, ok := findCandidateByIndex(candidates, report.Repair, report.Escalation, verdict.WinnerIndex)
 		if !ok {
-			report.Error = fmt.Sprintf("кандидат-победитель #%d не найден", verdict.WinnerIndex)
+			report.Error = fmt.Sprintf("winner candidate #%d not found", verdict.WinnerIndex)
 		} else {
 			keepProbes := true
 			if spec.Config != nil {
@@ -894,7 +897,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	for _, bin := range []string{"git", "go", "claude"} {
 		path, err := exec.LookPath(bin)
 		if err != nil {
-			add("cli:"+bin, false, "не найден в PATH")
+			add("cli:"+bin, false, "not found in PATH")
 		} else {
 			add("cli:"+bin, true, path)
 		}
@@ -945,7 +948,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			// репозитория. Гейт проверяет коммит HEAD, а не незакоммиченные правки.
 			ws, wErr := createDoctorWorkspace(ctx, opts.RepoRoot)
 			if wErr != nil {
-				add("gate", false, fmt.Sprintf("гейт в песочнице идёт во временной рабочей копии HEAD: %v", wErr))
+				add("gate", false, fmt.Sprintf("sandboxed gate runs in a temporary working copy of HEAD: %v", wErr))
 				return rep
 			}
 			defer func() { _ = ws.Cleanup(context.Background()) }()
@@ -956,9 +959,9 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		case err != nil:
 			add("gate", false, err.Error())
 		case gRes.TimedOut:
-			add("gate", false, fmt.Sprintf("не уложился в срок %s (dur=%s): увеличьте --gate-timeout или gate_timeout_min", timeout, gRes.Duration.Round(time.Millisecond)))
+			add("gate", false, fmt.Sprintf("timed out after %s (dur=%s): raise --gate-timeout or gate_timeout_min", timeout, gRes.Duration.Round(time.Millisecond)))
 		default:
-			add("gate", true, fmt.Sprintf("запускается (passed=%v exit=%d dur=%s срок=%s)", gRes.Passed, gRes.ExitCode, gRes.Duration.Round(time.Millisecond), timeout))
+			add("gate", true, fmt.Sprintf("runs (passed=%v exit=%d dur=%s timeout=%s)", gRes.Passed, gRes.ExitCode, gRes.Duration.Round(time.Millisecond), timeout))
 		}
 	}
 	return rep
@@ -976,7 +979,7 @@ func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspac
 	}
 	suffix := make([]byte, 4)
 	if _, rErr := crand.Read(suffix); rErr != nil {
-		return nil, fmt.Errorf("генерация имени задачи карантина: %w", rErr)
+		return nil, fmt.Errorf("generate quarantine task name: %w", rErr)
 	}
 	return repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:     "doctor-" + hex.EncodeToString(suffix),
@@ -987,7 +990,7 @@ func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspac
 
 func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf config.Profile, err error) {
 	if cfg == nil || len(cfg.Profiles) == 0 {
-		return config.Profile{}, config.Profile{}, errors.New("не найдены профили в ~/.config/fibe/profiles.yaml или .fibe/profiles.yaml")
+		return config.Profile{}, config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
 	}
 	localName := cfg.DefaultLocal
 	if localName == "" {
@@ -1001,7 +1004,7 @@ func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf con
 	var ok bool
 	localProf, ok = cfg.Profiles[localName]
 	if !ok {
-		return config.Profile{}, config.Profile{}, fmt.Errorf("локальный профиль %q не найден в конфиге", localName)
+		return config.Profile{}, config.Profile{}, fmt.Errorf("local profile %q not found in the config", localName)
 	}
 
 	if slider == SliderCheap {
@@ -1018,10 +1021,17 @@ func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf con
 	}
 	paidProf, ok = cfg.Profiles[paidName]
 	if !ok {
-		return config.Profile{}, config.Profile{}, fmt.Errorf("платный профиль %q для судьи не найден в конфиге", paidName)
+		return config.Profile{}, config.Profile{}, fmt.Errorf("paid profile %q for the judge not found in the config", paidName)
 	}
 	return localProf, paidProf, nil
 }
+
+// gateFailureHeader и allAttemptsFailedNote — тексты для модели (фидбек дожима);
+// остаются русскими (change english-messages, круг 4).
+const (
+	gateFailureHeader     = "Вывод падения гейта:\n"
+	allAttemptsFailedNote = "Все предыдущие попытки не прошли гейт."
+)
 
 func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.JudgeVerdict) (seedPatch, feedback string) {
 	if verdict != nil && verdict.Verdict == "all_incomplete" {
@@ -1038,11 +1048,11 @@ func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.Judg
 	for _, c := range candidates {
 		if c.DQ == "" && strings.TrimSpace(c.GateOutput) != "" {
 			seedPatch = c.Patch
-			feedback = "Вывод падения гейта:\n" + c.GateOutput
+			feedback = gateFailureHeader + c.GateOutput
 			return seedPatch, feedback
 		}
 	}
-	return "", "Все предыдущие попытки не прошли гейт."
+	return "", allAttemptsFailedNote
 }
 
 func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation *swarm.CandidateResult, idx int) (swarm.CandidateResult, bool) {
@@ -1065,7 +1075,7 @@ func findCandidateByIndex(candidates []swarm.CandidateResult, repair, escalation
 // Гарантия для вызывающего: errors.Is(err, context.Canceled) истинно.
 func interruptCheck(ctx context.Context) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("прогон прерван: %w", ctxErr)
+		return fmt.Errorf("run interrupted: %w", ctxErr)
 	}
 	return nil
 }
@@ -1077,7 +1087,7 @@ func interruptCheck(ctx context.Context) error {
 // присоединяется ошибка сохранения — errors.Is(err, context.Canceled) сохраняется).
 func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusInterrupted
-	report.Error = fmt.Sprintf("прогон прерван: %v", ctxErr)
+	report.Error = fmt.Sprintf("run interrupted: %v", ctxErr)
 	report.JudgeUnavailable = ""
 	report.ProbesUnavailable = ""
 	kept := make([]swarm.CandidateResult, 0, len(report.Candidates))
@@ -1088,7 +1098,7 @@ func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunRepor
 	}
 	report.Candidates = kept
 	report.WallSeconds = time.Since(t0).Seconds()
-	return report, saveJoin(saveArtifacts, report, fmt.Errorf("прогон прерван: %w", ctxErr))
+	return report, saveJoin(saveArtifacts, report, fmt.Errorf("run interrupted: %w", ctxErr))
 }
 
 // judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,
@@ -1109,6 +1119,15 @@ func winnerAccepted(v *selector.JudgeVerdict) bool {
 	return v != nil && v.Verdict == "winner" && v.WinnerIndex > 0
 }
 
+// advisoryCriticPrompt собирает промпт критика-консультанта (текст для модели,
+// остаётся русским байт в байт; change english-messages, круг 4).
+func advisoryCriticPrompt(patch string) string {
+	prompt := "Ты — независимый кросс-семейный критик-консультант кода. У тебя нет права вето: " +
+		"итоговое решение принимает человек. Проведи ревью эскалированного патча и напиши краткие замечания "
+	prompt += "по корректности, граничным случаям и риску регрессий.\n\nЭскалированный патч:\n" + patch
+	return prompt
+}
+
 // runAdvisoryCritic запускает бесплатного локального критика-консультанта
 // (ModeReadOnly, без права veto) по эскалированному патчу. Ошибка критика не валит
 // зелёную эскалацию: фиксируется как предупреждение в AdvisoryCritic.
@@ -1120,30 +1139,27 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 		IsolatedSnapshot: isolated,
 	})
 	if err != nil {
-		return fmt.Sprintf("критик-консультант (advisory, без veto): не удалось создать рабочую копию: %v", err)
+		return fmt.Sprintf("advisory critic (no veto): cannot create working copy: %v", err)
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
-	prompt := "Ты — независимый кросс-семейный критик-консультант кода. У тебя нет права вето: " +
-		"итоговое решение принимает человек. Проведи ревью эскалированного патча и напиши краткие замечания "
-	prompt += "по корректности, граничным случаям и риску регрессий.\n\nЭскалированный патч:\n" + patch
 	res, err := exec.Run(ctx, executor.ExecRequest{
 		WorkDir: ws.Path,
-		Prompt:  prompt,
+		Prompt:  advisoryCriticPrompt(patch),
 		Profile: prof,
 		Mode:    executor.ModeReadOnly,
 		Timeout: timeout,
 		Sandbox: env,
 	})
 	if err != nil {
-		return fmt.Sprintf("критик-консультант (advisory, без veto): ошибка выполнения: %v", err)
+		return fmt.Sprintf("advisory critic (no veto): execution error: %v", err)
 	}
 	return res.ResultText
 }
 
 // ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта
 // кандидатов роя и repair-кандидата, judge.json).
-var ErrSaveArtifacts = errors.New("сохранение артефактов прогона")
+var ErrSaveArtifacts = errors.New("save run artifacts")
 
 // writeOrRemove записывает файл каталога прогона. При ошибке записи удаляет то,
 // что осталось по этому пути (обрезанный либо старый файл), чтобы fibe select

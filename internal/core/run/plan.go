@@ -37,7 +37,7 @@ type PlanSpec struct {
 }
 
 // ErrPlanFailed — планировщик не дал валидного плана (отказ агента или исчерпаны попытки).
-var ErrPlanFailed = errors.New("планировщик не построил валидный план")
+var ErrPlanFailed = errors.New("planner did not produce a valid plan")
 
 // doCeiling — жёсткий потолок платных вызовов fibe do (дизайн §5.8):
 // cheap — 1, balanced — 5, quality — 8.
@@ -76,7 +76,7 @@ func normalizePlanSpec(spec PlanSpec) PlanSpec {
 // не повторяется; начатый платный вызов учитывается всегда (D-011 c).
 func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*planner.Saved, error) {
 	if strings.TrimSpace(spec.Request) == "" {
-		return nil, errors.New("текст задачи пуст")
+		return nil, errors.New("task text is empty")
 	}
 	spec = normalizePlanSpec(spec)
 
@@ -98,9 +98,9 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		probeRes, pErr := e.prober.Probe(ctx, localProf)
 		if pErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, fmt.Errorf("планирование прервано: %w", ctxErr)
+				return nil, fmt.Errorf("planning interrupted: %w", ctxErr)
 			}
-			return nil, fmt.Errorf("опрос локального стенда: %w", pErr)
+			return nil, fmt.Errorf("query local model server: %w", pErr)
 		}
 		if probeRes.ModelID != "" {
 			standModel = probeRes.ModelID
@@ -114,9 +114,9 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	baseSHA, rErr := repo.ResolveRef(ctx, spec.BaseRef)
 	if rErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("планирование прервано: %w", ctxErr)
+			return nil, fmt.Errorf("planning interrupted: %w", ctxErr)
 		}
-		return nil, fmt.Errorf("определение базового коммита планирования: %w", rErr)
+		return nil, fmt.Errorf("resolve planning base commit: %w", rErr)
 	}
 	// Планировщик видит ровно то, на чём пойдёт рой: рабочее дерево от базового коммита (решение 4).
 	ws, wErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
@@ -125,7 +125,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		BaseCommit: baseSHA,
 	})
 	if wErr != nil {
-		return nil, fmt.Errorf("создание рабочего дерева планировщика: %w", wErr)
+		return nil, fmt.Errorf("create planner worktree: %w", wErr)
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
@@ -165,7 +165,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		used++
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("планирование прервано после %d платных вызовов: %w", used, ctxErr)
+			return nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
 		}
 		if runErr != nil || res.IsError || res.TimedOut {
 			// Отказ платной полосы (лимит, таймаут) не лечится повтором: ретрая нет.
@@ -176,7 +176,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			if reason == "" {
 				reason = fmt.Sprintf("exit_code=%d", res.ExitCode)
 			}
-			return nil, fmt.Errorf("%w: планировщик недоступен после %d платных вызовов: %s", ErrPlanFailed, used, reason)
+			return nil, fmt.Errorf("%w: planner unavailable after %d paid calls: %s", ErrPlanFailed, used, reason)
 		}
 		plan, pErr := planner.Parse(res)
 		if pErr != nil {
@@ -200,7 +200,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			lastErrs = append(lastErrs, err.Error())
 		}
 	}
-	return nil, fmt.Errorf("%w: план не прошёл валидатор после %d платных вызовов: %s",
+	return nil, fmt.Errorf("%w: plan did not pass the validator after %d paid calls: %s",
 		ErrPlanFailed, used, strings.Join(lastErrs, "; "))
 }
 
@@ -229,13 +229,13 @@ func writePlanFile(repoRoot string, saved *planner.Saved) (string, error) {
 	path := filepath.Join(repoRoot, ".fibe", "plans", saved.TaskID+".json")
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
-		return path, fmt.Errorf("сборка JSON плана: %w", err)
+		return path, fmt.Errorf("build plan JSON: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, fmt.Errorf("запись плана %s: %w", path, err)
+		return path, fmt.Errorf("write plan %s: %w", path, err)
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return path, fmt.Errorf("запись плана %s: %w", path, err)
+		return path, fmt.Errorf("write plan %s: %w", path, err)
 	}
 	return path, nil
 }
@@ -265,6 +265,9 @@ type DoSpec struct {
 	Sandbox sandbox.Env
 }
 
+// originalRequestHeader — приписка к тексту задачи для модели (не сообщение пользователю).
+const originalRequestHeader = "\n\nИсходная формулировка задачи:\n"
+
 // DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
 // же движком, что fibe run (design §4). Бюджет платных вызовов: потолок
 // doCeiling минус вызовы планировщика; при cheap прогону не достаётся ничего.
@@ -273,7 +276,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// чтобы отказ не тратил платные вызовы и не оставлял следов прогона.
 	if spec.Sandbox != nil {
 		if err := spec.Sandbox.Check(ctx); err != nil {
-			return nil, fmt.Errorf("fibe do: песочница: %w", err)
+			return nil, fmt.Errorf("fibe do: sandbox: %w", err)
 		}
 	}
 
@@ -294,7 +297,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		// идентификатор и ползунок из файла проверяются до любых действий.
 		if spec.TaskID == "" && spec.Plan.TaskID != "" {
 			if err := ValidateTaskID(spec.Plan.TaskID); err != nil {
-				return nil, fmt.Errorf("%w: сохранённый план: task_id: %w", ErrPlanFailed, err)
+				return nil, fmt.Errorf("%w: saved plan: task_id: %w", ErrPlanFailed, err)
 			}
 		}
 		errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot)
@@ -304,7 +307,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			for _, err := range errs {
 				msgs = append(msgs, err.Error())
 			}
-			return nil, fmt.Errorf("%w: сохранённый план невалиден: %s", ErrPlanFailed, strings.Join(msgs, "; "))
+			return nil, fmt.Errorf("%w: saved plan is invalid: %s", ErrPlanFailed, strings.Join(msgs, "; "))
 		}
 		// Ползунок: spec → файл → balanced; TaskID: spec → файл → t-<время>.
 		spec.Request = spec.Plan.Request
@@ -319,7 +322,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// Ползунок проверяется всегда: cmdDo подставляет ползунок файла сам,
 	// и опечатка вроде "cheap " не должна молча давать потолок balanced.
 	if spec.Slider != "" && !validSlider(spec.Slider) {
-		return nil, fmt.Errorf("%w: slider %q: допустимы cheap, balanced, quality", ErrPlanFailed, spec.Slider)
+		return nil, fmt.Errorf("%w: slider %q: allowed: cheap, balanced, quality", ErrPlanFailed, spec.Slider)
 	}
 	spec.PlanSpec = normalizePlanSpec(spec.PlanSpec)
 	if err := ValidateTaskID(spec.TaskID); err != nil {
@@ -342,7 +345,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// Текст задачи роя: task плана плюс исходная формулировка.
 	taskPrompt := saved.Plan.Task
 	if strings.TrimSpace(spec.Request) != "" {
-		taskPrompt += "\n\nИсходная формулировка задачи:\n" + spec.Request
+		taskPrompt += originalRequestHeader + spec.Request
 	}
 
 	runMax := doCeiling(spec.Slider) - planPaid
@@ -377,9 +380,9 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		// fibe do --plan, ошибка называет потраченные на него вызовы.
 		path, wErr := writePlanFile(spec.RepoRoot, saved)
 		if wErr != nil {
-			return nil, fmt.Errorf("%w (платных вызовов на план: %d; план не сохранён: %v)", err, planPaid, wErr)
+			return nil, fmt.Errorf("%w (paid calls for the plan: %d; plan not saved: %v)", err, planPaid, wErr)
 		}
-		return nil, fmt.Errorf("%w (платных вызовов на план: %d; план сохранён: %s — повтор без планировщика: fibe do --plan %s)", err, planPaid, path, path)
+		return nil, fmt.Errorf("%w (paid calls for the plan: %d; plan saved: %s — retry without the planner: fibe do --plan %s)", err, planPaid, path, path)
 	}
 	return rep, err
 }
@@ -392,7 +395,7 @@ var taskIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // кроме символов — окончания, которые git не принимает в имени ветки (".", ".lock").
 func ValidateTaskID(id string) error {
 	if !taskIDRe.MatchString(id) || strings.Contains(id, "..") || strings.HasSuffix(id, ".") || strings.HasSuffix(id, ".lock") {
-		return fmt.Errorf("недопустимый идентификатор задачи %q: буквы, цифры и . _ -, первым — буква или цифра", id)
+		return fmt.Errorf("invalid task identifier %q: letters, digits and . _ -, starting with a letter or a digit", id)
 	}
 	return nil
 }
