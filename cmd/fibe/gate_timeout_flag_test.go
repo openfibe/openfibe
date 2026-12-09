@@ -143,16 +143,28 @@ func TestGateTimeoutFlagIsWired(t *testing.T) {
 		t.Fatalf("cmdRun должен передавать срок гейта в RunSpec.GateTimeout")
 	}
 
-	doctorArgs := -1
+	// Срок доходит до движка полем DoctorOptions.GateTimeout (change doctor-cheap:
+	// обе ветки doctor идут через DoctorWith).
+	doctorTimeout := false
 	ast.Inspect(doctorFn.Body, func(n ast.Node) bool {
-		if ce, ok := n.(*ast.CallExpr); ok {
-			if sel, ok := ce.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Doctor" {
-				doctorArgs = len(ce.Args)
+		cl, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		sel, ok := cl.Type.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "DoctorOptions" {
+			return true
+		}
+		for _, el := range cl.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "GateTimeout" {
+					doctorTimeout = true
+				}
 			}
 		}
 		return true
 	})
-	if doctorArgs != 5 {
-		t.Fatalf("cmdDoctor должен передавать срок гейта пятым аргументом Doctor, аргументов: %d", doctorArgs)
+	if !doctorTimeout {
+		t.Fatalf("cmdDoctor должен передавать срок гейта в DoctorOptions.GateTimeout")
 	}
 }
