@@ -102,6 +102,11 @@ setting, including `--cheap`.
 `READY_FOR_REVIEW_UNJUDGED` — 0; `NEEDS_HUMAN` and errors — 1; `JUDGE_UNAVAILABLE` — 3
 (the choice can be repeated with `fibe select`); `INTERRUPTED` — 130.
 
+If a run is interrupted after a paid candidate or the escalation has already answered,
+its patch is not lost: it is saved as `cN.patch` (or `escalate.patch`) in
+`.fibe/runs/<id>/`, the unfinished gate is marked `gate_interrupted` in `report.json`,
+and the summary prints the path. The patch has not passed the gate — check it by hand.
+
 ## Configuration
 
 Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
