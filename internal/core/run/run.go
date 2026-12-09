@@ -22,6 +22,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/planner"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
@@ -107,6 +108,10 @@ type RunSpec struct {
 	AgentTimeout     time.Duration
 	GateTimeout      time.Duration
 	Config           *config.Config
+	// Sandbox — среда исполнения кода кандидата и всех гейтов прогона
+	// (design add-sandbox §6); nil — машина пользователя. Проверяется до
+	// опроса стенда и уходит в каждый запрос исполнителю.
+	Sandbox sandbox.Env
 	// OnEvent — колбэк прогресса; вызывается последовательно, nil — no-op.
 	OnEvent func(Event)
 	// appliedSkills и skillWarnings — результат подготовки скиллов до прогона;
@@ -141,6 +146,9 @@ type RunReport struct {
 	GateCmd        string             `json:"gate_cmd"`
 	GateTimeoutSec float64            `json:"gate_timeout_sec"`
 	Stand          *stand.ProbeResult `json:"stand,omitempty"`
+	// Sandbox — среда исполнения прогона (design add-sandbox §6): без песочницы
+	// поле отсутствует; fibe select переносит его как есть.
+	Sandbox *sandbox.Info `json:"sandbox,omitempty"`
 	// LocalExecutor — исполнитель локального профиля прогона (cli или native);
 	// по нему строка журнала знает исполнителя и без кандидатов (add-journal-executor).
 	LocalExecutor string `json:"local_executor,omitempty"`
@@ -281,6 +289,14 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		spec.AgentTimeout = 20 * time.Minute
 	}
 
+	// Проверка песочницы — после нормализации и до опроса стенда, git, скиллов
+	// и исполнителя: отказ не тратит ничего и не оставляет следов прогона.
+	if spec.Sandbox != nil {
+		if err := spec.Sandbox.Check(ctx); err != nil {
+			return nil, fmt.Errorf("fibe run: песочница: %w", err)
+		}
+	}
+
 	// Подготовка скиллов — после нормализации и до любых действий: при ошибке
 	// (в том числе неизвестное имя --skill) прогон не начинается вовсе.
 	if err := prepareSkills(ctx, &spec); err != nil {
@@ -385,7 +401,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
 	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
 	needTestAuthor := false
-	if _, pErr := gate.Preflight(ctx, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout); pErr != nil {
+	if _, pErr := gate.PreflightIn(ctx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout); pErr != nil {
 		_ = preWS.Cleanup(context.Background())
 		if !errors.Is(pErr, gate.ErrBaseGreen) || len(spec.FrozenTests) != 0 {
 			return nil, fmt.Errorf("предполётная проверка гейта: %w", pErr)
@@ -418,6 +434,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		BaseSHA:        baseSHA,
 		FrozenSHA:      frozenSHA,
 		MaxPaidCalls:   spec.MaxPaidCalls,
+	}
+	if spec.Sandbox != nil {
+		info := spec.Sandbox.Info()
+		report.Sandbox = &info
 	}
 
 	// Текст задачи пишем в каталог прогона сразу, чтобы пережить падение посреди прогона
@@ -459,6 +479,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				GateCmd:      spec.GateCmd,
 				GateTimeout:  spec.GateTimeout,
 				AgentTimeout: spec.AgentTimeout,
+				Sandbox:      spec.Sandbox,
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
@@ -552,6 +573,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		AgentTimeout:     spec.AgentTimeout,
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 		Skills:           spec.skillCatalog,
+		Sandbox:          spec.Sandbox,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 	}
@@ -610,6 +632,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Groups:       groups,
 					Timeout:      spec.AgentTimeout,
 					GateTimeout:  spec.GateTimeout,
+					Sandbox:      spec.Sandbox,
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				report.PaidCalls++
@@ -637,6 +660,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Groups:       groups,
 					Probes:       probes,
 					Timeout:      spec.AgentTimeout,
+					Sandbox:      spec.Sandbox,
 				})
 				report.PaidCalls++
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -697,6 +721,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						JudgeProfile: paidProf,
 						Groups:       repGroups,
 						Timeout:      spec.AgentTimeout,
+						Sandbox:      spec.Sandbox,
 					})
 					report.PaidCalls++
 					if ctxErr := ctx.Err(); ctxErr != nil {
@@ -753,7 +778,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				report.Judge = verdict
 				// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
 				if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
-					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot)
+					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox)
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return interruptedReport(report, ctxErr, t0)
 					}
@@ -827,11 +852,36 @@ type DoctorCheck struct {
 	Details string `json:"details"`
 }
 
-// Doctor проверяет наличие git/go/claude, доступность стенда /v1/models и запускаемость гейта.
-// Гейт запускается со сроком ResolveGateTimeout(gateTimeout, cfg) — тем же, что и fibe run;
-// гейт, не уложившийся в срок, — неуспешная проверка: doctor проверяет запускаемость,
-// а красный гейт, завершившийся сам, остаётся OK.
+// DoctorOptions — параметры DoctorWith (design add-sandbox §10).
+type DoctorOptions struct {
+	RepoRoot string
+	Config   *config.Config
+	GateCmd  string
+	// GateTimeout — срок гейта до разрешения: ResolveGateTimeout положительный
+	// срок не меняет, поэтому Doctor может передать уже разрешённый.
+	GateTimeout time.Duration
+	// Sandbox — среда исполнения гейта и объект проверки sandbox;
+	// nil — машина пользователя, проверка sandbox не добавляется.
+	Sandbox sandbox.Env
+}
+
+// Doctor проверяет наличие git/go/claude, доступность стенда /v1/models и запускаемость гейта
+// на машине пользователя. Гейт запускается со сроком ResolveGateTimeout(gateTimeout, cfg) —
+// тем же, что и fibe run; гейт, не уложившийся в срок, — неуспешная проверка: doctor
+// проверяет запускаемость, а красный гейт, завершившийся сам, остаётся OK.
 func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config, gateCmd string, gateTimeout time.Duration) *DoctorReport {
+	return e.DoctorWith(ctx, DoctorOptions{
+		RepoRoot:    repoRoot,
+		Config:      cfg,
+		GateCmd:     gateCmd,
+		GateTimeout: ResolveGateTimeout(gateTimeout, cfg),
+	})
+}
+
+// DoctorWith выполняет те же проверки, что Doctor, в заданной среде: при заданной
+// песочнице после проверки стенда добавляется проверка sandbox (готовность образа),
+// и при её отказе гейт на машине пользователя не запускается. Гейт идёт через gate.RunIn.
+func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorReport {
 	rep := &DoctorReport{OK: true}
 	add := func(name string, ok bool, details string) {
 		rep.Checks = append(rep.Checks, DoctorCheck{Name: name, OK: ok, Details: details})
@@ -849,6 +899,7 @@ func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config
 		}
 	}
 
+	cfg := opts.Config
 	if cfg != nil && cfg.DefaultLocal != "" {
 		if prof, ok := cfg.Profiles[cfg.DefaultLocal]; ok && prof.Kind == config.KindLocalStand {
 			pRes, err := e.prober.Probe(ctx, prof)
@@ -865,12 +916,27 @@ func (e *Engine) Doctor(ctx context.Context, repoRoot string, cfg *config.Config
 		}
 	}
 
+	// Проверка песочницы: при отказе гейт на машине пользователя не запускается —
+	// с песочницей он всё равно пошёл бы в контейнер.
+	sandboxOK := true
+	if opts.Sandbox != nil {
+		if err := opts.Sandbox.Check(ctx); err != nil {
+			sandboxOK = false
+			add("sandbox", false, err.Error())
+		} else {
+			info := opts.Sandbox.Info()
+			add("sandbox", true, fmt.Sprintf("runtime=%s image=%s", info.Runtime, info.Image))
+		}
+	}
+
+	gateCmd := opts.GateCmd
 	if gateCmd == "" && cfg != nil {
 		gateCmd = cfg.GateCmd
 	}
-	if gateCmd != "" && repoRoot != "" {
-		timeout := ResolveGateTimeout(gateTimeout, cfg)
-		gRes, err := gate.Run(ctx, repoRoot, gateCmd, timeout)
+	if gateCmd != "" && opts.RepoRoot != "" && sandboxOK {
+		// Повторное разрешение положительный срок не меняет: Doctor передаёт уже разрешённый.
+		timeout := ResolveGateTimeout(opts.GateTimeout, cfg)
+		gRes, err := gate.RunIn(ctx, opts.Sandbox, opts.RepoRoot, gateCmd, timeout)
 		switch {
 		case err != nil:
 			add("gate", false, err.Error())
@@ -1010,7 +1076,7 @@ func winnerAccepted(v *selector.JudgeVerdict) bool {
 // runAdvisoryCritic запускает бесплатного локального критика-консультанта
 // (ModeReadOnly, без права veto) по эскалированному патчу. Ошибка критика не валит
 // зелёную эскалацию: фиксируется как предупреждение в AdvisoryCritic.
-func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Executor, prof config.Profile, taskID, frozenSHA, patch string, timeout time.Duration, isolated bool) string {
+func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Executor, prof config.Profile, taskID, frozenSHA, patch string, timeout time.Duration, isolated bool, env sandbox.Env) string {
 	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:           taskID,
 		Name:             "advisory-critic",
@@ -1031,6 +1097,7 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 		Profile: prof,
 		Mode:    executor.ModeReadOnly,
 		Timeout: timeout,
+		Sandbox: env,
 	})
 	if err != nil {
 		return fmt.Sprintf("критик-консультант (advisory, без veto): ошибка выполнения: %v", err)

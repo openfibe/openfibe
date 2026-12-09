@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // TaskRunner — узкий интерфейс прогона задачи; его реализует *run.Engine.
@@ -30,6 +31,10 @@ type Options struct {
 	AgentTimeout time.Duration
 	GateTimeout  time.Duration
 	Config       *config.Config
+	// Sandbox — среда исполнения задач бенча (design add-sandbox §6): проверяется
+	// один раз до первой задачи и уходит в RunSpec каждой задачи;
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 	// OnTaskDone вызывается после каждой задачи (номер с 1); nil — no-op.
 	OnTaskDone func(i, total int, tr TaskResult)
 }
@@ -54,6 +59,13 @@ type Result struct {
 // результат, бенч продолжается; прерывание контекста записывает задачу со статусом
 // INTERRUPTED и останавливает цикл без ошибки.
 func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*Result, error) {
+	// Проверка песочницы — один раз до первой задачи и до создания каталога бенча:
+	// отказ не оставляет после себя каталог и не прогоняет ни одной задачи.
+	if opts.Sandbox != nil {
+		if err := opts.Sandbox.Check(ctx); err != nil {
+			return nil, fmt.Errorf("fibe bench: песочница: %w", err)
+		}
+	}
 	// Пути абсолютные: движок запускает git с cmd.Dir = RepoRoot, и относительный
 	// каталог задачи удвоился бы (ревью ddd5b80).
 	if opts.OutDir != "" {
@@ -116,6 +128,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 				AgentTimeout:     opts.AgentTimeout,
 				GateTimeout:      opts.GateTimeout,
 				Config:           opts.Config,
+				Sandbox:          opts.Sandbox,
 			})
 		}
 		// Исполнитель берётся из флага; без него — из первого отчёта, где он есть.

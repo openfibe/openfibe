@@ -21,6 +21,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 const (
@@ -58,6 +59,9 @@ type Options struct {
 	TerminalTimeout time.Duration // 0 — 2 минуты
 	MaxOutput       int           // 0 — 30000 байт
 	Allow           []string      // nil — белый список режима; запись "go" или "git diff"
+	// Sandbox — среда исполнения команд terminal (design add-sandbox §7);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
@@ -70,6 +74,8 @@ type Set struct {
 	terminalTimeout time.Duration
 	maxOutput       int
 	allow           []string
+	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
+	sandboxEnv sandbox.Env
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -94,7 +100,7 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: корень %q: %w", opts.Root, err)
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -739,16 +745,28 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
-	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,
 	// шаблоны `*` не раскрываются (для поиска файлов есть glob).
-	res, err := proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
+	// При заданной песочнице команда уходит в контейнер, кроме git: его аргументы
+	// не проверяются (D-037), а рабочая копия нужна на машине (design add-sandbox §7).
+	var res proc.Result
+	var err error
+	if s.sandboxEnv != nil && words[0] != "git" {
+		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], words[1:]...)
+	} else {
+		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
+		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], words[1:]...)
+	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	if res.TimedOut || errors.Is(err, context.DeadlineExceeded) {
 		return errRes(fmt.Errorf("срок %s истёк:\n%s", s.terminalTimeout, out))
 	}
 	if errors.Is(err, context.Canceled) {
 		return errRes(fmt.Errorf("прервано: %w\n%s", err, out))
+	}
+	// Сбой песочницы (контейнер не запустился) — ошибка инструмента с её текстом.
+	if errors.Is(err, sandbox.ErrRuntime) {
+		return errRes(err)
 	}
 	if err != nil && res.ExitCode <= 0 {
 		// Программа не запустилась (например, не найдена): proc.Run заворачивает

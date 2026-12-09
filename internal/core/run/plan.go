@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/planner"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
@@ -259,12 +260,23 @@ type DoSpec struct {
 	// имена проверяются до планировщика, триггеры сопоставляются в RunTask.
 	Skills     []string
 	SkillRoots []skills.Root
+	// Sandbox — среда исполнения прогона (design add-sandbox §6): проверяется
+	// первым действием, до скиллов и планировщика; nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
 // же движком, что fibe run (design §4). Бюджет платных вызовов: потолок
 // doCeiling минус вызовы планировщика; при cheap прогону не достаётся ничего.
 func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
+	// Проверка песочницы — первое действие: до скиллов и до планировщика,
+	// чтобы отказ не тратил платные вызовы и не оставлял следов прогона.
+	if spec.Sandbox != nil {
+		if err := spec.Sandbox.Check(ctx); err != nil {
+			return nil, fmt.Errorf("fibe do: песочница: %w", err)
+		}
+	}
+
 	// Имена скиллов проверяются до любых затрат: неизвестное имя — ошибка
 	// без вызова планировщика и без создания .fibe.
 	cat, err := discoverSkills(spec.SkillRoots, spec.Config)
@@ -357,6 +369,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		Skills:        spec.Skills,
 		SkillRoots:    spec.SkillRoots,
 		Config:        spec.Config,
+		Sandbox:       spec.Sandbox,
 		OnEvent:       spec.OnEvent,
 	})
 	if rep == nil && err != nil && planPaid > 0 {

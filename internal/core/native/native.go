@@ -184,7 +184,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 	}
 
-	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout})
+	// Среда запроса уходит в инструменты: terminal исполняется в ней (design add-sandbox §7).
+	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout, Sandbox: req.Sandbox})
 	if err != nil {
 		return executor.ExecResult{}, fmt.Errorf("исполнитель native: набор инструментов: %w", err)
 	}

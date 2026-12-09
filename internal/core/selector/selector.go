@@ -24,6 +24,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
@@ -221,6 +222,9 @@ type ProbeOptions struct {
 	Groups       []UniqueGroup
 	Timeout      time.Duration
 	GateTimeout  time.Duration
+	// Sandbox — среда исполнения ячеек зондов (design add-sandbox §6);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // RunBlindProbes запускает probe_author на чистой базе (без патчей кандидатов),
@@ -259,6 +263,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		Profile: opts.ProbeProfile,
 		Mode:    executor.ModeTestOnly,
 		Timeout: opts.Timeout,
+		Sandbox: opts.Sandbox,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("запуск probe_author: %w", err)
@@ -367,10 +372,15 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				return nil, err
 			}
 
-			gRes, runErr := gate.Run(ctx, ws.Path, cmd, gateTimeout)
+			gRes, runErr := gate.RunIn(ctx, opts.Sandbox, ws.Path, cmd, gateTimeout)
 			_ = os.Remove(target)
 
 			if runErr != nil {
+				// Сбой песочницы — отказ шага зондов, а не «зонд не компилируется»:
+				// иначе исправный зонд молча ушёл бы в skipped_files.
+				if errors.Is(runErr, sandbox.ErrRuntime) {
+					return nil, fmt.Errorf("ячейка зонда %s на c%d: %w", rel, idx, runErr)
+				}
 				resByCand[idx] = "compile_error"
 				continue
 			}
@@ -518,6 +528,9 @@ type JudgeOptions struct {
 	Groups       []UniqueGroup
 	Probes       *ProbeMatrix
 	Timeout      time.Duration
+	// Sandbox — среда исполнения запроса судьи (design add-sandbox §6): среда
+	// уходит и в режим только чтения; nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // Judge запускает кросс-семейного судью в ModeReadOnly внутри чистого базового worktree
@@ -583,6 +596,7 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		Mode:       executor.ModeReadOnly,
 		JSONSchema: JudgeJSONSchema,
 		Timeout:    opts.Timeout,
+		Sandbox:    opts.Sandbox,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("вызов судьи: %w", err)

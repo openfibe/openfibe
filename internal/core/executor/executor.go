@@ -13,6 +13,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // Mode ограничивает набор инструментов запускаемого агента.
@@ -43,6 +44,9 @@ type ExecRequest struct {
 	Timeout      time.Duration
 	// Skills — каталог скиллов прогона; использует только NativeExecutor.
 	Skills []SkillRef
+	// Sandbox — среда исполнения кода кандидата (design add-sandbox §6, §8);
+	// nil — машина пользователя.
+	Sandbox sandbox.Env
 }
 
 // ExecResult содержит нормализованный результат работы агента.
@@ -203,16 +207,31 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
 		)
 	default:
-		args = append(args,
-			"--permission-mode", "acceptEdits",
-			"--allowedTools",
-			"Bash(go *)", "Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
+		// В пишущих режимах при заданной песочнице go и find не разрешаются:
+		// код кандидата исполняется на машине пользователя и уходит из-под
+		// контроля (design add-sandbox §8). Режим только чтения не меняется.
+		allowed := []string{
+			"Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
 			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
-			"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
-			"--disallowedTools",
+			"Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
+		}
+		denied := []string{
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)",
 			"Bash(git reset*)", "Bash(git stash*)", "Bash(git switch*)", "Bash(git clean*)",
-		)
+		}
+		if req.Sandbox == nil {
+			allowed = []string{
+				"Bash(go *)", "Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
+				"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
+				"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
+			}
+		} else {
+			denied = append(denied, "Bash(go *)", "Bash(find *)")
+		}
+		args = append(args, "--permission-mode", "acceptEdits", "--allowedTools")
+		args = append(args, allowed...)
+		args = append(args, "--disallowedTools")
+		args = append(args, denied...)
 	}
 
 	return args, env

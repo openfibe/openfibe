@@ -15,6 +15,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // Lens задаёт инженерный ракурс кандидата при диверсификации контекста.
@@ -125,6 +126,9 @@ type BestOfNOptions struct {
 	// Skills — каталог скиллов прогона для кандидатов (общий путь runOne);
 	// использует только NativeExecutor.
 	Skills []executor.SkillRef
+	// Sandbox — среда исполнения кода кандидата и гейта (design add-sandbox §6);
+	// nil — машина пользователя. Repair и эскалация получают её через Base.
+	Sandbox sandbox.Env
 	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
 	OnCandidateStart func(index int, lens Lens)
 	// OnCandidateDone вызывается после runOne без ошибки.
@@ -298,6 +302,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Mode:         executor.ModeImplement,
 		Timeout:      opts.AgentTimeout,
 		Skills:       opts.Skills,
+		Sandbox:      opts.Sandbox,
 	})
 	if err != nil {
 		return CandidateResult{}, fmt.Errorf("исполнение кандидата %s: %w", name, err)
@@ -344,7 +349,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		return cand, nil
 	}
 
-	gRes, err := gate.Run(ctx, ws.Path, opts.GateCmd, opts.GateTimeout)
+	gRes, err := gate.RunIn(ctx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
 	if err != nil {
 		return cand, fmt.Errorf("запуск гейта %s: %w", name, err)
 	}

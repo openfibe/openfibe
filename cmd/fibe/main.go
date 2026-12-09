@@ -17,7 +17,9 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -264,6 +266,44 @@ func (m *multiFlag) Set(v string) error {
 	return nil
 }
 
+// sandboxEnvFor строит среду исполнения из раздела sandbox общего конфига
+// для команд с флагом --sandbox (design add-sandbox §11). Пустой sandbox.image —
+// сообщение в stderr и ok == false (вызывающий завершается кодом 1 до любых
+// действий прогона). ModCache — вывод go env GOMODCACHE (сбой — без кэша
+// модулей); кэш сборки — <кэш пользователя>/fibe/sandbox/gocache с правами 0700.
+func sandboxEnvFor(cmd string, cfg *config.Config, stderr io.Writer) (sandbox.Env, bool) {
+	if cfg == nil || strings.TrimSpace(cfg.Sandbox.Image) == "" {
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: в общем конфиге не задан sandbox.image\n", cmd)
+		return nil, false
+	}
+	userCache, uErr := os.UserCacheDir()
+	if uErr != nil {
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: каталог пользовательского кэша: %v\n", cmd, uErr)
+		return nil, false
+	}
+	buildCache := filepath.Join(userCache, "fibe", "sandbox", "gocache")
+	if mErr := os.MkdirAll(buildCache, 0o700); mErr != nil {
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: создание каталога кэша сборки %s: %v\n", cmd, buildCache, mErr)
+		return nil, false
+	}
+	opts := sandbox.Options{
+		Runtime:    cfg.Sandbox.Runtime,
+		Image:      cfg.Sandbox.Image,
+		BuildCache: buildCache,
+		UID:        os.Getuid(),
+		GID:        os.Getgid(),
+	}
+	if out, pErr := proc.Run(context.Background(), "", nil, nil, proc.DefaultGracePeriod, "go", "env", "GOMODCACHE"); pErr == nil {
+		opts.ModCache = strings.TrimSpace(string(out.Stdout))
+	}
+	env, err := sandbox.NewContainer(opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "fibe %s: --sandbox: %v\n", cmd, err)
+		return nil, false
+	}
+	return env, true
+}
+
 func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	var (
@@ -277,6 +317,7 @@ func cmdRun(args []string) int {
 		gateCmd        = fs.String("gate", "", "явная команда гейта")
 		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "режим гейта: red_green | regression")
 		gateTimeoutMin = fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
+		sandboxFlag    = fs.Bool("sandbox", false, "исполнять код кандидата в одноразовом контейнере без сети (sandbox из общего конфига)")
 		n              = fs.Int("n", 0, "число локальных кандидатов (0 = по ползунку)")
 		cheap          = fs.Bool("cheap", false, "режим --cheap (без судьи)")
 		balanced       = fs.Bool("balanced", false, "режим --balanced (по умолчанию)")
@@ -348,6 +389,16 @@ func cmdRun(args []string) int {
 		return 1
 	}
 
+	// Песочница собирается до любых действий прогона: отказ не создаёт .fibe.
+	var sbx sandbox.Env
+	if *sandboxFlag {
+		ok := false
+		sbx, ok = sandboxEnvFor("run", cfg, os.Stderr)
+		if !ok {
+			return 1
+		}
+	}
+
 	var keepProbes *bool
 	if *noKeepProbe {
 		f := false
@@ -379,6 +430,7 @@ func cmdRun(args []string) int {
 		Skills:           skillNames,
 		SkillRoots:       skillRoots(absRepo),
 		Config:           cfg,
+		Sandbox:          sbx,
 		OnEvent:          printEventProgress(),
 	})
 
@@ -512,6 +564,9 @@ func testAuthorNotes(rep *run.RunReport) []string {
 
 func printRunSummary(rep *run.RunReport) {
 	fmt.Printf("Задача: %s | Статус: %s | Ползунок: %s | Время: %.1f с\n", rep.TaskID, rep.Status, rep.Slider, rep.WallSeconds)
+	if rep.Sandbox != nil {
+		fmt.Printf("песочница: %s %s\n", rep.Sandbox.Runtime, rep.Sandbox.Image)
+	}
 	for _, note := range testAuthorNotes(rep) {
 		fmt.Println(note)
 	}
@@ -563,6 +618,7 @@ func cmdDoctor(args []string) int {
 	repoDir := fs.String("repo", ".", "корень репозитория")
 	gateCmd := fs.String("gate", "", "команда гейта для проверки")
 	gateTimeoutMin := fs.Int("gate-timeout", 0, "срок гейта в минутах (0 — gate_timeout_min из конфига, иначе 5)")
+	sandboxFlag := fs.Bool("sandbox", false, "проверять песочницу и запускать гейт в контейнере без сети")
 	jsonOut := fs.Bool("json", false, "вывести в JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -586,7 +642,24 @@ func cmdDoctor(args []string) int {
 	defer stop()
 
 	eng := run.NewEngine(nil, nil)
-	rep := eng.Doctor(ctx, absRepo, cfg, *gateCmd, time.Duration(*gateTimeoutMin)*time.Minute)
+	timeout := time.Duration(*gateTimeoutMin) * time.Minute
+	var rep *run.DoctorReport
+	if *sandboxFlag {
+		// С песочницей гейт на машине не запускается: вызывается только DoctorWith.
+		sbxE, ok := sandboxEnvFor("doctor", cfg, os.Stderr)
+		if !ok {
+			return 1
+		}
+		rep = eng.DoctorWith(ctx, run.DoctorOptions{
+			RepoRoot:    absRepo,
+			Config:      cfg,
+			GateCmd:     *gateCmd,
+			GateTimeout: timeout,
+			Sandbox:     sbxE,
+		})
+	} else {
+		rep = eng.Doctor(ctx, absRepo, cfg, *gateCmd, timeout)
+	}
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
