@@ -100,7 +100,8 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, fmt.Errorf("planning interrupted: %w", ctxErr)
 			}
-			return nil, fmt.Errorf("query local model server: %w", pErr)
+			// Текст ошибки прежний: ErrStandUnavailable уже содержит префикс.
+			return nil, fmt.Errorf("%w: %w", ErrStandUnavailable, pErr)
 		}
 		if probeRes.ModelID != "" {
 			standModel = probeRes.ModelID

@@ -353,7 +353,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, fmt.Errorf("run interrupted: %w", ctxErr)
 			}
-			return nil, fmt.Errorf("query local model server: %w", err)
+			// Текст ошибки прежний: ErrStandUnavailable уже содержит префикс.
+			return nil, fmt.Errorf("%w: %w", ErrStandUnavailable, err)
 		}
 		localProf.Model = probeRes.ModelID
 		if probeRes.Family != "" {
@@ -1166,6 +1167,10 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 // ErrSaveArtifacts — сбой сохранения артефактов прогона (report.json, патчи и логи гейта
 // кандидатов роя и repair-кандидата, judge.json).
 var ErrSaveArtifacts = errors.New("save run artifacts")
+
+// ErrStandUnavailable — локальный стенд недоступен: опрос /v1/models в RunTask
+// или планировании завершился ошибкой при неотменённом контексте.
+var ErrStandUnavailable = errors.New("query local model server")
 
 // writeOrRemove записывает файл каталога прогона. При ошибке записи удаляет то,
 // что осталось по этому пути (обрезанный либо старый файл), чтобы fibe select
