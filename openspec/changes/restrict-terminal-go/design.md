@@ -33,6 +33,8 @@ var goBadFlags = map[string][]string{
 	"env":   {"w", "u"},
 	"clean": {"i", "cache", "modcache", "testcache", "fuzzcache"},
 	"doc":   {"http"},
+	"mod":   {"o"},
+	"work":  {"o"},
 }
 
 // goFlagName — имя флага go: один или два дефиса, значение после «=» отброшено.
@@ -43,14 +45,14 @@ func goFlagName(w string) string
 
 ### 3. Окружение на машине
 
-В ветке запуска на машине к окружению после `GIT_PAGER`/`PAGER` добавляются `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off` (переменная `goOfflineEnv`); добавленное позже перекрывает значение из окружения процесса. В песочнице окружение задаёт контейнер, там ничего не меняется.
+В ветке запуска на машине к окружению после `GIT_PAGER`/`PAGER` добавляются `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off` (переменная `goOfflineEnv`) и `GOWORK=<значение>` от новой функции `goWork(root string) string`: `filepath.Join(root, "go.work")`, если `os.Lstat` показывает обычный файл, иначе `"off"`. Значение считается при каждом запуске: `go work init` мог создать файл. Добавленное позже перекрывает значение из окружения процесса. В песочнице окружение задаёт контейнер, там ничего не меняется.
 
 ### 4. Пути записи
 
 В `checkTerminalArgs`:
 
 - `write := words[0] == "gofmt" || words[0] == "go"`; у `go` второе слово (подкоманда) не проверяется — цикл идёт по словам после него;
-- слово-флаг: `flag, val, _ := strings.Cut(w, "=")`, затем каждая непустая часть `strings.Split(val, "=")` идёт в замыкание `check(часть, write, excluding)` (путь, секрет, `..`), а само слово-флаг — в последний `check(w, write, excluding)`, как в `check-terminal-paths`; текст ошибки называет часть;
+- слово-флаг: `flag, val, _ := strings.Cut(w, "=")`, затем значение целиком и каждая непустая часть `strings.Split(val, "=")` идут в замыкание `check(…, write, excluding)` (путь, секрет, `..`), а само слово-флаг — в последний `check(w, write, excluding)`, как в `check-terminal-paths`; текст ошибки называет часть;
 - слово и часть значения, равные `/dev/null` (константа `devNull`), пропускаются до `check`.
 
 Остальные команды — как прежде (чтение по ссылке разрешено).

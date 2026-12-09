@@ -164,6 +164,9 @@ func TestTerminalGoOrdinaryFlags(t *testing.T) {
 		"go run ./cmd/x -http=:8080",
 		"go list -u -m all",
 		"go build -modcacherw ./...",
+		"go build -o bin/x ./cmd/x",
+		"go mod vendor",
+		"go mod tidy",
 		"go test -i ./...",
 	} {
 		tgPassed(t, cmd)
@@ -315,4 +318,82 @@ func TestTerminalDescriptionNamesGoRules(t *testing.T) {
 		return
 	}
 	t.Fatal("нет инструмента terminal")
+}
+
+// Сценарий «Каталог назначения vendor».
+func TestTerminalGoVendorTargetRejected(t *testing.T) {
+	for _, cmd := range []string{
+		"go mod vendor -o .",
+		"go mod vendor -o=sub",
+		"go mod vendor --o .",
+		"go work vendor -o .",
+	} {
+		tgRejected(t, cmd, "команда не разрешена")
+	}
+}
+
+// Сценарий «go.work выше рабочей копии». Всё — во временном каталоге теста.
+func TestTerminalGoIgnoresOuterWorkspace(t *testing.T) {
+	outer := t.TempDir()
+	const work = "go 1.21\n\nuse ./app\n"
+	put(t, outer, "go.work", work)
+	put(t, outer, "app/go.mod", "module example.com/app\n\ngo 1.21\n")
+	put(t, outer, "wt/go.mod", "module example.com/copy\n\ngo 1.21\n")
+	put(t, outer, "wt/a.go", "package copy\n")
+	s := newSet(t, filepath.Join(outer, "wt"), executor.ModeImplement)
+
+	r := tpTerminal(t, s, "go env GOWORK")
+	tpWantRun(t, "go env GOWORK", r)
+	if got := strings.TrimSpace(strings.TrimPrefix(r.Content, "exit=0")); got != "off" {
+		t.Errorf("GOWORK: ожидали off, получили %q", got)
+	}
+	if r := tpTerminal(t, s, "go list -m"); r.IsError || !strings.HasPrefix(r.Content, "exit=0") || !strings.Contains(r.Content, "example.com/copy") {
+		t.Errorf("go list -m должен видеть модуль копии: %+v", r)
+	}
+	_ = tpTerminal(t, s, "go work use .")
+	data, err := os.ReadFile(filepath.Join(outer, "go.work"))
+	if err != nil || string(data) != work {
+		t.Fatalf("go.work выше копии изменён (%v):\n%s", err, data)
+	}
+}
+
+// Сценарии «go.work в корне рабочей копии» и «go.work — ссылка».
+func TestTerminalGoWorkspaceInRoot(t *testing.T) {
+	t.Setenv("GOWORK", "off")
+	root := t.TempDir()
+	put(t, root, "go.mod", "module example.com/copy\n\ngo 1.21\n")
+	put(t, root, "go.work", "go 1.21\n\nuse .\n")
+	s := newSet(t, root, executor.ModeImplement)
+	r := tpTerminal(t, s, "go env GOWORK")
+	tpWantRun(t, "go env GOWORK", r)
+	got := strings.TrimSpace(strings.TrimPrefix(r.Content, "exit=0"))
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "go.work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real, err := filepath.EvalSymlinks(got); err != nil || real != want {
+		t.Fatalf("GOWORK: ожидали %q, получили %q (%v)", want, got, err)
+	}
+
+	t.Setenv("GOWORK", "")
+	linked := t.TempDir()
+	put(t, linked, "go.mod", "module example.com/copy\n\ngo 1.21\n")
+	if err := os.Symlink(want, filepath.Join(linked, "go.work")); err != nil {
+		t.Skipf("ссылки недоступны: %v", err)
+	}
+	r = tpTerminal(t, newSet(t, linked, executor.ModeImplement), "go env GOWORK")
+	if got := strings.TrimSpace(strings.TrimPrefix(r.Content, "exit=0")); got != "off" {
+		t.Fatalf("go.work-ссылка: ожидали off, получили %q", got)
+	}
+}
+
+// Сценарий «Имя файла со знаком равенства».
+func TestTerminalFlagValueWithEqualsIsCheckedWhole(t *testing.T) {
+	env := &tsbxEnv{}
+	s, root := tsbxSet(t, env)
+	put(t, root, ".env", "TOKEN=abc\n")
+	if err := os.Symlink(".env", filepath.Join(root, "k=v")); err != nil {
+		t.Skipf("ссылки недоступны: %v", err)
+	}
+	tgRejectedIn(t, s, env, "grep --file=k=v a.txt", "секрет")
 }
