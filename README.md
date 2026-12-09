@@ -22,8 +22,8 @@ It is a single static Go binary: no daemon, no external runtime.
 - **No "smallest diff wins".** Green candidates are compared by a judge and, on harder
   tasks, by blind probe tests. Picking the smallest diff is deliberately not a rule: in
   the experiment behind this tool it chose wrong 11 times out of 11.
-- **Checkers come from a different model family** than the local model that wrote the code.
-  One exception: with `--quality` the judge and the extra paid candidate share a family.
+- **Checkers come from a different model family** than the model that wrote the code. With
+  `--quality` the judge and the probes see only the local candidates, never the paid one.
 - **Isolation in `git worktree`.** Each candidate works in its own working copy and looks
   at the task through its own lens (`surgical`, `contract`, `boundary`).
 - **A hard cap on paid calls** per task, with at most one paid escalation.
@@ -96,8 +96,11 @@ Flags: `fibe <command> -h`. Most commands accept `--json`. `fibe run`, `fibe do`
 
 **Cost slider** (for `fibe run`): `--cheap` — 2 candidates, no judge, no paid calls;
 `--balanced` (default) — 3 candidates and a judge; `--quality` — adds a paid candidate
-and always runs probes. `fibe plan` and `fibe do` call the paid planner on every slider
-setting, including `--cheap`.
+and always runs probes. The paid candidate is an escalation made in advance: it is taken
+only if it passes the gate and no local candidate is accepted, and no judge reviews it.
+`report.json` then gives the reason in `paid_pick` (`no_green`, `judge_rejected` or
+`not_judged`). `fibe plan` and `fibe do` call the paid planner on every slider setting,
+including `--cheap`.
 
 **Statuses and exit codes of `fibe run`:** `READY_FOR_REVIEW` and
 `READY_FOR_REVIEW_UNJUDGED` — 0; `NEEDS_HUMAN` and errors — 1; `JUDGE_UNAVAILABLE` — 3
