@@ -697,11 +697,11 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 
 // excludeFibeDir дописывает «.fibe/» в info/exclude репозитория, если каталог ещё не исключён:
 // git не заходит в него при status, add -A и stash -u, а вложенные репозитории под .fibe/
-// остаются неразвитыми. Путь файла отдаёт сам git (связанная рабочая копия — общий каталог).
-// Если каталог уже исключён строкой «.fibe/» или «.fibe» (пробелы по краям не в счёт; строки
-// с якорем «/.fibe/» и «/.fibe» не считаются — корень может быть подкаталогом рабочего
-// дерева), файл не открывается на запись и не меняется. Прежнее содержимое сохраняется байт
-// в байт; дозапись одним Write атомарна в рамках O_APPEND.
+// не попадают в индекс и не исполняют свои настройки. Путь файла отдаёт сам git (связанная
+// рабочая копия — общий каталог). Если каталог уже исключён строкой «.fibe/» или «.fibe»
+// (сравнение по правилам git; строки с якорем «/.fibe/» и «/.fibe» не считаются — корень
+// может быть подкаталогом рабочего дерева), файл не открывается на запись и не меняется.
+// Прежнее содержимое сохраняется байт в байт; дозапись одним Write атомарна в рамках O_APPEND.
 func (r *Repo) excludeFibeDir(ctx context.Context) error {
 	r.exMu.Lock()
 	defer r.exMu.Unlock()
@@ -712,7 +712,14 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 	}
 	exPath := strings.TrimSpace(string(res.Stdout))
 	if !filepath.IsAbs(exPath) {
-		exPath = filepath.Join(r.Root, exPath)
+		// Относительный путь git отсчитывает от физического каталога: если корень
+		// задан через символическую ссылку, «..» от нераскрытого пути увёл бы строку
+		// за пределы репозитория. Приводим через раскрытый корень.
+		physRoot, symErr := filepath.EvalSymlinks(r.Root)
+		if symErr != nil {
+			return fmt.Errorf("определение пути info/exclude: %w", symErr)
+		}
+		exPath = filepath.Join(physRoot, exPath)
 	}
 	fail := func(e error) error {
 		return fmt.Errorf("не удалось исключить .fibe/ в %s: %w", exPath, e)
@@ -723,7 +730,9 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 		return fail(readErr)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed == ".fibe/" || trimmed == ".fibe" {
+		// Строку git читает так: снимает один завершающий «\r», затем пробелы в конце;
+		// начало строки и табуляцию не трогает.
+		if candidate := strings.TrimRight(strings.TrimSuffix(line, "\r"), " "); candidate == ".fibe/" || candidate == ".fibe" {
 			return nil // уже исключён: файл не трогаем (может быть без права записи)
 		}
 	}
