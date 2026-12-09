@@ -23,6 +23,7 @@ It is a single static Go binary: no daemon, no external runtime.
   tasks, by blind probe tests. Picking the smallest diff is deliberately not a rule: in
   the experiment behind this tool it chose wrong 11 times out of 11.
 - **Checkers come from a different model family** than the local model that wrote the code.
+  One exception: with `--quality` the judge and the extra paid candidate share a family.
 - **Isolation in `git worktree`.** Each candidate works in its own working copy and looks
   at the task through its own lens (`surgical`, `contract`, `boundary`).
 - **A hard cap on paid calls** per task, with at most one paid escalation.
@@ -135,7 +136,7 @@ agent's **mistakes**, not against **hostile** code. There is no OS sandbox yet.
 
 - paths cannot leave the working copy; no writes into `.git` or through symlinks;
 - secret files cannot be read or edited: `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`,
-  `id_ed25519*`, `id_ecdsa*`.
+  `id_ed25519*`, `id_ecdsa*`. `write_file` can still overwrite such a file as a whole.
 
 Its `terminal` tool runs a command without a shell and only from an allowlist (`go`,
 `gofmt`, `ls`, `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`,
