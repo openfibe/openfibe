@@ -640,6 +640,7 @@ func cmdDoctor(args []string) int {
 	gateCmd := fs.String("gate", "", "gate command to check")
 	gateTimeoutMin := fs.Int("gate-timeout", 0, "gate timeout in minutes (0 — gate_timeout_min from the config, otherwise 5)")
 	sandboxFlag := fs.Bool("sandbox", false, "check the sandbox and run the gate in a container without network")
+	cheap := fs.Bool("cheap", false, "check only what fibe run --cheap needs: claude is not required with the native executor")
 	jsonOut := fs.Bool("json", false, "print as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -664,23 +665,23 @@ func cmdDoctor(args []string) int {
 
 	eng := run.NewEngine(nil, nil)
 	timeout := time.Duration(*gateTimeoutMin) * time.Minute
-	var rep *run.DoctorReport
+	// Обе ветки идут через DoctorWith; Sandbox задаётся только при --sandbox.
+	opts := run.DoctorOptions{
+		RepoRoot:    absRepo,
+		Config:      cfg,
+		GateCmd:     *gateCmd,
+		GateTimeout: timeout,
+		Cheap:       *cheap,
+	}
 	if *sandboxFlag {
-		// С песочницей гейт на машине не запускается: вызывается только DoctorWith.
+		// С песочницей гейт на машине не запускается.
 		sbxE, ok := sandboxEnvFor("doctor", cfg, os.Stderr)
 		if !ok {
 			return 1
 		}
-		rep = eng.DoctorWith(ctx, run.DoctorOptions{
-			RepoRoot:    absRepo,
-			Config:      cfg,
-			GateCmd:     *gateCmd,
-			GateTimeout: timeout,
-			Sandbox:     sbxE,
-		})
-	} else {
-		rep = eng.Doctor(ctx, absRepo, cfg, *gateCmd, timeout)
+		opts.Sandbox = sbxE
 	}
+	rep := eng.DoctorWith(ctx, opts)
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
