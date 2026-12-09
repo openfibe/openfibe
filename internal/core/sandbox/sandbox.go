@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -127,8 +129,128 @@ func containerName() (string, error) {
 // runArgs всегда начинает с "run --rm --name <имя>".
 const nameFlagIndex = 3
 
+// gitEntry — запись .git каталога команды, найденная при обходе (design §13):
+// путь и результат os.Lstat на момент обхода. Сравнение обходов идёт по файлу
+// (os.SameFile), а не по пути: команда могла переименовать каталог с записью.
+type gitEntry struct {
+	path string
+	info os.FileInfo
+}
+
+// gitMetaName — имя git-метаданных, сопоставляемое без учёта регистра.
+const gitMetaName = ".git"
+
+// readGitScanDir читает каталог при обходе на записи .git. В строгом обходе
+// (до запуска) отказ на чтении — ошибка; в обходе после команды каталог получает
+// права 0700 и читается повторно, повторный отказ — ошибка.
+func readGitScanDir(dir string, strict bool) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		return entries, nil
+	}
+	if os.IsNotExist(err) {
+		return nil, err
+	}
+	if strict {
+		return nil, err
+	}
+	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
+		return nil, err
+	}
+	return os.ReadDir(dir)
+}
+
+// scanGitEntries рекурсивно обходит каталог dir и собирает записи .git —
+// элементы каталога с именем, равным ".git" без учёта регистра (design §13).
+// По символическим ссылкам не ходит, в записи .git не заходит. Дополнительно
+// в каждом каталоге делается os.Lstat(<каталог>/.git): если ФС отдала запись
+// под этим именем, а по имени она не найдена (сравнение os.SameFile),
+// записью считается путь <каталог>/.git.
+// strict=true (обход до запуска): запись-ссылка и нечитаемый каталог — ошибка.
+// Каталога dir нет вовсе — записей нет, ошибки нет (о нём скажет рантайм).
+func scanGitEntries(dir string, strict bool) ([]gitEntry, error) {
+	entries, err := readGitScanDir(dir, strict)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("песочница: обход каталога команды %s: %w", dir, err)
+	}
+	var out []gitEntry
+	for _, e := range entries {
+		if !strings.EqualFold(e.Name(), gitMetaName) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		if strict && e.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("песочница: %s — символическая ссылка: git-метаданные нельзя защитить", path)
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			return nil, fmt.Errorf("песочница: обход каталога команды %s: %w", path, ierr)
+		}
+		out = append(out, gitEntry{path: path, info: info})
+	}
+	// ФС может отдать запись под именем .git, не совпадающим по имени ни с одной
+	// записью каталога (нечувствительность к регистру и иные совпадения имён на macOS).
+	if li, lerr := os.Lstat(filepath.Join(dir, gitMetaName)); lerr == nil {
+		found := false
+		for _, e := range entries {
+			if !strings.EqualFold(e.Name(), gitMetaName) {
+				continue
+			}
+			if ei, eerr := e.Info(); eerr == nil && os.SameFile(ei, li) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, gitEntry{path: filepath.Join(dir, gitMetaName), info: li})
+		}
+	}
+	// В подкаталоги ходим сами, не по ссылкам: у ссылки на каталог e.IsDir() — false.
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), gitMetaName) || !e.IsDir() {
+			continue
+		}
+		sub, serr := scanGitEntries(filepath.Join(dir, e.Name()), strict)
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, sub...)
+	}
+	return out, nil
+}
+
+// cleanGitEntriesAfterRun удаляет записи .git, появившиеся за время команды
+// (design §13 шаг 2): запись, не совпадающая по os.SameFile ни с одной записью
+// обхода до запуска, удаляется os.RemoveAll (для ссылки удаляется сама ссылка,
+// не её цель). Прежние записи пользователя не трогаются.
+func cleanGitEntriesAfterRun(dir string, before []gitEntry) error {
+	after, err := scanGitEntries(dir, false)
+	if err != nil {
+		return err
+	}
+	for _, e := range after {
+		matched := false
+		for _, b := range before {
+			if e.info != nil && b.info != nil && os.SameFile(b.info, e.info) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		if rerr := os.RemoveAll(e.path); rerr != nil {
+			return fmt.Errorf("удаление записи %s: %w", e.path, rerr)
+		}
+	}
+	return nil
+}
+
 // runArgs собирает аргументы команды рантайма по порядку design §2.
-func (c *Container) runArgs(dir, name string, args []string) ([]string, error) {
+func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEntry) ([]string, error) {
 	cname, err := containerName()
 	if err != nil {
 		return nil, err
@@ -147,7 +269,8 @@ func (c *Container) runArgs(dir, name string, args []string) ([]string, error) {
 		"--user", fmt.Sprintf("%d:%d", c.uid, c.gid),
 	}
 	if c.runtime == "podman" {
-		out = append(out, "--userns", "keep-id")
+		// podman подставляет прокси из своих настроек; --http-proxy=false выключает это.
+		out = append(out, "--userns", "keep-id", "--http-proxy=false")
 	}
 	out = append(out,
 		"--workdir", dir,
@@ -155,6 +278,11 @@ func (c *Container) runArgs(dir, name string, args []string) ([]string, error) {
 		// и абсолютные пути агента совпадают с путями на машине.
 		"-v", dir+":"+dir,
 	)
+	// Записи .git каталога команды — только на чтение (design §13): иначе git
+	// на машине пользователя исполнил бы настройки, написанные кодом в контейнере.
+	for _, e := range gitEntries {
+		out = append(out, "-v", e.path+":"+e.path+":ro")
+	}
 	if c.modCache != "" {
 		out = append(out, "-v", c.modCache+":/go/pkg/mod:ro")
 	}
@@ -167,6 +295,18 @@ func (c *Container) runArgs(dir, name string, args []string) ([]string, error) {
 		"-e", "GOPROXY=off",
 		"-e", "GOFLAGS=-buildvcs=false",
 		"-e", "GOTOOLCHAIN=local",
+		// Пустые переменные прокси перекрывают подстановку клиента docker из
+		// раздела proxies его config.json (design §2).
+		"-e", "HTTP_PROXY=",
+		"-e", "HTTPS_PROXY=",
+		"-e", "FTP_PROXY=",
+		"-e", "NO_PROXY=",
+		"-e", "ALL_PROXY=",
+		"-e", "http_proxy=",
+		"-e", "https_proxy=",
+		"-e", "ftp_proxy=",
+		"-e", "no_proxy=",
+		"-e", "all_proxy=",
 		c.image, name,
 	)
 	return append(out, args...), nil
@@ -183,7 +323,13 @@ func (c *Container) removeContainer(name string) {
 
 // Run исполняет name args в одноразовом контейнере с рабочим каталогом dir.
 func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (proc.Result, error) {
-	rargs, err := c.runArgs(dir, name, args)
+	// Записи .git каталога команды до запуска — только на чтение (design §13 шаг 1):
+	// иначе git на машине пользователя исполнил бы настройки, подменённые кодом в контейнере.
+	before, err := scanGitEntries(dir, true)
+	if err != nil {
+		return proc.Result{}, err
+	}
+	rargs, err := c.runArgs(dir, name, args, before)
 	if err != nil {
 		return proc.Result{}, err
 	}
@@ -192,25 +338,28 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 	// Снятие контейнера при отмене или истёкшем сроке: штатный --rm уже удалил контейнер.
 	if ctx.Err() != nil || res.TimedOut {
 		c.removeContainer(cname)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			// Ошибка Exec на отменённом или истёкшем контексте — ошибка контекста,
-			// а не сбой рантайма: отмена не выдаётся за ErrRuntime.
-			if runErr == nil {
-				runErr = ctxErr
-			}
-		}
 	}
+	// Подстановок нет (design §3): nil-ошибку Exec не заменяем ошибкой контекста —
+	// команда, завершившаяся сама в момент истечения срока, возвращается как есть.
+	finalErr := runErr
 	// Код 125 — рантайм не запустил контейнер (docker run и podman run сообщают так):
 	// это ошибка ErrRuntime, а не результат команды кандидата. Коды 126 и 127 —
 	// результат команды, как у sh.
 	if res.ExitCode == 125 && ctx.Err() == nil && !res.TimedOut {
 		stderr := strings.TrimSpace(string(res.Stderr))
 		if stderr == "" {
-			return res, fmt.Errorf("%w: рантайм %s вернул код 125", ErrRuntime, c.runtime)
+			finalErr = fmt.Errorf("%w: рантайм %s вернул код 125", ErrRuntime, c.runtime)
+		} else {
+			finalErr = fmt.Errorf("%w: %s", ErrRuntime, stderr)
 		}
-		return res, fmt.Errorf("%w: %s", ErrRuntime, stderr)
 	}
-	return res, runErr
+	// Записи .git, созданные командой, удаляем до возврата результата (design §13 шаг 2);
+	// ошибка очистки присоединяется к ошибке команды (design §13 шаг 3), успешная
+	// очистка не меняет ни результат, ни ошибку.
+	if cleanErr := cleanGitEntriesAfterRun(dir, before); cleanErr != nil {
+		finalErr = errors.Join(finalErr, fmt.Errorf("песочница: очистка git-метаданных в %s: %w", dir, cleanErr))
+	}
+	return res, finalErr
 }
 
 // Check проверяет наличие образа: <runtime> image inspect <image>.

@@ -207,13 +207,15 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)", "Bash(git reset*)",
 		)
 	default:
-		// В пишущих режимах при заданной песочнице go и find не разрешаются:
-		// код кандидата исполняется на машине пользователя и уходит из-под
-		// контроля (design add-sandbox §8). Режим только чтения не меняется.
+		// В пишущих режимах при заданной песочнице не разрешаются инструменты,
+		// исполняющие программы или пишущие файл по произвольному пути: go и
+		// find -exec исполняют код кандидата, rg --pre исполняет программу,
+		// sed -n 'w путь' пишет файл по любому пути (design add-sandbox §8).
+		// Режим только чтения не меняется.
 		allowed := []string{
 			"Bash(gofmt *)", "Bash(git diff*)", "Bash(git status*)",
-			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(rg *)",
-			"Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
+			"Bash(ls *)", "Bash(cat *)", "Bash(grep *)",
+			"Bash(head *)", "Bash(tail *)", "Bash(wc *)",
 		}
 		denied := []string{
 			"Bash(git commit*)", "Bash(git push*)", "Bash(git checkout*)",
@@ -226,7 +228,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 				"Bash(find *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(sed -n *)",
 			}
 		} else {
-			denied = append(denied, "Bash(go *)", "Bash(find *)")
+			denied = append(denied, "Bash(go *)", "Bash(find *)", "Bash(rg *)", "Bash(sed -n *)")
 		}
 		args = append(args, "--permission-mode", "acceptEdits", "--allowedTools")
 		args = append(args, allowed...)

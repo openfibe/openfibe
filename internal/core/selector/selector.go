@@ -364,6 +364,15 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
 			ws := candWS[idx]
+			// Путь зонда мог стать ссылкой: патч кандидата сделал каталог ссылкой
+			// наружу либо код кандидата в предыдущей ячейке занял имя следующего
+			// зонда. Пишем только внутрь рабочей копии (design add-sandbox §14):
+			// при подменённом пути ячейка — fail, без записи файла и без гейта.
+			if probePathCompromised(ws.Path, rel) {
+				resByCand[idx] = "fail"
+				allCompileErr = false
+				continue
+			}
 			target := filepath.Join(ws.Path, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return nil, err
@@ -405,6 +414,38 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 	}
 
 	return pm, nil
+}
+
+// probePathCompromised проверяет путь зонда rel внутри рабочей копии root перед
+// записью файла (design add-sandbox §14): любой существующий компонент —
+// символическая ссылка, не-каталог в середине пути или не обычный файл на месте
+// самого зонда делают запись небезопасной. Несуществующий компонент — путь
+// свободен, запись идёт как прежде.
+func probePathCompromised(root, rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	cur := root
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			// Компонента нет — всё, что глубже, тоже нет: путь свободен.
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return true
+			}
+			continue
+		}
+		// На месте самого зонда — только обычный файл (или ничего).
+		if !info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // isProbeFileName определяет, что последний компонент пути (через «/»)
