@@ -156,13 +156,13 @@ func TestDiffFailureIsRecognized(t *testing.T) {
 }
 
 // Сценарий «Отказала команда после индексации»: git — обёртка, у которой отказывает
-// один из двух вызовов diff.
+// write-tree или один из двух вызовов diff.
 func TestDiffCommandFailureIsRecognized(t *testing.T) {
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"--binary", "--numstat"} {
+	for _, flag := range []string{"write-tree", "--binary", "--numstat"} {
 		t.Run(flag, func(t *testing.T) {
 			_, ws := wbSetup(t, false)
 			wbWrite(t, filepath.Join(ws.Path, "a.txt"), "a\nправка кандидата\n")
