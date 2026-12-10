@@ -161,6 +161,14 @@ func Load(globalDir, repoDir string) (*Config, error) {
 			merged.Profiles[name] = prof
 		}
 	}
+	// Локальный профиль по умолчанию обязан быть бесплатным: рой пошёл бы ему мимо
+	// бюджета платных вызовов (design local-lane-stays-local §3). Отсутствующий
+	// профиль — не ошибка загрузки, о нём скажет прогон.
+	if merged.DefaultLocal != "" {
+		if prof, ok := merged.Profiles[merged.DefaultLocal]; ok && prof.Lane == LanePaid {
+			return nil, fmt.Errorf("load config: default_local %s is in the paid lane, the local lane must be free", merged.DefaultLocal)
+		}
+	}
 	return merged, nil
 }
 
@@ -210,6 +218,23 @@ func readLayer(path string) (*Config, error) {
 		default:
 			return nil, fmt.Errorf("profile %s: unknown executor %s", name, prof.Executor)
 		}
+		// Полоса задаёт вид профиля: claude пользователя платит подпиской (design
+		// local-lane-stays-local §2). Незаданная полоса: free у стенда, paid у прочих.
+		runsClaude := prof.Kind != KindLocalStand && !(prof.Kind == KindCLITemplate && prof.Program != "")
+		if prof.Lane == "" {
+			if prof.Kind == KindLocalStand {
+				prof.Lane = LaneFree
+			} else {
+				prof.Lane = LanePaid
+			}
+		}
+		if prof.Lane != LaneFree && prof.Lane != LanePaid {
+			return nil, fmt.Errorf("profile %s: unknown lane %q (allowed: free, paid)", name, prof.Lane)
+		}
+		if runsClaude && prof.Lane == LaneFree {
+			return nil, fmt.Errorf("profile %s: kind %q runs the claude CLI on your paid account, lane must be paid", name, prof.Kind)
+		}
+		cfg.Profiles[name] = prof
 	}
 	return &cfg, nil
 }

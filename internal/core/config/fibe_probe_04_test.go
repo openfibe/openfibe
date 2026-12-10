@@ -24,12 +24,12 @@ func probe04Write(t *testing.T, path, body string) {
 func TestProbeRepoExecSortedAsStringsAndSkipsEmpty(t *testing.T) {
 	global, repo := t.TempDir(), t.TempDir()
 	probe04Write(t, filepath.Join(global, "profiles.yaml"),
-		"profiles:\n  g:\n    kind: api\n    family: x\n    lane: free\n    base_url: http://global.example\n    program: /opt/g\n")
+		"profiles:\n  g:\n    kind: api\n    family: x\n    lane: paid\n    base_url: http://global.example\n    program: /opt/g\n")
 	probe04Write(t, filepath.Join(repo, ".fibe", "profiles.yaml"), "profiles:\n"+
-		"  a:\n    kind: api\n    family: x\n    lane: free\n    base_url: http://a.example\n    program: ./a\n"+
-		"  a-b:\n    kind: api\n    family: x\n    lane: free\n    program: ./ab\n"+
-		"  g:\n    kind: api\n    family: x\n    lane: free\n    model: m\n"+
-		"  empty:\n    kind: api\n    family: x\n    lane: free\n    base_url: \"\"\n    program: \"\"\n")
+		"  a:\n    kind: api\n    family: x\n    lane: paid\n    base_url: http://a.example\n    program: ./a\n"+
+		"  a-b:\n    kind: api\n    family: x\n    lane: paid\n    program: ./ab\n"+
+		"  g:\n    kind: api\n    family: x\n    lane: paid\n    model: m\n"+
+		"  empty:\n    kind: api\n    family: x\n    lane: paid\n    base_url: \"\"\n    program: \"\"\n")
 	cfg, err := config.Load(global, repo)
 	if err != nil {
 		t.Fatal(err)

@@ -168,6 +168,22 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 // Имена файлов секретов для правил claude — те же, что у isSecret встроенного исполнителя.
 var secretFilePatterns = []string{".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*"}
 
+// standBlankEnv — переменные claude, которые уводят запросы к другому провайдеру
+// или несут учётные данные пользователя (design local-lane-stays-local §1).
+// На локальном стенде они пустые: и в окружении, и во флаге --settings.
+var standBlankEnv = []string{
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_CUSTOM_HEADERS",
+	"ANTHROPIC_UNIX_SOCKET",
+	"CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_VERTEX",
+	"CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_USE_MANTLE",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+	"CLAUDE_CODE_USE_GATEWAY",
+}
+
 // secretDenyRules — запреты чтения и правки файлов секретов. «//» — корень файловой
 // системы: копия кандидата лежит внутри репозитория пользователя, и его .env — выше неё.
 func secretDenyRules() []string {
@@ -200,16 +216,30 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		if maxCtx <= 0 {
 			maxCtx = 600000
 		}
-		env = append(env,
-			"ANTHROPIC_BASE_URL="+strings.TrimRight(req.Profile.BaseURL, "/"),
-			"ANTHROPIC_API_KEY=local",
-			"ANTHROPIC_MODEL="+model,
-			"ANTHROPIC_DEFAULT_OPUS_MODEL="+model,
-			"ANTHROPIC_DEFAULT_SONNET_MODEL="+model,
-			"ANTHROPIC_DEFAULT_HAIKU_MODEL="+model,
-			"CLAUDE_CODE_SUBAGENT_MODEL="+model,
-			fmt.Sprintf("CLAUDE_CODE_MAX_CONTEXT_TOKENS=%d", maxCtx),
-		)
+		// Адрес стенда и чужие учётные данные задаются один раз и идут и в окружение
+		// процесса, и во флаг --settings: настройки claude накладываются поверх
+		// окружения (design local-lane-stays-local §1).
+		pairs := [][2]string{
+			{"ANTHROPIC_BASE_URL", strings.TrimRight(req.Profile.BaseURL, "/")},
+			{"ANTHROPIC_API_KEY", "local"},
+			{"ANTHROPIC_MODEL", model},
+			{"ANTHROPIC_DEFAULT_OPUS_MODEL", model},
+			{"ANTHROPIC_DEFAULT_SONNET_MODEL", model},
+			{"ANTHROPIC_DEFAULT_HAIKU_MODEL", model},
+			{"CLAUDE_CODE_SUBAGENT_MODEL", model},
+			{"CLAUDE_CODE_MAX_CONTEXT_TOKENS", fmt.Sprintf("%d", maxCtx)},
+		}
+		for _, name := range standBlankEnv {
+			pairs = append(pairs, [2]string{name, ""})
+		}
+		settingsEnv := make(map[string]string, len(pairs))
+		for _, p := range pairs {
+			env = append(env, p[0]+"="+p[1])
+			settingsEnv[p[0]] = p[1]
+		}
+		// Маршалифать map[string]string ошибкой нельзя.
+		settings, _ := json.Marshal(map[string]map[string]string{"env": settingsEnv})
+		args = append(args, "--settings", string(settings))
 	} else {
 		model := req.Profile.Model
 		if model == "" {
