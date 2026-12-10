@@ -202,7 +202,9 @@ tools and to shell commands that name such a file, so these still reveal secrets
 - `git` output (`git diff`, `git show HEAD:.env`, `git log -p`);
 - programs that open the file themselves (`go test`, `go run`).
 
-`fibe` adds **no** path check of its own for the `cli` executor.
+`fibe` adds **no** path check of its own for the `cli` executor. It does not pre-approve
+`git diff` either, because `git diff --output=<path>` writes a file anywhere: `claude` lets
+the read-only forms through by itself and rejects `--output` (checked with version 2.1.322).
 
 **Not protected at all**
 
@@ -214,7 +216,10 @@ tools and to shell commands that name such a file, so these still reveal secrets
   command, `program` replaces the `claude` binary, `base_url` decides where code and task
   text are sent. `fibe doctor` runs `gate_cmd` in the main working copy (with `--sandbox` —
   in a container, in a temporary working copy of `HEAD`). The paid lane also loads the
-  repository's `.claude/settings.json` (hooks and permissions included).
+  repository's `.claude/settings.json` (hooks and permissions included) and starts the
+  servers listed in its `.mcp.json`. The `cli` executor applies the `env` section of those
+  settings even in the local lane: an `ANTHROPIC_BASE_URL` there sends the candidates to
+  another server instead of yours. `--sandbox` narrows this trust, see below.
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
@@ -224,7 +229,8 @@ tools and to shell commands that name such a file, so these still reveal secrets
   `fibe` adds the line `.fibe/` to the repository's `.git/info/exclude` before it creates
   anything there — a local file that is never committed. Your `.gitignore` is not
   touched. The whole directory is excluded, `.fibe/profiles.yaml` included: use
-  `git add -f` if you want to commit that file. `git clean -fdx` removes ignored files,
+  `git add -f` if you want to commit that file. Keep `program` and `base_url` out of a
+  committed one, or `--sandbox` will refuse to run. `git clean -fdx` removes ignored files,
   run artifacts among them.
 - **Code and task text go to the paid model** whenever the paid lane is used: the judge,
   the probe author, the test author (as a fallback, or always with `--quality`), the
@@ -285,16 +291,34 @@ What still runs on your machine, even with `--sandbox`:
 - `git` commands of the `terminal` tool — their arguments are checked by the rules above;
 - the file tools of the built-in executor — they are confined to the working copy by the
   rules above, not by the container;
-- `claude` itself — the `cli` executor and the whole paid lane — with its own file tools
-  and the repository's `.claude/settings.json`, hooks included. In sandbox mode `fibe`
-  removes `go`, `gofmt`, `find`, `rg` and `sed` from its allowed tools, so a `cli` candidate
-  cannot run the tests or format the code itself. Prefer the `native` executor with
-  `--sandbox`;
-- everything the repository config decides: `program`, `base_url` and `default_local` are
-  still trusted — a repository config can point the run at another program or server
-  (`gate_cmd` runs inside the container);
+- `claude` itself — the `cli` executor and the whole paid lane — with its own file tools. In
+  sandbox mode `fibe` removes `go`, `gofmt`, `find`, `rg` and `sed` from its allowed tools, so
+  a `cli` candidate cannot run the tests or format the code itself. Prefer the `native`
+  executor with `--sandbox`;
+- `fibe plan`: it has no `--sandbox` flag and loads the repository's `claude` settings. For
+  someone else's repository use `fibe do --sandbox`;
 - skill shell snippets allowed through `skills.allow_shell`;
 - `fibe select`: it runs no gates, and the judge's read-only commands run on the machine.
+
+With `--sandbox` the repository does not choose what runs on your machine:
+
+- If `.fibe/profiles.yaml` is tracked by git and sets `program` or `base_url` in any profile,
+  `fibe` refuses to start and names the fields. Move them to the shared config. An untracked
+  file is your own and works as before. The other fields of a tracked config still apply: it
+  can pick another model or profile, and its `gate_cmd` runs inside the container. In
+  particular, it can make a paid `claude` profile the default local one, and then even
+  `--cheap` sends code to the paid model without counting the calls: read a tracked config
+  before you run.
+- `claude` starts with no settings sources in both lanes, so the repository's
+  `.claude/settings.json`, hooks, `.mcp.json` and `CLAUDE.md` are not loaded. In the local
+  lane your own `claude` settings are not loaded either, your personal `deny` rules among
+  them; the rules `fibe` sets for secret files still apply.
+- `fibe select` applies both rules to a run that was made with `--sandbox`.
+- `fibe doctor --sandbox` asks the model server for its model list before this check, so a
+  tracked `base_url` still receives that one request, without code or task text.
+- One way around this is still open: a directory committed to the repository can itself look
+  like a bare git repository, and its `config` can name a command that `git status` runs when
+  `claude` enters that directory. The same happens if you start `fibe` from inside it.
 
 Limits to know about:
 
@@ -314,10 +338,10 @@ Limits to know about:
 - Tested with Docker. Podman support is implemented but has not been tested.
 
 **Bottom line.** Run `fibe` on your own, trusted repositories. `--sandbox` takes the gate
-and the built-in executor's commands off your machine, but not `git`, not `claude` and not
-the repository's own configuration. For someone else's code or skills, still wrap the
-whole run in a container or a virtual machine with no network and no access to your
-secrets.
+and the built-in executor's commands off your machine and stops the repository's own
+configuration from starting programs there, but `git` and `claude` still run on it. For
+someone else's code or skills, still wrap the whole run in a container or a virtual machine
+with no network and no access to your secrets.
 
 ## For developers
 
