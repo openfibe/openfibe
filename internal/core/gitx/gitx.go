@@ -484,39 +484,54 @@ func healable(ctx context.Context, err error) bool {
 	return ctx.Err() == nil && !errors.Is(err, ErrWorkspaceLost)
 }
 
-// diffCmdError оформляет ошибку команды снятия диффа (design diff-git-edges §3):
+// diffCmdError оформляет ошибку команды снятия диффа (design diff-failure-edges §2):
 // отказ «нелечимый» — текст как раньше; сбой базы объектов пользователя — тот же
-// текст с причиной, без ErrDiffFailed; иначе отказ кандидата — с ErrDiffFailed.
-// Все цепочки видны errors.Is.
+// текст с причиной через %w, без ErrDiffFailed; если контекст отменён уже во
+// время проверки базы, прежний текст без причины; иначе отказ кандидата —
+// с ErrDiffFailed. Все цепочки видны errors.Is.
 func (w *Workspace) diffCmdError(ctx context.Context, action string, res proc.Result, err error) error {
 	stderr := strings.TrimSpace(string(res.Stderr))
 	if !healable(ctx, err) {
 		return fmt.Errorf("%s: %w (%s)", action, err, stderr)
 	}
 	if objErr := w.userObjectsError(ctx, stderr); objErr != nil {
-		return fmt.Errorf("%s: %w (%s); repository cannot store git objects: %v", action, err, stderr, objErr)
+		if ctx.Err() != nil {
+			// Контекст отменён в проверке базы: причина про объекты ложна.
+			return fmt.Errorf("%s: %w (%s)", action, err, stderr)
+		}
+		return fmt.Errorf("%s: %w (%s); repository cannot store git objects: %w", action, err, stderr, objErr)
 	}
 	return fmt.Errorf("%w: %s: %w (%s)", ErrDiffFailed, action, err, stderr)
 }
 
 // userObjectsError возвращает ошибку, если репозиторий пользователя не может
-// писать объекты (design diff-git-edges §3): путь базы не называется, путь базы
-// назван в stderr отказавшей команды или отказала пробная запись. Иначе nil.
-// Проба идёт через Run в корне пользователя: база объектов снимка может быть
-// закрыта кандидатом. Вход каждый раз новый: готовый объект git не переписывает.
+// писать объекты (design diff-failure-edges §2): отказала пробная запись или
+// строка stderr называет путь базы вне objects/pack/. Иначе nil. Путь базы —
+// из --git-common-dir: git в ошибках называет путь через ссылку, а не по ней.
+// Жалоба на файл в objects/pack/ сбоем не считается: в pack/tmp_… git пишет
+// большие файлы, и отказ там настоящий. Проба идёт через Run в корне
+// пользователя: база объектов снимка может быть закрыта кандидатом.
+// Вход каждый раз новый: готовый объект git не переписывает.
 func (w *Workspace) userObjectsError(ctx context.Context, stderr string) error {
-	res, err := Run(ctx, w.repo.Root, nil, nil, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	res, err := Run(ctx, w.repo.Root, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return fmt.Errorf("resolve objects directory: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	objects := strings.TrimSpace(string(res.Stdout))
-	if strings.Contains(stderr, objects) {
-		return fmt.Errorf("git refused to write to %s", objects)
-	}
+	objects := strings.TrimSuffix(string(res.Stdout), "\n") + "/objects"
 	input := fmt.Sprintf("%s %d", w.gitDir, time.Now().UnixNano())
 	trRes, trErr := Run(ctx, w.repo.Root, nil, []byte(input), "hash-object", "-w", "--stdin")
 	if trErr != nil {
 		return fmt.Errorf("write trial object: %w (%s)", trErr, strings.TrimSpace(string(trRes.Stderr)))
+	}
+	// Построчно: в одном ответе git бывают и жалоба на pack/, и настоящий отказ.
+	pack := objects + "/pack/"
+	for _, line := range strings.Split(stderr, "\n") {
+		if !strings.Contains(line, objects) {
+			continue
+		}
+		if strings.Contains(line, pack+"tmp_") || !strings.Contains(line, pack) {
+			return fmt.Errorf("git refused to write to %s", objects)
+		}
 	}
 	return nil
 }
@@ -849,16 +864,17 @@ func (r *Repo) snapshotTree(ctx context.Context, dstDir, ref string) error {
 }
 
 // stageAll выполняет git add -A в копии и при отказе лечит индекс
-// (design diff-git-edges §2): убирает index.lock и повторяет; снова отказ —
-// перестраивает индекс (rebuildIndex). На месте index не обычный файл —
-// перестройка сразу, до первой команды. Возвращает последнюю ошибку:
+// (design diff-failure-edges §1): убирает index.lock и повторяет; снова отказ —
+// перестраивает индекс (rebuildIndex). Индекс исчез или на его месте не обычный
+// файл — перестройка сразу, до первой команды. Возвращает последнюю ошибку:
 // index.lock мог заслонить настоящую причину.
 func (w *Workspace) stageAll(ctx context.Context) error {
 	const action = "git add in working copy"
 	// git пишет индекс сквозь ссылку и каталог: не обычный файл — сразу
-	// перестройка. Любая ошибка Lstat — обычный путь: потерю копии
-	// распознает w.git.
-	if fi, lErr := os.Lstat(filepath.Join(w.gitDir, "index")); lErr == nil && !fi.Mode().IsRegular() {
+	// перестройка. Индекс исчез — тоже: add -A построил бы его с нуля и убрал
+	// в патч отслеживаемый файл под .gitignore. Прочие ошибки Lstat — обычный
+	// путь: потерю копии распознает w.check в rebuildIndex.
+	if fi, lErr := os.Lstat(filepath.Join(w.gitDir, "index")); (lErr == nil && !fi.Mode().IsRegular()) || errors.Is(lErr, os.ErrNotExist) {
 		return w.rebuildIndex(ctx)
 	}
 	res, err := w.git(ctx, "add", "-A")
