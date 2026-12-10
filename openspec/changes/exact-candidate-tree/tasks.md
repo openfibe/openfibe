@@ -28,8 +28,8 @@
 
 ### Круг fix4 (ревью `85cbeae`)
 
-- [ ] 1.15 `Workspace.checkFilters` отказывает по любому действующему фильтру пользователя; `configGet` и `checkAttrNames` удалены (design §1, «Файл под фильтром»)
-- [ ] 1.16 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix4_test.go` и `exact_tree_fix3_test.go`
+- [x] 1.15 `Workspace.checkFilters` отказывает по любому действующему фильтру пользователя; `configGet` и `checkAttrNames` удалены (design §1, «Файл под фильтром»)
+- [x] 1.16 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix4_test.go` и `exact_tree_fix3_test.go`
 
 ## 2. Документы
 
