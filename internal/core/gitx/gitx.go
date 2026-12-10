@@ -67,13 +67,13 @@ func rawGit(ctx context.Context, dir string, env []string, stdin []byte, args ..
 
 // safeEnv отбрасывает переменные вида GIT_*_PATHSPECS (с ними git читает pathspec
 // буквально, и проверка отслеживаемого конфига молча его не находит), GIT_DIFF_OPTS
-// (она сильнее diff.context) и прежний PWD; в конец добавляет PWD=<абсолютный dir>.
-// Срез вызывающего не меняется.
+// (она сильнее diff.context), GIT_ATTR_SOURCE (она сильнее attr.tree) и прежний PWD;
+// в конец добавляет PWD=<абсолютный dir>. Срез вызывающего не меняется.
 func safeEnv(env []string, dir string) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
-		if name == "GIT_DIFF_OPTS" || name == "PWD" {
+		if name == "GIT_DIFF_OPTS" || name == "GIT_ATTR_SOURCE" || name == "PWD" {
 			continue
 		}
 		if strings.HasPrefix(name, "GIT_") && strings.HasSuffix(name, "_PATHSPECS") {
@@ -727,12 +727,13 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	// --binary: без него патч двоичного файла неприменим, а атрибут -diff лишает
-	// текстовый дифф файл из go.sum.
-	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--cached", w.baseSHA)
+	// текстовый дифф файл из go.sum. attr.tree: атрибуты патча берутся из базового
+	// коммита копии — .gitattributes кандидата не прячет код (design diff-base-attributes).
+	diffRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--cached", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
-	numRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--numstat", w.baseSHA)
+	numRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--numstat", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
