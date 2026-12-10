@@ -5,9 +5,10 @@
 `Repo.CheckFibeDir(ctx) error` в `gitx`:
 
 1. `.fibe` нет на диске каталога запуска (`os.Lstat`, `ErrNotExist`) — `nil`: писать не через что.
+   Затем `git rev-parse --is-inside-work-tree`: ответ `false` (каталог рядом с голым репозиторием) — тоже `nil`: файлов из коммита в нём нет, а `--show-toplevel` там падает.
 2. `git rev-parse --show-toplevel` и отдельно `--show-prefix` (у вывода убирается один `\n`), затем `git ls-files -z --stage --full-name -- :/`. Весь индекс, а не `-- .fibe`: имя в индексе может быть в другом регистре.
 3. Интересны записи `120000` (ссылка) и `160000` (подмодуль), у которых первые `глубина prefix + 1` частей пути — каталог `.fibe` каталога запуска: на диске это тот же файл (`os.SameFile` с `Lstat` из п. 1), в каком бы регистре он ни был записан.
-4. На диске записи уже нет — пропуск. Ссылка на диске — ссылка: `repository tracks symbolic link %s: fibe would write through it, remove the link first`. Подмодуль — непустой каталог: `repository tracks submodule %s: fibe would write into it, remove the submodule first`.
+4. На диске записи уже нет — пропуск. Ссылка на диске — ссылка: `repository tracks symbolic link %s: fibe would write through it, remove the link first`. Подмодуль наполнен, если в нём на диске есть `.git`: сам по себе непустой каталог не признак, его наполняет и `fibe`. Ошибка: `repository tracks submodule %s: fibe would write into it, remove the submodule first`.
 
 Вызов — первым действием под мьютексом в `excludeFibeDir`: через него проходят все операции, которые заводят копию под `.fibe/wt`, до `RemoveAll`. `fibe run` и `fibe plan` создают копию раньше, чем пишут в `.fibe/runs`. `fibe select` пишет отчёт и логи в `.fibe/runs` и без копии, поэтому зовёт `CheckFibeDir` сам, сразу после проверки статуса отчёта и до первой записи: `fibe select %s: %w`; `gitx.NewRepo` для этого поднимается выше. Чтение отчёта по ссылке ничего не меняет, а сообщение о статусе остаётся первым.
 
