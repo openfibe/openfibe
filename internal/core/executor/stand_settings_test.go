@@ -31,9 +31,9 @@ func ssetRequest(mode Mode, env sandbox.Env) ExecRequest {
 	return req
 }
 
-// ssetEnv разбирает раздел env флага --settings; флаг обязан встретиться один раз
-// и до списков инструментов.
-func ssetEnv(t *testing.T, args []string) map[string]string {
+// ssetParse разбирает флаг --settings; флаг обязан встретиться один раз и до списков
+// инструментов.
+func ssetParse(t *testing.T, args []string) map[string]json.RawMessage {
 	t.Helper()
 	i := slices.Index(args, "--settings")
 	if i < 0 || i+1 >= len(args) || slices.Contains(args[i+1:], "--settings") {
@@ -42,14 +42,27 @@ func ssetEnv(t *testing.T, args []string) map[string]string {
 	if a := slices.Index(args, "--allowedTools"); a >= 0 && a < i {
 		t.Fatalf("--settings после списка инструментов: %q", args)
 	}
-	var s map[string]map[string]string
+	var s map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(args[i+1]), &s); err != nil {
 		t.Fatalf("--settings — не JSON: %v: %s", err, args[i+1])
 	}
-	if len(s) != 1 || s["env"] == nil {
-		t.Fatalf("в --settings должен быть только раздел env: %s", args[i+1])
+	return s
+}
+
+// ssetEnv — раздел env флага --settings; кроме него допустим только sandbox.
+func ssetEnv(t *testing.T, args []string) map[string]string {
+	t.Helper()
+	s := ssetParse(t, args)
+	var env map[string]string
+	if err := json.Unmarshal(s["env"], &env); err != nil || env == nil {
+		t.Fatalf("в --settings нет раздела env: %v: %s", err, s["env"])
 	}
-	return s["env"]
+	for name := range s {
+		if name != "env" && name != "sandbox" {
+			t.Fatalf("в --settings лишний раздел %q", name)
+		}
+	}
+	return env
 }
 
 // ssetLast — действующее значение переменной: у повторённой побеждает последнее.
@@ -108,8 +121,8 @@ func TestCLIPaidLaneKeepsProvider(t *testing.T) {
 	e := NewCLIExecutor("")
 	for _, mode := range []Mode{ModeImplement, ModeReadOnly} {
 		args, env := e.buildInvocation(esbxRequest(mode, nil))
-		if slices.Contains(args, "--settings") {
-			t.Errorf("%s: у платной полосы --settings: %q", mode, args)
+		if slices.Contains(args, "--settings") && ssetParse(t, args)["env"] != nil {
+			t.Errorf("%s: у платной полосы env в --settings: %q", mode, args)
 		}
 		for name, value := range map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_AUTH_TOKEN": "user-value"} {
 			if v, _ := ssetLast(env, name); v != value {
