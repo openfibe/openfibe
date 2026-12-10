@@ -208,6 +208,9 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	env = append(env, sandbox.HostEnv(req.WorkDir)...)
 	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
+	// Карта настроек для единого флага --settings: разделы env и sandbox.
+	settings := map[string]any{}
+
 	if req.Profile.Kind == config.KindLocalStand {
 		model := req.Profile.Model
 		args = append(args, "--bare")
@@ -246,9 +249,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			env = append(env, p[0]+"="+p[1])
 			settingsEnv[p[0]] = p[1]
 		}
-		// Карта строк кодируется всегда.
-		settings, _ := json.Marshal(map[string]map[string]string{"env": settingsEnv})
-		args = append(args, "--settings", string(settings))
+		settings["env"] = settingsEnv
 	} else {
 		model := req.Profile.Model
 		if model == "" {
@@ -269,6 +270,16 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	}
 	if req.SystemAppend != "" {
 		args = append(args, "--append-system-prompt", req.SystemAppend)
+	}
+
+	// Агент чтения без авто-разрешений Bash: с sandbox.enabled в настройках
+	// claude исполнял бы любую команду без вопроса. Флаг — до --allowedTools.
+	if req.Mode == ModeReadOnly {
+		settings["sandbox"] = map[string]bool{"autoAllowBashIfSandboxed": false}
+	}
+	if len(settings) > 0 {
+		settingsJSON, _ := json.Marshal(settings)
+		args = append(args, "--settings", string(settingsJSON))
 	}
 
 	// git diff заранее не разрешается: с --output он пишет файл по любому пути. Читающий
