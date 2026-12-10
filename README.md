@@ -146,6 +146,47 @@ checker roles are built into the binary; there are no role files yet.
 The journal lives in `~/.local/share/fibe/journal.db`; the `FIBE_JOURNAL` variable
 overrides the path.
 
+## Benchmark
+
+`bench/tasks-expr.jsonl` is a public set of 12 bug fixes from the history of
+[expr-lang/expr](https://github.com/expr-lang/expr). Each task starts from the parent of the
+fix, with the tests of the fix added, and the candidate has to make them pass.
+
+Result of 2026-12-10 with `qwen/qwen4-35b-a3b`, the `native` executor and `--cheap --sandbox`
+(2 candidates per task, no judge, no paid calls):
+
+| Tasks solved | Green candidates | Median time per task | Paid calls |
+|---|---|---|---|
+| 12 of 12 | 24 of 24 | 50 s | 0 |
+
+Read it with care:
+
+- **The set is at its ceiling.** It shows that the pipeline works end to end on a real
+  project. It cannot show what the judge or the paid escalation add.
+- **The model may have seen these fixes in training:** the repository is public and the fixes
+  date from 2022–2025.
+- **Green means that the build, `go vet` and the tests of the affected packages pass,** not
+  that the patch is good. In one task a green candidate left a scratch directory behind.
+
+How the tasks were chosen: a fix commit that touches 1–4 source files and at least 8 source
+lines, changes tests and leaves `go.mod` alone; the gate is green on the fix and red on its
+parent with the new tests. Of the 37 tasks that qualified, the set takes the 12 largest fixes
+whose tests compile on the parent and fail. The rule was fixed before the first run.
+
+To reproduce, set up a model server and the `sandbox` section of the shared config (see
+“The `--sandbox` flag” below), then:
+
+```sh
+git clone https://github.com/expr-lang/expr
+# the container has no network: put the test dependencies into the module cache first
+# (these three commits cover all 12 tasks)
+for c in b26d4b73 4629871e 564b637c; do
+  git -C expr checkout -q $c && (cd expr && go mod download)
+done
+fibe bench --cheap --sandbox --executor native \
+  --tasks bench/tasks-expr.jsonl --repo expr --out bench-expr
+```
+
 ## Security model
 
 `fibe` runs model-written code on your machine. The guardrails below protect against an
