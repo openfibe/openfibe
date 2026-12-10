@@ -245,7 +245,9 @@ the read-only forms through by itself and rejects `--output` (checked with versi
   overrides the address, the models, the credentials and the cloud provider switches
   (`CLAUDE_CODE_USE_BEDROCK` and the like) from your shell and from `claude` settings files.
   A proxy from your environment is still used, and settings managed by the administrator of
-  the machine are stronger than `fibe`.
+  the machine are stronger than `fibe`. **Known leak:** if you have signed in to a corporate
+  Claude gateway with `/login`, the `cli` executor sends local requests to that gateway, even
+  with `--cheap` and `--sandbox`. Use the `native` executor there.
 - **Do not put a password into `base_url`** with the `cli` executor: the address is passed on
   the `claude` command line, and other users of the machine can see it in the process list.
 
