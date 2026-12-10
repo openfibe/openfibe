@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/sandbox"
@@ -40,6 +41,10 @@ const (
 	// лишён git-метаданных (design workspace-boundaries §3): кандидат
 	// дисквалифицирован, прогон продолжается.
 	DQWorkspaceLost DQReason = "DQ_WORKSPACE_LOST"
+	// DQDiffFailed — рабочая копия кандидата цела, но снятие диффа отказало
+	// (design candidate-diff-failure §3): кандидат дисквалифицирован,
+	// прогон продолжается.
+	DQDiffFailed DQReason = "DQ_DIFF_FAILED"
 )
 
 // Manifest хранит SHA-256 контрольные суммы всех замороженных тестовых файлов.
@@ -110,6 +115,24 @@ func VerifyManifest(dir string, m *Manifest) ([]string, error) {
 	var tampered []string
 	for rel, expected := range m.Hashes {
 		full := filepath.Join(dir, filepath.FromSlash(rel))
+		// Замороженный путь обязан быть обычным файлом (design
+		// candidate-diff-failure §2): каталог, FIFO, нераскрываемая ссылка или
+		// файл на месте каталога пути — изменённый тест, а не ошибка сверки.
+		// Stat, а не Lstat: ссылка на файл с тем же содержимым допустима.
+		fi, statErr := os.Stat(full)
+		if statErr != nil {
+			// Отказ по правам — закрытый каталог пути, ENAMETOOLONG — ссылка
+			// с именем за предел: до файла не добраться, файл изменён.
+			if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, os.ErrPermission) || errors.Is(statErr, syscall.ENOTDIR) || errors.Is(statErr, syscall.ELOOP) || errors.Is(statErr, syscall.ENAMETOOLONG) {
+				tampered = append(tampered, rel)
+				continue
+			}
+			return nil, fmt.Errorf("check frozen file %s: %w", rel, statErr)
+		}
+		if !fi.Mode().IsRegular() {
+			tampered = append(tampered, rel)
+			continue
+		}
 		actual, err := hashFile(full)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {

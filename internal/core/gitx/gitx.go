@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
@@ -462,6 +463,39 @@ type Workspace struct {
 // (design workspace-boundaries §1). Команды git в такой копии не запускаются.
 var ErrWorkspaceLost = errors.New("working copy is lost")
 
+// ErrDiffFailed — отказ git при снятии диффа: копия цела, контекст не отменён,
+// но команда снятия диффа отказала и после восстановления индекса
+// (design candidate-diff-failure §1).
+var ErrDiffFailed = errors.New("cannot take diff of working copy")
+
+// healable — отказ git при снятии диффа лечится восстановлением индекса:
+// контекст не отменён и копия не потеряна.
+func healable(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && !errors.Is(err, ErrWorkspaceLost)
+}
+
+// diffCmdError оформляет ошибку команды снятия диффа: отказ «лечимый» (healable),
+// прошедший пробную запись объекта, — с ErrDiffFailed, иначе текст как раньше.
+// Обе цепочки видны errors.Is.
+func (w *Workspace) diffCmdError(ctx context.Context, action string, res proc.Result, err error) error {
+	stderr := strings.TrimSpace(string(res.Stderr))
+	if healable(ctx, err) && w.canWriteObject(ctx) {
+		return fmt.Errorf("%w: %s: %w (%s)", ErrDiffFailed, action, err, stderr)
+	}
+	return fmt.Errorf("%s: %w (%s)", action, err, stderr)
+}
+
+// canWriteObject пробует записать объект в репозиторий пользователя: отказ
+// означает, что git не пишет объекты вообще — сбой машины, не вина кандидата
+// (design candidate-diff-failure §1). Проба идёт через Run в корне пользователя:
+// база объектов снимка может быть закрыта кандидатом. Вход каждый раз новый:
+// готовый объект git не переписывает.
+func (w *Workspace) canWriteObject(ctx context.Context) bool {
+	input := fmt.Sprintf("%s %d", w.gitDir, time.Now().UnixNano())
+	_, err := Run(ctx, w.repo.Root, nil, []byte(input), "hash-object", "-w", "--stdin")
+	return err == nil
+}
+
 // DiffInfo содержит дифф и статистику изменений кандидата относительно базы.
 type DiffInfo struct {
 	Patch       string
@@ -708,6 +742,46 @@ func extractTar(r io.Reader, dstDir string) error {
 	return nil
 }
 
+// stageAll выполняет git add -A в копии и при отказе лечит индекс
+// (design candidate-diff-failure §1): убирает index.lock и повторяет; снова отказ —
+// убирает index, строит индекс из базового коммита (read-tree) и повторяет ещё раз.
+// Возвращает последнюю ошибку: index.lock мог заслонить настоящую причину.
+func (w *Workspace) stageAll(ctx context.Context) error {
+	const action = "git add in working copy"
+	res, err := w.git(ctx, "add", "-A")
+	if err == nil {
+		return nil
+	}
+	if !healable(ctx, err) {
+		return w.diffCmdError(ctx, action, res, err)
+	}
+	// RemoveAll ссылку не раскрывает; gitDir уже проверен на каталог в w.check.
+	_ = os.RemoveAll(filepath.Join(w.gitDir, "index.lock"))
+	res, err = w.git(ctx, "add", "-A")
+	if err == nil {
+		return nil
+	}
+	if !healable(ctx, err) {
+		return w.diffCmdError(ctx, action, res, err)
+	}
+	// git пишет индекс сквозь ссылку: на месте index мог остаться ссылка
+	// на чужой файл, read-tree затёр бы его. RemoveAll ссылку не раскрывает.
+	_ = os.RemoveAll(filepath.Join(w.gitDir, "index"))
+	// Индекс строится из базового коммита, а не пустой: иначе add -A
+	// пропустил бы отслеживаемый файл под .gitignore.
+	rtRes, rtErr := w.git(ctx, "read-tree", w.baseSHA)
+	if rtErr != nil {
+		// add -A после отказа read-tree не запускается: индекса уже нет,
+		// и патч убрал бы отслеживаемые файлы под .gitignore.
+		return w.diffCmdError(ctx, "git read-tree in working copy", rtRes, rtErr)
+	}
+	res, err = w.git(ctx, "add", "-A")
+	if err != nil {
+		return w.diffCmdError(ctx, action, res, err)
+	}
+	return nil
+}
+
 // Diff индексирует все изменения в рабочей копии и возвращает патч, число изменённых
 // строк в исходниках (без *_test.go и testdata/) и список затронутых исходных файлов.
 // Патч снимается относительно коммита, на котором копия создана (baseSHA): правка,
@@ -716,22 +790,26 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	// У снимка служебный каталог git внутри копии: код кандидата мог создать
 	// там чужой репозиторий без базового коммита (design workspace-boundaries §1).
 	if w.IsolatedSnapshot {
-		if _, err := w.git(ctx, "cat-file", "-e", w.baseSHA+"^{commit}"); err != nil {
+		if res, err := w.git(ctx, "cat-file", "-e", w.baseSHA+"^{commit}"); err != nil {
 			if ctx.Err() != nil {
 				return DiffInfo{}, fmt.Errorf("check working copy commit: %w", ctx.Err())
 			}
-			return DiffInfo{}, fmt.Errorf("%w: %s", ErrWorkspaceLost, w.gitDir)
+			// Git не запускался — копия потеряна, текст без ответа git.
+			if errors.Is(err, ErrWorkspaceLost) {
+				return DiffInfo{}, err
+			}
+			return DiffInfo{}, fmt.Errorf("%w: %s: %w (%s)", ErrWorkspaceLost, w.gitDir, err, strings.TrimSpace(string(res.Stderr)))
 		}
 	}
-	if res, err := w.git(ctx, "add", "-A"); err != nil {
-		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	if err := w.stageAll(ctx); err != nil {
+		return DiffInfo{}, err
 	}
 	// Индекс записываем деревом: --cached ради скорости читает файл с диска, а не
 	// из индекса, и eol/filter кандидата видит по старым атрибутам (design
 	// diff-base-attributes «Почему не --cached»).
 	treeRes, err := w.git(ctx, "write-tree")
 	if err != nil {
-		return DiffInfo{}, fmt.Errorf("git write-tree in working copy: %w (%s)", err, strings.TrimSpace(string(treeRes.Stderr)))
+		return DiffInfo{}, w.diffCmdError(ctx, "git write-tree in working copy", treeRes, err)
 	}
 	tree := strings.TrimSpace(string(treeRes.Stdout))
 	// --binary: без него патч двоичного файла неприменим, а атрибут -diff лишает
@@ -739,11 +817,11 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	// коммита копии — .gitattributes кандидата не прячет код (design diff-base-attributes).
 	diffRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", w.baseSHA, tree)
 	if err != nil {
-		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
+		return DiffInfo{}, w.diffCmdError(ctx, "git diff in working copy", diffRes, err)
 	}
 	numRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--numstat", w.baseSHA, tree)
 	if err != nil {
-		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
+		return DiffInfo{}, w.diffCmdError(ctx, "git diff --numstat", numRes, err)
 	}
 
 	var lines int
@@ -790,8 +868,8 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 	if w.IsolatedSnapshot {
 		return WorkspaceChanges{}, errors.New("ChangesSince is unavailable for an isolated snapshot: probes do not run in this mode")
 	}
-	if res, err := w.git(ctx, "add", "-A"); err != nil {
-		return WorkspaceChanges{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	if err := w.stageAll(ctx); err != nil {
+		return WorkspaceChanges{}, err
 	}
 	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-status", "--no-renames", "-z", base)
 	if err != nil {
