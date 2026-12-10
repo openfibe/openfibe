@@ -382,8 +382,10 @@ func checkInside(root, abs, original string) error {
 
 func isSecret(name string) bool {
 	// Имя сравнивается в нижнем регистре: на macOS ФС нечувствительна
-	// к регистру, .ENV — тот же файл, что .env.
-	name = strings.ToLower(name)
+	// к регистру, .ENV — тот же файл, что .env. Свёртка начинается с ToUpper:
+	// «ſ» (U+017F) на APFS эквивалентна «s», а ToLower её не трогает,
+	// ToUpper — переводит в «S», и только потом в «s».
+	name = strings.ToLower(strings.ToUpper(name))
 	if name == ".env" || strings.HasPrefix(name, ".env.") {
 		return true
 	}
