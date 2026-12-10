@@ -52,9 +52,16 @@ missing CLI as a failure.
 
 ## Quick start
 
-```sh
-go build -o fibe ./cmd/fibe
+Install the binary into `$(go env GOPATH)/bin`, which must be on your `PATH`:
 
+```sh
+go install github.com/openfibe/openfibe/cmd/fibe@latest
+```
+
+Or build it from a clone: `go build -o fibe ./cmd/fibe`. The example profiles used below are in
+[examples/](examples/) of this repository.
+
+```sh
 # profiles: the shared config, or .fibe/profiles.yaml in the target repository
 mkdir -p ~/.config/fibe
 cp examples/profiles.native.yaml ~/.config/fibe/profiles.yaml   # or profiles.cli.yaml
