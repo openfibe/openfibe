@@ -1308,6 +1308,31 @@ func saveJoin(save func(*RunReport) error, report *RunReport, err error) error {
 	return err
 }
 
+// saveProbeFiles целиком заменяет каталог probes/: старые файлы удаляются,
+// затем записываются зонды этого прогона по их путям и логи непройденных
+// ячеек (<путь>.c<N>.log). Ошибки отбрасываются: сбой записи не меняет
+// исход прогона (design keep-probe-files §2).
+func saveProbeFiles(runDir string, pm *selector.ProbeMatrix) {
+	root := filepath.Join(runDir, "probes")
+	_ = os.RemoveAll(root)
+	for rel, data := range pm.Sources {
+		target := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			continue
+		}
+		_ = writeOrRemove(target, data)
+	}
+	for rel, byCand := range pm.Logs {
+		for idx, text := range byCand {
+			logPath := filepath.Join(root, filepath.FromSlash(rel)+fmt.Sprintf(".c%d.log", idx))
+			if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+				continue
+			}
+			_ = writeOrRemove(logPath, []byte(text))
+		}
+	}
+}
+
 func saveArtifacts(rep *RunReport) error {
 	if rep.RunDir == "" {
 		return nil
@@ -1389,6 +1414,10 @@ func saveArtifacts(rep *RunReport) error {
 	}
 	if rep.AdvisoryCritic != "" {
 		_ = os.WriteFile(filepath.Join(rep.RunDir, "advisory_critic.txt"), []byte(rep.AdvisoryCritic), 0o644)
+	}
+	// Зонды и логи непройденных ячеек: сбой записи не входит в ошибки сохранения.
+	if rep.Probes != nil && rep.Probes.Sources != nil {
+		saveProbeFiles(rep.RunDir, rep.Probes)
 	}
 	// judge.json читает fibe select после JUDGE_UNAVAILABLE: его сбой записи так же
 	// возвращается как сбой сохранения; не записавшийся файл удаляется, чтобы на его
