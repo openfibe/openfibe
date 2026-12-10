@@ -5,8 +5,12 @@ package gitx
 
 import (
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"sort"
@@ -905,13 +909,134 @@ func (w *Workspace) rebuildIndex(ctx context.Context) error {
 	return nil
 }
 
+// restoreUntouched убирает из дерева снимка файлы, которых кандидат не трогал
+// (design exact-candidate-tree §1, «Нетронутый файл»): add -A перечитал файл,
+// закоммиченный до появления фильтра или text, и записал его иначе, чем в базе.
+// Файл, байты которого на диске без фильтров дают блоб базы, возвращается в
+// индекс блобом базы с режимом кандидата — смена прав не пропадает. Возвращает
+// дерево снимка: прежнее, если таких путей нет.
+func (w *Workspace) restoreUntouched(ctx context.Context, tree string) (string, error) {
+	res, err := w.git(ctx, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=M", "--ignore-submodules=all", w.baseSHA, tree, "--")
+	if err != nil {
+		return "", w.diffCmdError(ctx, "git diff --raw of isolated snapshot", res, err)
+	}
+	// С --raw -z после поля «:режим режим блоб блоб M» идёт отдельным полем путь:
+	// табуляция в имени файла путь не рвёт.
+	fields := strings.Split(string(res.Stdout), "\x00")
+	var untouched [][3]string // режим кандидата, блоб базы, путь
+	for i := 0; i+1 < len(fields); i += 2 {
+		if !strings.HasPrefix(fields[i], ":") {
+			continue
+		}
+		f := strings.Fields(fields[i][1:])
+		if len(f) < 5 || f[2] == f[3] || !regularMode(f[0]) || !regularMode(f[1]) {
+			continue
+		}
+		full := filepath.Join(w.Path, filepath.FromSlash(fields[i+1]))
+		fi, lErr := os.Lstat(full)
+		if lErr != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		data, rErr := os.ReadFile(full)
+		if rErr != nil {
+			continue
+		}
+		if blobID(data, len(f[2])) == f[2] {
+			untouched = append(untouched, [3]string{f[1], f[2], fields[i+1]})
+		}
+	}
+	if len(untouched) == 0 {
+		return tree, nil
+	}
+	var sb strings.Builder
+	for _, e := range untouched {
+		sb.WriteString(e[0] + " " + e[1] + "\t" + e[2] + "\x00")
+	}
+	if res, err := w.gitEnvStdin(ctx, []byte(sb.String()), nil, "update-index", "-z", "--index-info"); err != nil {
+		return "", w.diffCmdError(ctx, "git update-index in working copy", res, err)
+	}
+	treeRes, err := w.git(ctx, "write-tree")
+	if err != nil {
+		return "", w.diffCmdError(ctx, "git write-tree of isolated snapshot", treeRes, err)
+	}
+	return strings.TrimSpace(string(treeRes.Stdout)), nil
+}
+
+// regularMode — обычный файл: файл или исполняемый файл.
+func regularMode(m string) bool { return m == "100644" || m == "100755" }
+
+// blobID имя блоба из байтов без фильтров: «blob <длина>\0» и содержимое;
+// SHA-1 или SHA-256 — по длине имени блоба базы.
+func blobID(data []byte, idLen int) string {
+	var h hash.Hash = sha1.New()
+	if idLen == 2*sha256.Size {
+		h = sha256.New()
+	}
+	h.Write([]byte("blob " + strconv.Itoa(len(data)) + "\x00"))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// filteredPath — путь диффа и имя фильтра, назначенного ему.
+type filteredPath struct {
+	path   string
+	filter string
+}
+
+// filteredPaths пары «путь, имя фильтра» для путей (список с нулевыми байтами)
+// под действующим фильтром (design exact-candidate-tree §1): два вызова git на
+// весь список — config о действующих фильтрах и check-attr о путях. run
+// запускает git там, где скажет вызывающий. Код выхода 1 config при живом
+// контексте — фильтров нет, ответ пуст. При отказе команды возвращается и её
+// результат: текст ошибки оформляет вызывающий.
+func filteredPaths(ctx context.Context, run func(stdin []byte, args ...string) (proc.Result, error), paths []byte) ([]filteredPath, proc.Result, error) {
+	// Действующие фильтры — ключи filter.<имя>.clean и filter.<имя>.process.
+	// Имя — до последней точки (в именах бывают точки), регистр сохраняется.
+	cfgRes, err := run(nil, "config", "-z", "--name-only", "--get-regexp", `^filter\..*\.(clean|process)$`)
+	if err != nil {
+		if cfgRes.ExitCode == 1 && ctx.Err() == nil {
+			return nil, cfgRes, nil
+		}
+		return nil, cfgRes, err
+	}
+	active := make(map[string]struct{})
+	for _, key := range strings.Split(string(cfgRes.Stdout), "\x00") {
+		name, ok := strings.CutPrefix(key, "filter.")
+		if !ok {
+			continue
+		}
+		if i := strings.LastIndex(name, "."); i > 0 {
+			active[name[:i]] = struct{}{}
+		}
+	}
+	if len(active) == 0 {
+		return nil, cfgRes, nil
+	}
+	// Имена фильтров путей: вывод -z — тройки «путь, filter, имя»; остаются
+	// те, чьё имя есть среди действующих.
+	attrRes, err := run(paths, "check-attr", "--cached", "-z", "--stdin", "filter")
+	if err != nil {
+		return nil, attrRes, err
+	}
+	var out []filteredPath
+	fields := strings.Split(string(attrRes.Stdout), "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		if _, ok := active[fields[i+2]]; ok {
+			out = append(out, filteredPath{path: fields[i], filter: fields[i+2]})
+		}
+	}
+	return out, attrRes, nil
+}
+
 // checkFilters отказывает ErrDiffFailed, если путь диффа изолированного снимка
-// носит имя действующего фильтра пользователя (design exact-candidate-tree §1,
-// «Файл под фильтром»): снимок такой файл верно записать не может — в патч
-// попал бы открытый текст или указатель на удалённое содержимое. Действующий
-// фильтр — фильтр с командой clean или process в настройках пользователя;
-// имя без таких команд — не фильтр, отказа нет. Отказ самих команд —
-// diffCmdError.
+// носит имя действующего фильтра (design exact-candidate-tree §1, «Файл под
+// фильтром»): снимок такой файл верно записать не может — в патч попал бы
+// открытый текст или указатель на удалённое содержимое. Действующий фильтр —
+// фильтр с командой clean или process; имя без таких команд — не фильтр,
+// отказа нет. Пути диффа смотрятся тремя взглядами: репозиторий пользователя
+// с деревом кандидата; репозиторий пользователя с деревом базы — кандидат
+// мог снять правило; сам снимок с деревом кандидата — у пользователя фильтр
+// может быть выключен в .git/info/attributes. Отказ самих команд — diffCmdError.
 func (w *Workspace) checkFilters(ctx context.Context, tree, tmpDir string) error {
 	// Все три пути окружения пользователя абсолютные: с относительными git при
 	// запуске из подкаталога не прочитает .gitattributes кандидата и считал бы
@@ -934,31 +1059,7 @@ func (w *Workspace) checkFilters(ctx context.Context, tree, tmpDir string) error
 		"GIT_INDEX_FILE="+attrsIdx,
 		"GIT_OBJECT_DIRECTORY="+objectsDir,
 		"GIT_WORK_TREE="+workTree)
-	// 1. Действующие фильтры — один вызов config на весь дифф: ключи
-	// filter.<имя>.clean и filter.<имя>.process. Имя — до последней точки (в
-	// именах бывают точки), регистр сохраняется. Код выхода 1 при живом
-	// контексте — фильтров нет, проверка закончена.
-	cfgRes, err := Run(ctx, w.repo.Root, userEnv, nil, "config", "-z", "--name-only", "--get-regexp", `^filter\..*\.(clean|process)$`)
-	if err != nil {
-		if cfgRes.ExitCode == 1 && ctx.Err() == nil {
-			return nil
-		}
-		return w.diffCmdError(ctx, "git config --get-regexp filter in user repository", cfgRes, err)
-	}
-	active := make(map[string]struct{})
-	for _, key := range strings.Split(string(cfgRes.Stdout), "\x00") {
-		name, ok := strings.CutPrefix(key, "filter.")
-		if !ok {
-			continue
-		}
-		if i := strings.LastIndex(name, "."); i > 0 {
-			active[name[:i]] = struct{}{}
-		}
-	}
-	if len(active) == 0 {
-		return nil
-	}
-	// 2. Пути диффа: удалённые файлы (--diff-filter=d) отказа не дают. Вывод -z
+	// 1. Пути диффа: удалённые файлы (--diff-filter=d) отказа не дают. Вывод -z
 	// подаётся на вход check-attr без изменений.
 	diffRes, err := w.git(ctx, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", "--ignore-submodules=all", w.baseSHA, tree, "--")
 	if err != nil {
@@ -973,25 +1074,39 @@ func (w *Workspace) checkFilters(ctx context.Context, tree, tmpDir string) error
 	if paths == 0 {
 		return nil
 	}
-	// 3. Индекс атрибутов в снимке: дерево кандидата. core.splitIndex=false —
-	// иначе git положил бы общую часть индекса в служебный каталог снимка,
-	// и репозиторий пользователя её не нашёл бы.
-	if res, err := w.gitEnv(ctx, []string{"GIT_INDEX_FILE=" + attrsIdx}, "-c", "core.splitIndex=false", "read-tree", tree); err != nil {
-		return w.diffCmdError(ctx, "git read-tree attrs index of isolated snapshot", res, err)
+	// 2. Три взгляда на эти пути. Команды пользователя идут в его репозиторий:
+	// иначе git не прочитает .gitattributes кандидата; команды снимка — со
+	// своим служебным каталогом и настройками.
+	userRun := func(stdin []byte, args ...string) (proc.Result, error) {
+		return Run(ctx, w.repo.Root, userEnv, stdin, args...)
 	}
-	// 4. Имена фильтров путей — в репозитории пользователя с индексом шага 3:
-	// иначе git не прочитает .gitattributes кандидата и правила приложились
-	// бы не к тем путям. Вывод -z — тройки «путь, filter, имя».
-	attrRes, err := Run(ctx, w.repo.Root, userEnv, diffRes.Stdout, "check-attr", "--cached", "-z", "--stdin", "filter")
-	if err != nil {
-		return w.diffCmdError(ctx, "git check-attr in user repository", attrRes, err)
+	snapRun := func(stdin []byte, args ...string) (proc.Result, error) {
+		return w.gitEnvStdin(ctx, stdin, []string{"GIT_INDEX_FILE=" + attrsIdx}, args...)
 	}
-	// 5. Имя пути есть среди действующих фильтров — отказ с путём и именем.
-	fields := strings.Split(string(attrRes.Stdout), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		name := fields[i+2]
-		if _, ok := active[name]; ok {
-			return fmt.Errorf("%w: %s uses git filter %q, which is not supported in an isolated snapshot", ErrDiffFailed, fields[i], name)
+	views := []struct {
+		tree  string
+		run   func([]byte, ...string) (proc.Result, error)
+		where string
+	}{
+		{tree, userRun, "git filter check in user repository"},
+		{w.baseSHA, userRun, "git filter check in user repository"},
+		{tree, snapRun, "git filter check in isolated snapshot"},
+	}
+	for _, v := range views {
+		// Перед каждым взглядом индекс атрибутов строится в снимке из нужного
+		// дерева. core.splitIndex=false — иначе git положил бы общую часть
+		// индекса в служебный каталог снимка, и репозиторий пользователя её
+		// не нашёл бы.
+		if res, err := w.gitEnv(ctx, []string{"GIT_INDEX_FILE=" + attrsIdx}, "-c", "core.splitIndex=false", "read-tree", v.tree); err != nil {
+			return w.diffCmdError(ctx, "git read-tree attrs index of isolated snapshot", res, err)
+		}
+		found, res, err := filteredPaths(ctx, v.run, diffRes.Stdout)
+		if err != nil {
+			return w.diffCmdError(ctx, v.where, res, err)
+		}
+		// 3. Путь под действующим фильтром — отказ с путём и именем.
+		for _, fp := range found {
+			return fmt.Errorf("%w: %s uses git filter %q, which is not supported in an isolated snapshot", ErrDiffFailed, fp.path, fp.filter)
 		}
 	}
 	return nil
@@ -1027,6 +1142,16 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 		return DiffInfo{}, w.diffCmdError(ctx, "git write-tree in working copy", treeRes, err)
 	}
 	tree := strings.TrimSpace(string(treeRes.Stdout))
+	// add -A снял дифф и с файлов, которых кандидат не трогал: закоммиченный
+	// до появления фильтра или text файл записался бы иначе, чем в базе, и
+	// попал бы в дифф каждого кандидата (design exact-candidate-tree §1,
+	// «Нетронутый файл»). Дальше Diff работает с деревом из ответа.
+	if w.IsolatedSnapshot {
+		tree, err = w.restoreUntouched(ctx, tree)
+		if err != nil {
+			return DiffInfo{}, err
+		}
+	}
 	// Временный каталог с пустым индексом (design diff-git-edges §1): git diff
 	// не читает содержимое вложенного репозитория с диска. Не служебный каталог
 	// копии: у снимка он доступен кандидату. Файл индекса не создаётся.
