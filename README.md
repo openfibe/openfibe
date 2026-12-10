@@ -225,6 +225,12 @@ the read-only forms through by itself and rejects `--output` (checked with versi
   settings even in the local lane: it cannot change the model server address there, but an
   `HTTPS_PROXY` in it still sends the requests through someone else's proxy. `--sandbox`
   narrows this trust, see below.
+- **Without `--sandbox`, `claude` settings can let a read-only role write files.** The judge,
+  the planner and the local critic run `claude` with `--permission-mode default`, so a
+  `defaultMode` in the settings gives them nothing. Other settings still do:
+  `permissions.allow` rules and `sandbox.enabled`, from the repository
+  (`.claude/settings.json`, `.claude/settings.local.json`) and, in the local lane, from your
+  own `~/.claude/settings.json`; in the paid lane also the repository's subagents and hooks.
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
