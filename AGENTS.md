@@ -21,9 +21,10 @@ This file is binding for every agent: the planner, the local swarm (`Qwen 4 35B-
 - **Specs are the source of truth.** Before a task is implemented, a change must exist in `openspec/changes/<name>/` (or an up-to-date spec in `openspec/specs/`).
 - When implementation or a run reveals a new fact or a limit of the model server, or a contract has to change:
   1. update the spec in `openspec/changes/...` or `openspec/specs/...`,
-  2. if a top-level invariant changes, update [2026-12-03-openfibe-design.md](2026-12-03-openfibe-design.md),
-  3. add a short entry with the reason to [DECISIONS.md](DECISIONS.md).
+  2. if a top-level invariant changes, update section 2 of this file,
+  3. record the decision and its reason in the change's `proposal.md`.
 - Never leave an accepted contract change "only in the chat".
+- `D-NNN` in code comments and archived changes refers to the maintainers' decision log, which is not part of this repository.
 
 ## 4. Code, tests and Go style
 - Every change must pass `go build ./... && go vet ./... && go test -count=1 ./...`.
