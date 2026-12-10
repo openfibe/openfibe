@@ -2,8 +2,8 @@
 
 ## 1. Имя секрета
 
-- [ ] 1.1 `isSecret`: свёртка регистра Unicode (design)
-- [ ] 1.2 Замороженный тест зелёный: `internal/core/native/tools/secret_unicode_test.go`
+- [x] 1.1 `isSecret`: свёртка регистра Unicode (design)
+- [x] 1.2 Замороженный тест зелёный: `internal/core/native/tools/secret_unicode_test.go`
 
 ## 2. Документы
 
