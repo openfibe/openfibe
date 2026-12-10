@@ -41,6 +41,7 @@ func TestBaseURLWithoutCredentials(t *testing.T) {
 		{"stand-s3cret:8004", "s3cret"},
 		{"http:///s3cret", "s3cret"},
 		{"ftp://stand-s3cret/", "s3cret"},
+		{"  ", "\"  \""},
 	} {
 		for _, rest := range []string{"    kind: local_stand\n", "    kind: local_stand\n    executor: native\n", "    kind: claude_sub\n"} {
 			_, err := loadGlobal(t, "profiles:\n  basalt:\n"+rest+"    base_url: \""+tc.url+"\"\n")
@@ -48,8 +49,8 @@ func TestBaseURLWithoutCredentials(t *testing.T) {
 				t.Errorf("%s: ожидалась ошибка с именем профиля и base_url, получено %v", tc.url, err)
 				continue
 			}
-			if strings.Contains(err.Error(), tc.secret) {
-				t.Errorf("в сообщении учётные данные: %v", err)
+			if strings.Contains(err.Error(), tc.secret) || strings.Contains(err.Error(), "stand") {
+				t.Errorf("в сообщении адрес или его часть: %v", err)
 			}
 		}
 	}

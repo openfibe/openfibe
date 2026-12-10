@@ -1,19 +1,19 @@
 ## ADDED Requirements
 
 ### Requirement: Адрес стенда без учётных данных
-Загрузка конфига SHALL завершаться ошибкой с именем профиля, если его `base_url` содержит имя пользователя или пароль либо он не является адресом `http` или `https` с хостом. Сам адрес в сообщение SHALL NOT попадать.
+Загрузка конфига SHALL завершаться ошибкой с именем профиля, если его `base_url` содержит имя пользователя или пароль либо он не является адресом `http` или `https` с хостом. Ни адрес, ни его части в сообщение SHALL NOT попадать.
 
 #### Scenario: Пароль в адресе
 - **WHEN** профиль `basalt` задаёт `base_url: http://user:s3cret@stand:8004`, с исполнителем `cli` или `native`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую `s3cret`
 
-#### Scenario: Только имя в адресе
-- **WHEN** профиль `basalt` задаёт `base_url: http://tok3n@stand:8004`
+#### Scenario: Только имя или только пароль в адресе
+- **WHEN** профиль `basalt` задаёт `base_url: http://tok3n@stand:8004` или `base_url: https://:tok3n@stand`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую `tok3n`
 
 #### Scenario: Адрес не разбирается
-- **WHEN** профиль `basalt` задаёт `base_url: user:s3cret@stand:8004` или `base_url: stand:8004`
-- **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую `s3cret`
+- **WHEN** профиль `basalt` задаёт `base_url: user:s3cret@stand:8004`, `base_url: stand:8004`, `base_url: ftp://stand/`, `base_url: http:///path` или строку из одних пробелов
+- **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую ни `s3cret`, ни `stand`
 
 #### Scenario: Обычный адрес
 - **WHEN** профиль `basalt` задаёт `base_url: http://127.0.0.1:8004/` или не задаёт его
@@ -49,5 +49,5 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `own` и `lane must be paid`
 
 #### Scenario: Своя программа — сам claude
-- **WHEN** профиль `own` с `kind: cli_template` задаёт `lane: free` и `program: claude`, `program: /usr/local/bin/claude` или `program: Claude`
+- **WHEN** профиль `own` с `kind: cli_template` задаёт `lane: free` и `program: claude`, `program: /usr/local/bin/claude`, `program: ./claude` или `program: Claude`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `own` и `lane must be paid`
