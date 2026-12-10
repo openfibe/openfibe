@@ -15,6 +15,11 @@
 - [x] 1.8 `snapshotTree`: шаги 6 и 7 (design §1)
 - [x] 1.9 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix1_test.go`
 
+### Круг fix2 (ревью `7730a3f`)
+
+- [ ] 1.10 `snapshotTree`, шаг 7: у `diff` в репозитории пользователя своя копия индекса (design §1)
+- [ ] 1.11 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix2_test.go`
+
 ## 2. Документы
 
 - [ ] 2.1 `DECISIONS.md`, архив change'а (оркестратор, после слияния)
