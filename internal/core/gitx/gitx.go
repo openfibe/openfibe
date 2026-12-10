@@ -290,6 +290,21 @@ func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// writeInside записывает data в файл rel внутри каталога dir: os.Root сам
+// раскрывает ссылки и отказывает пути, ведущему за пределы dir. rel — путь
+// от dir; filepath.Dir(rel) может быть «.», MkdirAll его допускает.
+func writeInside(dir, rel string, data []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		return err
+	}
+	return root.WriteFile(rel, data, 0o644)
+}
+
 // PrepareFrozenBase формирует базовый коммит frozenBase поверх baseRef с учётом
 // незакоммиченных или новых файлов frozenPaths из рабочего дерева репозитория.
 // Текущая ветка и HEAD пользователя не изменяются.
@@ -329,15 +344,11 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 			clean = rRel
 		}
 		src := filepath.Join(r.Root, clean)
-		dst := filepath.Join(wtDir, clean)
 		data, rErr := os.ReadFile(src)
 		if rErr != nil {
 			return "", "", fmt.Errorf("read frozen test %s: %w", clean, rErr)
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", "", fmt.Errorf("create directory for %s: %w", clean, err)
-		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := writeInside(wtDir, clean, data); err != nil {
 			return "", "", fmt.Errorf("write frozen test %s: %w", clean, err)
 		}
 		cleans = append(cleans, filepath.ToSlash(clean))
@@ -424,11 +435,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	}()
 
 	for _, rel := range rels {
-		dst := filepath.Join(wtDir, filepath.Clean(filepath.FromSlash(rel)))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", "", fmt.Errorf("create directory for %s: %w", rel, err)
-		}
-		if err := os.WriteFile(dst, cleaned[rel], 0o644); err != nil {
+		if err := writeInside(wtDir, filepath.Clean(filepath.FromSlash(rel)), cleaned[rel]); err != nil {
 			return "", "", fmt.Errorf("write file %s: %w", rel, err)
 		}
 	}
@@ -692,11 +699,7 @@ func (r *Repo) TaskSnapshot(ctx context.Context, dstDir, baseRef, overlayRef str
 			return "", fmt.Errorf("file %s is missing in %s: %w (%s)", p, overlayRef, err, strings.TrimSpace(string(blobRes.Stderr)))
 		}
 		clean := filepath.ToSlash(filepath.Clean(p))
-		target := filepath.Join(dstDir, filepath.FromSlash(clean))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return "", fmt.Errorf("create directory for %s: %w", p, err)
-		}
-		if err := os.WriteFile(target, blobRes.Stdout, 0o644); err != nil {
+		if err := writeInside(dstDir, filepath.FromSlash(clean), blobRes.Stdout); err != nil {
 			return "", fmt.Errorf("write overlay %s: %w", p, err)
 		}
 		cleans = append(cleans, clean)
