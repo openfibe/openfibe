@@ -179,6 +179,7 @@ To reproduce, set up a model server and the `sandbox` section of the shared conf
 ```sh
 git clone https://github.com/expr-lang/expr
 # the container has no network: put the test dependencies into the module cache first
+# (these three commits cover all 12 tasks)
 for c in b26d4b73 4629871e 564b637c; do
   git -C expr checkout -q $c && (cd expr && go mod download)
 done
