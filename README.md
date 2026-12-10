@@ -76,7 +76,10 @@ fibe run --id fix-parser \
 
 You get the branch `fibe/fix-parser` (one commit with the solution, a second one with the
 probes that passed) and the directory `.fibe/runs/fix-parser/` with candidate patches,
-gate logs and `report.json`. A human reviews and merges the branch. `fibe` makes
+gate logs and `report.json`. If the run wrote blind probes, `probes/` keeps the text of every
+probe, also of those that failed, and the output of each failed cell (`<probe>.c<N>.log`);
+a run without probes leaves the files of the previous one there. `go ./...` skips this
+directory, but `gofmt -l .` does not. A human reviews and merges the branch. `fibe` makes
 these commits without your git hooks and without a signature: if your repository needs
 either, commit the result again yourself before you merge it.
 
@@ -242,7 +245,8 @@ the read-only forms through by itself and rejects `--output` (checked with versi
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
   with raw `terminal` output: `cN.raw.json` is the history as the model last saw it, and
   when a long run made `fibe` condense that history, `cN.full.json` next to it keeps the
-  uncondensed one. Both are readable by the owner only. To keep them out of your commits,
+  uncondensed one. Both are readable by the owner only. Gate logs and the logs in `probes/`
+  hold whatever the tests printed, with ordinary file permissions. To keep them out of your commits,
   `fibe` adds the line `.fibe/` to the repository's `.git/info/exclude` before it creates
   anything there — a local file that is never committed. Your `.gitignore` is not
   touched. The whole directory is excluded, `.fibe/profiles.yaml` included: use
