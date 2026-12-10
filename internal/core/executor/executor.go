@@ -236,7 +236,10 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	// git diff claude пропускает сам, проверяя флаги (design cli-git-diff-output §1).
 	switch req.Mode {
 	case ModeReadOnly:
+		// Без явного режима действует defaultMode из настроек пользователя:
+		// с bypassPermissions агент чтения пишет файлы куда угодно (design cli-readonly-mode).
 		args = append(args,
+			"--permission-mode", "default",
 			"--allowedTools",
 			"Read", "Grep", "Glob",
 			"Bash(git status*)", "Bash(ls *)", "Bash(cat *)",
