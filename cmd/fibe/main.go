@@ -602,6 +602,10 @@ func printRunSummary(rep *run.RunReport) {
 	if rep.RepairError != "" {
 		fmt.Printf("  repair(1): error: %s\n", rep.RepairError)
 	}
+	// Причина пропуска платной эскалации (design untrusted-repo-edges §4).
+	if rep.EscalationSkipped != "" {
+		fmt.Printf("  escalate(1): skipped: %s\n", rep.EscalationSkipped)
+	}
 	if rep.Escalated {
 		if rep.Escalation != nil {
 			fmt.Printf("  escalate(1) [%s]: gate=%s dq=%q lines=%d\n", rep.Escalation.Model, summaryGate(rep.Escalation.GatePassed, rep.Escalation.GateInterrupted), rep.Escalation.DQ, rep.Escalation.DiffLines)

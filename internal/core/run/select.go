@@ -73,6 +73,13 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if report.Status != StatusJudgeUnavailable {
 		return nil, fmt.Errorf("fibe select %s: the run is in status %s, not %s (reselection is possible only when the judge was unavailable)", spec.TaskID, report.Status, StatusJudgeUnavailable)
 	}
+	// fibe select пишет отчёт и логи в .fibe/runs и без рабочей копии: ссылку
+	// .fibe из коммита репозитория проверяем до первой записи (design
+	// untrusted-repo-edges §1).
+	repo := gitx.NewRepo(spec.RepoRoot)
+	if err := repo.CheckFibeDir(ctx); err != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, err)
+	}
 	// Прогон был в песочнице: доверие к конфигу репозитория и пустые источники
 	// у судьи (design sandbox-repo-trust §3–§4); сама песочница select'у не нужна.
 	if report.Sandbox != nil {
@@ -82,7 +89,6 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	// 2. Ветка результата не должна существовать.
-	repo := gitx.NewRepo(spec.RepoRoot)
 	if _, sErr := gitx.Run(ctx, spec.RepoRoot, nil, nil, "show-ref", "--verify", "--quiet", "refs/heads/fibe/"+spec.TaskID); sErr == nil {
 		return nil, fmt.Errorf("fibe select %s: branch fibe/%s already exists", spec.TaskID, spec.TaskID)
 	}

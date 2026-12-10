@@ -2,11 +2,11 @@
 
 ## 1. Код
 
-- [ ] 1.1 `CheckFibeDir`, вызовы в `excludeFibeDir` и `selectTask` (design §1)
-- [ ] 1.2 Отказ `addPaths` для пути в `.git` (design §2)
-- [ ] 1.3 Четвёртый взгляд в `checkFilters` (design §3)
-- [ ] 1.4 `FilteredFileError`, `FilterRefused`, `EscalationSkipped` и строка в сводке (design §4)
-- [ ] 1.5 Замороженные тесты зелёные: `internal/core/gitx/untrusted_repo_edges_test.go`, `internal/core/run/untrusted_repo_edges_test.go`, `cmd/fibe/untrusted_repo_edges_test.go`
+- [x] 1.1 `CheckFibeDir`, вызовы в `excludeFibeDir` и `selectTask` (design §1)
+- [x] 1.2 Отказ `addPaths` для пути в `.git` (design §2)
+- [x] 1.3 Четвёртый взгляд в `checkFilters` (design §3)
+- [x] 1.4 `FilteredFileError`, `FilterRefused`, `EscalationSkipped` и строка в сводке (design §4)
+- [x] 1.5 Замороженные тесты зелёные: `internal/core/gitx/untrusted_repo_edges_test.go`, `internal/core/run/untrusted_repo_edges_test.go`, `cmd/fibe/untrusted_repo_edges_test.go`
 
 ## 2. Тесты и документы (оркестратор)
 

@@ -88,9 +88,12 @@ type CandidateResult struct {
 	Family      string      `json:"family"`
 	Lane        config.Lane `json:"lane"`
 	// Executor — исполнитель кандидата: profile.Executor, при пустом — config.ExecutorCLI.
-	Executor      string        `json:"executor"`
-	GatePassed    bool          `json:"gate_passed"`
-	DQ            gate.DQReason `json:"dq,omitempty"`
+	Executor   string        `json:"executor"`
+	GatePassed bool          `json:"gate_passed"`
+	DQ         gate.DQReason `json:"dq,omitempty"`
+	// FilterRefused — кандидат отклонён из-за файла под фильтром git в
+	// изолированном снимке (design untrusted-repo-edges §4).
+	FilterRefused bool          `json:"filter_refused,omitempty"`
 	TamperedFiles []string      `json:"tampered_files,omitempty"`
 	TimedOut      bool          `json:"timed_out"`
 	ExitCode      int           `json:"exit_code"`
@@ -386,6 +389,10 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		// данные о работе исполнителя сохраняются, рой продолжается.
 		if errors.Is(err, gitx.ErrDiffFailed) {
 			cand.DQ = gate.DQDiffFailed
+			// Отказ именно из-за файла под фильтром — отдельный признак
+			// (design untrusted-repo-edges §4).
+			var ffe *gitx.FilteredFileError
+			cand.FilterRefused = errors.As(err, &ffe)
 			cand.GateOutput = err.Error()
 			return cand, nil
 		}
