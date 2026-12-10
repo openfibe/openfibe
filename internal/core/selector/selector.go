@@ -187,7 +187,12 @@ func ShouldRunProbes(slider string, forceProbes bool, green []swarm.CandidateRes
 
 // ProbeMatrix содержит сгенерированные слепые файлы зондов и результаты их прогона.
 type ProbeMatrix struct {
-	Files         map[string][]byte         `json:"-"`
+	Files map[string][]byte `json:"-"`
+	// Sources — все собранные зонды (в том числе не попавшие в Files);
+	// сохраняется в каталог прогона (design keep-probe-files §1).
+	Sources map[string][]byte `json:"-"`
+	// Logs — вывод ячейки по зонду и номеру кандидата, только для результата не pass.
+	Logs          map[string]map[int]string `json:"-"`
 	FileNames     []string                  `json:"file_names,omitempty"`
 	SkippedFiles  []string                  `json:"skipped_files,omitempty"`
 	TamperedFiles []string                  `json:"tampered_files,omitempty"` // Modified ∪ Deleted относительно FrozenBase, отсортированы
@@ -288,6 +293,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 
 	pm := &ProbeMatrix{
 		Files:      make(map[string][]byte),
+		Logs:       make(map[string]map[int]string),
 		Results:    make(map[string]map[int]string),
 		ExecResult: execRes,
 	}
@@ -317,6 +323,8 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		rawProbes[rel] = data
 	}
 	sort.Strings(pm.SkippedFiles)
+	// Sources всегда не-nil: даже без зондов старый каталог прогона удаляется (design §2).
+	pm.Sources = rawProbes
 	if len(rawProbes) == 0 {
 		return pm, nil
 	}
@@ -374,9 +382,17 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		for _, g := range opts.Groups {
 			idx := g.Representative.Index
 			ws := candWS[idx]
+			// setLog записывает лог ячейки с результатом не pass (design keep-probe-files §1).
+			setLog := func(text string) {
+				if pm.Logs[rel] == nil {
+					pm.Logs[rel] = make(map[int]string)
+				}
+				pm.Logs[rel][idx] = text
+			}
 			if taintedCand[idx] {
 				resByCand[idx] = "fail"
 				allCompileErr = false
+				setLog(fmt.Sprintf("probe not run: working copy of c%d is tainted", idx))
 				continue
 			}
 			// Путь зонда мог стать ссылкой: патч кандидата сделал каталог ссылкой
@@ -386,6 +402,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			if probePathCompromised(ws.Path, rel) {
 				resByCand[idx] = "fail"
 				allCompileErr = false
+				setLog("probe not run: path is not a regular file inside the working copy")
 				continue
 			}
 			target := filepath.Join(ws.Path, filepath.FromSlash(rel))
@@ -407,6 +424,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 					taintedCand[idx] = true
 					resByCand[idx] = "fail"
 					allCompileErr = false
+					setLog(probeCellLog(gRes, runErr))
 					continue
 				}
 				// Сбой песочницы — отказ шага зондов, а не «зонд не компилируется»:
@@ -414,6 +432,8 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				if errors.Is(runErr, sandbox.ErrRuntime) {
 					return nil, fmt.Errorf("probe cell %s on c%d: %w", rel, idx, runErr)
 				}
+				// Прочая ошибка запуска: лог ячейки — вывод гейта и текст ошибки.
+				setLog(probeCellLog(gRes, runErr))
 				resByCand[idx] = "compile_error"
 				continue
 			}
@@ -422,9 +442,11 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				allCompileErr = false
 			} else if isBuildFailure(gRes.Output) {
 				resByCand[idx] = "compile_error"
+				setLog(probeCellLog(gRes, nil))
 			} else {
 				resByCand[idx] = "fail"
 				allCompileErr = false
+				setLog(probeCellLog(gRes, nil))
 			}
 		}
 
@@ -438,6 +460,22 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 	}
 
 	return pm, nil
+}
+
+// probeCellLog — текст лога ячейки: вывод гейта, при ошибке запуска — её текст;
+// к истёкшему сроку добавляется строка probe timed out (design keep-probe-files §1).
+func probeCellLog(res gate.Result, runErr error) string {
+	parts := make([]string, 0, 3)
+	if res.Output != "" {
+		parts = append(parts, res.Output)
+	}
+	if runErr != nil {
+		parts = append(parts, runErr.Error())
+	}
+	if res.TimedOut {
+		parts = append(parts, "probe timed out")
+	}
+	return strings.Join(parts, "\n")
 }
 
 // probePathCompromised проверяет путь зонда rel внутри рабочей копии root перед

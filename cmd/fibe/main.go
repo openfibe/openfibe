@@ -24,6 +24,7 @@ import (
 )
 
 func main() {
+	dropRepoGitEnv() // адрес репозитория из git-хука не должен дойти до гейта
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(2)
