@@ -8,7 +8,7 @@
 - [x] 1.4 `FilteredFileError`, `FilterRefused`, `EscalationSkipped` и строка в сводке (design §4)
 - [x] 1.5 Замороженные тесты зелёные: `internal/core/gitx/untrusted_repo_edges_test.go`, `internal/core/run/untrusted_repo_edges_test.go`, `cmd/fibe/untrusted_repo_edges_test.go`
 
-- [ ] 1.6 Каталог без рабочего дерева и ненаполненный подмодуль не мешают работе (design §1), `internal/core/gitx/untrusted_repo_edges_fix1_test.go` зелёный
+- [x] 1.6 Каталог без рабочего дерева и ненаполненный подмодуль не мешают работе (design §1), `internal/core/gitx/untrusted_repo_edges_fix1_test.go` зелёный
 
 ## 2. Тесты и документы (оркестратор)
 

@@ -304,6 +304,15 @@ func (r *Repo) CheckFibeDir(ctx context.Context) error {
 		}
 		return fmt.Errorf("check .fibe directory: %w", err)
 	}
+	// Рабочего дерева нет (каталог рядом с голым репозиторием) — коммит ничего
+	// в каталог не принёс.
+	inRes, err := r.git(ctx, r.Root, "rev-parse", "--is-inside-work-tree")
+	if err != nil {
+		return fmt.Errorf("check .fibe against repository index: %w (%s)", err, strings.TrimSpace(string(inRes.Stderr)))
+	}
+	if strings.TrimSpace(string(inRes.Stdout)) == "false" {
+		return nil
+	}
 	// 2. Корень рабочего дерева и приставка каталога запуска — два отдельных
 	// вызова; у вывода отрезается ровно один завершающий перевод строки (имя
 	// каталога может кончаться пробелом).
@@ -366,9 +375,10 @@ func (r *Repo) CheckFibeDir(ctx context.Context) error {
 			}
 			continue
 		}
-		// Подмодуль: непустой каталог — fibe писал бы в чужое дерево.
+		// Подмодуль: наполнен, если в каталоге на диске есть .git; ненаполненный
+		// каталог наполняет и сам fibe — это не признак.
 		if fi.IsDir() {
-			if sub, rErr := os.ReadDir(full); rErr == nil && len(sub) > 0 {
+			if _, gErr := os.Lstat(filepath.Join(full, ".git")); gErr == nil {
 				return fmt.Errorf("repository tracks submodule %s: fibe would write into it, remove the submodule first", path)
 			}
 		}
