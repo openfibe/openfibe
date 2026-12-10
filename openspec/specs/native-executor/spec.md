@@ -180,7 +180,7 @@ TBD - created by archiving change add-native-tools. Update Purpose after archive
 - **THEN** результат MUST быть корректным UTF-8 и MUST содержать `[вывод обрезан: 98 байт из 2000]`
 
 ### Requirement: Файлы секретов
-`read_file` и `edit_file` SHALL отказывать с текстом `секрет` для файла, имя которого без учёта регистра — `.env` или начинается с `.env.`, оканчивается на `.pem` или `.key` либо начинается с `id_rsa`, `id_ed25519`, `id_ecdsa`; `grep` и `glob` SHALL такие файлы пропускать (дизайн §5.14).
+`read_file` и `edit_file` SHALL отказывать с текстом `секрет` для файла, имя которого без учёта регистра, в том числе регистра Unicode (`ſ` — это `s`), — `.env` или начинается с `.env.`, оканчивается на `.pem` или `.key` либо начинается с `id_rsa`, `id_ed25519`, `id_ecdsa`; `grep` и `glob` SHALL такие файлы пропускать (дизайн §5.14).
 
 #### Scenario: Чтение секрета
 - **WHEN** в корне есть `.env` с текстом `TOKEN=abc` и `cfg/.env.local`
@@ -193,6 +193,10 @@ TBD - created by archiving change add-native-tools. Update Purpose after archive
 #### Scenario: Правка секрета
 - **WHEN** в корне есть `.env` с текстом `TOKEN=abc`, и `edit_file` вызван с путём `.env`
 - **THEN** результат MUST иметь признак ошибки с текстом `секрет`, а `.env` MUST остаться прежним
+
+#### Scenario: Буква `ſ` в имени секрета
+- **WHEN** в корне есть `id_rſa` и `ID_ECDſA.pub`
+- **THEN** `read_file` и `edit_file` обоих и команда `cat id_rſa` в `terminal` MUST вернуть ошибку с текстом `секрет`, инструмент `grep` MUST их пропустить, а `glob` с шаблоном `*` MUST NOT их назвать
 
 ### Requirement: Агентный цикл поверх Messages API
 `NativeExecutor` SHALL вести диалог через `POST <base_url>/v1/messages` профиля с моделью `Profile.Model`, системным промптом исполнителя плюс `SystemAppend`, первым сообщением `Prompt` и инструментами `native/tools` (режим запроса, корень `WorkDir`). Блоки `tool_use` SHALL исполняться по порядку, их результаты — уходить следующим сообщением, а ответ ассистента — возвращаться модели без изменений, включая `thinking`, пока история не сжата (требование «Порог сжатия контекста»).
