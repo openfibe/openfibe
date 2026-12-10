@@ -1,15 +1,12 @@
 // Package gitx управляет изолированными рабочими копиями (worktree и
-// однокоммитными git-archive снимками), подготовкой frozenBase и сборкой
+// однокоммитными снимками дерева), подготовкой frozenBase и сборкой
 // результирующей ветки fibe/<task-id>.
 package gitx
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -317,6 +314,7 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 		_ = os.RemoveAll(wtDir)
 	}()
 
+	cleans := make([]string, 0, len(frozenPaths))
 	for _, rel := range frozenPaths {
 		clean := filepath.Clean(rel)
 		if filepath.IsAbs(clean) {
@@ -338,16 +336,19 @@ func (r *Repo) PrepareFrozenBase(ctx context.Context, taskID, baseRef string, fr
 		if err := os.WriteFile(dst, data, 0o644); err != nil {
 			return "", "", fmt.Errorf("write frozen test %s: %w", clean, err)
 		}
+		cleans = append(cleans, filepath.ToSlash(clean))
 	}
 
-	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+	if res, err := r.addPaths(ctx, wtDir, cleans); err != nil {
 		return "", "", fmt.Errorf("git add frozenbase: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	statusRes, err := r.git(ctx, wtDir, "status", "--porcelain")
+	// Индекс против HEAD, а не status: файл, который git считает изменённым из-за
+	// атрибутов, в индекс не попал, и коммит был бы пустым (design §3).
+	diffRes, err := r.git(ctx, wtDir, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only", "HEAD", "--")
 	if err != nil {
-		return "", "", fmt.Errorf("git status frozenbase: %w", err)
+		return "", "", fmt.Errorf("git diff frozenbase: %w", err)
 	}
-	if len(bytes.TrimSpace(statusRes.Stdout)) == 0 {
+	if len(strings.TrimSpace(string(diffRes.Stdout))) == 0 {
 		return baseSHA, baseSHA, nil
 	}
 
@@ -384,6 +385,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 	// Валидация путей до любой записи: абсолютный путь и выход за корень отбрасываются.
 	cleaned := make(map[string][]byte, len(opts.Files))
 	rels := make([]string, 0, len(opts.Files))
+	cleans := make([]string, 0, len(opts.Files))
 	for rel, data := range opts.Files {
 		clean := filepath.Clean(filepath.FromSlash(rel))
 		if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
@@ -391,8 +393,10 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 		}
 		cleaned[rel] = data
 		rels = append(rels, rel)
+		cleans = append(cleans, filepath.ToSlash(clean))
 	}
 	sort.Strings(rels)
+	sort.Strings(cleans)
 
 	parentSHA, err := r.ResolveRef(ctx, opts.Parent)
 	if err != nil {
@@ -425,7 +429,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 		}
 	}
 
-	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
+	if res, err := r.addPaths(ctx, wtDir, cleans); err != nil {
 		return "", "", fmt.Errorf("git add of files %s: %w (%s)", opts.Name, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if res, err := r.git(ctx, wtDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", opts.Message); err != nil {
@@ -448,7 +452,7 @@ type WorkspaceOptions struct {
 	TaskID           string
 	Name             string
 	BaseCommit       string
-	IsolatedSnapshot bool // true: однокоммитный git archive без будущей истории
+	IsolatedSnapshot bool // true: однокоммитный снимок дерева без будущей истории
 }
 
 // Workspace представляет изолированную директорию кандидата или шага.
@@ -604,6 +608,11 @@ func (w *Workspace) git(ctx context.Context, args ...string) (proc.Result, error
 // внутри копии. После отказа команды копия проверяется ещё раз: регистрацию
 // мог убрать prune соседа.
 func (w *Workspace) gitEnv(ctx context.Context, extra []string, args ...string) (proc.Result, error) {
+	return w.gitEnvStdin(ctx, nil, extra, args...)
+}
+
+// gitEnvStdin — gitEnv с stdin для команды.
+func (w *Workspace) gitEnvStdin(ctx context.Context, stdin []byte, extra []string, args ...string) (proc.Result, error) {
 	if err := w.check(); err != nil {
 		return proc.Result{}, err
 	}
@@ -613,13 +622,26 @@ func (w *Workspace) gitEnv(ctx context.Context, extra []string, args ...string) 
 	}
 	env := append(os.Environ(), "GIT_DIR="+w.gitDir, "GIT_WORK_TREE="+workTree)
 	env = append(env, extra...)
-	res, err := Run(ctx, w.Path, env, nil, args...)
+	res, err := Run(ctx, w.Path, env, stdin, args...)
 	if err != nil && ctx.Err() == nil {
 		if checkErr := w.check(); checkErr != nil {
 			return res, checkErr
 		}
 	}
 	return res, err
+}
+
+// ApplyPatch накладывает патч на файлы и индекс копии (design exact-candidate-tree §4):
+// две команды apply, а не apply --index — тот отказывает, если файл на диске
+// отличается от индекса из-за атрибутов.
+func (w *Workspace) ApplyPatch(ctx context.Context, patch string) error {
+	if res, err := w.gitEnvStdin(ctx, []byte(patch), nil, "apply", "--whitespace=nowarn"); err != nil {
+		return fmt.Errorf("git apply of patch: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if res, err := w.gitEnvStdin(ctx, []byte(patch), nil, "apply", "--cached", "--whitespace=nowarn"); err != nil {
+		return fmt.Errorf("git apply --cached of patch: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return nil
 }
 
 // TaskSnapshot создаёт в dstDir однокоммитный снимок задачи бенча без истории:
@@ -656,34 +678,29 @@ func (r *Repo) TaskSnapshot(ctx context.Context, dstDir, baseRef, overlayRef str
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("check snapshot directory %s: %w", dstDir, err)
 	}
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return "", fmt.Errorf("create snapshot directory: %w", err)
+	if err := r.snapshotTree(ctx, dstDir, baseRef); err != nil {
+		return "", err
 	}
-	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", baseRef)
-	if err != nil {
-		return "", fmt.Errorf("git archive %s: %w (%s)", baseRef, err, strings.TrimSpace(string(archRes.Stderr)))
-	}
-	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
-		return "", fmt.Errorf("unpack task snapshot: %w", err)
-	}
+	cleans := make([]string, 0, len(overlayPaths))
 	for _, p := range overlayPaths {
 		blobRes, err := r.git(ctx, r.Root, "cat-file", "blob", overlayRef+":"+p)
 		if err != nil {
 			return "", fmt.Errorf("file %s is missing in %s: %w (%s)", p, overlayRef, err, strings.TrimSpace(string(blobRes.Stderr)))
 		}
-		target := filepath.Join(dstDir, filepath.Clean(p))
+		clean := filepath.ToSlash(filepath.Clean(p))
+		target := filepath.Join(dstDir, filepath.FromSlash(clean))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return "", fmt.Errorf("create directory for %s: %w", p, err)
 		}
 		if err := os.WriteFile(target, blobRes.Stdout, 0o644); err != nil {
 			return "", fmt.Errorf("write overlay %s: %w", p, err)
 		}
+		cleans = append(cleans, clean)
 	}
-	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
-		return "", fmt.Errorf("git init of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
-	}
-	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
-		return "", fmt.Errorf("git add of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	if len(cleans) > 0 {
+		if res, err := r.addPaths(ctx, dstDir, cleans); err != nil {
+			return "", fmt.Errorf("git add of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		}
 	}
 	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
 		return "", fmt.Errorf("git commit of task snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
@@ -696,21 +713,8 @@ func (r *Repo) TaskSnapshot(ctx context.Context, dstDir, baseRef, overlayRef str
 }
 
 func (r *Repo) createIsolatedSnapshot(ctx context.Context, dstDir, commitSHA string) error {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return fmt.Errorf("create snapshot directory: %w", err)
-	}
-	archRes, err := r.git(ctx, r.Root, "archive", "--format=tar", commitSHA)
-	if err != nil {
-		return fmt.Errorf("git archive %s: %w (%s)", commitSHA, err, strings.TrimSpace(string(archRes.Stderr)))
-	}
-	if err := extractTar(bytes.NewReader(archRes.Stdout), dstDir); err != nil {
-		return fmt.Errorf("unpack snapshot: %w", err)
-	}
-	if res, err := r.git(ctx, dstDir, "init", "-q"); err != nil {
-		return fmt.Errorf("git init of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
-	}
-	if res, err := r.git(ctx, dstDir, "add", "-A"); err != nil {
-		return fmt.Errorf("git add of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	if err := r.snapshotTree(ctx, dstDir, commitSHA); err != nil {
+		return err
 	}
 	if res, err := r.git(ctx, dstDir, "-c", "user.name=openfibe", "-c", "user.email=openfibe@local", "commit", "-qm", "base"); err != nil {
 		return fmt.Errorf("git commit of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
@@ -718,50 +722,73 @@ func (r *Repo) createIsolatedSnapshot(ctx context.Context, dstDir, commitSHA str
 	return nil
 }
 
-func extractTar(r io.Reader, dstDir string) error {
-	tr := tar.NewReader(r)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
+// snapshotTree готовит в dstDir репозиторий без коммитов: дерево ref из репозитория
+// пользователя его объекты, индекс и файлы (design exact-candidate-tree §1).
+// Истории в снимке нет; исходный репозиторий только читается. dst приводится
+// к абсолютному пути: его индекса и рабочего дерева требует checkout-index.
+func (r *Repo) snapshotTree(ctx context.Context, dstDir, ref string) error {
+	dst, err := filepath.Abs(dstDir)
+	if err != nil {
+		return fmt.Errorf("resolve snapshot directory %s: %w", dstDir, err)
+	}
+	// 1. Дерево ref и формат объектов — в репозитории пользователя.
+	treeRes, err := r.git(ctx, r.Root, "rev-parse", "--verify", ref+"^{tree}")
+	if err != nil {
+		return fmt.Errorf("git rev-parse tree of %s: %w (%s)", ref, err, strings.TrimSpace(string(treeRes.Stderr)))
+	}
+	tree := strings.TrimSpace(string(treeRes.Stdout))
+	fmtRes, err := r.git(ctx, r.Root, "rev-parse", "--show-object-format")
+	if err != nil {
+		return fmt.Errorf("git rev-parse object format: %w (%s)", err, strings.TrimSpace(string(fmtRes.Stderr)))
+	}
+	// 2. Пустой репозиторий того же формата в каталоге снимка.
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return fmt.Errorf("create snapshot directory: %w", err)
+	}
+	format := strings.TrimSpace(string(fmtRes.Stdout))
+	if res, err := r.git(ctx, dst, "init", "-q", "--object-format="+format); err != nil {
+		return fmt.Errorf("git init of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// 3. core.autocrlf пользователя — в настройки снимка. Код выхода 1 — настройка
+	// не задана, это не ошибка; отменённый контекст и любой другой отказ — ошибка.
+	crlfRes, crlfErr := r.git(ctx, r.Root, "config", "--get", "core.autocrlf")
+	if crlfErr != nil {
+		if crlfRes.ExitCode == 1 && ctx.Err() == nil {
+			crlfErr = nil
 		}
-		if err != nil {
-			return err
+		if crlfErr != nil {
+			return fmt.Errorf("read core.autocrlf: %w (%s)", crlfErr, strings.TrimSpace(string(crlfRes.Stderr)))
 		}
-		clean := filepath.Clean(hdr.Name)
-		if clean == "." || strings.HasPrefix(clean, "..") {
-			continue
+	} else if value := strings.TrimSuffix(string(crlfRes.Stdout), "\n"); value != "" {
+		if res, err := r.git(ctx, dst, "config", "core.autocrlf", value); err != nil {
+			return fmt.Errorf("set core.autocrlf of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
-		target := filepath.Join(dstDir, clean)
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0o777); err != nil {
-				return err
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(f, tr)
-			closeErr := f.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
-				return err
-			}
-		}
+	}
+	// 4. База объектов снимка: только объекты дерева, без истории. На входе дерево,
+	// а не коммит: с коммитом в снимок попала бы история.
+	packRes, err := Run(ctx, r.Root, nil, []byte(tree+"\n"), "pack-objects", "--revs", "--stdout", "-q")
+	if err != nil {
+		return fmt.Errorf("git pack-objects of %s: %w (%s)", tree, err, strings.TrimSpace(string(packRes.Stderr)))
+	}
+	if res, err := Run(ctx, dst, nil, packRes.Stdout, "index-pack", "--stdin"); err != nil {
+		return fmt.Errorf("git index-pack of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// 5. Индекс снимка — дерево базового коммита как есть.
+	if res, err := r.git(ctx, dst, "read-tree", tree); err != nil {
+		return fmt.Errorf("git read-tree of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// 6. Файлы раскладывает репозиторий пользователя: фильтры и их служебный
+	// каталог — пользователя, рабочий каталог — снимок.
+	env := append(os.Environ(),
+		"GIT_INDEX_FILE="+filepath.Join(dst, ".git", "index"),
+		"GIT_WORK_TREE="+dst)
+	if res, err := Run(ctx, r.Root, env, nil, "checkout-index", "-a"); err != nil {
+		return fmt.Errorf("git checkout-index of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// 7. add -u: файл, чей фильтр задан только в .git/config пользователя, иначе
+	// стал бы правкой каждого кандидата в снимке.
+	if res, err := r.git(ctx, dst, "add", "-u"); err != nil {
+		return fmt.Errorf("git add of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return nil
 }
@@ -869,12 +896,14 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	// --binary: без него патч двоичного файла неприменим, а атрибут -diff лишает
 	// текстовый дифф файл из go.sum. attr.tree: атрибуты патча берутся из базового
 	// коммита копии — .gitattributes кандидата не прячет код (design diff-base-attributes).
+	// Флаги подмодулей (design exact-candidate-tree §5): вид ссылки короткий,
+	// настройки пользователя и ignore в .gitmodules подмодуль не скрывают.
 	// Хвостовой «--» не даёт имени файла быть принятым за ревизию.
-	diffRes, err := w.gitEnv(ctx, env, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", w.baseSHA, tree, "--")
+	diffRes, err := w.gitEnv(ctx, env, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--submodule=short", "--ignore-submodules=none", w.baseSHA, tree, "--")
 	if err != nil {
 		return DiffInfo{}, w.diffCmdError(ctx, "git diff in working copy", diffRes, err)
 	}
-	numRes, err := w.gitEnv(ctx, env, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--numstat", w.baseSHA, tree, "--")
+	numRes, err := w.gitEnv(ctx, env, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "--ignore-submodules=none", w.baseSHA, tree, "--")
 	if err != nil {
 		return DiffInfo{}, w.diffCmdError(ctx, "git diff --numstat", numRes, err)
 	}
@@ -926,8 +955,9 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 	if err := w.stageAll(ctx); err != nil {
 		return WorkspaceChanges{}, err
 	}
+	// Флаг подмодуля (design exact-candidate-tree §5): настройки пользователя не скрывают сдвиг.
 	// Хвостовой «--» не даёт имени файла в копии быть принятым за ревизию.
-	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-status", "--no-renames", "-z", base, "--")
+	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-status", "--no-renames", "--ignore-submodules=none", "-z", base, "--")
 	if err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("list changes since %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
@@ -1084,28 +1114,22 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 		_ = os.RemoveAll(wtDir)
 	}()
 
-	// Накладываем замороженные тесты из frozenBase, если они были незакоммичены.
+	// Ветка собирается в индексе (design exact-candidate-tree §2): дерево
+	// замороженной базы, поверх него патч победителя. Файлы рабочей копии отстают
+	// от индекса — это не мешает: commit берёт индекс, а копия удаляется.
 	if frozenSHA != baseSHA {
-		fDiff, err := r.git(ctx, r.Root, "diff", "--no-ext-diff", "--no-textconv", "--binary", baseSHA, frozenSHA)
-		if err != nil {
-			return "", 0, fmt.Errorf("get frozenBase diff: %w", err)
-		}
-		if len(fDiff.Stdout) > 0 {
-			if res, err := r.gitWithStdin(ctx, wtDir, fDiff.Stdout, "apply", "--whitespace=nowarn"); err != nil {
-				return "", 0, fmt.Errorf("apply frozen tests: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
-			}
+		if res, err := r.git(ctx, wtDir, "read-tree", frozenSHA); err != nil {
+			return "", 0, fmt.Errorf("git read-tree frozenBase: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 	}
 
+	// Не apply --index: файлы на диске могут отличаться от индекса из-за атрибутов.
 	if strings.TrimSpace(opts.WinnerPatch) != "" {
-		if res, err := r.gitWithStdin(ctx, wtDir, []byte(opts.WinnerPatch), "apply", "--whitespace=nowarn"); err != nil {
+		if res, err := r.gitWithStdin(ctx, wtDir, []byte(opts.WinnerPatch), "apply", "--cached", "--whitespace=nowarn"); err != nil {
 			return "", 0, fmt.Errorf("apply winner patch: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 	}
 
-	if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
-		return "", 0, fmt.Errorf("git add of commit 1: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
-	}
 	msg1 := opts.CommitMsg
 	if msg1 == "" {
 		msg1 = "fibe: solution for " + opts.TaskID
@@ -1121,17 +1145,18 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		// Зонды — только в индекс (design exact-candidate-tree §2): blob через
+		// hash-object, запись — update-index. Файл на диск не пишется.
 		for _, rel := range keys {
-			dst := filepath.Join(wtDir, filepath.Clean(rel))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return "", 0, fmt.Errorf("create directory for probe %s: %w", rel, err)
+			hashRes, err := r.gitWithStdin(ctx, wtDir, opts.ProbeFiles[rel], "hash-object", "-w", "--stdin")
+			if err != nil {
+				return "", 0, fmt.Errorf("write probe %s object: %w (%s)", rel, err, strings.TrimSpace(string(hashRes.Stderr)))
 			}
-			if err := os.WriteFile(dst, opts.ProbeFiles[rel], 0o644); err != nil {
-				return "", 0, fmt.Errorf("write probe %s: %w", rel, err)
+			blobSHA := strings.TrimSpace(string(hashRes.Stdout))
+			relSlash := filepath.ToSlash(filepath.Clean(rel))
+			if res, err := r.git(ctx, wtDir, "update-index", "--add", "--cacheinfo", "100644,"+blobSHA+","+relSlash); err != nil {
+				return "", 0, fmt.Errorf("index probe %s: %w (%s)", rel, err, strings.TrimSpace(string(res.Stderr)))
 			}
-		}
-		if res, err := r.git(ctx, wtDir, "add", "-A"); err != nil {
-			return "", 0, fmt.Errorf("git add of probes commit: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 		}
 		msg2 := opts.ProbesCommitMsg
 		if msg2 == "" {
@@ -1241,6 +1266,14 @@ func (r *Repo) removeWorktree(ctx context.Context, dir string) {
 
 func (r *Repo) git(ctx context.Context, dir string, args ...string) (proc.Result, error) {
 	return Run(ctx, dir, nil, nil, args...)
+}
+
+// addPaths добавляет в индекс перечисленные файлы из каталога dir: имена читаются
+// буквально (--literal-pathspecs), .gitignore не учитывается (-f). Пути — относительные,
+// через «/» (design exact-candidate-tree §3).
+func (r *Repo) addPaths(ctx context.Context, dir string, paths []string) (proc.Result, error) {
+	args := append([]string{"--literal-pathspecs", "add", "-f", "--"}, paths...)
+	return r.git(ctx, dir, args...)
 }
 
 func (r *Repo) gitWithStdin(ctx context.Context, dir string, stdin []byte, args ...string) (proc.Result, error) {
