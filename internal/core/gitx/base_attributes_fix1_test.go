@@ -85,13 +85,12 @@ func TestDiffTakesContentFromIndex(t *testing.T) {
 	}
 }
 
-// Сценарий «Кандидат добавил фильтр».
+// Сценарий «Кандидат добавил фильтр». В снимке такой файл — отказ
+// (exact_tree_fix3_test.go).
 func TestDiffAppliesCandidateFilter(t *testing.T) {
 	ocUserConfig(t, "[filter \"up\"]\n\tclean = tr a-z A-Z\n\tsmudge = cat\n")
-	for id, isolated := range bfKinds {
-		dir := ocRepo(t, map[string]string{"a.txt": "a\n"})
-		bfDiff(t, dir, id, isolated, map[string]string{".gitattributes": "*.dat filter=up\n", "x.dat": "abc\x00def\n"}, false)
-	}
+	dir := ocRepo(t, map[string]string{"a.txt": "a\n"})
+	bfDiff(t, dir, "linked", false, map[string]string{".gitattributes": "*.dat filter=up\n", "x.dat": "abc\x00def\n"}, false)
 }
 
 // Сценарий «Кандидат закоммитил свои атрибуты», файл в подкаталоге.

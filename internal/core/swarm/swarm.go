@@ -303,7 +303,8 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
 	if strings.TrimSpace(seedPatch) != "" {
-		if _, applyErr := gitx.Run(ctx, ws.Path, nil, []byte(seedPatch), "apply", "--whitespace=nowarn"); applyErr != nil {
+		// Патч победителя — в файлы и в индекс копии (design exact-candidate-tree §4).
+		if applyErr := ws.ApplyPatch(ctx, seedPatch); applyErr != nil {
 			return CandidateResult{}, fmt.Errorf("apply seed patch for %s: %w", name, applyErr)
 		}
 	}
