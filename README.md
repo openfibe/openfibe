@@ -344,7 +344,8 @@ With `--sandbox` the repository does not choose what runs on your machine:
 - `git` runs no hooks and no `core.fsmonitor` program, and refuses a committed directory that
   looks like a bare repository. This covers `fibe` itself, `claude` and the `terminal` tool.
   Still open: if your own git settings name a file of the working copy by a relative path as
-  a `clean`/`smudge` filter or, for `claude`, as `diff.external` or a `textconv`, `git` runs it.
+  a `clean`/`smudge` filter or, for `claude`, as `diff.external`, a `textconv`, a merge driver
+  or `gpg.program`, `git` runs it.
 
 Limits to know about:
 
