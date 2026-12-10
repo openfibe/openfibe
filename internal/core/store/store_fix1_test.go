@@ -50,7 +50,8 @@ func TestUpsertKeepsProcessLocks(t *testing.T) {
 	j := New(path)
 	mustUpsert(t, j, sampleEntry("r0", "/repo"))
 
-	holder, err := sql.Open("sqlite", "file:"+path)
+	// Срок ожидания: COMMIT под нагрузкой застаёт короткое чтение соседа.
+	holder, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

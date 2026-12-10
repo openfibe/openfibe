@@ -290,6 +290,102 @@ func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+// CheckFibeDir проверяет индекс на ссылку (120000) или подмодуль (160000) под
+// каталогом .fibe каталога запуска: fibe заводит рабочую копию под .fibe/wt, и
+// такая запись ведёт к записи и удалению в чужом каталоге (design
+// untrusted-repo-edges §1). Решает индекс, а не Lstat: своя неотслеживаемая
+// ссылка пользователя работает, как раньше. Отказ — до первой записи и первого
+// удаления под .fibe; вызывается первым действием под мьютексом в excludeFibeDir.
+func (r *Repo) CheckFibeDir(ctx context.Context) error {
+	// 1. .fibe нет на диске каталога запуска — писать не через что.
+	if _, err := os.Lstat(filepath.Join(r.Root, ".fibe")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("check .fibe directory: %w", err)
+	}
+	// Рабочего дерева нет (каталог рядом с голым репозиторием) — коммит ничего
+	// в каталог не принёс.
+	inRes, err := r.git(ctx, r.Root, "rev-parse", "--is-inside-work-tree")
+	if err != nil {
+		return fmt.Errorf("check .fibe against repository index: %w (%s)", err, strings.TrimSpace(string(inRes.Stderr)))
+	}
+	if strings.TrimSpace(string(inRes.Stdout)) == "false" {
+		return nil
+	}
+	// 2. Корень рабочего дерева и приставка каталога запуска — два отдельных
+	// вызова; у вывода отрезается ровно один завершающий перевод строки (имя
+	// каталога может кончаться пробелом).
+	topRes, err := r.git(ctx, r.Root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("check .fibe against repository index: %w (%s)", err, strings.TrimSpace(string(topRes.Stderr)))
+	}
+	top := strings.TrimSuffix(string(topRes.Stdout), "\n")
+	preRes, err := r.git(ctx, r.Root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return fmt.Errorf("check .fibe against repository index: %w (%s)", err, strings.TrimSpace(string(preRes.Stderr)))
+	}
+	prefix := strings.TrimSuffix(string(preRes.Stdout), "\n")
+	// Весь индекс, а не pathspec «.fibe»: имя может быть записано в другом
+	// регистре. --full-name и :/ — пути от корня: без них из подкаталога
+	// показываются не все записи.
+	lsRes, err := r.git(ctx, r.Root, "ls-files", "-z", "--stage", "--full-name", "--", ":/")
+	if err != nil {
+		return fmt.Errorf("check .fibe against repository index: %w (%s)", err, strings.TrimSpace(string(lsRes.Stderr)))
+	}
+	// .fibe каталога запуска на диске: записи сверяются с ним через os.SameFile,
+	// в каком бы регистре имя ни было записано.
+	var fibeInfo os.FileInfo
+	if fi, lErr := os.Lstat(filepath.Join(top, prefix, ".fibe")); lErr == nil {
+		fibeInfo = fi
+	} else if !errors.Is(lErr, os.ErrNotExist) {
+		return fmt.Errorf("check .fibe directory: %w", lErr)
+	}
+	prefixDepth := strings.Count(prefix, "/")
+	for _, entry := range strings.Split(string(lsRes.Stdout), "\x00") {
+		// Запись "<режим> <sha> <этап>\t<путь>", разделитель записей — NUL.
+		meta, path, ok := strings.Cut(entry, "\t")
+		if !ok {
+			continue
+		}
+		mode, _, _ := strings.Cut(meta, " ")
+		if mode != "120000" && mode != "160000" {
+			continue
+		}
+		// Первые prefixDepth+1 частей пути — каталог .fibe каталога запуска:
+		// на диске это тот же файл, что и .fibe, в каком бы регистре ни записано.
+		parts := strings.Split(path, "/")
+		if len(parts) < prefixDepth+1 {
+			continue
+		}
+		head := filepath.Join(top, filepath.FromSlash(strings.Join(parts[:prefixDepth+1], "/")))
+		fi, lErr := os.Lstat(head)
+		if lErr != nil || fibeInfo == nil || !os.SameFile(fibeInfo, fi) {
+			continue
+		}
+		// 4. На диске записи уже нет — пропуск.
+		full := filepath.Join(top, filepath.FromSlash(path))
+		fi, lErr = os.Lstat(full)
+		if lErr != nil {
+			continue
+		}
+		if mode == "120000" {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("repository tracks symbolic link %s: fibe would write through it, remove the link first", path)
+			}
+			continue
+		}
+		// Подмодуль: наполнен, если в каталоге на диске есть .git; ненаполненный
+		// каталог наполняет и сам fibe — это не признак.
+		if fi.IsDir() {
+			if _, gErr := os.Lstat(filepath.Join(full, ".git")); gErr == nil {
+				return fmt.Errorf("repository tracks submodule %s: fibe would write into it, remove the submodule first", path)
+			}
+		}
+	}
+	return nil
+}
+
 // writeInside записывает data в файл rel внутри каталога dir: os.Root сам
 // раскрывает ссылки и отказывает пути, ведущему за пределы dir. rel — путь
 // от dir; filepath.Dir(rel) может быть «.», MkdirAll его допускает.
@@ -1002,6 +1098,18 @@ type filteredPath struct {
 	filter string
 }
 
+// FilteredFileError — отказ кандидата: путь диффа носит имя действующего
+// фильтра git, и изолированный снимок такой файл верно записать не может
+// (design untrusted-repo-edges §4).
+type FilteredFileError struct {
+	Path   string
+	Filter string
+}
+
+func (e *FilteredFileError) Error() string {
+	return fmt.Sprintf("%s uses git filter %q, which is not supported in an isolated snapshot", e.Path, e.Filter)
+}
+
 // filteredPaths пары «путь, имя фильтра» для путей (список с нулевыми байтами)
 // под действующим фильтром (design exact-candidate-tree §1): два вызова git на
 // весь список — config о действующих фильтрах и check-attr о путях. run
@@ -1110,6 +1218,9 @@ func (w *Workspace) checkFilters(ctx context.Context, tree, tmpDir string) error
 		{tree, userRun, "git filter check in user repository"},
 		{w.baseSHA, userRun, "git filter check in user repository"},
 		{tree, snapRun, "git filter check in isolated snapshot"},
+		// Четвёртый взгляд: снимок с деревом базы — правила атрибутом из коммита
+		// базы (design untrusted-repo-edges §3).
+		{w.baseSHA, snapRun, "git filter check in isolated snapshot"},
 	}
 	for _, v := range views {
 		// Перед каждым взглядом индекс атрибутов строится в снимке из нужного
@@ -1125,7 +1236,7 @@ func (w *Workspace) checkFilters(ctx context.Context, tree, tmpDir string) error
 		}
 		// 3. Путь под действующим фильтром — отказ с путём и именем.
 		for _, fp := range found {
-			return fmt.Errorf("%w: %s uses git filter %q, which is not supported in an isolated snapshot", ErrDiffFailed, fp.path, fp.filter)
+			return fmt.Errorf("%w: %w", ErrDiffFailed, &FilteredFileError{Path: fp.path, Filter: fp.filter})
 		}
 	}
 	return nil
@@ -1487,6 +1598,12 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 	r.exMu.Lock()
 	defer r.exMu.Unlock()
 
+	// Закоммиченная ссылка или подмодуль под .fibe — отказ до RemoveAll и любой
+	// записи (design untrusted-repo-edges §1).
+	if err := r.CheckFibeDir(ctx); err != nil {
+		return err
+	}
+
 	res, err := r.git(ctx, r.Root, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
 		return fmt.Errorf("resolve info/exclude path: %w", err)
@@ -1585,6 +1702,13 @@ func (r *Repo) addPaths(ctx context.Context, dir string, paths []string) (proc.R
 		rel, rErr := filepath.Rel(base, full)
 		if rErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return proc.Result{}, fmt.Errorf("path %s is outside directory %s", p, dir)
+		}
+		// Часть раскрытого пути — .git: первая команда git после записи не должна
+		// получить подменённый адрес (design untrusted-repo-edges §2).
+		for _, comp := range strings.Split(rel, string(filepath.Separator)) {
+			if strings.EqualFold(comp, ".git") {
+				return proc.Result{}, fmt.Errorf("path %s leads into the .git directory", p)
+			}
 		}
 		resolved = append(resolved, filepath.ToSlash(rel))
 	}

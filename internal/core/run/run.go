@@ -166,17 +166,21 @@ type RunReport struct {
 	Probes      *selector.ProbeMatrix  `json:"probes,omitempty"`
 	Judge       *selector.JudgeVerdict `json:"judge,omitempty"`
 	// PaidPick — причина, по которой взят платный кандидат роя (без выбора поле отсутствует).
-	PaidPick       PaidPick               `json:"paid_pick,omitempty"`
-	Escalated      bool                   `json:"escalated,omitempty"`
-	Escalation     *swarm.CandidateResult `json:"escalation,omitempty"`
-	AuthorFamily   string                 `json:"author_family,omitempty"`
-	AdvisoryCritic string                 `json:"advisory_critic,omitempty"`
-	WinnerIndex    int                    `json:"winner_index,omitempty"`
-	PaidCalls      int                    `json:"paid_calls"`
-	LocalInTokens  int                    `json:"local_in_tokens"`
-	LocalOutTokens int                    `json:"local_out_tokens"`
-	WallSeconds    float64                `json:"wall_sec"`
-	RunDir         string                 `json:"run_dir"`
+	PaidPick   PaidPick               `json:"paid_pick,omitempty"`
+	Escalated  bool                   `json:"escalated,omitempty"`
+	Escalation *swarm.CandidateResult `json:"escalation,omitempty"`
+	// EscalationSkipped — причина, по которой escalate(1) не запускался: все
+	// кандидаты отклонены из-за файла под фильтром git (без причины поле
+	// отсутствует, design untrusted-repo-edges §4).
+	EscalationSkipped string  `json:"escalation_skipped,omitempty"`
+	AuthorFamily      string  `json:"author_family,omitempty"`
+	AdvisoryCritic    string  `json:"advisory_critic,omitempty"`
+	WinnerIndex       int     `json:"winner_index,omitempty"`
+	PaidCalls         int     `json:"paid_calls"`
+	LocalInTokens     int     `json:"local_in_tokens"`
+	LocalOutTokens    int     `json:"local_out_tokens"`
+	WallSeconds       float64 `json:"wall_sec"`
+	RunDir            string  `json:"run_dir"`
 	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
@@ -784,7 +788,11 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// 6.5 Платная эскалация escalate(1): только --balanced/--quality, ровно одна попытка,
 	// если после best_of_n и repair(1) нет принятого победителя и бюджет PaidCalls позволяет.
 	if spec.Slider != SliderCheap && !winnerAccepted(verdict) {
-		if report.PaidCalls < spec.MaxPaidCalls {
+		if report.PaidCalls < spec.MaxPaidCalls && allFilterRefused(local, report.Repair) {
+			// Платная эскалация беспредметна: изолированный снимок не снимает
+			// дифф с файлов под фильтром git (design untrusted-repo-edges §4).
+			report.EscalationSkipped = "every candidate changed a file under a git filter, which an isolated snapshot does not support"
+		} else if report.PaidCalls < spec.MaxPaidCalls {
 			_, feedback := buildRepairInput(candidates, verdict)
 			em.start(StageEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
@@ -1147,6 +1155,21 @@ func localCandidates(candidates []swarm.CandidateResult, authorFamily string) []
 		}
 	}
 	return out
+}
+
+// allFilterRefused — все локальные кандидаты отклонены из-за файла под фильтром
+// git, и дожим, если он дал кандидата, тоже. Платный кандидат роя не участвует
+// (design untrusted-repo-edges §4).
+func allFilterRefused(local []swarm.CandidateResult, repair *swarm.CandidateResult) bool {
+	if len(local) == 0 {
+		return false
+	}
+	for _, c := range local {
+		if !c.FilterRefused {
+			return false
+		}
+	}
+	return repair == nil || repair.FilterRefused
 }
 
 // greenPaidCandidate возвращает платного кандидата роя (не семейства локального автора),
