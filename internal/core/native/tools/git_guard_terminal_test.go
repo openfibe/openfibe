@@ -94,3 +94,38 @@ func TestTerminalGitWithoutSandboxKeepsConfig(t *testing.T) {
 		t.Error("хук пользователя не исполнился: поведение без песочницы изменилось")
 	}
 }
+
+// Последний флаг у git побеждает: --ext-diff и --textconv вернули бы отключённое.
+func TestTerminalGitRefusesDiffPrograms(t *testing.T) {
+	for name, config := range map[string]string{
+		"diff.external":    "[diff]\n\texternal = ./run.sh\n",
+		"diff.<d>.command": "[diff \"up\"]\n\tcommand = ./run.sh\n",
+		"textconv":         "[diff \"up\"]\n\ttextconv = ./run.sh\n",
+	} {
+		for envName, env := range map[string]sandbox.Env{"песочница": &tsbxEnv{}, "без песочницы": nil} {
+			s, mark := tggRepo(t, env, config)
+			for _, cmd := range []string{"git diff --ext-diff", "git diff --textconv", "git log -p --ext-diff", "git show --ext-diff HEAD", "git show HEAD --textconv"} {
+				if res := tsbxTerminal(t, s, cmd); !res.IsError || !strings.Contains(res.Content, "команда не разрешена") {
+					t.Errorf("%s, %s, %s: %+v", envName, name, cmd, res)
+				}
+			}
+			if _, err := os.Stat(mark); err == nil {
+				t.Errorf("%s, %s: исполнилась программа рабочей копии", envName, name)
+			}
+		}
+	}
+	s, _ := tggRepo(t, &tsbxEnv{}, "")
+	for _, cmd := range []string{"git diff --no-ext-diff", "git diff --no-textconv", "git diff --text"} {
+		if res := tsbxTerminal(t, s, cmd); res.IsError {
+			t.Errorf("%s: %+v", cmd, res)
+		}
+	}
+}
+
+// Настройки git не читаются — отказ с причиной, а не запуск без защиты.
+func TestTerminalGitReportsBrokenConfig(t *testing.T) {
+	s, _ := tggRepo(t, &tsbxEnv{}, "[broken\n")
+	if res := tsbxTerminal(t, s, "git status"); !res.IsError || !strings.Contains(res.Content, "подготовка настроек git") {
+		t.Errorf("git status: %+v", res)
+	}
+}

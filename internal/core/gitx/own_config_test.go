@@ -277,7 +277,7 @@ func TestOwnGitSkipsConfigHooks(t *testing.T) {
 	}
 	ocUserConfig(t, config)
 	// Настройка самого пользователя в окружении не теряется и не перекрывает номера наших.
-	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_COUNT", " 1") // пробел впереди git принимает
 	t.Setenv("GIT_CONFIG_KEY_0", "core.abbrev")
 	t.Setenv("GIT_CONFIG_VALUE_0", "12")
 	ocCycle(t, dir)
