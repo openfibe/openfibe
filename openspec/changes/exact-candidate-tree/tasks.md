@@ -11,9 +11,9 @@
 
 ### Круг fix1 (ревью `c59043e`)
 
-- [ ] 1.7 `addPaths`: ссылка раскрывается, чужой регистр — ошибка (design §3)
-- [ ] 1.8 `snapshotTree`: шаги 6 и 7 (design §1)
-- [ ] 1.9 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix1_test.go`
+- [x] 1.7 `addPaths`: ссылка раскрывается, чужой регистр — ошибка (design §3)
+- [x] 1.8 `snapshotTree`: шаги 6 и 7 (design §1)
+- [x] 1.9 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix1_test.go`
 
 ## 2. Документы
 

@@ -778,16 +778,48 @@ func (r *Repo) snapshotTree(ctx context.Context, dstDir, ref string) error {
 		return fmt.Errorf("git read-tree of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	// 6. Файлы раскладывает репозиторий пользователя: фильтры и их служебный
-	// каталог — пользователя, рабочий каталог — снимок.
+	// каталог — пользователя, рабочий каталог — снимок. -f — для имён,
+	// различающихся только регистром.
 	env := append(os.Environ(),
 		"GIT_INDEX_FILE="+filepath.Join(dst, ".git", "index"),
 		"GIT_WORK_TREE="+dst)
-	if res, err := Run(ctx, r.Root, env, nil, "checkout-index", "-a"); err != nil {
+	if res, err := Run(ctx, r.Root, env, nil, "checkout-index", "-a", "-f"); err != nil {
 		return fmt.Errorf("git checkout-index of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	// 7. add -u: файл, чей фильтр задан только в .git/config пользователя, иначе
-	// стал бы правкой каждого кандидата в снимке.
-	if res, err := r.git(ctx, dst, "add", "-u"); err != nil {
+	// 7. В индекс снимка добавляются только файлы, которые изменёнными считает
+	// снимок, но не репозиторий пользователя: их фильтр или атрибут снимок не
+	// знает, иначе они стали бы правкой каждого кандидата. core.splitIndex=false —
+	// иначе git положил бы общую часть индекса снимка в .git пользователя.
+	diffArgs := []string{"-c", "diff.autoRefreshIndex=true", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-only", "-z", "--"}
+	userRes, err := Run(ctx, r.Root, env, nil, append([]string{"-c", "core.splitIndex=false"}, diffArgs...)...)
+	if err != nil {
+		return fmt.Errorf("git diff of snapshot in user repository: %w (%s)", err, strings.TrimSpace(string(userRes.Stderr)))
+	}
+	snapRes, err := r.git(ctx, dst, diffArgs...)
+	if err != nil {
+		return fmt.Errorf("git diff of snapshot: %w (%s)", err, strings.TrimSpace(string(snapRes.Stderr)))
+	}
+	// Разность: пути, что изменёнными считает только снимок.
+	userSet := make(map[string]struct{})
+	for _, p := range strings.Split(string(userRes.Stdout), "\x00") {
+		if p != "" {
+			userSet[p] = struct{}{}
+		}
+	}
+	var only []string
+	for _, p := range strings.Split(string(snapRes.Stdout), "\x00") {
+		if p == "" {
+			continue
+		}
+		if _, ok := userSet[p]; !ok {
+			only = append(only, p)
+		}
+	}
+	if len(only) == 0 {
+		return nil
+	}
+	res, err := r.gitWithStdin(ctx, dst, []byte(strings.Join(only, "\x00")), "--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul")
+	if err != nil {
 		return fmt.Errorf("git add of snapshot: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return nil
@@ -1270,9 +1302,33 @@ func (r *Repo) git(ctx context.Context, dir string, args ...string) (proc.Result
 
 // addPaths добавляет в индекс перечисленные файлы из каталога dir: имена читаются
 // буквально (--literal-pathspecs), .gitignore не учитывается (-f). Пути — относительные,
-// через «/» (design exact-candidate-tree §3).
+// через «/». Каждый путь сначала раскрывается через EvalSymlinks: запись прошла сквозь
+// ссылку, и изменился файл, на который она ведёт; путь за пределами dir — ошибка. После
+// add — ls-files --error-unmatch: о пути, который git знает в другом регистре, add молчит
+// (design exact-candidate-tree §3).
 func (r *Repo) addPaths(ctx context.Context, dir string, paths []string) (proc.Result, error) {
-	args := append([]string{"--literal-pathspecs", "add", "-f", "--"}, paths...)
+	base, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return proc.Result{}, fmt.Errorf("resolve directory %s: %w", dir, err)
+	}
+	resolved := make([]string, 0, len(paths))
+	for _, p := range paths {
+		full, sErr := filepath.EvalSymlinks(filepath.Join(dir, filepath.FromSlash(p)))
+		if sErr != nil {
+			return proc.Result{}, fmt.Errorf("resolve path %s: %w", p, sErr)
+		}
+		rel, rErr := filepath.Rel(base, full)
+		if rErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return proc.Result{}, fmt.Errorf("path %s is outside directory %s", p, dir)
+		}
+		resolved = append(resolved, filepath.ToSlash(rel))
+	}
+	args := append([]string{"--literal-pathspecs", "add", "-f", "--"}, resolved...)
+	res, err := r.git(ctx, dir, args...)
+	if err != nil {
+		return res, err
+	}
+	args = append([]string{"--literal-pathspecs", "ls-files", "--error-unmatch", "--"}, resolved...)
 	return r.git(ctx, dir, args...)
 }
 
