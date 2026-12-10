@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
@@ -40,6 +41,12 @@ func tggRepo(t *testing.T, env sandbox.Env, config string) (*Set, string) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// git status переписывает индекс (и зовёт post-index-change), только если у файла без
+	// правок изменилось время; без этого исход зависел бы от скорости машины.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(root, "run.sh"), old, old); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(t.TempDir(), "gitconfig")
