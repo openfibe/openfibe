@@ -196,7 +196,11 @@ run in them from climbing up into your checkout. This applies to both executors 
 gate: `git` does not search for a repository above the working copy, and an untracked
 `go.work` of yours is not used. `fibe` takes a candidate's diff through git metadata it
 recorded when it created the copy. If a candidate destroys that metadata or the copy itself,
-it is disqualified with `DQ_WORKSPACE_LOST` and the run goes on with the others. This guards
+it is disqualified with `DQ_WORKSPACE_LOST` and the run goes on with the others. If the copy
+is there but `git` cannot take its diff (an empty repository in a subdirectory, an unreadable
+file), `fibe` first rebuilds the index of the copy and, if that does not help, disqualifies
+the candidate with `DQ_DIFF_FAILED`; `git`'s answer is in `c<N>.gate.log`. If `git` cannot
+write to your repository at all, the run stops with an error instead. This guards
 against accidents, not against code that leaves the copy on purpose.
 
 **This is not a sandbox.** Through `terminal` the model can still:
