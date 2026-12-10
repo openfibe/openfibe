@@ -154,7 +154,7 @@ TBD - created by archiving change add-native-tools. Update Purpose after archive
 - **THEN** каждый результат MUST NOT иметь признака ошибки
 
 ### Requirement: Режим только чтения
-В режиме `readonly` описания инструментов SHALL NOT включать `write_file` и `edit_file`, их вызов SHALL давать ошибку, а белый список `terminal` SHALL быть `ls`, `cat`, `git diff`, `git status` (как у `CLIExecutor` в режиме `readonly`).
+В режиме `readonly` описания инструментов SHALL NOT включать `write_file` и `edit_file`, их вызов SHALL давать ошибку, а белый список `terminal` SHALL быть `ls`, `cat`, `git diff`, `git status`.
 
 #### Scenario: Запись в режиме чтения
 - **WHEN** набор создан в режиме `readonly`, и вызваны `write_file` с путём `new.txt` и `terminal` с командами `go test ./...` и `head f.txt`

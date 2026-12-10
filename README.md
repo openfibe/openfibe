@@ -202,7 +202,9 @@ tools and to shell commands that name such a file, so these still reveal secrets
 - `git` output (`git diff`, `git show HEAD:.env`, `git log -p`);
 - programs that open the file themselves (`go test`, `go run`).
 
-`fibe` adds **no** path check of its own for the `cli` executor.
+`fibe` adds **no** path check of its own for the `cli` executor. It does not pre-approve
+`git diff` either, because `git diff --output=<path>` writes a file anywhere: `claude` lets
+the read-only forms through by itself and rejects `--output` (checked with version 2.1.322).
 
 **Not protected at all**
 
@@ -291,10 +293,8 @@ What still runs on your machine, even with `--sandbox`:
   rules above, not by the container;
 - `claude` itself — the `cli` executor and the whole paid lane — with its own file tools. In
   sandbox mode `fibe` removes `go`, `gofmt`, `find`, `rg` and `sed` from its allowed tools, so
-  a `cli` candidate cannot run the tests or format the code itself. Its `git diff` can still
-  write a file outside the working copy (`git diff --output=<path>`), so do not use the `cli`
-  executor or the paid lane on code you do not trust. Prefer the `native` executor with
-  `--sandbox`;
+  a `cli` candidate cannot run the tests or format the code itself. Prefer the `native`
+  executor with `--sandbox`;
 - `fibe plan`: it has no `--sandbox` flag and loads the repository's `claude` settings. For
   someone else's repository use `fibe do --sandbox`;
 - skill shell snippets allowed through `skills.allow_shell`;
