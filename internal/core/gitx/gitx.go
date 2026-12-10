@@ -790,8 +790,27 @@ func (r *Repo) snapshotTree(ctx context.Context, dstDir, ref string) error {
 	// снимок, но не репозиторий пользователя: их фильтр или атрибут снимок не
 	// знает, иначе они стали бы правкой каждого кандидата. core.splitIndex=false —
 	// иначе git положил бы общую часть индекса снимка в .git пользователя.
+	// Первая команда получает копию индекса снимка <dst>/.git/index.user: она
+	// записала бы в индекс снимка время файла, а вторая команда и add -u этому
+	// времени верили бы и содержимое не читали.
+	userIndexPath := filepath.Join(dst, ".git", "index.user")
+	idx, err := os.ReadFile(filepath.Join(dst, ".git", "index"))
+	if err != nil {
+		return fmt.Errorf("read snapshot index: %w", err)
+	}
+	if err := os.WriteFile(userIndexPath, idx, 0o600); err != nil {
+		return fmt.Errorf("write copy of snapshot index: %w", err)
+	}
+	defer os.Remove(userIndexPath)
+	envUser := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if !strings.HasPrefix(e, "GIT_INDEX_FILE=") {
+			envUser = append(envUser, e)
+		}
+	}
+	envUser = append(envUser, "GIT_INDEX_FILE="+userIndexPath)
 	diffArgs := []string{"-c", "diff.autoRefreshIndex=true", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-only", "-z", "--"}
-	userRes, err := Run(ctx, r.Root, env, nil, append([]string{"-c", "core.splitIndex=false"}, diffArgs...)...)
+	userRes, err := Run(ctx, r.Root, envUser, nil, append([]string{"-c", "core.splitIndex=false"}, diffArgs...)...)
 	if err != nil {
 		return fmt.Errorf("git diff of snapshot in user repository: %w (%s)", err, strings.TrimSpace(string(userRes.Stderr)))
 	}
