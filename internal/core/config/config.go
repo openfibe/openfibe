@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -85,6 +86,11 @@ type Config struct {
 	Skills         SkillsConfig       `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Sandbox        SandboxConfig      `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
+	// RepoDir — каталог, чей .fibe/profiles.yaml прочитан; RepoExec — поля слоя
+	// репозитория, решающие, что запускать и куда отправлять код. Заполняет Load,
+	// в YAML и JSON полей нет (design sandbox-repo-trust §1).
+	RepoDir  string   `yaml:"-" json:"-"`
+	RepoExec []string `yaml:"-" json:"-"`
 }
 
 // ShouldKeepProbes возвращает true, если сохранение прошедших зондов вторым коммитом включено.
@@ -141,6 +147,11 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		if p == repoPath && layer.Sandbox != (SandboxConfig{}) {
 			return nil, fmt.Errorf("load config %s: sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
 		}
+		// Слой репозитория запоминается для проверки доверия (design sandbox-repo-trust §1).
+		if p == repoPath {
+			merged.RepoDir = repoDir
+			merged.RepoExec = repoExecFields(layer)
+		}
 		mergeConfig(merged, layer)
 	}
 
@@ -151,6 +162,22 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		}
 	}
 	return merged, nil
+}
+
+// repoExecFields перечисляет program и base_url непустых профилей слоя как
+// profiles.<имя>.<поле>, по возрастанию.
+func repoExecFields(layer *Config) []string {
+	fields := make([]string, 0)
+	for name, prof := range layer.Profiles {
+		if prof.BaseURL != "" {
+			fields = append(fields, "profiles."+name+".base_url")
+		}
+		if prof.Program != "" {
+			fields = append(fields, "profiles."+name+".program")
+		}
+	}
+	slices.Sort(fields)
+	return fields
 }
 
 func readLayer(path string) (*Config, error) {

@@ -45,6 +45,69 @@ func (r *Repo) ResolveRef(ctx context.Context, ref string) (string, error) {
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
+// TracksFibeConfig сообщает, отслеживает ли git .fibe/profiles.yaml каталога запуска.
+// Root бывает подкаталогом рабочего дерева: список — весь индекс (ls-files --full-name -- :/),
+// а имена сверяются с приставкой Root относительно корня. В счёт идут и имя в другом
+// регистре, и отслеживаемая ссылка или подмодуль .fibe, и любое имя, которое файловая
+// система считает тем же файлом на диске.
+func (r *Repo) TracksFibeConfig(ctx context.Context) (bool, error) {
+	// Root может быть подкаталогом: корень и имя каталога берутся отдельными командами,
+	// отрезается один завершающий перевод строки (имя каталога может кончаться пробелом).
+	topRes, err := r.git(ctx, r.Root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(topRes.Stderr)))
+	}
+	top := strings.TrimSuffix(string(topRes.Stdout), "\n")
+	preRes, err := r.git(ctx, r.Root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(preRes.Stderr)))
+	}
+	prefix := strings.TrimSuffix(string(preRes.Stdout), "\n")
+	// --full-name и :/ — весь индекс, пути от корня: без них из подкаталога «Sub»
+	// не показываются пути, записанные в git как «sub/…» (ревью cf50ce0).
+	res, err := r.git(ctx, r.Root, "ls-files", "-z", "--full-name", "--", ":/")
+	if err != nil {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	// Файлы сверки на диске: Lstat (не Stat) — ссылка сверяется сама, а не цель.
+	// От корня рабочего дерева. Файла нет — сверять не с чем, остаётся имя;
+	// другая ошибка — ошибка.
+	prefixSlashes := strings.Count(prefix, "/")
+	fibeName := prefix + ".fibe"
+	var fibeInfo, profilesInfo os.FileInfo
+	fibeInfo, err = os.Lstat(filepath.Join(top, fibeName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
+	profilesInfo, err = os.Lstat(filepath.Join(top, fibeName, "profiles.yaml"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("check whether .fibe/profiles.yaml is tracked: %w", err)
+	}
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
+		if p == "" {
+			continue
+		}
+		// Путь сверяется только той же глубины: столько же слэшей, сколько в
+		// приставке, — ссылка или подмодуль; на один больше — конфиг.
+		name, info := fibeName, fibeInfo
+		if slashes := strings.Count(p, "/"); slashes == prefixSlashes+1 {
+			name, info = fibeName+"/profiles.yaml", profilesInfo
+		} else if slashes != prefixSlashes {
+			continue
+		}
+		if strings.EqualFold(p, name) {
+			return true, nil
+		}
+		// Другое имя того же файла на диске (например, лигатура вместо «fi»).
+		if info != nil {
+			if fi, lErr := os.Lstat(filepath.Join(top, p)); lErr == nil && os.SameFile(info, fi) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // PrepareFrozenBase формирует базовый коммит frozenBase поверх baseRef с учётом
 // незакоммиченных или новых файлов frozenPaths из рабочего дерева репозитория.
 // Текущая ветка и HEAD пользователя не изменяются.

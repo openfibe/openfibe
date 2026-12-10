@@ -34,6 +34,8 @@ type PlanSpec struct {
 	Config       *config.Config
 	History      []store.Cell
 	OnEvent      func(Event)
+	// IgnoreRepoSettings — не читать настройки репозитория (design sandbox-repo-trust §4).
+	IgnoreRepoSettings bool
 }
 
 // ErrPlanFailed — планировщик не дал валидного плана (отказ агента или исчерпаны попытки).
@@ -158,10 +160,11 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 				History:       spec.History,
 				PrevErrors:    lastErrs,
 			}),
-			Profile:    paidProf,
-			Mode:       executor.ModeReadOnly,
-			JSONSchema: planner.JSONSchema,
-			Timeout:    spec.AgentTimeout,
+			Profile:            paidProf,
+			Mode:               executor.ModeReadOnly,
+			JSONSchema:         planner.JSONSchema,
+			Timeout:            spec.AgentTimeout,
+			IgnoreRepoSettings: spec.IgnoreRepoSettings,
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		used++
@@ -276,10 +279,12 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// Проверка песочницы — первое действие: до скиллов и до планировщика,
 	// чтобы отказ не тратил платные вызовы и не оставлял следов прогона.
 	if spec.Sandbox != nil {
-		if err := spec.Sandbox.Check(ctx); err != nil {
+		if err := CheckSandbox(ctx, spec.Sandbox, spec.Config); err != nil {
 			return nil, fmt.Errorf("fibe do: sandbox: %w", err)
 		}
 	}
+	// В песочнице планировщик не читает настройки репозитория (design sandbox-repo-trust §4).
+	spec.IgnoreRepoSettings = spec.Sandbox != nil
 
 	// Имена скиллов проверяются до любых затрат: неизвестное имя — ошибка
 	// без вызова планировщика и без создания .fibe.

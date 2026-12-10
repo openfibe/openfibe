@@ -64,11 +64,14 @@ func TestCLIWithoutSandboxKeepsTools(t *testing.T) {
 	}
 }
 
+// Источники настроек в песочнице другие (sandbox-repo-trust), набор инструментов — тот же.
 func TestCLISandboxReadOnlyUnchanged(t *testing.T) {
 	e := NewCLIExecutor("")
 	plain, _ := e.buildInvocation(esbxRequest(ModeReadOnly, nil))
 	boxed, _ := e.buildInvocation(esbxRequest(ModeReadOnly, sandbox.Host{}))
-	if !slices.Equal(plain, boxed) {
-		t.Fatalf("режим только чтения не должен меняться:\n%v\n%v", plain, boxed)
+	plainAllowed, plainDenied := esbxTools(t, plain)
+	boxedAllowed, boxedDenied := esbxTools(t, boxed)
+	if !slices.Equal(plainAllowed, boxedAllowed) || !slices.Equal(plainDenied, boxedDenied) {
+		t.Fatalf("инструменты режима только чтения не должны меняться:\n%v\n%v", plain, boxed)
 	}
 }
