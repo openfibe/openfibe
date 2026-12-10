@@ -17,4 +17,4 @@
 
 #### Scenario: Буква `ſ` в имени секрета
 - **WHEN** в корне есть `id_rſa` и `ID_ECDſA.pub`
-- **THEN** `read_file` и `edit_file` обоих и команда `cat id_rſa` в `terminal` MUST вернуть ошибку с текстом `секрет`, `grep` MUST их пропустить, а `glob` с шаблоном `*` MUST NOT их назвать
+- **THEN** `read_file` и `edit_file` обоих и команда `cat id_rſa` в `terminal` MUST вернуть ошибку с текстом `секрет`, инструмент `grep` MUST их пропустить, а `glob` с шаблоном `*` MUST NOT их назвать
