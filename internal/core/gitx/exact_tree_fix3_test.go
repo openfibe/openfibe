@@ -53,12 +53,14 @@ var ehEdits = map[string]string{
 	"изменённый":        "a.dat",
 }
 
-// Сценарий «Правка файла, чей фильтр снимок не знает».
-func TestSnapshotRefusesUnknownFilter(t *testing.T) {
-	for where, info := range map[string]bool{"команда в .git/config": false, "имя в info/attributes": true} {
+// Сценарий «Правка файла под фильтром в снимке».
+func TestSnapshotRefusesFilteredFile(t *testing.T) {
+	for where, c := range map[string]struct{ global, info bool }{
+		"команда в .git/config": {false, false}, "имя в info/attributes": {true, true}, "общий фильтр": {true, false},
+	} {
 		for name, file := range ehEdits {
 			t.Run(where+"/"+name, func(t *testing.T) {
-				dir := ehRepo(t, info, info)
+				dir := ehRepo(t, c.global, c.info)
 				_, ws := etWorkspace(t, dir, "eh", true, "HEAD")
 				ocWrite(t, filepath.Join(ws.Path, "x.go"), "package x\n\nvar a = 1\n", 0o644)
 				ocWrite(t, filepath.Join(ws.Path, file), "secret\n", 0o644)
@@ -90,13 +92,13 @@ func ehBranch(t *testing.T, dir string, repo *Repo, ws *Workspace, file string) 
 	return ocGit(t, dir, "show", branch+":"+file)
 }
 
-// Сценарии «Фильтр, который снимок знает» и «Та же правка в связанной копии».
-func TestKnownFilterReachesBranch(t *testing.T) {
-	for where, isolated := range map[string]bool{"снимок, общий фильтр": true, "связанная копия, свой фильтр": false} {
+// Сценарий «Та же правка в связанной копии».
+func TestLinkedFilterReachesBranch(t *testing.T) {
+	for where, global := range map[string]bool{"общий фильтр": true, "свой фильтр": false} {
 		for name, file := range ehEdits {
 			t.Run(where+"/"+name, func(t *testing.T) {
-				dir := ehRepo(t, isolated, false)
-				repo, ws := etWorkspace(t, dir, "eh", isolated, "HEAD")
+				dir := ehRepo(t, global, false)
+				repo, ws := etWorkspace(t, dir, "eh", false, "HEAD")
 				ocWrite(t, filepath.Join(ws.Path, file), "secret\n", 0o644)
 				if got := ehBranch(t, dir, repo, ws, file); got != "SECRET" {
 					t.Errorf("%s в ветке: %q", file, got)
@@ -106,20 +108,13 @@ func TestKnownFilterReachesBranch(t *testing.T) {
 	}
 }
 
-// Имя фильтра назначил сам кандидат: снимок знает команду — дифф снимается,
-// не знает — отказ.
+// Имя фильтра назначил сам кандидат: тоже отказ.
 func TestSnapshotFilterNamedByCandidate(t *testing.T) {
 	for _, global := range []bool{true, false} {
 		dir := ehRepo(t, global, false)
-		repo, ws := etWorkspace(t, dir, "eh", true, "HEAD")
+		_, ws := etWorkspace(t, dir, "eh", true, "HEAD")
 		ocWrite(t, filepath.Join(ws.Path, "sub", ".gitattributes"), "*.key filter=up\n", 0o644)
 		ocWrite(t, filepath.Join(ws.Path, "sub", "k.key"), "secret\n", 0o644)
-		if global {
-			if got := ehBranch(t, dir, repo, ws, "sub/k.key"); got != "SECRET" {
-				t.Errorf("sub/k.key в ветке: %q", got)
-			}
-			continue
-		}
 		if diff, err := ws.Diff(context.Background()); !errors.Is(err, ErrDiffFailed) || !strings.Contains(err.Error(), "sub/k.key") {
 			t.Errorf("ожидали отказ с именем файла, получили %v, патч:\n%s", err, diff.Patch)
 		}
@@ -153,7 +148,7 @@ func TestSnapshotFilterWithoutCommand(t *testing.T) {
 }
 
 // Фильтр задан одной командой process, как у git-lfs.
-func TestSnapshotRefusesUnknownProcessFilter(t *testing.T) {
+func TestSnapshotRefusesProcessFilter(t *testing.T) {
 	ocUserConfig(t, "")
 	dir := ocRepo(t, map[string]string{".gitattributes": "*.dat filter=px\n", "a.dat": "one\n"})
 	_, ws := etWorkspace(t, dir, "eh", true, "HEAD")

@@ -26,6 +26,11 @@
 - [x] 1.13 `CreateResultBranch`: зонд проходит фильтр (design §2)
 - [x] 1.14 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix3_test.go` и `exact_tree_fix2_test.go`
 
+### Круг fix4 (ревью `85cbeae`)
+
+- [ ] 1.15 `Workspace.checkFilters` отказывает по любому действующему фильтру пользователя; `configGet` и `checkAttrNames` удалены (design §1, «Файл под фильтром»)
+- [ ] 1.16 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix4_test.go` и `exact_tree_fix3_test.go`
+
 ## 2. Документы
 
 - [ ] 2.1 `DECISIONS.md`, архив change'а (оркестратор, после слияния)

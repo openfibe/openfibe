@@ -62,8 +62,13 @@ func deNestedRepo(t *testing.T, id string, isolated, moved bool) {
 		ocGit(t, dir, "commit", "-q", "-m", "подмодуль")
 		lines++ // прежняя ссылка удалена
 	}
+	attrs := "*.bat text eol=crlf\n*.dat filter=up\n"
+	if isolated {
+		// Файл под фильтром в снимке — отказ (exact_tree_fix3_test.go).
+		attrs = "*.bat text eol=crlf\n*.dat binary\n"
+	}
 	repo, ws := deWorkspace(t, dir, id, isolated, map[string]string{
-		".gitattributes": "*.bat text eol=crlf\n*.dat filter=up\n",
+		".gitattributes": attrs,
 		"run.bat":        "a\r\nb\r\nc\r\nd\r\ne\r\n",
 		"x.dat":          "abc\x00def\n",
 	})
