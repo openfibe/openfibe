@@ -125,6 +125,10 @@ Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
 - [profiles.native.yaml](examples/profiles.native.yaml) — local lane on the built-in executor;
 - [profiles.cli.yaml](examples/profiles.cli.yaml) — local lane through `claude -p --bare`.
 
+`lane` says who pays: `free` or `paid`. Without it, a `local_stand` profile is `free` and any
+other one is `paid`. A profile that runs your `claude` CLI cannot be `free`, and
+`default_local` cannot name a `paid` profile: `fibe` refuses to load such a config.
+
 Skills in the Agent Skills format (`SKILL.md`) are looked up in `~/.claude/skills`,
 `<repository>/.agents/skills` and `<repository>/.claude/skills`. Candidate lenses and
 checker roles are built into the binary; there are no role files yet.
@@ -218,8 +222,9 @@ the read-only forms through by itself and rejects `--output` (checked with versi
   in a container, in a temporary working copy of `HEAD`). The paid lane also loads the
   repository's `.claude/settings.json` (hooks and permissions included) and starts the
   servers listed in its `.mcp.json`. The `cli` executor applies the `env` section of those
-  settings even in the local lane: an `ANTHROPIC_BASE_URL` there sends the candidates to
-  another server instead of yours. `--sandbox` narrows this trust, see below.
+  settings even in the local lane: it cannot change the model server address there, but an
+  `HTTPS_PROXY` in it still sends the requests through someone else's proxy. `--sandbox`
+  narrows this trust, see below.
 - The task text, skills and repository code all end up in prompts. Someone else's
   repository or skill may carry a planted instruction for the model.
 - **Run artifacts may contain secrets.** `.fibe/runs/<id>/` stores candidate transcripts
@@ -235,7 +240,16 @@ the read-only forms through by itself and rejects `--output` (checked with versi
 - **Code and task text go to the paid model** whenever the paid lane is used: the judge,
   the probe author, the test author (as a fallback, or always with `--quality`), the
   planner, escalation, the paid candidate of
-  `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there.
+  `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there. The local
+  lane of the `cli` executor sends its requests to the `base_url` of its profile: `fibe`
+  overrides the address, the models, the credentials and the cloud provider switches
+  (`CLAUDE_CODE_USE_BEDROCK` and the like) from your shell and from `claude` settings files.
+  A proxy from your environment is still used, and settings managed by the administrator of
+  the machine are stronger than `fibe`. **Known leak:** if you have signed in to a corporate
+  Claude gateway with `/login`, the `cli` executor sends local requests to that gateway, even
+  with `--cheap` and `--sandbox`. Use the `native` executor there.
+- **Do not put a password into `base_url`** with the `cli` executor: the address is passed on
+  the `claude` command line, and other users of the machine can see it in the process list.
 
 **The `--sandbox` flag** (`fibe run`, `fibe do`, `fibe bench`, `fibe doctor`)
 
@@ -305,10 +319,7 @@ With `--sandbox` the repository does not choose what runs on your machine:
 - If `.fibe/profiles.yaml` is tracked by git and sets `program` or `base_url` in any profile,
   `fibe` refuses to start and names the fields. Move them to the shared config. An untracked
   file is your own and works as before. The other fields of a tracked config still apply: it
-  can pick another model or profile, and its `gate_cmd` runs inside the container. In
-  particular, it can make a paid `claude` profile the default local one, and then even
-  `--cheap` sends code to the paid model without counting the calls: read a tracked config
-  before you run.
+  can pick another model or profile, and its `gate_cmd` runs inside the container.
 - `claude` starts with no settings sources in both lanes, so the repository's
   `.claude/settings.json`, hooks, `.mcp.json` and `CLAUDE.md` are not loaded. In the local
   lane your own `claude` settings are not loaded either, your personal `deny` rules among

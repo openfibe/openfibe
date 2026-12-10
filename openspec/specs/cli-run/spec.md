@@ -625,7 +625,7 @@
 - **THEN** статус MUST быть `NEEDS_HUMAN`, и ветка MUST NOT создаваться
 
 #### Scenario: Полоса локального профиля неверна при повторном выборе
-- **WHEN** прогон с `lane: paid` у `default_local` завершился `JUDGE_UNAVAILABLE`, стенд не назвал семейство модели, а при `fibe select` судья возвращает `winner`
+- **WHEN** прогон с собранным в коде конфигом, где у `default_local` задано `lane: paid`, завершился `JUDGE_UNAVAILABLE`, стенд не назвал семейство модели, а при `fibe select` судья возвращает `winner`
 - **THEN** судья MUST быть вызван, и статус MUST быть `READY_FOR_REVIEW`
 
 #### Scenario: Платный патч подменён
