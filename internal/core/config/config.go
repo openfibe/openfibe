@@ -5,9 +5,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -218,9 +220,26 @@ func readLayer(path string) (*Config, error) {
 		default:
 			return nil, fmt.Errorf("profile %s: unknown executor %s", name, prof.Executor)
 		}
+		// Учётные данные в base_url видны в аргументах процесса и в отчёте; адрес
+		// вне http/https и без хоста работать не мог. Сам адрес в текст не берём
+		// (design local-lane-edges §1).
+		if prof.BaseURL != "" {
+			u, err := url.Parse(prof.BaseURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return nil, fmt.Errorf("profile %s: base_url is not a valid http or https URL", name)
+			}
+			if u.User != nil {
+				return nil, fmt.Errorf("profile %s: base_url must not contain a user name or password, it would show up in reports and in the process list", name)
+			}
+		}
 		// Полоса задаёт вид профиля: claude пользователя платит подпиской (design
-		// local-lane-stays-local §2). Незаданная полоса: free у стенда, paid у прочих.
-		runsClaude := prof.Kind != KindLocalStand && !(prof.Kind == KindCLITemplate && prof.Program != "")
+		// local-lane-stays-local §2). cli_template с чужой program — на совести
+		// пользователя; program с именем claude (в любом регистре) — платный
+		// (design local-lane-edges §1). Незаданная полоса: free у стенда, paid у прочих.
+		runsClaude := prof.Kind != KindLocalStand
+		if prof.Kind == KindCLITemplate && prof.Program != "" && !strings.EqualFold(filepath.Base(prof.Program), "claude") {
+			runsClaude = false
+		}
 		if prof.Lane == "" {
 			if prof.Kind == KindLocalStand {
 				prof.Lane = LaneFree

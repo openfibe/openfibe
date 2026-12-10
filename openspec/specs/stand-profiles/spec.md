@@ -136,7 +136,7 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `claude-sonnet`
 
 ### Requirement: Полоса профиля соответствует виду
-Профиль, который запускает `claude` пользователя, — любой `kind`, кроме `local_stand` и кроме `cli_template` с заданной `program`, — SHALL быть в платной полосе: `lane: free` у него SHALL давать ошибку загрузки конфига с именем профиля. Незаданная полоса SHALL считаться `free` у `local_stand` и `paid` у остальных. Значение `lane`, отличное от `free` и `paid`, SHALL давать ошибку загрузки с именем профиля.
+Профиль, который запускает `claude` пользователя, — любой `kind`, кроме `local_stand` и кроме `cli_template` с заданной `program`, имя файла которой не `claude` (без учёта регистра), — SHALL быть в платной полосе: `lane: free` у него SHALL давать ошибку загрузки конфига с именем профиля. Незаданная полоса SHALL считаться `free` у `local_stand` и `paid` у остальных. Значение `lane`, отличное от `free` и `paid`, SHALL давать ошибку загрузки с именем профиля.
 
 #### Scenario: Подписочный профиль объявлен бесплатным
 - **WHEN** профиль `sonnet` с `kind: claude_sub` задаёт `lane: free`
@@ -162,6 +162,10 @@
 - **WHEN** профиль `own` с `kind: cli_template` без `program` задаёт `lane: free`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `own` и `lane must be paid`
 
+#### Scenario: Своя программа — сам claude
+- **WHEN** профиль `own` с `kind: cli_template` задаёт `lane: free` и `program: claude`, `program: /usr/local/bin/claude`, `program: ./claude` или `program: Claude`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `own` и `lane must be paid`
+
 ### Requirement: Локальный профиль по умолчанию бесплатный
 Загрузка конфига SHALL завершаться ошибкой, если после слияния слоёв `default_local` называет профиль платной полосы: прогон отправил бы ему весь рой, минуя бюджет платных вызовов.
 
@@ -180,3 +184,22 @@
 #### Scenario: Профиля нет
 - **WHEN** `default_local` называет профиль, которого нет ни в одном слое
 - **THEN** загрузка MUST пройти
+
+### Requirement: Адрес стенда без учётных данных
+Загрузка конфига SHALL завершаться ошибкой с именем профиля, если его `base_url` содержит имя пользователя или пароль либо он не является адресом `http` или `https` с хостом. Ни адрес, ни его части в сообщение SHALL NOT попадать.
+
+#### Scenario: Пароль в адресе
+- **WHEN** профиль `basalt` задаёт `base_url: http://user:s3cret@stand:8004`, с исполнителем `cli` или `native`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую `s3cret`
+
+#### Scenario: Только имя или только пароль в адресе
+- **WHEN** профиль `basalt` задаёт `base_url: http://tok3n@stand:8004` или `base_url: https://:tok3n@stand`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую `tok3n`
+
+#### Scenario: Адрес не разбирается
+- **WHEN** профиль `basalt` задаёт `base_url: user:s3cret@stand:8004`, `base_url: stand:8004`, `base_url: ftp://stand/`, `base_url: http:///path` или строку из одних пробелов
+- **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `base_url` и не содержащую ни `s3cret`, ни `stand`
+
+#### Scenario: Обычный адрес
+- **WHEN** профиль `basalt` задаёт `base_url: http://127.0.0.1:8004/` или не задаёт его
+- **THEN** загрузка MUST пройти, а значение MUST остаться прежним

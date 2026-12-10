@@ -112,6 +112,11 @@ type claudeEnvelope struct {
 
 // Run запускает claude -p в req.WorkDir с нужными флагами, окружением и таймаутом.
 func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, error) {
+	// Без адреса стенда claude ушёл бы на сервер Anthropic: отказ до сборки
+	// аргументов, процесс не запускается (design local-lane-edges §3).
+	if req.Profile.Kind == config.KindLocalStand && strings.TrimSpace(req.Profile.BaseURL) == "" {
+		return ExecResult{}, fmt.Errorf("cli executor: profile has no base_url")
+	}
 	bin := e.Binary
 	if req.Profile.Program != "" {
 		bin = req.Profile.Program
@@ -193,6 +198,7 @@ var standBlankEnv = []string{
 	"CLAUDE_CODE_USE_ANTHROPIC_AWS",
 	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 	"CLAUDE_CODE_USE_GATEWAY",
+	"CLAUDE_CODE_HOST_CREDS_FILE",
 }
 
 // secretDenyRules — запреты чтения и правки файлов секретов. «//» — корень файловой
@@ -229,7 +235,9 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 		}
 		// Адрес стенда и чужие учётные данные задаются один раз и идут и в окружение
 		// процесса, и во флаг --settings: настройки claude накладываются поверх
-		// окружения (design local-lane-stays-local §1).
+		// окружения (design local-lane-stays-local §1). HOST-переменные гасят
+		// сохранённый вход в шлюз, он сильнее адреса стенда (design
+		// local-lane-edges §2).
 		pairs := [][2]string{
 			{"ANTHROPIC_BASE_URL", strings.TrimRight(req.Profile.BaseURL, "/")},
 			{"ANTHROPIC_API_KEY", "local"},
@@ -239,6 +247,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			{"ANTHROPIC_DEFAULT_HAIKU_MODEL", model},
 			{"CLAUDE_CODE_SUBAGENT_MODEL", model},
 			{"CLAUDE_CODE_MAX_CONTEXT_TOKENS", fmt.Sprintf("%d", maxCtx)},
+			{"CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"},
 		}
 		for _, name := range standBlankEnv {
 			pairs = append(pairs, [2]string{name, ""})
@@ -248,7 +257,7 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			env = append(env, p[0]+"="+p[1])
 			settingsEnv[p[0]] = p[1]
 		}
-		// Маршалифать map[string]string ошибкой нельзя.
+		// Карта строк кодируется всегда.
 		settings, _ := json.Marshal(map[string]map[string]string{"env": settingsEnv})
 		args = append(args, "--settings", string(settings))
 	} else {
