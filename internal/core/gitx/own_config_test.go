@@ -233,3 +233,26 @@ func TestRunKeepsCallerConfig(t *testing.T) {
 		t.Fatalf("окружение вызывающего: %q", res.Stdout)
 	}
 }
+
+// Переменные GIT_*_PATHSPECS меняют смысл путей «:/» и «:(literal)»: с ними проверка
+// отслеживаемого конфига молча не находила его, а чтение из индекса — файла.
+func TestOwnGitIgnoresPathspecEnv(t *testing.T) {
+	for _, name := range []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"} {
+		t.Run(name, func(t *testing.T) {
+			ocUserConfig(t, "")
+			dir := ocRepo(t, map[string]string{".fibe/profiles.yaml": "profiles: {}\n"})
+			ctx := context.Background()
+			t.Setenv(name, "1")
+			if tracked, err := NewRepo(dir).TracksFibeConfig(ctx); err != nil || !tracked {
+				t.Errorf("TracksFibeConfig = %v, %v; ожидали true", tracked, err)
+			}
+			ws, err := NewRepo(dir).CreateWorkspace(ctx, WorkspaceOptions{TaskID: "p", Name: "c1", BaseCommit: "HEAD"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ws.ReadStaged(ctx, "sub/a.go"); err != nil || string(got) != ocBase {
+				t.Errorf("ReadStaged = %q, %v", got, err)
+			}
+		})
+	}
+}

@@ -11,6 +11,10 @@
 - **WHEN** задана `GIT_EXTERNAL_DIFF` или настройка `diff.noprefix=true` передана через `GIT_CONFIG_COUNT`, и выполнен тот же путь
 - **THEN** ветка MUST собраться с той же правкой
 
+#### Scenario: Смысл путей в переменных окружения
+- **WHEN** задана одна из переменных `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`, а `.fibe/profiles.yaml` репозитория отслеживается git
+- **THEN** проверка отслеживаемого конфига MUST его найти, а чтение файла из индекса рабочей копии MUST вернуть его содержимое
+
 #### Scenario: Подпись коммитов
 - **WHEN** у пользователя `commit.gpgsign=true`, а программа подписи завершается ошибкой
 - **THEN** заморозка тестов и сборка ветки MUST пройти
