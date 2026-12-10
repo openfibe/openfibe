@@ -20,6 +20,55 @@ import (
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
 
+// ownConfig — настройки git самого fibe (design own-git-config §1): вид вывода
+// diff и подписи не зависят от настроек пользователя, хуки и программы репозитория
+// не исполняются. Порядок записей важен. Строки имеют вид «имя=значение».
+var ownConfig = []string{
+	"core.hooksPath=/dev/null",
+	"core.fsmonitor=false",
+	"safe.bareRepository=explicit",
+	"commit.gpgSign=false",
+	"color.diff=false",
+	"diff.noprefix=false",
+	"diff.mnemonicPrefix=false",
+	"diff.relative=false",
+	"diff.srcPrefix=a/",
+	"diff.dstPrefix=b/",
+	"diff.context=3",
+	"diff.orderFile=/dev/null",
+}
+
+// Run запускает git самого fibe в каталоге dir: перед args ставятся -c из ownConfig,
+// настройки вызывающего в args идут после и остаются. env == nil — окружение процесса.
+// Из окружения убираются переменные GIT_*_PATHSPECS: с ними git читает pathspec
+// буквально, и проверка отслеживаемого конфига молча его не находит. Срез вызывающего
+// не меняется.
+func Run(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (proc.Result, error) {
+	if env == nil {
+		env = os.Environ()
+	}
+	env = withoutPathspecEnv(env)
+	withConfig := make([]string, 0, 2*len(ownConfig)+len(args))
+	for _, kv := range ownConfig {
+		withConfig = append(withConfig, "-c", kv)
+	}
+	withConfig = append(withConfig, args...)
+	return proc.Run(ctx, dir, env, stdin, proc.DefaultGracePeriod, "git", withConfig...)
+}
+
+// withoutPathspecEnv отбрасывает переменные вида GIT_*_PATHSPECS, возвращая новый срез.
+func withoutPathspecEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		name, _, _ := strings.Cut(e, "=")
+		if strings.HasPrefix(name, "GIT_") && strings.HasSuffix(name, "_PATHSPECS") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // Repo представляет целевой git-репозиторий. Экземпляр передаётся только по указателю
 // (мьютекс wtMu копируется вместе со структурой — go vet это проверяет).
 type Repo struct {
@@ -255,7 +304,7 @@ func (r *Repo) CommitFiles(ctx context.Context, opts CommitFilesOptions) (sha, p
 		return "", "", fmt.Errorf("git rev-parse %s: %w", opts.Name, err)
 	}
 	sha = strings.TrimSpace(string(shaRes.Stdout))
-	diffRes, err := r.git(ctx, r.Root, "diff", "--binary", parentSHA, sha)
+	diffRes, err := r.git(ctx, r.Root, "diff", "--no-ext-diff", "--no-textconv", "--binary", parentSHA, sha)
 	if err != nil {
 		return "", "", fmt.Errorf("diff %s..%s: %w (%s)", parentSHA, sha, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
@@ -377,7 +426,7 @@ func (w *Workspace) git(ctx context.Context, args ...string) (proc.Result, error
 		workTree = abs
 	}
 	env := append(os.Environ(), "GIT_DIR="+w.gitDir, "GIT_WORK_TREE="+workTree)
-	res, err := proc.Run(ctx, w.Path, env, nil, proc.DefaultGracePeriod, "git", args...)
+	res, err := Run(ctx, w.Path, env, nil, args...)
 	if err != nil && ctx.Err() == nil {
 		if checkErr := w.check(); checkErr != nil {
 			return res, checkErr
@@ -548,11 +597,11 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	diffRes, err := w.git(ctx, "diff", "--cached", w.baseSHA)
+	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
-	numRes, err := w.git(ctx, "diff", "--cached", "--numstat", w.baseSHA)
+	numRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--numstat", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
@@ -604,7 +653,7 @@ func (w *Workspace) ChangesSince(ctx context.Context, base string) (WorkspaceCha
 	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	diffRes, err := w.git(ctx, "diff", "--cached", "--name-status", "--no-renames", "-z", base)
+	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-status", "--no-renames", "-z", base)
 	if err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("list changes since %s: %w (%s)", base, err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
@@ -763,7 +812,7 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 
 	// Накладываем замороженные тесты из frozenBase, если они были незакоммичены.
 	if frozenSHA != baseSHA {
-		fDiff, err := r.git(ctx, r.Root, "diff", "--binary", baseSHA, frozenSHA)
+		fDiff, err := r.git(ctx, r.Root, "diff", "--no-ext-diff", "--no-textconv", "--binary", baseSHA, frozenSHA)
 		if err != nil {
 			return "", 0, fmt.Errorf("get frozenBase diff: %w", err)
 		}
@@ -917,9 +966,9 @@ func (r *Repo) removeWorktree(ctx context.Context, dir string) {
 }
 
 func (r *Repo) git(ctx context.Context, dir string, args ...string) (proc.Result, error) {
-	return proc.Run(ctx, dir, nil, nil, proc.DefaultGracePeriod, "git", args...)
+	return Run(ctx, dir, nil, nil, args...)
 }
 
 func (r *Repo) gitWithStdin(ctx context.Context, dir string, stdin []byte, args ...string) (proc.Result, error) {
-	return proc.Run(ctx, dir, nil, stdin, proc.DefaultGracePeriod, "git", args...)
+	return Run(ctx, dir, nil, stdin, args...)
 }

@@ -200,6 +200,11 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	// Агент работает в рабочей копии: git и go не поднимаются в репозиторий
 	// пользователя (design workspace-boundaries §2).
 	env = append(env, sandbox.HostEnv(req.WorkDir)...)
+	// В песочнице и при игноре настроек репозитория git не исполняет программы
+	// из вложенного bare-репозитория (design own-git-config §2).
+	if req.Sandbox != nil || req.IgnoreRepoSettings {
+		env = append(env, sandbox.GitGuardEnv()...)
+	}
 	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
 	if req.Profile.Kind == config.KindLocalStand {

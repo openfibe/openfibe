@@ -12,7 +12,6 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
-	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
@@ -84,7 +83,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	// 2. Ветка результата не должна существовать.
 	repo := gitx.NewRepo(spec.RepoRoot)
-	if _, sErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "show-ref", "--verify", "--quiet", "refs/heads/fibe/"+spec.TaskID); sErr == nil {
+	if _, sErr := gitx.Run(ctx, spec.RepoRoot, nil, nil, "show-ref", "--verify", "--quiet", "refs/heads/fibe/"+spec.TaskID); sErr == nil {
 		return nil, fmt.Errorf("fibe select %s: branch fibe/%s already exists", spec.TaskID, spec.TaskID)
 	}
 
@@ -92,7 +91,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if strings.TrimSpace(report.BaseSHA) == "" || strings.TrimSpace(report.FrozenSHA) == "" {
 		return nil, fmt.Errorf("fibe select %s: %s has no base_sha/frozen_sha fields — the report was created before improve-ux-and-resilience, a new fibe run is required", spec.TaskID, reportPath)
 	}
-	if _, cErr := proc.Run(ctx, spec.RepoRoot, nil, nil, proc.DefaultGracePeriod, "git", "rev-parse", "--verify", report.FrozenSHA+"^{commit}"); cErr != nil {
+	if _, cErr := gitx.Run(ctx, spec.RepoRoot, nil, nil, "rev-parse", "--verify", report.FrozenSHA+"^{commit}"); cErr != nil {
 		return nil, fmt.Errorf("fibe select %s: frozen_sha commit %s not found in the repository (possibly removed by git gc)", spec.TaskID, report.FrozenSHA)
 	}
 

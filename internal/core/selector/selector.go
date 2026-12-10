@@ -23,7 +23,6 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
-	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
@@ -348,7 +347,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		}
 		candWS[idx] = ws
 		if strings.TrimSpace(g.Representative.Patch) != "" {
-			if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(g.Representative.Patch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
+			if _, applyErr := gitx.Run(ctx, ws.Path, nil, []byte(g.Representative.Patch), "apply", "--whitespace=nowarn"); applyErr != nil {
 				return nil, fmt.Errorf("apply patch of c%d for probe evaluation: %w", idx, applyErr)
 			}
 		}
