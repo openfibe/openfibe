@@ -7,8 +7,8 @@
 
 ## 1а. Круг правок по ревью `02b5f1d`
 
-- [ ] 1.3 Патч и счёт строк — между базой и деревом `git write-tree`, без `--cached` (design)
-- [ ] 1.4 Замороженный тест зелёный: `internal/core/gitx/base_attributes_fix1_test.go`
+- [x] 1.3 Патч и счёт строк — между базой и деревом `git write-tree`, без `--cached` (design)
+- [x] 1.4 Замороженный тест зелёный: `internal/core/gitx/base_attributes_fix1_test.go`
 
 ## 2. Документы
 

@@ -726,14 +726,22 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
+	// Индекс записываем деревом: --cached ради скорости читает файл с диска, а не
+	// из индекса, и eol/filter кандидата видит по старым атрибутам (design
+	// diff-base-attributes «Почему не --cached»).
+	treeRes, err := w.git(ctx, "write-tree")
+	if err != nil {
+		return DiffInfo{}, fmt.Errorf("git write-tree in working copy: %w (%s)", err, strings.TrimSpace(string(treeRes.Stderr)))
+	}
+	tree := strings.TrimSpace(string(treeRes.Stdout))
 	// --binary: без него патч двоичного файла неприменим, а атрибут -diff лишает
 	// текстовый дифф файл из go.sum. attr.tree: атрибуты патча берутся из базового
 	// коммита копии — .gitattributes кандидата не прячет код (design diff-base-attributes).
-	diffRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--cached", w.baseSHA)
+	diffRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--binary", w.baseSHA, tree)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}
-	numRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--cached", "--numstat", w.baseSHA)
+	numRes, err := w.git(ctx, "-c", "attr.tree="+w.baseSHA, "diff", "--no-ext-diff", "--no-textconv", "--numstat", w.baseSHA, tree)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
