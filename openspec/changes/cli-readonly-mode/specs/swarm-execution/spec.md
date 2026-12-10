@@ -5,8 +5,8 @@
 
 #### Scenario: Режим только чтения
 - **WHEN** исполнитель `cli` получает запрос режима `readonly` на локальном или платном профиле, с песочницей или без неё
-- **THEN** аргументы `claude` MUST содержать ровно один `--permission-mode`, и его значение MUST быть `default`
+- **THEN** аргументы `claude` MUST содержать ровно один `--permission-mode` — отдельным аргументом до `--allowedTools`, — и его значение MUST быть `default`
 
 #### Scenario: Пишущие режимы
 - **WHEN** исполнитель `cli` получает запрос режима `implement` или `test_only` на локальном или платном профиле, с песочницей или без неё
-- **THEN** аргументы `claude` MUST содержать ровно один `--permission-mode`, и его значение MUST быть `acceptEdits`
+- **THEN** аргументы `claude` MUST содержать ровно один `--permission-mode` — отдельным аргументом до `--allowedTools`, — и его значение MUST быть `acceptEdits`
