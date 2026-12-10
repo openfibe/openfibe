@@ -2,8 +2,8 @@
 
 ## 1. Окружение
 
-- [ ] 1.1 `cmd/fibe/git_env.go`: `repoGitEnv`, `dropRepoGitEnv`; вызов первой строкой `main()` (design)
-- [ ] 1.2 Замороженный тест зелёный: `cmd/fibe/git_env_test.go`
+- [x] 1.1 `cmd/fibe/git_env.go`: `repoGitEnv`, `dropRepoGitEnv`; вызов первой строкой `main()` (design)
+- [x] 1.2 Замороженный тест зелёный: `cmd/fibe/git_env_test.go`
 
 ## 2. Документы
 
