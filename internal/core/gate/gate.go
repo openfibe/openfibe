@@ -121,7 +121,9 @@ func VerifyManifest(dir string, m *Manifest) ([]string, error) {
 		// Stat, а не Lstat: ссылка на файл с тем же содержимым допустима.
 		fi, statErr := os.Stat(full)
 		if statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) || errors.Is(statErr, syscall.ELOOP) {
+			// Отказ по правам — закрытый каталог пути, ENAMETOOLONG — ссылка
+			// с именем за предел: до файла не добраться, файл изменён.
+			if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, os.ErrPermission) || errors.Is(statErr, syscall.ENOTDIR) || errors.Is(statErr, syscall.ELOOP) || errors.Is(statErr, syscall.ENAMETOOLONG) {
 				tampered = append(tampered, rel)
 				continue
 			}
