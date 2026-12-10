@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -74,23 +73,6 @@ func HostEnv(dir string) []string {
 		env = append(env, "GOWORK=off")
 	}
 	return env
-}
-
-// GitGuardEnv — настройки git для окружения процесса claude (design own-git-config §2):
-// закоммиченный каталог, похожий на bare-репозиторий, — отказ, а не исполнение
-// программы из его config. Номер n берётся из GIT_CONFIG_COUNT окружения fibe
-// (пусто, не число или отрицательное — 0): настройки, переданные пользователем
-// этим же способом, остаются.
-func GitGuardEnv() []string {
-	n := 0
-	if cur, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT")); err == nil && cur > 0 {
-		n = cur
-	}
-	return []string{
-		"GIT_CONFIG_COUNT=" + strconv.Itoa(n+1),
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.bareRepository", n),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=explicit", n),
-	}
 }
 
 // GoWorkAbove — есть ли go.work в одном из каталогов ВЫШЕ dir. Перебор идёт

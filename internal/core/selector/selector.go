@@ -632,7 +632,8 @@ func buildJudgePrompt(opts JudgeOptions, wsPath string) string {
 	}
 
 	for _, g := range opts.Groups {
-		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, g.Representative.Patch))
+		// Двоичное содержимое патча в платный запрос не уходит (design own-git-config §2а).
+		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, gitx.TextPatch(g.Representative.Patch)))
 	}
 
 	sb.WriteString("Пиши `summary` и `defects` по-русски; `verdict`, `winner`, `status` — значения схемы, не переводи их.\n")

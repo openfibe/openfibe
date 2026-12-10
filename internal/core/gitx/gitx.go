@@ -40,33 +40,161 @@ var ownConfig = []string{
 
 // Run запускает git самого fibe в каталоге dir: перед args ставятся -c из ownConfig,
 // настройки вызывающего в args идут после и остаются. env == nil — окружение процесса.
-// Из окружения убираются переменные GIT_*_PATHSPECS: с ними git читает pathspec
-// буквально, и проверка отслеживаемого конфига молча его не находит. Срез вызывающего
-// не меняется.
+// Хуки, заданные прямо в настройках (git 2.54), отключаются через GIT_CONFIG_KEY_n:
+// ошибка их чтения — ошибка Run с результатом вызова git, команда не запускается.
 func Run(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (proc.Result, error) {
 	if env == nil {
 		env = os.Environ()
 	}
-	env = withoutPathspecEnv(env)
+	env = safeEnv(env, dir)
+	hooks, res, err := listHooks(ctx, dir, env)
+	if err != nil {
+		return res, fmt.Errorf("list hooks in git config: %w", err)
+	}
+	env = withConfigPairs(env, disabledHookPairs(hooks))
 	withConfig := make([]string, 0, 2*len(ownConfig)+len(args))
 	for _, kv := range ownConfig {
 		withConfig = append(withConfig, "-c", kv)
 	}
 	withConfig = append(withConfig, args...)
-	return proc.Run(ctx, dir, env, stdin, proc.DefaultGracePeriod, "git", withConfig...)
+	return rawGit(ctx, dir, env, stdin, withConfig...)
 }
 
-// withoutPathspecEnv отбрасывает переменные вида GIT_*_PATHSPECS, возвращая новый срез.
-func withoutPathspecEnv(env []string) []string {
-	out := make([]string, 0, len(env))
+// rawGit — единственное место кода с вызовом proc.Run для git.
+func rawGit(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, dir, env, stdin, proc.DefaultGracePeriod, "git", args...)
+}
+
+// safeEnv отбрасывает переменные вида GIT_*_PATHSPECS (с ними git читает pathspec
+// буквально, и проверка отслеживаемого конфига молча его не находит), GIT_DIFF_OPTS
+// (она сильнее diff.context) и прежний PWD; в конец добавляет PWD=<абсолютный dir>.
+// Срез вызывающего не меняется.
+func safeEnv(env []string, dir string) []string {
+	out := make([]string, 0, len(env)+1)
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
+		if name == "GIT_DIFF_OPTS" || name == "PWD" {
+			continue
+		}
 		if strings.HasPrefix(name, "GIT_") && strings.HasSuffix(name, "_PATHSPECS") {
 			continue
 		}
 		out = append(out, e)
 	}
-	return out
+	abs, aErr := filepath.Abs(dir)
+	if aErr != nil {
+		abs = dir
+	}
+	return append(out, "PWD="+abs)
+}
+
+// listHooks читает в dir имена настроек хуков из config: вывод git config —
+// имена настроек, каждое заканчивается нулевым байтом; hook.<имя>.event превращается
+// в hook.<имя>.enabled (отрезается только последнее .event: в имени хука бывают
+// точки, пробелы и =). Код выхода 1 при живом контексте — хуков нет. Второй результат —
+// proc.Result вызова: у вызывающего есть Stderr git.
+func listHooks(ctx context.Context, dir string, env []string) ([]string, proc.Result, error) {
+	res, err := rawGit(ctx, dir, env, nil, "config", "--null", "--name-only", "--get-regexp", `^hook\..*\.event$`)
+	if err != nil {
+		if res.ExitCode == 1 && ctx.Err() == nil {
+			return nil, res, nil
+		}
+		return nil, res, err
+	}
+	var out []string
+	for _, name := range strings.Split(string(res.Stdout), "\x00") {
+		if name == "" {
+			continue
+		}
+		hook, _ := strings.CutSuffix(name, ".event")
+		out = append(out, hook+".enabled")
+	}
+	return out, res, nil
+}
+
+// disabledHookPairs — пары настройка=false для отключения хуков из настроек.
+func disabledHookPairs(hooks []string) [][2]string {
+	pairs := make([][2]string, 0, len(hooks))
+	for _, h := range hooks {
+		pairs = append(pairs, [2]string{h, "false"})
+	}
+	return pairs
+}
+
+// withConfigPairs дописывает в окружение пары GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n,
+// в конце — новая GIT_CONFIG_COUNT. Номер n начинается со значения последней
+// GIT_CONFIG_COUNT в окружении (нет, пусто, не число, отрицательное — 0): настройки
+// пользователя, переданные им же, не затираются. Пустой список — окружение не меняется.
+func withConfigPairs(env []string, pairs [][2]string) []string {
+	if len(pairs) == 0 {
+		return env
+	}
+	n := 0
+	for _, e := range env {
+		name, val, ok := strings.Cut(e, "=")
+		if name != "GIT_CONFIG_COUNT" || !ok {
+			continue
+		}
+		if cur, cErr := strconv.Atoi(val); cErr == nil && cur >= 0 {
+			n = cur
+		} else {
+			n = 0
+		}
+	}
+	out := make([]string, 0, len(env)+2*len(pairs)+1)
+	out = append(out, env...)
+	for i, p := range pairs {
+		out = append(out, "GIT_CONFIG_KEY_"+strconv.Itoa(n+i)+"="+p[0])
+		out = append(out, "GIT_CONFIG_VALUE_"+strconv.Itoa(n+i)+"="+p[1])
+	}
+	return append(out, "GIT_CONFIG_COUNT="+strconv.Itoa(n+len(pairs)))
+}
+
+// GuardEnv дополняет окружение env настройками git, которые не дают чужому процессу
+// исполнять программы рабочей копии (design own-git-config §2): safe.bareRepository,
+// core.hooksPath, core.fsmonitor и хуки из настроек. Переменные не убирает и PWD
+// не добавляет — это делает только Run. Срез вызывающего не меняется. Ошибка чтения
+// настроек содержит текст git.
+func GuardEnv(ctx context.Context, dir string, env []string) ([]string, error) {
+	if env == nil {
+		env = os.Environ()
+	}
+	hooks, res, err := listHooks(ctx, dir, env)
+	if err != nil {
+		return nil, fmt.Errorf("%w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	pairs := [][2]string{
+		{"safe.bareRepository", "explicit"},
+		{"core.hooksPath", "/dev/null"},
+		{"core.fsmonitor", "false"},
+	}
+	pairs = append(pairs, disabledHookPairs(hooks)...)
+	return withConfigPairs(env, pairs), nil
+}
+
+// TextPatch заменяет содержимое двоичных файлов патча строкой «(binary content
+// omitted)»: после строки, целиком равной «GIT binary patch» (она остаётся), строки
+// до следующей «diff --git » заменяются ею; патч без такой строки — как есть.
+func TextPatch(patch string) string {
+	const marker = "GIT binary patch"
+	if !strings.Contains(patch, marker) {
+		return patch
+	}
+	lines := strings.Split(patch, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		out = append(out, lines[i])
+		if lines[i] != marker {
+			continue
+		}
+		j := i + 1
+		for j < len(lines) && !strings.HasPrefix(lines[j], "diff --git ") {
+			j++
+		}
+		out = append(out, "(binary content omitted)")
+		i = j - 1
+	}
+	return strings.Join(out, "\n")
 }
 
 // Repo представляет целевой git-репозиторий. Экземпляр передаётся только по указателю
@@ -597,7 +725,9 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 	if res, err := w.git(ctx, "add", "-A"); err != nil {
 		return DiffInfo{}, fmt.Errorf("git add in working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--cached", w.baseSHA)
+	// --binary: без него патч двоичного файла неприменим, а атрибут -diff лишает
+	// текстовый дифф файл из go.sum.
+	diffRes, err := w.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--cached", w.baseSHA)
 	if err != nil {
 		return DiffInfo{}, fmt.Errorf("git diff in working copy: %w (%s)", err, strings.TrimSpace(string(diffRes.Stderr)))
 	}

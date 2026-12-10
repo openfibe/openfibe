@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
@@ -118,6 +119,16 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 
 	args, env := e.buildInvocation(req)
 
+	// Песочница или игнор настроек репозитория: git, который запускает claude,
+	// не исполняет программы рабочей копии (design own-git-config §2).
+	if req.Sandbox != nil || req.IgnoreRepoSettings {
+		guarded, gErr := gitx.GuardEnv(ctx, req.WorkDir, env)
+		if gErr != nil {
+			return ExecResult{}, fmt.Errorf("prepare git settings for %s: %w", bin, gErr)
+		}
+		env = guarded
+	}
+
 	runCtx := ctx
 	var cancel context.CancelFunc
 	timeout := req.Timeout
@@ -200,11 +211,6 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	// Агент работает в рабочей копии: git и go не поднимаются в репозиторий
 	// пользователя (design workspace-boundaries §2).
 	env = append(env, sandbox.HostEnv(req.WorkDir)...)
-	// В песочнице и при игноре настроек репозитория git не исполняет программы
-	// из вложенного bare-репозитория (design own-git-config §2).
-	if req.Sandbox != nil || req.IgnoreRepoSettings {
-		env = append(env, sandbox.GitGuardEnv()...)
-	}
 	env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
 	if req.Profile.Kind == config.KindLocalStand {
