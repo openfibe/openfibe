@@ -9,6 +9,12 @@
 - [x] 1.5 Флаги подмодулей у команд `diff` рабочей копии (design §5)
 - [x] 1.6 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_test.go`, `internal/core/swarm/exact_tree_test.go`, `internal/core/gitx/diff_edges_test.go`
 
+### Круг fix1 (ревью `c59043e`)
+
+- [ ] 1.7 `addPaths`: ссылка раскрывается, чужой регистр — ошибка (design §3)
+- [ ] 1.8 `snapshotTree`: шаги 6 и 7 (design §1)
+- [ ] 1.9 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix1_test.go`
+
 ## 2. Документы
 
 - [ ] 2.1 `DECISIONS.md`, архив change'а (оркестратор, после слияния)

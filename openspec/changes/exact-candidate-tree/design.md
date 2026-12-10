@@ -9,8 +9,10 @@
 3. в `r.Root`: `config --get core.autocrlf`; задана — в `dst`: `config core.autocrlf <значение>`; код выхода 1 — не задана, любой другой отказ — ошибка;
 4. в `r.Root`: `pack-objects --revs --stdout -q`, на входе строка с деревом; вывод — на вход `index-pack --stdin` в `dst`. На входе дерево, а не коммит: иначе в снимок попала бы история;
 5. в `dst`: `read-tree <дерево>`;
-6. в `r.Root`: `checkout-index -a` с `GIT_INDEX_FILE=<dst>/.git/index` и `GIT_WORK_TREE=<dst>` в окружении — файлы раскладываются по индексу снимка, а фильтры и их служебный каталог — пользователя;
-7. в `dst`: `add -u`. Обычно ничего не меняет. Файл, чей фильтр задан только в `.git/config` пользователя, входит в базу снимка развёрнутым, а не становится правкой каждого кандидата.
+6. в `r.Root`: `checkout-index -a -f` (`-f` — для имён, различающихся только регистром) с `GIT_INDEX_FILE=<dst>/.git/index` и `GIT_WORK_TREE=<dst>` в окружении — файлы раскладываются по индексу снимка, а фильтры и их служебный каталог — пользователя;
+7. файлы, которые изменёнными считает снимок, но не репозиторий пользователя, добавляются в индекс снимка: их фильтр или атрибут снимок не знает, и иначе они стали бы правкой каждого кандидата. Оба списка даёт `-c diff.autoRefreshIndex=true diff --no-ext-diff --no-textconv --ignore-submodules=all --name-only -z --`: первый — в `r.Root` с окружением шага 6 и `-c core.splitIndex=false` (иначе git положил бы общую часть индекса снимка в `.git` пользователя), второй — в `dst`. Разность непуста — `--literal-pathspecs add -u --pathspec-from-file=- --pathspec-file-nul`.
+
+Просто `add -u` нельзя: файл, закоммиченный с CRLF до появления `text`, он записал бы в базу снимка с LF, и патч победителя не лёг бы на ветку. Такой файл изменённым считает и репозиторий пользователя, поэтому он остаётся как в базе.
 
 `TaskSnapshot` после `snapshotTree` пишет файлы `overlayPaths`, как сейчас, и добавляет их через `addPaths` (§3); список пуст — `addPaths` не вызывается.
 
@@ -29,7 +31,9 @@
 
 ## §3 Названные файлы
 
-`Repo.addPaths(ctx, dir, paths []string) (proc.Result, error)` — `--literal-pathspecs add -f -- <пути>`. Вместо `add -A` его зовут `PrepareFrozenBase` (пути после `filepath.Clean` и приведения к корню), `CommitFiles` и `TaskSnapshot`. Буквальные имена — потому что `:x.txt` или `[a].txt` git иначе читает как шаблон.
+`Repo.addPaths(ctx, dir, paths []string) (proc.Result, error)` — `--literal-pathspecs add -f -- <пути>`. Вместо `add -A` его зовут `PrepareFrozenBase` (пути после `filepath.Clean` и приведения к корню), `CommitFiles` и `TaskSnapshot`. Перед добавлением каждый путь раскрывается через `filepath.EvalSymlinks`: запись прошла сквозь ссылку, и изменился файл, на который она ведёт; путь за пределами `dir` — ошибка. После добавления — `--literal-pathspecs ls-files --error-unmatch -- <пути>`: о пути, который git знает в другом регистре, `add` молчит.
+
+Буквальные имена — потому что `:x.txt` или `[a].txt` git иначе читает как шаблон.
 
 `PrepareFrozenBase` решает, есть ли что коммитить, по `diff --no-ext-diff --no-textconv --cached --name-only HEAD --`, а не по `status`: файл, который git считает изменённым из-за атрибутов, в индекс не попал, и коммит был бы пустым.
 
