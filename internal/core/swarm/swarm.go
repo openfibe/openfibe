@@ -380,6 +380,14 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 			cand.GateOutput = err.Error()
 			return cand, nil
 		}
+		// Отказ git в целой копии при снятии диффа — тоже дисквалификация
+		// кандидата, а не ошибка роя (design candidate-diff-failure §3):
+		// данные о работе исполнителя сохраняются, рой продолжается.
+		if errors.Is(err, gitx.ErrDiffFailed) {
+			cand.DQ = gate.DQDiffFailed
+			cand.GateOutput = err.Error()
+			return cand, nil
+		}
 		return cand, fmt.Errorf("take diff of %s: %w", name, err)
 	}
 	cand.Patch = diff.Patch
