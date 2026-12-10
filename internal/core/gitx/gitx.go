@@ -123,7 +123,8 @@ func disabledHookPairs(hooks []string) [][2]string {
 
 // withConfigPairs дописывает в окружение пары GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n,
 // в конце — новая GIT_CONFIG_COUNT. Номер n начинается со значения последней
-// GIT_CONFIG_COUNT в окружении (нет, пусто, не число, отрицательное — 0): настройки
+// GIT_CONFIG_COUNT в окружении: пробелы по краям не в счёт (git их принимает);
+// переменной нет, она пуста, не число или отрицательное — 0. Настройки
 // пользователя, переданные им же, не затираются. Пустой список — окружение не меняется.
 func withConfigPairs(env []string, pairs [][2]string) []string {
 	if len(pairs) == 0 {
@@ -135,7 +136,7 @@ func withConfigPairs(env []string, pairs [][2]string) []string {
 		if name != "GIT_CONFIG_COUNT" || !ok {
 			continue
 		}
-		if cur, cErr := strconv.Atoi(val); cErr == nil && cur >= 0 {
+		if cur, cErr := strconv.Atoi(strings.TrimSpace(val)); cErr == nil && cur >= 0 {
 			n = cur
 		} else {
 			n = 0

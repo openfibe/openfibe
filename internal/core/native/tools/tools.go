@@ -1032,7 +1032,8 @@ func goFlagName(w string) string {
 
 // hasDangerousFlags отклоняет флаги разрешённых команд, которые исполняют
 // программы, пишут файлы или переходят по ссылкам: find -exec/-delete,
-// rg --pre*/--follow, git --output*, grep -R/-S, у go — env/clean/doc.
+// rg --pre*/--follow, git --output*/--ext-diff/--textconv, grep -R/-S,
+// у go — env/clean/doc. У git отказ всегда: и на машине, и в песочнице.
 func hasDangerousFlags(words []string) bool {
 	switch words[0] {
 	case "go":
@@ -1063,9 +1064,13 @@ func hasDangerousFlags(words []string) bool {
 		})
 	case "git":
 		// --no-index сравнивает файлы мимо индекса: незакоммиченные секреты
-		// из каталога попали бы в вывод.
+		// из каталога попали бы в вывод. --ext-diff и --textconv вернули бы
+		// программы из настроек пользователя: последний флаг у git побеждает
+		// (design own-git-config §2); --no-ext-diff, --no-textconv и --text
+		// разрешены — сверяется начало слова.
 		return slices.ContainsFunc(words[1:], func(w string) bool {
-			return strings.HasPrefix(w, "--output") || w == "--no-index"
+			return strings.HasPrefix(w, "--output") || w == "--no-index" ||
+				strings.HasPrefix(w, "--ext-diff") || strings.HasPrefix(w, "--textconv")
 		})
 	}
 	return false
