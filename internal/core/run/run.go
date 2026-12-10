@@ -1314,7 +1314,11 @@ func saveJoin(save func(*RunReport) error, report *RunReport, err error) error {
 // исход прогона (design keep-probe-files §2).
 func saveProbeFiles(runDir string, pm *selector.ProbeMatrix) {
 	root := filepath.Join(runDir, "probes")
-	_ = os.RemoveAll(root)
+	// Старый каталог не удалён (закрыт или это ссылка на чужой) — не пишем:
+	// зонды нового прогона не должны лечь в чужой каталог.
+	if err := os.RemoveAll(root); err != nil {
+		return
+	}
 	for rel, data := range pm.Sources {
 		target := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

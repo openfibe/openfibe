@@ -4,7 +4,7 @@ import "os"
 
 // repoGitEnv — переменные git, указывающие на конкретный репозиторий:
 // git rev-parse --local-env-vars без GIT_CONFIG_PARAMETERS и GIT_CONFIG_COUNT,
-// с добавленными GIT_NAMESPACE и GIT_QUARANTINE_PATH (design).
+// с добавленными GIT_NAMESPACE, GIT_QUARANTINE_PATH и GIT_REFERENCE_BACKEND (design).
 var repoGitEnv = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 	"GIT_COMMON_DIR",
@@ -18,6 +18,7 @@ var repoGitEnv = []string{
 	"GIT_OBJECT_DIRECTORY",
 	"GIT_PREFIX",
 	"GIT_QUARANTINE_PATH",
+	"GIT_REFERENCE_BACKEND",
 	"GIT_REPLACE_REF_BASE",
 	"GIT_SHALLOW_FILE",
 	"GIT_WORK_TREE",
