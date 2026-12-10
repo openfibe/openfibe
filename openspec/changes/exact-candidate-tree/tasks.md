@@ -20,6 +20,12 @@
 - [x] 1.10 `snapshotTree`, шаг 7: у `diff` в репозитории пользователя своя копия индекса (design §1)
 - [x] 1.11 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix2_test.go`
 
+### Круг fix3 (ревью `6faa871`)
+
+- [ ] 1.12 `Workspace.checkFilters` и её вызов в `Workspace.Diff` изолированного снимка (design §1)
+- [ ] 1.13 `CreateResultBranch`: зонд проходит фильтр (design §2)
+- [ ] 1.14 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix3_test.go` и `exact_tree_fix2_test.go`
+
 ## 2. Документы
 
 - [ ] 2.1 `DECISIONS.md`, архив change'а (оркестратор, после слияния)

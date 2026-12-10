@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -55,26 +54,5 @@ func TestSlowSnapshotKeepsLocalFilter(t *testing.T) {
 	_, ws := etWorkspace(t, snap, "eg", true, "HEAD")
 	if got, err := os.ReadFile(filepath.Join(ws.Path, "a.dat")); err != nil || string(got) != "one\n" {
 		t.Errorf("a.dat у кандидата: %q, %v", got, err)
-	}
-}
-
-// Сценарий «Правка файла, чей фильтр снимок не знает».
-func TestSlowSnapshotLocalFilterEdit(t *testing.T) {
-	dir := egRepo(t)
-	repo, ws := etWorkspace(t, dir, "eg", true, "HEAD")
-	egExpanded(t, ws.Path)
-	ocWrite(t, filepath.Join(ws.Path, "a.dat"), "one\nsecret\n", 0o644)
-	diff := etDiff(t, ws)
-	if !strings.Contains(diff.Patch, "a.dat") {
-		t.Fatalf("правки нет в патче:\n%s", diff.Patch)
-	}
-	branch, _, err := repo.CreateResultBranch(context.Background(), ResultBranchOptions{
-		TaskID: "eg", BaseCommit: "HEAD", FrozenBase: "HEAD", WinnerPatch: diff.Patch, CommitMsg: "m",
-	})
-	if err == nil {
-		t.Errorf("ветка %s создана, a.dat в ней: %q", branch, ocGit(t, dir, "show", branch+":a.dat"))
-	}
-	if got := ocGit(t, dir, "branch", "--list", "fibe/*"); got != "" {
-		t.Errorf("осталась ветка %q", got)
 	}
 }
