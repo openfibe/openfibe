@@ -140,6 +140,7 @@ func TestHookGitEnvKeepsUserSettings(t *testing.T) {
 	want := map[string]string{
 		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_PARAMETERS": "'user.name'='параметр'", "GIT_CONFIG_COUNT": "1",
 		"GIT_CONFIG_KEY_0": "user.email", "GIT_CONFIG_VALUE_0": "u@example.invalid", "GIT_AUTHOR_NAME": "автор",
+		"GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
 	}
 	var env []string
 	for n, v := range want {
