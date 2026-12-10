@@ -80,6 +80,11 @@ gate logs and `report.json`. A human reviews and merges the branch. `fibe` makes
 these commits without your git hooks and without a signature: if your repository needs
 either, commit the result again yourself before you merge it.
 
+You can start `fibe` from a git hook or a git alias. It finds the repository by the current
+directory and ignores the repository address that git passes in the environment (`GIT_DIR`,
+`GIT_INDEX_FILE` and similar), so neither the swarm nor your tests touch your index. A
+repository that is set only through `GIT_DIR`, without a `.git`, is not supported.
+
 ## Commands
 
 | Command | What it does |
