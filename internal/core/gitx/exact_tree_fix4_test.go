@@ -3,6 +3,7 @@ package gitx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,14 +62,14 @@ func TestSnapshotRefusesDottedFilterName(t *testing.T) {
 	}
 }
 
-// Список фильтров читается одним вызовом git на весь дифф: у платного
+// Число вызовов git от числа файлов не зависит: у платного
 // кандидата на дифф 30 секунд, и вызовы на каждый файл его съедали.
 func TestSnapshotFilterConfigReadOnce(t *testing.T) {
 	ocUserConfig(t, ehUser+"[filter \"other\"]\n\tclean = cat\n")
 	dir := ocRepo(t, map[string]string{".gitattributes": "*.dat filter=none\n", "x.go": "package x\n"})
 	_, ws := etWorkspace(t, dir, "ei", true, "HEAD")
-	for _, name := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
-		ocWrite(t, filepath.Join(ws.Path, name+".dat"), "two\n", 0o644)
+	for i := range 40 {
+		ocWrite(t, filepath.Join(ws.Path, fmt.Sprintf("%d.dat", i)), "two\n", 0o644)
 	}
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
@@ -77,7 +78,7 @@ func TestSnapshotFilterConfigReadOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(out), "filter"); n == 0 || n > 4 {
+	if n := strings.Count(string(out), "filter"); n == 0 || n > 20 {
 		t.Errorf("вызовов git с filter: %d\n%s", n, out)
 	}
 }

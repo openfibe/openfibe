@@ -31,6 +31,12 @@
 - [x] 1.15 `Workspace.checkFilters` отказывает по любому действующему фильтру пользователя; `configGet` и `checkAttrNames` удалены (design §1, «Файл под фильтром»)
 - [x] 1.16 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix4_test.go` и `exact_tree_fix3_test.go`
 
+### Круг fix5 (ревью `fa8e49d`)
+
+- [ ] 1.17 `Workspace.restoreUntouched` и `blobID`: файл, байты которого равны базе, в дифф не попадает (design §1, «Нетронутый файл»)
+- [ ] 1.18 `filteredPaths`; `Workspace.checkFilters`: три взгляда (design §1, «Файл под фильтром»)
+- [ ] 1.19 Замороженные тесты зелёные: `internal/core/gitx/exact_tree_fix5_test.go` и прежние
+
 ## 2. Документы
 
 - [ ] 2.1 `DECISIONS.md`, архив change'а (оркестратор, после слияния)
