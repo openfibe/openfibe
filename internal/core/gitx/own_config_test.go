@@ -91,11 +91,14 @@ func ocCycle(t *testing.T, root string) {
 		if got := ocGit(t, root, "show", "fibe/"+id+":sub/a.go"); got != strings.TrimSpace(ocFixed) {
 			t.Errorf("%s: в ветке не та правка: %q", id, got)
 		}
+		if got := ocGit(t, root, "show", "fibe/"+id+":a_test.go"); got != "package a" {
+			t.Errorf("%s: в ветке не тот замороженный тест: %q", id, got)
+		}
 		// Патч читают судья и git apply: вид заголовка обычный.
 		if !strings.Contains(diff.Patch, "diff --git a/sub/a.go b/sub/a.go\n") {
 			t.Errorf("%s: заголовок патча: %.80q", id, diff.Patch)
 		}
-		if diff.DiffLines != 4 {
+		if !strings.Contains(diff.Patch, "GIT binary patch") && diff.DiffLines != 4 {
 			t.Errorf("%s: DiffLines = %d, ожидали 4", id, diff.DiffLines)
 		}
 	}
@@ -104,6 +107,8 @@ func ocCycle(t *testing.T, root string) {
 func TestOwnGitIgnoresUserConfig(t *testing.T) {
 	attrs := filepath.Join(t.TempDir(), "attributes")
 	ocWrite(t, attrs, "*.go diff=up\n", 0o644)
+	noDiff := filepath.Join(t.TempDir(), "nodiff")
+	ocWrite(t, noDiff, "*.go -diff\n", 0o644)
 	hooks := t.TempDir()
 	ocWrite(t, filepath.Join(hooks, "commit-msg"), "#!/bin/sh\nexit 1\n", 0o755)
 	for _, tc := range []struct{ name, config string }{
@@ -119,6 +124,9 @@ func TestOwnGitIgnoresUserConfig(t *testing.T) {
 		{"textconv", "[diff \"up\"]\n\ttextconv = tr a-z A-Z <\n[core]\n\tattributesFile = " + attrs + "\n"},
 		{"commit.gpgsign", "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n"},
 		{"core.hooksPath", "[core]\n\thooksPath = " + hooks + "\n"},
+		{"хук из настроек", "[hook \"lint\"]\n\tevent = pre-commit\n\tevent = commit-msg\n\tcommand = exit 1\n"},
+		{"атрибут -diff", "[core]\n\tattributesFile = " + noDiff + "\n"},
+		{"diff.<драйвер>.binary", "[diff \"up\"]\n\tbinary = true\n[core]\n\tattributesFile = " + attrs + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := ocRepo(t, nil)
@@ -132,6 +140,7 @@ func TestOwnGitIgnoresUserConfig(t *testing.T) {
 func TestOwnGitIgnoresExternalDiffEnv(t *testing.T) {
 	dir := ocRepo(t, nil)
 	t.Setenv("GIT_EXTERNAL_DIFF", "echo EXTERNAL")
+	t.Setenv("GIT_DIFF_OPTS", "-u0")
 	ocCycle(t, dir)
 }
 
@@ -228,8 +237,8 @@ func TestRunKeepsCallerConfig(t *testing.T) {
 	if err != nil || len(strings.TrimSpace(string(res.Stdout))) < 40 {
 		t.Fatalf("stdin: %q, %v", res.Stdout, err)
 	}
-	res, err = Run(context.Background(), dir, append(os.Environ(), "GIT_AUTHOR_NAME=кто-то"), nil, "var", "GIT_AUTHOR_IDENT")
-	if err == nil && !strings.Contains(string(res.Stdout), "кто-то") {
+	res, err = Run(context.Background(), dir, append(os.Environ(), "GIT_AUTHOR_NAME=кто-то", "GIT_AUTHOR_EMAIL=k@local"), nil, "var", "GIT_AUTHOR_IDENT")
+	if err != nil || !strings.Contains(string(res.Stdout), "кто-то") {
 		t.Fatalf("окружение вызывающего: %q", res.Stdout)
 	}
 }
@@ -254,5 +263,109 @@ func TestOwnGitIgnoresPathspecEnv(t *testing.T) {
 				t.Errorf("ReadStaged = %q, %v", got, err)
 			}
 		})
+	}
+}
+
+// Хуки git 2.54 задаются прямо в настройках, core.hooksPath на них не действует.
+// Команда относительным путём — файл рабочей копии, в ветке результата — уже код кандидата.
+func TestOwnGitSkipsConfigHooks(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "ran")
+	dir := ocRepo(t, map[string]string{"lint.sh": "#!/bin/sh\necho \"$PWD\" >> '" + mark + "'\n"})
+	config := ""
+	for _, event := range []string{"pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-checkout", "post-index-change", "reference-transaction"} {
+		config += "[hook \"Имя." + event + "=x y\"]\n\tevent = " + event + "\n\tcommand = ./lint.sh\n"
+	}
+	ocUserConfig(t, config)
+	// Настройка самого пользователя в окружении не теряется и не перекрывает номера наших.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.abbrev")
+	t.Setenv("GIT_CONFIG_VALUE_0", "12")
+	ocCycle(t, dir)
+	res, err := Run(context.Background(), dir, nil, nil, "rev-parse", "--short", "HEAD")
+	if got := strings.TrimSpace(string(res.Stdout)); err != nil || len(got) != 12 {
+		t.Errorf("настройка пользователя из окружения потеряна: %q, %v", got, err)
+	}
+	if ran, err := os.ReadFile(mark); err == nil {
+		t.Fatalf("исполнились хуки из настроек:\n%s", ran)
+	}
+}
+
+// Испорченные настройки — ошибка с причиной git, а не молчаливый запуск с хуками.
+func TestOwnGitReportsBrokenConfig(t *testing.T) {
+	dir := ocRepo(t, nil)
+	ocUserConfig(t, "[broken\n")
+	res, err := Run(context.Background(), dir, nil, nil, "status")
+	if err == nil || !strings.Contains(string(res.Stderr), "config") {
+		t.Errorf("Run: %v, %q", err, res.Stderr)
+	}
+	if _, err := GuardEnv(context.Background(), dir, os.Environ()); err == nil || !strings.Contains(err.Error(), "bad config") {
+		t.Errorf("GuardEnv: %v", err)
+	}
+}
+
+// Двоичный файл и файл с атрибутом -diff из самого репозитория: патч применим.
+func TestOwnGitBinaryPatch(t *testing.T) {
+	ocUserConfig(t, "")
+	dir := ocRepo(t, map[string]string{".gitattributes": "go.sum -diff\n", "go.sum": "a v1 h1:x=\n"})
+	ctx := context.Background()
+	repo := NewRepo(dir)
+	base := ocGit(t, dir, "rev-parse", "HEAD")
+	for id, isolated := range map[string]bool{"linked": false, "snapshot": true} {
+		ws, err := repo.CreateWorkspace(ctx, WorkspaceOptions{TaskID: id, Name: "c1", BaseCommit: base, IsolatedSnapshot: isolated})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ocWrite(t, filepath.Join(ws.Path, "go.sum"), "a v1 h1:x=\nb v1 h1:y=\n", 0o644)
+		ocWrite(t, filepath.Join(ws.Path, "logo.png"), "\x89PNG\x00\x01", 0o644)
+		diff, err := ws.Diff(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := repo.CreateResultBranch(ctx, ResultBranchOptions{TaskID: id, BaseCommit: base, FrozenBase: base, WinnerPatch: diff.Patch, CommitMsg: "m"}); err != nil {
+			t.Fatalf("%s: ветка: %v\n%s", id, err, diff.Patch)
+		}
+		if got := ocGit(t, dir, "show", "fibe/"+id+":go.sum"); got != "a v1 h1:x=\nb v1 h1:y=" {
+			t.Errorf("%s: go.sum в ветке: %q", id, got)
+		}
+		if got := ocGit(t, dir, "show", "fibe/"+id+":logo.png"); got != "\x89PNG\x00\x01" {
+			t.Errorf("%s: logo.png в ветке: %q", id, got)
+		}
+	}
+}
+
+func TestTextPatch(t *testing.T) {
+	text := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-GIT binary patch\n+x\n"
+	if got := TextPatch(text); got != text {
+		t.Errorf("патч без двоичных файлов изменился: %q", got)
+	}
+	binary := "diff --git a/l.png b/l.png\nnew file mode 100644\nindex 0..1\nGIT binary patch\nliteral 5\nMcmZSECRET\n\nliteral 0\nHcmV?d00001\n\n"
+	got := TextPatch(binary + text)
+	if strings.Contains(got, "SECRET") || strings.Contains(got, "HcmV") {
+		t.Errorf("двоичное содержимое осталось: %q", got)
+	}
+	if !strings.Contains(got, "diff --git a/l.png b/l.png\nnew file mode 100644") || !strings.HasSuffix(got, text) {
+		t.Errorf("потерян заголовок или текстовая часть: %q", got)
+	}
+	if got := TextPatch(text + binary); !strings.HasPrefix(got, text) || strings.Contains(got, "SECRET") {
+		t.Errorf("двоичный файл последним: %q", got)
+	}
+}
+
+// Программы из настроек пользователя видят каталог команды, а не каталог запуска fibe.
+func TestOwnGitSetsPWD(t *testing.T) {
+	dir := ocRepo(t, nil)
+	attrs := filepath.Join(t.TempDir(), "attributes")
+	ocWrite(t, attrs, "*.env filter=env\n", 0o644)
+	ocUserConfig(t, "[core]\n\tattributesFile = "+attrs+"\n[filter \"env\"]\n\tclean = /usr/bin/env\n")
+	t.Setenv("PWD", "/shell/cwd")
+	ocWrite(t, filepath.Join(dir, "x.env"), "x\n", 0o644)
+	for name, env := range map[string][]string{"окружение процесса": nil, "своё": os.Environ()} {
+		res, err := Run(context.Background(), dir, env, nil, "hash-object", "-w", "x.env")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ocGit(t, dir, "cat-file", "blob", strings.TrimSpace(string(res.Stdout))); strings.Contains(got, "PWD=/shell/cwd") {
+			t.Errorf("%s: фильтр получил каталог запуска fibe", name)
+		}
 	}
 }

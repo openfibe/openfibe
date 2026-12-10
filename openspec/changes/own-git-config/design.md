@@ -23,17 +23,24 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, args ...st
 
 Настройки `-c`, которые ставит вызывающий (`user.name`), идут после и остаются. `-c` сильнее и файлов, и `GIT_CONFIG_COUNT` из окружения (проверено на git 2.54). Регистр в именах настроек git не различает. Git старше 2.38 не знает `safe.bareRepository` и пропускает её.
 
-Из окружения (переданного или, при `env == nil`, окружения процесса) `Run` убирает переменные вида `GIT_*_PATHSPECS`: с `GIT_LITERAL_PATHSPECS=1` git читает `:/` и `:(literal)` буквально, и проверка отслеживаемого конфига молча его не находит (ревью `f9f7806`). Срез вызывающего не меняется.
+Из окружения (переданного или, при `env == nil`, окружения процесса) `Run` убирает переменные вида `GIT_*_PATHSPECS` — с `GIT_LITERAL_PATHSPECS=1` git читает `:/` и `:(literal)` буквально, и проверка отслеживаемого конфига молча его не находит (ревью `f9f7806`) — и `GIT_DIFF_OPTS`: она сильнее `diff.context`. `PWD` ставится равным абсолютному `dir`. Срез вызывающего не меняется.
 
-Через `Run` идут `Repo.git`, `Repo.gitWithStdin`, `Workspace.git` и четыре прямых вызова: `git apply` в `swarm.go` и `selector.go`, `show-ref` и `rev-parse` в `select.go`. `proc.Run(…, "git", …)` в коде остаётся только внутри `gitx.Run`; `git` инструмента `terminal` (`internal/core/native/tools`) — команда модели, не `fibe`, он не меняется.
+**Хуки из настроек** (git 2.54 и новее, `[hook "имя"]`). Перед командой `Run` выполняет в том же каталоге и окружении `git config --null --name-only --get-regexp '^hook\..*\.event$'`; код 1 — хуков нет, другая ошибка — ошибка `Run` вида `list hooks in git config: …` с `Stderr` от git, сама команда не запускается. Для каждого имени добавляется `hook.<имя>.enabled=false`. Эти настройки идут парами `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` после переданных пользователем, а не `-c`: в имени бывает `=`. Номер `n` — значение последней `GIT_CONFIG_COUNT` в окружении; пусто, не число или отрицательное — 0.
 
-Все команды `diff` в `gitx.go` получают `--no-ext-diff --no-textconv` сразу после `diff`; `--no-ext-diff` отключает и `GIT_EXTERNAL_DIFF`.
+Через `Run` идут `Repo.git`, `Repo.gitWithStdin`, `Workspace.git` и четыре прямых вызова: `git apply` в `swarm.go` и `selector.go`, `show-ref` и `rev-parse` в `select.go`. `proc.Run(…, "git", …)` остаётся в коде один, в `gitx.go`: его зовут и `Run`, и чтение списка хуков. `git` инструмента `terminal` — команда модели, о нём §2.
 
-## §2. `claude` в песочнице
+Все команды `diff` в `gitx.go` получают `--no-ext-diff --no-textconv` сразу после `diff`; патч `Workspace.Diff` — ещё и `--binary`; `--no-ext-diff` отключает и `GIT_EXTERNAL_DIFF`.
 
-`internal/core/sandbox/sandbox.go`: `func GitGuardEnv() []string` возвращает `GIT_CONFIG_COUNT=n+1`, `GIT_CONFIG_KEY_n=safe.bareRepository`, `GIT_CONFIG_VALUE_n=explicit`, где `n` — значение `GIT_CONFIG_COUNT` в окружении `fibe`, а если оно пусто, не число или отрицательное — `0`. Так настройки, переданные пользователем этим же способом, остаются.
+## §2. `git` чужих процессов в песочнице
 
-`buildInvocation` добавляет её в конец окружения при `req.Sandbox != nil || req.IgnoreRepoSettings`, для обеих полос.
+`gitx.GuardEnv(ctx, dir, env) ([]string, error)` возвращает `env`, дополненный парами `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`: `safe.bareRepository=explicit`, `core.hooksPath=/dev/null`, `core.fsmonitor=false` и `hook.<имя>.enabled=false` для хуков из настроек (§1). Срез вызывающего не меняется. Ошибка чтения настроек — ошибка с текстом git.
+
+- `CLIExecutor.Run`: после `buildInvocation`, при `req.Sandbox != nil || req.IgnoreRepoSettings`, для обеих полос. Ошибка — `prepare git settings for <программа>: …`, процесс не запускается. `sandbox.GitGuardEnv` первого круга удаляется.
+- `terminal` (`internal/core/native/tools`): когда задана песочница, а команда — `git` (она одна остаётся на машине). У всех разрешённых подкоманд, кроме `status` (то есть у `git diff`, `git log` и `git show`), сразу после подкоманды ставятся `--no-ext-diff --no-textconv`.
+
+## §2а. Двоичное содержимое в запросах
+
+`gitx.TextPatch(patch) string`: после строки, равной `GIT binary patch`, строки до следующей `diff --git ` заменяются одной `(binary content omitted)`; патч без такой строки возвращается как есть. Применяется в `buildJudgePrompt` и `advisoryCriticPrompt`; сохраняемые и применяемые патчи остаются полными.
 
 ## §3. Тесты
 
