@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
@@ -893,6 +894,23 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		// Сеть у go выключена: добавленное в конец перекрывает окружение процесса.
 		env = append(env, goOfflineEnv...)
 		env = append(env, "GOWORK="+goWork(s.root))
+		// В песочнице на машине остаётся только git (design own-git-config §2):
+		// его окружение защищается настройками, а у подкоманд кроме status
+		// отключаются внешний дифф и textconv.
+		if s.sandboxEnv != nil {
+			guarded, gErr := gitx.GuardEnv(tctx, s.root, env)
+			if gErr != nil {
+				return errRes(fmt.Errorf("подготовка настроек git: %w", gErr))
+			}
+			env = guarded
+			if len(args) > 0 && args[0] != "status" {
+				// Вставка в копию: срез слов команды не портим.
+				newArgs := make([]string, 0, len(args)+2)
+				newArgs = append(newArgs, args[0], "--no-ext-diff", "--no-textconv")
+				newArgs = append(newArgs, args[1:]...)
+				args = newArgs
+			}
+		}
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
@@ -1014,7 +1032,8 @@ func goFlagName(w string) string {
 
 // hasDangerousFlags отклоняет флаги разрешённых команд, которые исполняют
 // программы, пишут файлы или переходят по ссылкам: find -exec/-delete,
-// rg --pre*/--follow, git --output*, grep -R/-S, у go — env/clean/doc.
+// rg --pre*/--follow, git --output*/--ext-diff/--textconv, grep -R/-S,
+// у go — env/clean/doc. У git отказ всегда: и на машине, и в песочнице.
 func hasDangerousFlags(words []string) bool {
 	switch words[0] {
 	case "go":
@@ -1045,9 +1064,13 @@ func hasDangerousFlags(words []string) bool {
 		})
 	case "git":
 		// --no-index сравнивает файлы мимо индекса: незакоммиченные секреты
-		// из каталога попали бы в вывод.
+		// из каталога попали бы в вывод. --ext-diff и --textconv вернули бы
+		// программы из настроек пользователя: последний флаг у git побеждает
+		// (design own-git-config §2); --no-ext-diff, --no-textconv и --text
+		// разрешены — сверяется начало слова.
 		return slices.ContainsFunc(words[1:], func(w string) bool {
-			return strings.HasPrefix(w, "--output") || w == "--no-index"
+			return strings.HasPrefix(w, "--output") || w == "--no-index" ||
+				strings.HasPrefix(w, "--ext-diff") || strings.HasPrefix(w, "--textconv")
 		})
 	}
 	return false

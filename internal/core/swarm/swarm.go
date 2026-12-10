@@ -15,7 +15,6 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
-	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
@@ -304,7 +303,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
 	if strings.TrimSpace(seedPatch) != "" {
-		if _, applyErr := proc.Run(ctx, ws.Path, nil, []byte(seedPatch), proc.DefaultGracePeriod, "git", "apply", "--whitespace=nowarn"); applyErr != nil {
+		if _, applyErr := gitx.Run(ctx, ws.Path, nil, []byte(seedPatch), "apply", "--whitespace=nowarn"); applyErr != nil {
 			return CandidateResult{}, fmt.Errorf("apply seed patch for %s: %w", name, applyErr)
 		}
 	}
