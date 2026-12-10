@@ -222,9 +222,8 @@ the read-only forms through by itself and rejects `--output` (checked with versi
   in a container, in a temporary working copy of `HEAD`). The paid lane also loads the
   repository's `.claude/settings.json` (hooks and permissions included) and starts the
   servers listed in its `.mcp.json`. The `cli` executor applies the `env` section of those
-  settings even in the local lane: it cannot change the model server address there, but an
-  `HTTPS_PROXY` in it still sends the requests through someone else's proxy. `--sandbox`
-  narrows this trust, see below.
+  settings even in the local lane, but there it can change neither the model server address
+  nor the proxy. `--sandbox` narrows this trust, see below.
 - **Without `--sandbox`, `claude` settings can let a read-only role write files.** The judge,
   the planner and the local critic run `claude` with `--permission-mode default`, so a
   `defaultMode` in the settings gives them nothing. Other settings still do:
@@ -250,12 +249,19 @@ the read-only forms through by itself and rejects `--output` (checked with versi
   lane of the `cli` executor sends its requests to the `base_url` of its profile: `fibe`
   overrides the address, the models, the credentials and the cloud provider switches
   (`CLAUDE_CODE_USE_BEDROCK` and the like) from your shell and from `claude` settings files.
-  A proxy from your environment is still used, and settings managed by the administrator of
-  the machine are stronger than `fibe`. **Known leak:** if you have signed in to a corporate
-  Claude gateway with `/login`, the `cli` executor sends local requests to that gateway, even
-  with `--cheap` and `--sandbox`. Use the `native` executor there.
-- **Do not put a password into `base_url`** with the `cli` executor: the address is passed on
-  the `claude` command line, and other users of the machine can see it in the process list.
+  Settings managed by the administrator of the machine are stronger than `fibe`. A proxy from
+  your shell is still used, and `NO_PROXY` for the model server must be set in the shell too:
+  in the local lane `claude` ignores the proxy variables in its settings files. A saved
+  `/login` to a corporate Claude gateway is switched off for local requests with a variable
+  that `claude` does not document (checked with 2.1.274, 2.1.312 and 2.1.322): if you use
+  such a gateway, check where the requests go after you update `claude`.
+- **`lane` is checked by name only.** A `cli_template` profile with `program: claude` must be
+  `lane: paid`. `fibe` does not recognise `claude` behind a symlink, a wrapper script or a
+  version file such as `~/.local/share/claude/versions/<version>`: with `lane: free` such a
+  profile spends money that `fibe` does not count.
+- **A user name or password in `base_url` is an error**, because the address ends up in
+  reports and in the process list. For a model server behind basic auth, use a tunnel or a
+  local proxy that adds the header.
 
 **The `--sandbox` flag** (`fibe run`, `fibe do`, `fibe bench`, `fibe doctor`)
 
