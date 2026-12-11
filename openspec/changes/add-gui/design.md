@@ -33,6 +33,7 @@
 
 ```
 internal/core/chat        сессии, цикл оркестратора, вопросы, разрешения, контекст, запуск роя
+internal/core/chat/history  хранилище диалогов sessions.db (§3.1)
 internal/core/chat/mcp    локальный MCP-сервер инструментов для claude
 internal/core/snapshot    теневой git: снимки, диф, план и исполнение отката
 internal/core/native      + поток ответа (общий клиент), + колбэк контекста
@@ -54,6 +55,7 @@ gui/                      отдельный модуль: main.go, привяз
 | Таблица | Содержание |
 |---|---|
 | `sessions` | id, репозиторий (`store.RepoKey`), название, модель, режим, ползунок, черновик, родитель, времена |
+| `turns` | сессия, номер, состояние, причина, времена |
 | `messages` | сессия, ход, порядок, роль, блоки JSON как у модели, модель, токены, `reverted_by` |
 | `compactions` | сессия, до какого сообщения, содержимое для модели |
 | `actions` | сессия, ход, инструмент, снимки до и после, `HEAD`, изменённые пути |
@@ -63,7 +65,57 @@ gui/                      отдельный модуль: main.go, привяз
 | `agents` | субагенты: ход, поручение, модель, состояние, токены, транскрипт |
 | `ui_state` | вкладки, порядок, активная, недавние проекты, последнее положение переключателя по проектам |
 
-Сообщение никогда не удаляется откатом: `reverted_by` убирает его из контекста и ленты. Поиск — `LIKE` по тексту блоков; FTS не нужен, пока диалогов сотни.
+Сообщение никогда не удаляется откатом: `reverted_by` убирает его из контекста и ленты. FTS не нужен, пока диалогов сотни: поиск — простое вхождение (§3.1).
+
+### 3.1. Пакет `internal/core/chat/history` (задача 1.2)
+
+Зависит только от стандартной библиотеки и `modernc.org/sqlite`. Схема растёт шагами миграции: версия 1 — таблицы `sessions`, `turns`, `messages`, `pending`, `compactions`; остальные таблицы добавляет следующим шагом та задача, которой они нужны. `turns` (сессия, номер, состояние, причина, времена) отделена от `messages`: прерванный ход может не иметь ни одного ответа.
+
+```go
+const SchemaVersion = 1
+var ErrSchemaTooNew, ErrNotFound, ErrTurnRunning, ErrTurnNotRunning error
+
+func DefaultPath() (string, error)                       // FIBE_SESSIONS или <home>/.local/share/fibe/sessions.db
+func Open(ctx context.Context, path string, now func() time.Time) (*Store, error) // now nil — time.Now
+func (s *Store) Close() error
+func (s *Store) Recover(ctx) (int, error)                // число ходов, ставших прерванными
+
+type Session struct { ID, Repo, Title, Model, Mode, Slider, Draft, ParentID string; CreatedAt, UpdatedAt time.Time }
+func (s *Store) CreateSession(ctx, Session) (Session, error)
+func (s *Store) Session(ctx, id string) (Session, error)
+func (s *Store) Sessions(ctx, repo, query string) ([]Session, error) // repo "" — все, query "" — без поиска
+func (s *Store) UpdateSession(ctx, Session) error        // Title, Model, Mode, Slider, Draft
+func (s *Store) DeleteSession(ctx, id string) error
+
+type TurnState string // running, done, limit, stopped, failed, interrupted: TurnRunning … TurnInterrupted
+type Turn struct { SessionID string; Number int; State TurnState; Reason string; StartedAt, EndedAt time.Time }
+func (s *Store) StartTurn(ctx, sessionID string) (Turn, error)
+func (s *Store) FinishTurn(ctx, sessionID string, number int, state TurnState, reason string) error
+func (s *Store) Turns(ctx, sessionID string) ([]Turn, error)
+
+type Message struct { ID int64; SessionID string; Turn int; Role string; Content json.RawMessage; Model string; InputTokens, CachedTokens, OutputTokens int; CreatedAt time.Time }
+func (s *Store) AppendMessage(ctx, Message) (Message, error)
+func (s *Store) Messages(ctx, sessionID string) ([]Message, error)
+
+type PendingKind string // question, command, swarm: PendingQuestion, PendingCommand, PendingSwarm
+type Pending struct { ID int64; SessionID string; Turn int; Kind PendingKind; Payload json.RawMessage; CreatedAt time.Time }
+func (s *Store) AddPending(ctx, Pending) (Pending, error)
+func (s *Store) OpenPending(ctx, sessionID string) ([]Pending, error)
+func (s *Store) ResolvePending(ctx, id int64, answer json.RawMessage) error
+
+type Compaction struct { ID int64; SessionID string; UpTo int64; Content json.RawMessage; CreatedAt time.Time }
+func (s *Store) AddCompaction(ctx, Compaction) (Compaction, error)
+func (s *Store) LastCompaction(ctx, sessionID string) (Compaction, bool, error)
+```
+
+- **Открытие.** Версия читается первой, до любой записи; более новая — `ErrSchemaTooNew`, файл не меняется побайтно и рядом ничего не появляется. Новый файл — 0600, новый каталог — 0700; права существующих не трогаются. Путь экранируется, как в `store`. Соединение одно, внешние ключи включены, `secure_delete` включён: текст удалённого диалога не остаётся в файле.
+- **Название** берётся из первого сообщения пользователя с текстом: пробелы сжаты, не длиннее 80 знаков, дальше «…». Заданное через `CreateSession` или `UpdateSession` больше не меняется само. Пустое название в `UpdateSession` прежнее не стирает.
+- **Порядок списка** — по `UpdatedAt` от новых; его меняют создание, `AppendMessage` и `StartTurn`, но не черновик, модель и название: переключение вкладок не должно переставлять список.
+- **Поиск** — вхождение без учёта регистра, в том числе кириллицы, в название или в текст блоков `text`. `LIKE` SQLite не знает регистра кириллицы, поэтому рядом хранится текст в нижнем регистре, а сравнение — `instr`; `%` и `_` — обычные знаки. Рассуждения, входы и выводы инструментов не ищутся.
+- **Содержимое** — строка или массив блоков, как в `native.Message`, и возвращается байт в байт. Не строка и не массив — ошибка без записи.
+- **Ход.** Второй `StartTurn` при идущем — `ErrTurnRunning`. `FinishTurn` принимает любое состояние, кроме `running`, и в той же транзакции закрывает открытые карточки хода; у не идущего хода — `ErrTurnNotRunning`. Сообщение и карточка неизвестного хода — `ErrNotFound`.
+- **`Recover`** вызывается один раз при запуске (экземпляр приложения один). Идущий ход становится `interrupted`, его карточки закрываются. Исключение — ход с открытым вопросом или карточкой роя: он ждёт человека и остаётся идущим; открытый вопрос о команде не продлевает ход, состояние машины могло измениться.
+- **`ResolvePending`** второй раз — `ErrNotFound`: ответ из двух окон не записывается дважды.
 
 ### 4. Цикл оркестратора
 
