@@ -119,9 +119,9 @@ func (s *Store) LastCompaction(ctx, sessionID string) (Compaction, bool, error)
 
 ### 4. Цикл оркестратора
 
-`chat.Model` — узкий интерфейс: `Turn(ctx, TurnRequest, ToolRunner, sink) (TurnResult, error)`. Две реализации:
+Подробный контракт — §4.3. Ход ведут два пути с одним набором инструментов:
 
-- **local** — свой цикл по образцу `native`: потоковый запрос, блоки `tool_use` по порядку, повторы. Потоковый клиент кладётся в `native` и используется только диалогом; запросы кандидатов остаются прежними.
+- **local** — свой цикл по образцу `native`: потоковый запрос, блоки `tool_use` по порядку, повторы. Потоковый клиент лежит в `native` и используется только диалогом; запросы кандидатов остаются прежними.
 - **claude** — §6.
 
 Инструменты исполняет один `chat.toolRunner` для обеих моделей: `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `terminal` из `native/tools` плюс `ask_user`, `invoke_skill`, `explore`, `start_swarm`. `attempt_completion` в диалоге нет: ход кончается ответом без вызовов.
@@ -177,6 +177,71 @@ Options.Approve func(ctx context.Context, req ApprovalRequest) (Decision, error)
 - Отказ — ошибка инструмента `the user rejected the command` и, если есть, `: <Comment>`. Ошибка `Approve` (отмена хода) — ошибка инструмента, команда не запускается.
 - Описание инструмента при `Approve` вне `ModeReadOnly` своё: модель должна знать, что конвейер возможен, но спросит человека.
 - Диалог передаёт свой `Allow` без `go mod`: из белого списка он шёл бы без сети, а так спрашивает и работает с сетью. Мьютекс рабочей копии `Approve` отпускает на время ожидания и берёт снова до возврата.
+
+### 4.3. `chat.Service` (задачи 1.4–1.6)
+
+```go
+const ( ModeBuild = "build"; ModePlan = "plan" )
+
+type Options struct {
+	Store          *history.Store
+	Config         func(repo string) (*config.Config, error) // читается перед каждым ходом
+	Client         *native.StreamClient
+	MaxSteps       int           // 0 — 200 ответов модели на ход
+	CommandTimeout time.Duration // 0 — 10 минут
+}
+func New(ctx context.Context, opts Options) (*Service, error) // вызывает Store.Recover
+func (s *Service) Close() error
+func (s *Service) Subscribe(fn func(Event)) (cancel func())
+
+func (s *Service) Create(ctx, repo string) (history.Session, error)
+func (s *Service) List(ctx, repo, query string) ([]history.Session, error)
+func (s *Service) Open(ctx, id string) (State, error)
+func (s *Service) SetTitle|SetModel|SetMode|SetSlider|SetDraft(ctx, id, value string) error
+func (s *Service) Send(ctx, id, text string) error
+func (s *Service) Unqueue(ctx, id string, queued int64) error
+func (s *Service) Stop(ctx, id string) error
+func (s *Service) Decide(ctx, id string, card int64, d Decision) error
+func (s *Service) Answer(ctx, id string, card int64, answers []Answer) error
+func (s *Service) Reject(ctx, id string, card int64) error
+func (s *Service) Delete(ctx, id string) error
+
+type Decision struct { Allow, Always bool; Comment string }
+type Queued struct { ID int64; Text string }
+type CommandCard struct { ToolUseID, Command string; Secrets []string }
+type QuestionCard struct { ToolUseID string; Questions []Question }
+type Question struct { Question, Kind string; Options []Option } // single, multi, text
+type Option struct { Label, Description string; Recommended bool }
+type Answer struct { Selected []int; Text string }
+
+type State struct { Session history.Session; Turns []history.Turn; Messages []history.Message
+	Pending []history.Pending; Queue []Queued; Partial []native.StreamEvent; Seq uint64 }
+type EventKind string // session, turn, message, delta, pending, resolved, queue, deleted
+type Event struct { SessionID string; Seq uint64; Kind EventKind; Session *history.Session; Turn *history.Turn
+	Message *history.Message; Delta *native.StreamEvent; Pending *history.Pending; Resolved int64; Queue []Queued }
+```
+
+**Состояние хода — это история.** Каждый результат инструмента пишется своим сообщением `user` сразу после исполнения. Цикл каждый раз смотрит в последний ответ модели: есть вызовы без результата — исполняет их по порядку; нет — спрашивает модель; последним стоит ответ без вызовов — ход закончен. Поэтому продолжение после ответа человека и после перезапуска — тот же цикл, а не отдельная ветка. Число шагов считается по ответам этого хода.
+
+**Запрос к модели** собирается из истории: соседние сообщения одной роли сливаются, внутри `user` сначала `tool_result`, потом текст. Вызову, оставшемуся без результата в законченном ходе, подставляется `tool_result` с ошибкой «прервано» — в базу он не пишется. Рассуждения другой модели не отправляются; ставшее пустым сообщение пропускается. Инструменты — `tools.Set` без `attempt_completion` плюс `ask_user`.
+
+**Очередь.** `Send` при идущем ходе ставит сообщение в очередь, иначе начинает ход. Очередь уходит одним ходом, каждое сообщение — отдельной записью, после `done` и `limit`. После `stopped` и `failed` она ждёт: следующий `Send` добавит своё сообщение в конец и отправит всё. Живёт в памяти. Ошибка конфигурации или модели — ошибка `Send` до любой записи.
+
+**Остановка** отменяет запрос или команду, дописывает полученную часть текста ответа и заканчивает ход `stopped`; возвращается, когда ход закончен. Не идущий ход — не ошибка.
+
+**Команды.** `Approve` (§4.2) пишет карточку `command`, отпускает рабочую копию и ждёт `Decide`. `Always` запоминает точный текст в памяти сервиса, по диалогу. Белый список — `tools.AllowList(ModeImplement)` без `go mod`.
+
+**Вопросы.** `ask_user` проверяется: 1–4 вопроса с непустым текстом, известный вид; у `single` и `multi` не меньше двух вариантов с непустыми разными названиями и не больше одного рекомендуемого; у `text` вариантов нет. Негодный вход — ошибка инструмента для модели, карточки нет. Годный — карточка `question`, и цикл кончается, а ход остаётся `running`. `Answer` требует ответа на каждый вопрос (`single` — ровно один вариант или текст; `multi` — хотя бы вариант или текст; `text` — текст), пишет `tool_result` `{"answers":[{"question","selected":[названия],"text"}]}` и запускает цикл. Негодный ответ — ошибка, карточка остаётся. `Reject` пишет `tool_result` с ошибкой `the user declined to answer` и заканчивает ход `stopped`.
+
+**Режим и модель** берутся в начале хода и при продолжении. `Plan` — набор `ModeReadOnly`, отказ без вопроса. Наборов два на диалог, чтобы «свои» файлы для `rm` не забывались при смене режима.
+
+**Рабочая копия.** `write_file`, `edit_file` и `terminal` берут замок проекта (ключ — `store.RepoKey`); ожидание замка прерывается остановкой. Чтение, поиск, запрос к модели и ожидание человека его не держат.
+
+**События** рассылаются под замком диалога, в порядке `Seq`, после записи в базу; `Open` берёт тот же замок, поэтому снимок и его `Seq` согласованы. Подписчик не должен звать сервис из обработчика. `Partial` — накопленные части ещё не законченного ответа, по блокам.
+
+**`Close`** прерывает ходы и ничего не дописывает: прерванными их сделает `Recover`, а ждущие ответа останутся ждать. После него методы возвращают `ErrClosed`.
+
+Модель Claude встанет сюда на этапе 6: цикл ведёт `claude`, инструменты, карточки и замок — те же.
 
 ### 5. Контекст и сжатие
 
