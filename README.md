@@ -53,10 +53,11 @@ missing CLI as a failure.
 ## Quick start
 
 Every [release](https://github.com/openfibe/openfibe/releases) has ready-made archives for macOS
-and Linux, each for `amd64` and `arm64`, and their SHA-256 sums in `checksums.txt`:
+and Linux and their SHA-256 sums in `checksums.txt`. The platform is one of `linux_amd64`,
+`linux_arm64`, `darwin_amd64` (Intel Mac) and `darwin_arm64` (Apple silicon):
 
 ```sh
-version=0.2.0 platform=linux_amd64   # or linux_arm64, darwin_amd64, darwin_arm64
+version=0.2.0 platform=linux_amd64
 url=https://github.com/openfibe/openfibe/releases/download/v$version
 curl -fLO "$url/fibe_${version}_$platform.tar.gz"
 curl -fLO "$url/checksums.txt"
@@ -65,11 +66,11 @@ tar -xzf "fibe_${version}_$platform.tar.gz"
 "fibe_${version}_$platform/fibe" version
 ```
 
-Move `fibe` from the unpacked directory to a directory on your `PATH`. The macOS binaries are not
+If your Linux has no `shasum`, use `sha256sum` with the same flags. Move `fibe` from the unpacked directory to a directory on your `PATH`. The macOS binaries are not
 notarized: if you downloaded the archive with a browser, macOS blocks the first start until you
 run `xattr -d com.apple.quarantine fibe`. Windows is not supported.
 
-With Go you can install it into `$(go env GOPATH)/bin` instead, also on other Unix platforms:
+With Go you can install it into `$(go env GOPATH)/bin` instead:
 
 ```sh
 go install github.com/openfibe/openfibe/cmd/fibe@latest

@@ -42,11 +42,12 @@ func TestProbe15UsageExact(t *testing.T) {
 		"  fibe bench  [flags]           — benchmark a task set: fibe bench --tasks <jsonl> --repo <git> [--json];\n" +
 		"                                  compare with a baseline: fibe bench compare <baseline> <current>\n" +
 		"  fibe report [flags]           — run journal statistics by task class and model\n" +
-		"  fibe skills  [flags]          — SKILL.md files found, triggers, allow_shell status\n"
+		"  fibe skills  [flags]          — SKILL.md files found, triggers, allow_shell status\n" +
+		"  fibe version                  — version, platform and Go version of this binary\n"
 	if out != want {
 		t.Errorf("usage mismatch:\n got: %q\nwant: %q", out, want)
 	}
-	if strings.Count(out, "\n") != 10 {
-		t.Errorf("usage must be 10 lines, got %d", strings.Count(out, "\n"))
+	if strings.Count(out, "\n") != 11 {
+		t.Errorf("usage must be 11 lines, got %d", strings.Count(out, "\n"))
 	}
 }

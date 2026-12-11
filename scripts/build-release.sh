@@ -20,7 +20,10 @@ out=$(cd "$2" && pwd)
 # Старый архив не должен попасть в выпуск.
 [ -z "$(ls -A "$out")" ] || die "output directory $out is not empty"
 
+# Архивы складываются в $work и переносятся в конце: сбой не оставит половину выпуска,
+# а каталог назначения внутри дерева не сделает его изменённым.
 work=$(mktemp -d)
+mkdir "$work/archives"
 trap 'rm -rf "$work"' EXIT
 
 for target in $targets; do
@@ -37,13 +40,14 @@ for target in $targets; do
 	cp -R third_party/licenses "$dir/third_party/"
 	cp -R examples "$dir/"
 	# COPYFILE_DISABLE: tar на macOS не кладёт в архив файлы «._*».
-	COPYFILE_DISABLE=1 tar -C "$work" -czf "$out/$name.tar.gz" "$name"
-	echo "$name.tar.gz"
+	COPYFILE_DISABLE=1 tar --owner=0 --group=0 -C "$work" -czf "$work/archives/$name.tar.gz" "$name"
 done
 
-cd "$out"
+cd "$work/archives"
 if command -v sha256sum >/dev/null; then
 	sha256sum fibe_*.tar.gz >checksums.txt
 else
 	shasum -a 256 fibe_*.tar.gz >checksums.txt
 fi
+mv ./* "$out/"
+ls "$out"
