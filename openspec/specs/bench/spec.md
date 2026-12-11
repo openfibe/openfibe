@@ -36,7 +36,7 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 - **THEN** задача MUST приниматься
 
 ### Requirement: Текст задачи бенча
-Текст задачи SHALL содержать: строку «Задача в Go-репозитории: исправь код так, чтобы прошли тесты.»; `msg` без строк `Co-Authored-By:` и `Signed-off-by:` (без учёта регистра); строку «Сейчас падает:» с `failing` через запятую, а при `red = build` — «пакет не собирается: тесты ссылаются на то, чего в коде ещё нет»; пакеты; команду гейта; запрет правки `*_test.go` и `testdata`.
+Текст задачи SHALL содержать: строку «A task in a Go repository: fix the code so that the tests pass.»; `msg` без строк `Co-Authored-By:` и `Signed-off-by:` (без учёта регистра); строку «Currently failing:» с `failing` через запятую, а при `red = build` — «the package does not build: the tests refer to something the code does not have yet»; пакеты; команду гейта; запрет правки `*_test.go` и `testdata`.
 
 #### Scenario: Трейлеры убраны
 - **WHEN** `msg` задачи оканчивается строкой `Co-Authored-By: X <x@y>`
@@ -44,7 +44,7 @@ TBD - created by archiving change add-fibe-bench. Update Purpose after archive.
 
 #### Scenario: Задача на сборку
 - **WHEN** у задачи `red = build` и `failing = ["TestStale"]`
-- **THEN** текст MUST содержать «пакет не собирается» и MUST NOT содержать `TestStale`
+- **THEN** текст MUST содержать «the package does not build» и MUST NOT содержать `TestStale`
 
 ### Requirement: Гейт задачи бенча
 Команда гейта задачи SHALL быть `go build ./... && go vet <pkgs> && go test -count=1 <pkgs>`, где `<pkgs>` — пакеты задачи через пробел в порядке набора. Срок гейта задаёт `--gate-timeout`, а не флаг `go test -timeout`.

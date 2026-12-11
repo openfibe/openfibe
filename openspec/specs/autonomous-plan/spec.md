@@ -46,7 +46,7 @@ TBD - created by archiving change add-plan-and-do. Update Purpose after archive.
 
 #### Scenario: Истории нет
 - **WHEN** журнал пуст
-- **THEN** промпт MUST содержать «истории с достаточными данными нет»
+- **THEN** промпт MUST содержать «No history with sufficient data»
 
 ### Requirement: Повторные попытки планировщика
 Если ответ планировщика не разбирается или план не проходит валидатор, планировщику SHALL передаваться список ошибок, и он вызывается снова: всего не более трёх попыток при `--balanced`/`--quality` и одна при `--cheap`. Отказ агента (ошибка, таймаут, лимит) SHALL NOT повторяться. Каждая начатая попытка SHALL учитываться в `paid_calls` плана.

@@ -9,8 +9,8 @@ into `dev` or `main` on its own.
 It is a single static Go binary: no daemon, no external runtime.
 
 > Status: used by the author on his own repositories. Target repositories must be Go for
-> now (test freezing looks for `*_test.go`, probes run through `go test`). CLI messages
-> and error texts are in English; the prompts sent to models are still in Russian.
+> now (test freezing looks for `*_test.go`, probes run through `go test`). CLI messages,
+> error texts and the prompts sent to models are in English.
 
 ## What it does differently
 
@@ -42,7 +42,7 @@ It is a single static Go binary: no daemon, no external runtime.
   - `native` — a built-in agent loop; candidates need no external CLI.
 
   On the reference set of 12 tasks both executors produced the same result
-  (`experiment/results/bench-v1b/`).
+  (`experiment/results/bench-v1b/`, measured with the earlier Russian prompts).
 
 - Optional: Docker (or Podman) and a Go image, for `--sandbox`.
 
@@ -159,12 +159,12 @@ overrides the path.
 [expr-lang/expr](https://github.com/expr-lang/expr). Each task starts from the parent of the
 fix, with the tests of the fix added, and the candidate has to make them pass.
 
-Result of 2026-12-10 with `qwen/qwen4-35b-a3b`, the `native` executor and `--cheap --sandbox`
+Result of 2026-12-11 with `qwen/qwen4-35b-a3b`, the `native` executor and `--cheap --sandbox`
 (2 candidates per task, no judge, no paid calls):
 
 | Tasks solved | Green candidates | Median time per task | Paid calls |
 |---|---|---|---|
-| 12 of 12 | 24 of 24 | 50 s | 0 |
+| 12 of 12 | 24 of 24 | 61 s | 0 |
 
 Read it with care:
 
