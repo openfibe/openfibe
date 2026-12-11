@@ -21,5 +21,5 @@
 ## 4. Документы
 
 - [x] 4.1 README: оговорка о промптах, Benchmark, пометка у `bench-v1b` (design §6)
-- [ ] 4.2 Русские цитаты в `openspec/specs/*` заменены по таблицам, Purpose `message-language` обновлён; `openspec validate --specs` без новых замечаний
-- [ ] 4.3 `DECISIONS.md` D-070, `HANDOFF.md`, архив change'а
+- [x] 4.2 Русские цитаты в `openspec/specs/*` заменены по таблицам, Purpose `message-language` обновлён; `openspec validate --specs` без новых замечаний
+- [x] 4.3 `DECISIONS.md` D-070, `HANDOFF.md`, архив change'а
