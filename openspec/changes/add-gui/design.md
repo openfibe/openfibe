@@ -343,7 +343,7 @@ func (s *Service) AgentTranscript(ctx, id string, agent int64) (json.RawMessage,
 - **Без `alternates`** на объекты пользователя: его `git gc` сломал бы снимки. Цена — одна копия дерева при первом снимке.
 - Окружение — как у `gitx`: без хуков, без настроек пользователя, без `GIT_DIR` извне.
 
-**План отката** для пути `p` — чистая функция от `actions`, действий других диалогов и текущих байтов:
+**План отката** для пути `p` — чистая функция от действий диалога и текущего состояния (действия других диалогов видны в снимках, отдельно не нужны):
 - цель = `p` в снимке «до» первого действия сессии после выбранного места, изменившего `p`;
 - `p` чист, если текущее содержимое равно снимку «после» последнего такого действия и между соседними действиями сессии «до» следующего равно «после» предыдущего;
 - иначе — «изменён не только этим диалогом».
@@ -351,6 +351,47 @@ func (s *Service) AgentTranscript(ctx, id string, agent int64) (json.RawMessage,
 Исполнение: снимок текущего состояния → запись `reverts(applying)` → файлы через временный файл и `rename` → `done`. Отмена — тот же план в обратную сторону. `applying`, найденный при запуске, показывается пользователю с перечнем.
 
 Уборка при запуске: диалоги без изменений 30 дней теряют ссылки снимков, затем `git gc --prune=now` в теневом репозитории.
+
+### 7.1. Пакет `internal/core/snapshot` (задачи 2.1–2.3)
+
+Зависит от `gitx` и стандартной библиотеки, о диалогах не знает: шаги и ссылки ему передаёт `chat`.
+
+```go
+const MaxNewFile = 10 << 20
+func DefaultRoot() (string, error) // FIBE_SNAPSHOTS или <home>/.local/share/fibe/snapshots
+
+type Repo struct{ … }               // один на проект в процессе; методы можно звать параллельно
+func Open(ctx context.Context, root, project string) (*Repo, error)
+
+type Snapshot struct { Tree string; Skipped, Nested []string }
+func (r *Repo) Take(ctx, ref string, force []string) (Snapshot, error)
+
+type Entry struct { Mode, Blob string }  // Mode "" — пути нет; 100644, 100755, 120000
+type Change struct { Path string; Old, New Entry }
+func (r *Repo) Changes(ctx, from, to string) ([]Change, error)
+func (r *Repo) Entries(ctx, tree string, paths []string) (map[string]Entry, error)
+func (r *Repo) Patch(ctx, from, to string, paths []string) (string, error)
+func (r *Repo) Has(ctx, tree string) (bool, error)
+
+type Step struct { Changes []Change; AfterMissing bool }
+type PathState string // clean, changed_after, changed_between, unknown
+type PathPlan struct { Path string; Target, Current Entry; State PathState }
+func Plan(steps []Step, current map[string]Entry) []PathPlan
+
+type Write struct { Path string; Entry Entry }
+type WriteResult struct { Path string; Err error }
+func (r *Repo) Apply(ctx, tree string, writes []Write) []WriteResult
+```
+
+- **`Open`.** Теневой репозиторий — `<root>/<sha256 RepoKey>.git`, голый, каталоги 0700; создаётся при первом вызове. В его `config`: `core.autocrlf=false`, `core.fileMode=true`, `core.symlinks=true`, `core.hooksPath=/dev/null`, `gc.auto=0`; `core.ignoreCase` и `core.precomposeUnicode` git выставляет сам при создании. `info/attributes` — строка из §7.
+- **Окружение git.** Все `GIT_*` пользователя отбрасываются; задаются `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` теневого, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`. Вызов идёт через `gitx.Run` из корня проекта. Репозиторий пользователя только читается: `rev-parse --git-path info/exclude`, `config --path core.excludesFile` (не задан — `$XDG_CONFIG_HOME/git/ignore` или `~/.config/git/ignore`), `ls-files` для больших файлов. Проект не репозиторий — правил пользователя нет, снимки работают.
+- **`Take`.** Под мьютексом `Repo`: `info/exclude` теневого = `/.fibe` + файлы правил пользователя; `ls-files -o --exclude-standard -z` даёт новые для теневого индекса пути. Путь с `/` на конце — вложенный репозиторий: в `Nested` и исключается. Обычный файл больше `MaxNewFile`, не отслеживаемый пользователем и не названный в `force`, — в `Skipped` и исключается. Затем `add -A` с исключениями `:(exclude,literal)` через `--pathspec-from-file`, `add -f` для существующих путей из `force` (`.git`, `.fibe`, выход за корень — ошибка без снимка), `write-tree`; непустой `ref` — `update-ref` на дерево. `Skipped` и `Nested` — в порядке путей, как их отдаёт git.
+- **`Changes`** — `diff-tree -r -z --no-renames --raw`, по путям. Подмодули в снимок не попадают, поэтому изменений `160000` не бывает.
+- **`Entries`** — записи путей в дереве; отсутствующий путь — `Entry{}` в ответе. **`Has`** — дерево на месте (`rev-parse --verify`): `gc` убирает недостижимое целиком, блобы отдельно проверять не нужно.
+- **`Patch`** — `diff-tree -p --no-renames`, только по `paths`; двоичный файл git называет строкой `Binary files … differ`.
+- **`Plan`** — чистая функция, §7 «План отката». Шаги — действия диалога после выбранного места по порядку. Для пути `p`: цель — `Old` первого шага, менявшего `p`; `clean` — текущая запись равна `New` последнего такого шага и между соседними такими шагами `New` предыдущего равно `Old` следующего; иначе `changed_after` (расходится текущая) или `changed_between`. Шаг с `AfterMissing` — его `Changes` вызывающий берёт до следующего снимка, все его пути получают `unknown`. Путь, у которого цель совпала с текущей записью, в план не попадает. Порядок — по пути.
+- **`Apply`** пишет записи из `tree` в рабочую копию: сначала удаления от глубоких путей к мелким, затем запись — во временный файл в том же каталоге и `rename`; режим 100755 даёт исполняемый файл, 120000 — ссылку. Опустевший каталог удаляется, если в `tree` под ним ничего нет. Ошибка одного пути не останавливает остальные; путь вне корня, в `.git` или `.fibe` — ошибка этого пути без записи.
+- **Отмена отката** — тот же `Plan` по одному шагу: от снимка перед откатом к снимку после него.
 
 ### 8. Рой
 
