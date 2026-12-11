@@ -112,9 +112,21 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 // start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
 func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) error {
 	ctx := context.Background()
+	note, err := s.revertNote(ctx, d.id)
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		msgs = slices.Clone(msgs)
+		msgs[0] = withText(msgs[0], note)
+	}
 	turn, err := s.opts.Store.StartTurn(ctx, d.id)
 	if err != nil {
 		return err
+	}
+	// После сообщения прежние откаты не отменить.
+	if err := s.opts.Store.SealReverts(ctx, d.id); err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	d.turn = turn.Number
 	d.hold = false
@@ -237,6 +249,7 @@ func (r *turnRun) loop() (history.TurnState, string) {
 		if err != nil {
 			return fail(err)
 		}
+		msgs = live(msgs)
 		for _, c := range openCalls(msgs, r.turn) {
 			if r.ctx.Err() != nil {
 				break

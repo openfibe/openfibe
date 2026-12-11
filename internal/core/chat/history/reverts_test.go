@@ -3,6 +3,7 @@ package history_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -216,7 +217,7 @@ func TestSchemaTwoGetsReverts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; PRAGMA user_version = 2"); err != nil {
+	if _, err := db.Exec("DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; ALTER TABLE compactions DROP COLUMN reverted_by; PRAGMA user_version = 2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -229,5 +230,152 @@ func TestSchemaTwoGetsReverts(t *testing.T) {
 	hstAction(t, s, history.Action{SessionID: id, Turn: turn, Message: m.ID, Tool: "write_file"})
 	if _, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m.ID, Kind: history.RevertAll}); err != nil {
 		t.Error(err)
+	}
+}
+
+// Откат диалога убирает сжатия, содержащие убранные сообщения; отмена их возвращает.
+func TestRevertMarksCompactions(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	id := hstSession(t, s, history.Session{}).ID
+	turn := hstTurn(t, s, id)
+	m1 := hstSay(t, s, id, turn, "user", `"1"`)
+	m2 := hstSay(t, s, id, turn, "user", `"2"`)
+	m3 := hstSay(t, s, id, turn, "user", `"3"`)
+	for _, up := range []int64{m1.ID, m2.ID, m3.ID} {
+		if _, err := s.AddCompaction(ctx, history.Compaction{SessionID: id, UpTo: up, Content: json.RawMessage(`"c"`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marks := func() []int64 {
+		t.Helper()
+		all, err := s.Compactions(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, c := range all {
+			out = append(out, c.RevertedBy)
+		}
+		return out
+	}
+	f, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m2.ID, Kind: history.RevertFiles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); !slices.Equal(got, []int64{0, 0, 0}) {
+		t.Errorf("откат файлов: %v", got)
+	}
+	if err := s.UndoRevert(ctx, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	late, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m3.ID, Kind: history.RevertAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m2.ID, Kind: history.RevertDialog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); !slices.Equal(got, []int64{0, early.ID, late.ID}) {
+		t.Errorf("пометки: %v", got)
+	}
+	if err := s.UndoRevert(ctx, early.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); !slices.Equal(got, []int64{0, 0, late.ID}) {
+		t.Errorf("после отмены: %v", got)
+	}
+	other := hstSession(t, s, history.Session{}).ID
+	ot := hstTurn(t, s, other)
+	om := hstSay(t, s, other, ot, "user", `"x"`)
+	if _, err := s.AddCompaction(ctx, history.Compaction{SessionID: other, UpTo: om.ID, Content: json.RawMessage(`"c"`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m1.ID, Kind: history.RevertAll}); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Compactions(ctx, other); err != nil || all[0].RevertedBy != 0 {
+		t.Errorf("чужое сжатие: %+v %v", all, err)
+	}
+}
+
+// Ответвление копирует живые сообщения до точки и их ходы; исходный диалог не меняется.
+func TestForkSession(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	src := hstSession(t, s, history.Session{Title: "исходный", Model: "m", Draft: "черн"}).ID
+	t1 := hstTurn(t, s, src)
+	m1 := hstSay(t, s, src, t1, "user", `"1"`)
+	hstSay(t, s, src, t1, "assistant", `"ответ 1"`)
+	hstFinish(t, s, src, t1, history.TurnDone)
+	t2 := hstTurn(t, s, src)
+	m2 := hstSay(t, s, src, t2, "user", `"2"`)
+	hstFinish(t, s, src, t2, history.TurnStopped)
+	// Второй ход убран откатом и в ответвление не попадает.
+	r, err := s.AddRevert(ctx, history.Revert{SessionID: src, Message: m2.ID, Kind: history.RevertDialog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRevert(ctx, r.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	t3 := hstTurn(t, s, src)
+	hstSay(t, s, src, t3, "user", `"3"`)
+	hstSay(t, s, src, t3, "assistant", `"ответ 3"`)
+	hstFinish(t, s, src, t3, history.TurnLimit)
+	t4 := hstTurn(t, s, src)
+	m4 := hstSay(t, s, src, t4, "user", `"4"`)
+	hstSay(t, s, src, t4, "assistant", `"ответ 4"`)
+	hstFinish(t, s, src, t4, history.TurnDone)
+
+	fork, err := s.ForkSession(ctx, src, m4.ID, history.Session{Repo: "/repo", Title: "ветка", Model: "m2", Draft: "4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fork.ID == src || fork.ParentID != src || fork.Draft != "4" || fork.Title != "ветка" || fork.Model != "m2" {
+		t.Errorf("диалог: %+v", fork)
+	}
+	if got := hstGet(t, s, fork.ID); got.ParentID != src {
+		t.Errorf("прочитан: %+v", got)
+	}
+	got, err := s.Messages(ctx, fork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	var turnsOf []int
+	for _, m := range got {
+		texts = append(texts, string(m.Content))
+		turnsOf = append(turnsOf, m.Turn)
+		if m.SessionID != fork.ID || m.RevertedBy != 0 || m.ID <= m4.ID {
+			t.Errorf("сообщение: %+v", m)
+		}
+	}
+	if !slices.Equal(texts, []string{`"1"`, `"ответ 1"`, `"3"`, `"ответ 3"`}) || !slices.Equal(turnsOf, []int{t1, t1, t3, t3}) {
+		t.Errorf("сообщения: %v %v", texts, turnsOf)
+	}
+	turns, err := s.Turns(ctx, fork.ID)
+	if err != nil || len(turns) != 2 || turns[0].Number != t1 || turns[1].Number != t3 || turns[1].State != history.TurnLimit {
+		t.Errorf("ходы: %+v %v", turns, err)
+	}
+	// Следующий ход ответвления идёт после скопированных.
+	if n := hstTurn(t, s, fork.ID); n != t3+1 {
+		t.Errorf("новый ход: %d", n)
+	}
+	if all, err := s.Messages(ctx, src); err != nil || len(all) != 7 {
+		t.Errorf("исходный: %d %v", len(all), err)
+	}
+	if _, err := s.ForkSession(ctx, "нет", m1.ID, history.Session{Repo: "/repo"}); !errors.Is(err, history.ErrNotFound) {
+		t.Errorf("неизвестный диалог: %v", err)
+	}
+	if _, err := s.ForkSession(ctx, src, m1.ID, history.Session{}); err == nil {
+		t.Error("ответвление без репозитория")
+	}
+	if err := s.DeleteSession(ctx, fork.ID); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Messages(ctx, src); err != nil || len(all) != 7 {
+		t.Errorf("исходный после удаления ветки: %d %v", len(all), err)
 	}
 }

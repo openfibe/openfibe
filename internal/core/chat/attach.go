@@ -168,7 +168,7 @@ func (s *Service) injectedSkills(ctx context.Context, id string, model turnModel
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range msgs {
+	for _, m := range live(msgs) {
 		if m.Role != "user" {
 			continue
 		}

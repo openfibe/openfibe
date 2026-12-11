@@ -186,6 +186,7 @@ func (r *turnRun) assemble(msgs []history.Message) ([]native.Message, ContextUse
 	if err != nil {
 		return nil, ContextUse{}, err
 	}
+	all = liveCompactions(all)
 	rest := msgs
 	if n := len(all); n > 0 {
 		var packed []native.Message
@@ -408,7 +409,7 @@ func (r *turnRun) compactAll() error {
 	if err != nil {
 		return err
 	}
-	if len(msgs) == 0 {
+	if msgs = live(msgs); len(msgs) == 0 {
 		return ErrNothingToCompact
 	}
 	request, _, err := r.assemble(msgs)

@@ -169,17 +169,94 @@ func (s *Service) revertDialog(ctx context.Context, id string) (*dialog, history
 	return d, x, msgs, nil
 }
 
-// userMessage проверяет, что id — своё, не убранное сообщение пользователя.
-func userMessage(msgs []history.Message, id int64) error {
+// userMessage — своё, не убранное сообщение пользователя id; what — действие для ошибки.
+func userMessage(msgs []history.Message, id int64, what string) (history.Message, error) {
 	i := slices.IndexFunc(msgs, func(m history.Message) bool { return m.ID == id })
 	if i < 0 {
-		return fmt.Errorf("revert to message %d: %w", id, history.ErrNotFound)
+		return history.Message{}, fmt.Errorf("%s message %d: %w", what, id, history.ErrNotFound)
 	}
 	m := msgs[i]
 	if m.Role != "user" || m.RevertedBy != 0 || len(openResults(m.Content)) > 0 {
-		return fmt.Errorf("revert to message %d: it is not a user message", id)
+		return history.Message{}, fmt.Errorf("%s message %d: it is not a user message", what, id)
+	}
+	return m, nil
+}
+
+// live — сообщения, не убранные откатом.
+func live(msgs []history.Message) []history.Message {
+	return slices.DeleteFunc(slices.Clone(msgs), func(m history.Message) bool { return m.RevertedBy != 0 })
+}
+
+// liveCompactions — сжатия без убранного откатом.
+func liveCompactions(all []history.Compaction) []history.Compaction {
+	return slices.DeleteFunc(slices.Clone(all), func(c history.Compaction) bool { return c.RevertedBy != 0 })
+}
+
+// withText дописывает к содержимому сообщения пользователя текстовый блок.
+func withText(content json.RawMessage, text string) json.RawMessage {
+	var blocks []json.RawMessage
+	if err := json.Unmarshal(content, &blocks); err != nil {
+		return content
+	}
+	return mustJSON(append(blocks, mustJSON(map[string]string{"type": "text", "text": text})))
+}
+
+// revertNote — заметка к следующему сообщению после отката только файлов: модель
+// должна знать, что файлы стали прежними. Незаконченный откат сообщение не пускает.
+func (s *Service) revertNote(ctx context.Context, id string) (string, error) {
+	last, ok, err := s.opts.Store.LastRevert(ctx, id)
+	if err != nil || !ok {
+		return "", err
+	}
+	if last.State == history.RevertApplying {
+		return "", errRevertUnfinished
+	}
+	if last.State != history.RevertDone || last.Kind != history.RevertFiles || len(last.Paths) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("<files-restored>\nThe user restored these files to their state before one of their earlier messages in this chat. Read a file again before relying on what you saw of it earlier:\n")
+	for _, p := range last.Paths {
+		b.WriteString("- " + p.Path)
+		if p.Mode == "" {
+			b.WriteString(" (removed)")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("</files-restored>")
+	return b.String(), nil
+}
+
+// setDraft ставит черновик диалога и рассылает запись; d.mu взят.
+func (s *Service) setDraft(ctx context.Context, d *dialog, draft func(old string) string) error {
+	x, err := s.opts.Store.Session(ctx, d.id)
+	if err != nil {
+		return err
+	}
+	if next := draft(x.Draft); next != x.Draft {
+		x.Draft = next
+		if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
+			return err
+		}
+		s.emit(d, Event{Kind: EventSession, Session: &x})
 	}
 	return nil
+}
+
+// Fork начинает новый диалог с сообщениями id до message: текст message — в его поле
+// ввода, исходный диалог и файлы не меняются.
+func (s *Service) Fork(ctx context.Context, id string, message int64) (history.Session, error) {
+	d, x, msgs, err := s.revertDialog(ctx, id)
+	if err != nil {
+		return history.Session{}, err
+	}
+	defer d.mu.Unlock()
+	m, err := userMessage(msgs, message, "fork at")
+	if err != nil {
+		return history.Session{}, err
+	}
+	return s.opts.Store.ForkSession(ctx, id, message, history.Session{
+		Repo: x.Repo, Title: x.Title, Model: x.Model, Mode: x.Mode, Slider: x.Slider, Draft: firstText(m.Content)})
 }
 
 // openResults — id вызовов, на которые отвечают блоки tool_result.
@@ -259,7 +336,7 @@ func (s *Service) PreviewRevert(ctx context.Context, id string, message int64) (
 		return RevertPreview{}, err
 	}
 	defer d.mu.Unlock()
-	if err := userMessage(msgs, message); err != nil {
+	if _, err := userMessage(msgs, message, "revert to"); err != nil {
 		return RevertPreview{}, err
 	}
 	repo, err := s.snapshots(ctx, x.Repo)
@@ -301,8 +378,13 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 		return RevertResult{}, err
 	}
 	defer d.mu.Unlock()
-	if err := userMessage(msgs, message); err != nil {
+	m, err := userMessage(msgs, message, "revert to")
+	if err != nil {
 		return RevertResult{}, err
+	}
+	// Откат диалога возвращает текст сообщения в поле ввода.
+	draftBack := func() error {
+		return s.setDraft(ctx, d, func(string) string { return firstText(m.Content) })
 	}
 	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {
 		return RevertResult{}, err
@@ -315,6 +397,9 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 		rev, err := s.opts.Store.AddRevert(ctx, history.Revert{SessionID: id, Message: message, Kind: kind})
 		if err == nil {
 			err = s.opts.Store.FinishRevert(ctx, rev.ID, "")
+		}
+		if err == nil {
+			err = draftBack()
 		}
 		if err != nil {
 			return RevertResult{}, err
@@ -360,6 +445,11 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 	rev, err := s.opts.Store.AddRevert(ctx, history.Revert{SessionID: id, Message: message, Kind: kind, Before: p.cur.Tree, Paths: targets})
 	if err != nil {
 		return RevertResult{}, err
+	}
+	if kind == history.RevertAll {
+		if err := draftBack(); err != nil {
+			return RevertResult{}, err
+		}
 	}
 	res.Revert = rev
 	return s.applyRevert(ctx, d, repo, msgs, p.cur.Tree, writes, res, "revert", func(after string) error {
@@ -420,8 +510,25 @@ func (s *Service) Unrevert(ctx context.Context, id string, overwrite []string) (
 	if !ok || last.State != history.RevertDone && last.State != history.RevertApplying {
 		return RevertResult{}, errNothingToUndo
 	}
+	// Сообщение вернулось в диалог: его текст в поле ввода, если его не меняли, лишний.
+	undo := func() error {
+		if err := s.opts.Store.UndoRevert(ctx, last.ID); err != nil || last.Kind == history.RevertFiles {
+			return err
+		}
+		i := slices.IndexFunc(msgs, func(m history.Message) bool { return m.ID == last.Message })
+		if i < 0 {
+			return nil
+		}
+		text := firstText(msgs[i].Content)
+		return s.setDraft(ctx, d, func(old string) string {
+			if old == text {
+				return ""
+			}
+			return old
+		})
+	}
 	if last.Kind == history.RevertDialog {
-		if err := s.opts.Store.UndoRevert(ctx, last.ID); err != nil {
+		if err := undo(); err != nil {
 			return RevertResult{}, err
 		}
 		last.State = history.RevertUndone
@@ -447,9 +554,7 @@ func (s *Service) Unrevert(ctx context.Context, id string, overwrite []string) (
 		}
 		writes = append(writes, snapshot.Write{Path: f.Path, Entry: f.Target})
 	}
-	return s.applyRevert(ctx, d, repo, msgs, cur, writes, res, "unrevert", func(string) error {
-		return s.opts.Store.UndoRevert(ctx, last.ID)
-	})
+	return s.applyRevert(ctx, d, repo, msgs, cur, writes, res, "unrevert", func(string) error { return undo() })
 }
 
 // revertState — снимок перед повтором или отменой и записи путей отката до него и сейчас.

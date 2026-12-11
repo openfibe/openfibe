@@ -248,6 +248,10 @@ func TestRevertFailureAndRecovery(t *testing.T) {
 			if _, err := e.svc.Revert(ctx, id, msg, history.RevertFiles, pre.Files, nil); err == nil {
 				t.Error("второй откат поверх незаконченного")
 			}
+			// И сообщение тоже: иначе файлы остались бы наполовину возвращёнными.
+			if err := e.svc.Send(ctx, id, "дальше"); err == nil || len(e.open(id).Turns) != 1 {
+				t.Errorf("сообщение поверх незаконченного отката: %v", err)
+			}
 			e.restart()
 			st := e.open(id)
 			if st.Revert == nil || st.Revert.State != history.RevertApplying || len(st.Revert.Paths) != 2 {
@@ -326,7 +330,9 @@ func TestSnapshotBeforeFails(t *testing.T) {
 		t.Errorf("действие исполнено: %q", e.read("a.go"))
 	}
 	chtContains(t, "запрос", st.all()[1].last(), "snapshot")
-	e.wait(id, 1, "предупреждение", func(ev chat.Event) bool { return ev.Kind == chat.EventNotice && strings.Contains(ev.Notice, "snapshot") })
+	e.wait(id, 1, "предупреждение", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventNotice && strings.Contains(ev.Notice, "snapshot")
+	})
 }
 
 // Сценарий «Снимок после действия не удался»: ход стоит, откат не возвращает файлы без явного выбора.

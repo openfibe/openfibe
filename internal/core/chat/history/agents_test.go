@@ -107,7 +107,7 @@ func TestSchemaOneGetsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE agents; DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; PRAGMA user_version = 1"); err != nil {
+	if _, err := db.Exec("DROP TABLE agents; DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; ALTER TABLE compactions DROP COLUMN reverted_by; PRAGMA user_version = 1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

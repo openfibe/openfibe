@@ -102,7 +102,7 @@ type Revert struct {
 }
 
 // AddRevert записывает начатый откат. Откат с диалогом в той же транзакции убирает
-// сообщения начиная с Message, ещё не убранные другим откатом.
+// сообщения начиная с Message и сжатия, их содержащие, ещё не убранные другим откатом.
 func (s *Store) AddRevert(ctx context.Context, r Revert) (Revert, error) {
 	switch r.Kind {
 	case RevertAll, RevertFiles, RevertDialog:
@@ -129,7 +129,11 @@ func (s *Store) AddRevert(ctx context.Context, r Revert) (Revert, error) {
 		if r.Kind == RevertFiles {
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE messages SET reverted_by = ? WHERE session_id = ? AND id >= ? AND reverted_by = 0",
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET reverted_by = ? WHERE session_id = ? AND id >= ? AND reverted_by = 0",
+			r.ID, r.SessionID, r.Message); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE compactions SET reverted_by = ? WHERE session_id = ? AND up_to >= ? AND reverted_by = 0",
 			r.ID, r.SessionID, r.Message)
 		return err
 	})
@@ -157,7 +161,10 @@ func (s *Store) UndoRevert(ctx context.Context, id int64) error {
 		if err := affected(res, err, ErrNotFound); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE messages SET reverted_by = 0 WHERE reverted_by = ?", id)
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET reverted_by = 0 WHERE reverted_by = ?", id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE compactions SET reverted_by = 0 WHERE reverted_by = ?", id)
 		return err
 	})
 }

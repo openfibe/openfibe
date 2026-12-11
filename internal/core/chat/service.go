@@ -58,14 +58,17 @@ type Queued struct {
 
 // State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
 type State struct {
-	Session  history.Session
-	Turns    []history.Turn
+	Session history.Session
+	Turns   []history.Turn
+	// Messages — все сообщения; с RevertedBy ≠ 0 убраны откатом: лента их прячет,
+	// история даёт прочитать, модель их не видит.
 	Messages []history.Message
 	Pending  []history.Pending
 	Queue    []Queued
 	Partial  []native.StreamEvent // части ещё не законченного ответа, по блокам
 	Context  ContextUse
-	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде.
+	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде; с RevertedBy ≠ 0
+	// не действуют.
 	Compactions []history.Compaction
 	Agents      []AgentState // первый — оркестратор, дальше субагенты
 	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
@@ -126,10 +129,10 @@ type Service struct {
 	mu      sync.Mutex
 	closed  bool
 	dialogs map[string]*dialog
-	copies  map[string]chan struct{} // замки рабочих копий
-	windows map[string]int           // окна, сообщённые серверами моделей
-	served  map[string]string        // модели стендов, чьи профили их не называют
-	jobs    map[string]chan struct{} // места субагентов по адресам стендов
+	copies  map[string]chan struct{}  // замки рабочих копий
+	windows map[string]int            // окна, сообщённые серверами моделей
+	served  map[string]string         // модели стендов, чьи профили их не называют
+	jobs    map[string]chan struct{}  // места субагентов по адресам стендов
 	snaps   map[string]*snapshot.Repo // теневые репозитории по проектам
 	subs    map[int]func(Event)
 	nextSub int
@@ -311,7 +314,7 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Compactions, err = s.opts.Store.Compactions(ctx, id); err != nil {
 		return State{}, err
 	}
-	st.Context = contextUse(st.Messages, st.Compactions, st.Session.Model, window)
+	st.Context = contextUse(live(st.Messages), liveCompactions(st.Compactions), st.Session.Model, window)
 	st.Context.Compacting = d.compacting
 	if st.Pending, err = s.opts.Store.OpenPending(ctx, id); err != nil {
 		return State{}, err
