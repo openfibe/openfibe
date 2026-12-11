@@ -757,21 +757,33 @@ func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, er
 	return c, nil
 }
 
-// LastCompaction возвращает последнее сжатие диалога; false — сжатий не было.
-func (s *Store) LastCompaction(ctx context.Context, sessionID string) (Compaction, bool, error) {
+func scanCompaction(scan func(...any) error) (Compaction, error) {
 	var c Compaction
 	var content, created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, session_id, up_to, content, created_at FROM compactions
-		WHERE session_id = ? ORDER BY id DESC LIMIT 1`, sessionID).Scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created)
+	err := scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created)
+	if err != nil {
+		return Compaction{}, err
+	}
+	c.Content = json.RawMessage(content)
+	c.CreatedAt, err = parseTime(created)
+	return c, err
+}
+
+const selectCompactions = `SELECT id, session_id, up_to, content, created_at FROM compactions WHERE session_id = ? `
+
+// LastCompaction возвращает последнее сжатие диалога; false — сжатий не было.
+func (s *Store) LastCompaction(ctx context.Context, sessionID string) (Compaction, bool, error) {
+	c, err := scanCompaction(s.db.QueryRowContext(ctx, selectCompactions+"ORDER BY id DESC LIMIT 1", sessionID).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Compaction{}, false, nil
-	}
-	if err == nil {
-		c.Content = json.RawMessage(content)
-		c.CreatedAt, err = parseTime(created)
 	}
 	if err != nil {
 		return Compaction{}, false, fmt.Errorf("read chat compaction: %w", err)
 	}
 	return c, true, nil
+}
+
+// Compactions возвращает сжатия диалога по порядку.
+func (s *Store) Compactions(ctx context.Context, sessionID string) ([]Compaction, error) {
+	return collect(ctx, s.db, "read chat compactions", scanCompaction, selectCompactions+"ORDER BY id", sessionID)
 }

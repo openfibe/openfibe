@@ -58,7 +58,10 @@ type State struct {
 	Pending  []history.Pending
 	Queue    []Queued
 	Partial  []native.StreamEvent // части ещё не законченного ответа, по блокам
-	Seq      uint64
+	Context  ContextUse
+	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде.
+	Compactions []history.Compaction
+	Seq         uint64
 }
 
 // EventKind — вид события диалога.
@@ -73,6 +76,9 @@ const (
 	EventResolved EventKind = "resolved"
 	EventQueue    EventKind = "queue"
 	EventDeleted  EventKind = "deleted"
+	EventContext  EventKind = "context"
+	// EventCompaction — история для модели сжата.
+	EventCompaction EventKind = "compaction"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -87,6 +93,9 @@ type Event struct {
 	Pending   *history.Pending
 	Resolved  int64 // id закрытой карточки
 	Queue     []Queued
+
+	Context    *ContextUse
+	Compaction *history.Compaction
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -100,6 +109,7 @@ type Service struct {
 	closed  bool
 	dialogs map[string]*dialog
 	copies  map[string]chan struct{} // замки рабочих копий
+	windows map[string]int           // окна, сообщённые серверами моделей
 	subs    map[int]func(Event)
 	nextSub int
 }
@@ -112,6 +122,7 @@ type dialog struct {
 	deleted    bool
 	seq        uint64
 	turn       int                     // идущий ход; 0 — хода нет
+	compacting bool                    // идёт Compact
 	cancel     context.CancelCauseFunc // nil — цикл не работает: хода нет или он ждёт человека
 	done       chan struct{}           // закрыт, когда цикл вышел
 	hold       bool                    // пользователь остановил: очередь сама не уходит
@@ -139,7 +150,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
-	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, subs: map[int]func(Event){}}
+	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, subs: map[int]func(Event){}}
 	s.base, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
 }
@@ -254,6 +265,7 @@ func (s *Service) List(ctx context.Context, repo, query string) ([]history.Sessi
 
 // Open возвращает снимок диалога, согласованный с событиями по Seq.
 func (s *Service) Open(ctx context.Context, id string) (State, error) {
+	window := s.knownWindow(ctx, id)
 	d, err := s.lock(ctx, id)
 	if err != nil {
 		return State{}, err
@@ -269,6 +281,11 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Messages, err = s.opts.Store.Messages(ctx, id); err != nil {
 		return State{}, err
 	}
+	if st.Compactions, err = s.opts.Store.Compactions(ctx, id); err != nil {
+		return State{}, err
+	}
+	st.Context = contextUse(st.Messages, st.Compactions, st.Session.Model, window)
+	st.Context.Compacting = d.compacting
 	if st.Pending, err = s.opts.Store.OpenPending(ctx, id); err != nil {
 		return State{}, err
 	}
@@ -285,7 +302,21 @@ func (s *Service) SetTitle(ctx context.Context, id, title string) error {
 
 // SetModel выбирает профиль модели; действует со следующего хода.
 func (s *Service) SetModel(ctx context.Context, id, model string) error {
-	return s.update(ctx, id, func(x *history.Session) { x.Model = model })
+	if err := s.update(ctx, id, func(x *history.Session) { x.Model = model }); err != nil {
+		return err
+	}
+	// У другой модели и окно, и учёт свои.
+	st, err := s.Open(ctx, id)
+	if err != nil {
+		return err
+	}
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	s.emit(d, Event{Kind: EventContext, Context: &st.Context})
+	return nil
 }
 
 // SetMode выбирает режим; действует со следующего хода.
@@ -343,7 +374,7 @@ func (s *Service) Send(ctx context.Context, id, text string) error {
 		return err
 	}
 	var model turnModel
-	if d.turn == 0 {
+	if !d.busy() {
 		// Конфигурация читается без замка: диалог остаётся доступным.
 		d.mu.Unlock()
 		if model, err = s.model(ctx, id); err != nil {
@@ -356,7 +387,7 @@ func (s *Service) Send(ctx context.Context, id, text string) error {
 	defer d.mu.Unlock()
 	d.lastQueued++
 	q := Queued{ID: d.lastQueued, Text: text}
-	if d.turn != 0 {
+	if d.busy() {
 		d.queue = append(d.queue, q)
 		s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
 		return nil
@@ -389,18 +420,21 @@ func (s *Service) Stop(ctx context.Context, id string) error {
 	defer d.mu.Unlock()
 	d.hold = true
 	turn := d.turn
-	if turn == 0 {
+	if !d.busy() {
 		return nil
 	}
 	if err := d.waitLoop(ctx, errStopped); err != nil {
 		return err
 	}
-	if d.turn != turn {
+	if turn == 0 || d.turn != turn {
 		return nil
 	}
 	// Цикла нет, а ход идёт: он ждал ответа человека.
 	return s.finish(d, history.TurnStopped, errStopped.Error())
 }
+
+// busy — идёт ход или сжатие: сообщения становятся в очередь.
+func (d *dialog) busy() bool { return d.turn != 0 || d.compacting }
 
 // waitLoop ждёт выхода цикла; cause не nil — прерывает его. d.mu взят при входе и выходе.
 func (d *dialog) waitLoop(ctx context.Context, cause error) error {

@@ -39,6 +39,7 @@ type turnModel struct {
 	profile config.Profile
 	mode    string
 	repo    string
+	window  int // окно контекста; 0 — неизвестно
 }
 
 // turnRun — один запуск цикла хода.
@@ -74,7 +75,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" || p.Model == "" {
 		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url and model is required", x.Model)
 	}
-	return turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}, nil
+	return turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, window: s.window(ctx, p)}, nil
 }
 
 // start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
@@ -92,7 +93,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []Queued) error {
 		s.emit(d, Event{Kind: EventQueue})
 	}
 	for _, q := range msgs {
-		if err := s.append(d, history.Message{Role: "user", Content: textContent(q.Text)}); err != nil {
+		if _, err := s.append(d, history.Message{Role: "user", Content: textContent(q.Text)}); err != nil {
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
 	}
@@ -147,7 +148,7 @@ func (s *Service) sendQueue(d *dialog) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.turn == 0 && !d.hold && !d.deleted && len(d.queue) > 0 {
+	if !d.busy() && !d.hold && !d.deleted && len(d.queue) > 0 {
 		_ = s.start(d, model, d.queue)
 	}
 }
@@ -173,20 +174,20 @@ func (s *Service) finish(d *dialog, state history.TurnState, reason string) erro
 }
 
 // append записывает сообщение идущего хода; d.mu взят.
-func (s *Service) append(d *dialog, m history.Message) error {
+func (s *Service) append(d *dialog, m history.Message) (history.Message, error) {
 	m.SessionID, m.Turn = d.id, d.turn
 	m, err := s.opts.Store.AppendMessage(context.Background(), m)
 	if err != nil {
-		return err
+		return history.Message{}, err
 	}
 	if m.Role == "assistant" {
 		d.partial = nil
 	}
 	s.emit(d, Event{Kind: EventMessage, Message: &m})
-	return nil
+	return m, nil
 }
 
-func (r *turnRun) append(m history.Message) error {
+func (r *turnRun) append(m history.Message) (history.Message, error) {
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
 	return r.s.append(r.d, m)
@@ -213,8 +214,8 @@ func (r *turnRun) loop() (history.TurnState, string) {
 			if waits {
 				return "", ""
 			}
-			m := history.Message{Role: "user", Content: resultContent(c.ID, res.Content, res.IsError)}
-			if err := r.append(m); err != nil {
+			m, err := r.append(history.Message{Role: "user", Content: resultContent(c.ID, res.Content, res.IsError)})
+			if err != nil {
 				return fail(err)
 			}
 			msgs = append(msgs, m)
@@ -247,15 +248,26 @@ func (r *turnRun) steps(msgs []history.Message) int {
 
 // ask запрашивает один ответ модели и записывает его; непустое состояние кончает ход.
 func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
-	request, err := modelMessages(msgs, r.model.name)
-	if err != nil {
+	request, err := r.request(msgs)
+	if err != nil && r.ctx.Err() == nil {
 		return history.TurnFailed, err.Error()
 	}
 	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
-	reply, err := r.s.opts.Client.Send(r.ctx, native.StreamRequest{
-		BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
-		System: systemPrompt(r.model.mode), Messages: request, Tools: append(specs, askUserSpec),
-	}, r.delta)
+	send := func(request []native.Message) (native.StreamReply, error) {
+		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
+			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
+			System: systemPrompt(r.model.mode), Messages: request, Tools: append(specs, askUserSpec),
+		}, r.delta)
+	}
+	reply, err := send(request)
+	if tooLong(err) {
+		if request, err = r.compact(msgs, request, true); err == nil {
+			reply, err = send(request)
+		}
+		if tooLong(err) || errors.Is(err, ErrNothingToCompact) {
+			err = fmt.Errorf("the dialogue does not fit into the context window even after compaction: %w", err)
+		}
+	}
 	if r.ctx.Err() != nil {
 		return history.TurnStopped, errors.Join(errStopped, r.keepPartial()).Error()
 	}
@@ -265,9 +277,10 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	m := history.Message{Role: "assistant", Content: reply.Content, Model: r.model.name,
 		InputTokens:  reply.Usage.InputTokens + reply.Usage.CacheCreationInputTokens,
 		CachedTokens: reply.Usage.CacheReadInputTokens, OutputTokens: reply.Usage.OutputTokens}
-	if err := r.append(m); err != nil {
+	if m, err = r.append(m); err != nil {
 		return history.TurnFailed, err.Error()
 	}
+	r.emitContext(contextUse([]history.Message{m}, nil, r.model.name, r.model.window))
 	if reply.StopReason == "max_tokens" && len(callsOf(reply.Content)) == 0 {
 		return history.TurnFailed, "model reply was cut off by the output limit"
 	}
@@ -302,7 +315,8 @@ func (r *turnRun) keepPartial() error {
 	if strings.TrimSpace(text.String()) == "" {
 		return nil
 	}
-	return r.s.append(r.d, history.Message{Role: "assistant", Content: textContent(text.String()), Model: r.model.name})
+	_, err := r.s.append(r.d, history.Message{Role: "assistant", Content: textContent(text.String()), Model: r.model.name})
+	return err
 }
 
 // prepareTools берёт набор инструментов режима. Набор живёт столько же, сколько

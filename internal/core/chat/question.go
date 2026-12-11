@@ -211,7 +211,7 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 	if err != nil {
 		return fmt.Errorf("build answer: %w", err)
 	}
-	if err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, string(raw), false)}); err != nil {
+	if _, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, string(raw), false)}); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	s.launch(d, model)
@@ -228,6 +228,6 @@ func (s *Service) Reject(ctx context.Context, id string, card int64) error {
 	if err := s.resolve(d, card, nil); err != nil {
 		return err
 	}
-	err = s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, declinedText, true)})
+	_, err = s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, declinedText, true)})
 	return errors.Join(err, s.finish(d, history.TurnStopped, declinedText))
 }

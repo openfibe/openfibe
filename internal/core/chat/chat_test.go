@@ -52,6 +52,8 @@ type chtReply struct {
 	blocks []string
 	stop   string
 	status int
+	reason string          // текст отказа; "" — stand refused
+	input  int             // input_tokens; 0 — 10
 	hold   <-chan struct{} // блоки уже отправлены, конец ответа ждёт
 	broken bool            // поток обрывается после блоков
 }
@@ -75,7 +77,8 @@ func chtTerminal(id, command string) string {
 type chtStand struct {
 	mu       sync.Mutex
 	requests []chtRequest
-	dropped  int // запросы, прерванные клиентом
+	dropped  int    // запросы, прерванные клиентом
+	models   string // ответ на GET /v1/models; "" — 404
 	script   func(n int, r chtRequest) chtReply
 	url      string
 }
@@ -99,6 +102,14 @@ func chtNewStand(t *testing.T, script func(int, chtRequest) chtReply) *chtStand 
 }
 
 func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		if st.models == "" || r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, st.models)
+		return
+	}
 	data, _ := io.ReadAll(r.Body)
 	var req chtRequest
 	if err := json.Unmarshal(data, &req); err != nil {
@@ -112,7 +123,10 @@ func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st.mu.Unlock()
 	if reply.status != 0 {
 		w.WriteHeader(reply.status)
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"stand refused"}}`)
+		if reply.reason == "" {
+			reply.reason = "stand refused"
+		}
+		_, _ = fmt.Fprintf(w, `{"type":"error","error":{"type":"invalid_request_error","message":%q}}`, reply.reason)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -120,7 +134,10 @@ func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "data: "+format+"\n\n", args...)
 		w.(http.Flusher).Flush()
 	}
-	send(`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}`)
+	if reply.input == 0 {
+		reply.input = 10
+	}
+	send(`{"type":"message_start","message":{"usage":{"input_tokens":%d,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}`, reply.input)
 	for i, b := range reply.blocks {
 		var x struct {
 			Type, ID, Name, Text, Thinking string
@@ -185,6 +202,7 @@ type chtEnv struct {
 	store   *history.Store
 	svc     *chat.Service
 	cfgErr  error
+	window  int // context_window профилей
 
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -205,7 +223,7 @@ func chtNew(t *testing.T, stand *chtStand, options func(*chat.Options)) *chtEnv 
 }
 
 func (e *chtEnv) config(string) (*config.Config, error) {
-	local := config.Profile{Kind: config.KindLocalStand, BaseURL: e.stand.url, Model: "qwen-test"}
+	local := config.Profile{Kind: config.KindLocalStand, BaseURL: e.stand.url, Model: "qwen-test", ContextWindow: e.window}
 	other := local
 	other.Model = "other-test"
 	return &config.Config{DefaultLocal: "local", Profiles: map[string]config.Profile{
