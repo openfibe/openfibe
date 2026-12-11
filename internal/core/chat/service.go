@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/skills"
+	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -46,6 +47,7 @@ type Options struct {
 	CommandTimeout time.Duration                   // 0 — 10 минут
 	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
 	Explorer       executor.Executor               // nil — native.New
+	SnapshotRoot   string                          // "" — snapshot.DefaultRoot
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -56,17 +58,23 @@ type Queued struct {
 
 // State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
 type State struct {
-	Session  history.Session
-	Turns    []history.Turn
+	Session history.Session
+	Turns   []history.Turn
+	// Messages — все сообщения; с RevertedBy ≠ 0 убраны откатом: лента их прячет,
+	// история даёт прочитать, модель их не видит.
 	Messages []history.Message
 	Pending  []history.Pending
 	Queue    []Queued
 	Partial  []native.StreamEvent // части ещё не законченного ответа, по блокам
 	Context  ContextUse
-	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде.
+	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде; с RevertedBy ≠ 0
+	// не действуют.
 	Compactions []history.Compaction
 	Agents      []AgentState // первый — оркестратор, дальше субагенты
-	Seq         uint64
+	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
+	// и applying, applying ещё и повторить.
+	Revert *history.Revert
+	Seq    uint64
 }
 
 // EventKind — вид события диалога.
@@ -87,6 +95,8 @@ const (
 	EventAgent      EventKind = "agent"
 	// EventNotice — предупреждение пользователю; в базу не пишется.
 	EventNotice EventKind = "notice"
+	// EventRevert — откат или его отмена: сообщения и файлы могли измениться.
+	EventRevert EventKind = "revert"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -106,6 +116,7 @@ type Event struct {
 	Compaction *history.Compaction
 	Notice     string
 	Agent      *AgentState
+	Revert     *history.Revert
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -118,10 +129,11 @@ type Service struct {
 	mu      sync.Mutex
 	closed  bool
 	dialogs map[string]*dialog
-	copies  map[string]chan struct{} // замки рабочих копий
-	windows map[string]int           // окна, сообщённые серверами моделей
-	served  map[string]string        // модели стендов, чьи профили их не называют
-	jobs    map[string]chan struct{} // места субагентов по адресам стендов
+	copies  map[string]chan struct{}  // замки рабочих копий
+	windows map[string]int            // окна, сообщённые серверами моделей
+	served  map[string]string         // модели стендов, чьи профили их не называют
+	jobs    map[string]chan struct{}  // места субагентов по адресам стендов
+	snaps   map[string]*snapshot.Repo // теневые репозитории по проектам
 	subs    map[int]func(Event)
 	nextSub int
 }
@@ -167,7 +179,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
-	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, subs: map[int]func(Event){}}
+	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
 	s.base, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
 }
@@ -302,13 +314,18 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Compactions, err = s.opts.Store.Compactions(ctx, id); err != nil {
 		return State{}, err
 	}
-	st.Context = contextUse(st.Messages, st.Compactions, st.Session.Model, window)
+	st.Context = contextUse(live(st.Messages), liveCompactions(st.Compactions), st.Session.Model, window)
 	st.Context.Compacting = d.compacting
 	if st.Pending, err = s.opts.Store.OpenPending(ctx, id); err != nil {
 		return State{}, err
 	}
 	if st.Agents, err = s.agentStates(ctx, d, st, paid); err != nil {
 		return State{}, err
+	}
+	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {
+		return State{}, err
+	} else if ok {
+		st.Revert = &last
 	}
 	return st, nil
 }
@@ -539,6 +556,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if d.deleted {
 		return nil
 	}
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	// Ссылки снимков — до записи: иначе они пережили бы диалог. Объекты, не убранные
+	// сейчас, уберёт следующая уборка.
+	pruneErr := s.forget(ctx, x.Repo, []string{id}, nil)
+	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
+		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)
+	}
 	if err := s.opts.Store.DeleteSession(ctx, id); err != nil {
 		return err
 	}
@@ -547,5 +574,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	delete(s.dialogs, id)
 	s.mu.Unlock()
 	s.emit(d, Event{Kind: EventDeleted})
+	if pruneErr != nil {
+		return fmt.Errorf("chat deleted, but %w", pruneErr)
+	}
 	return nil
 }

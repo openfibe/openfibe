@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 2
+const SchemaVersion = 3 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -89,6 +89,8 @@ type Message struct {
 	CachedTokens int
 	OutputTokens int
 	CreatedAt    time.Time
+	// RevertedBy — откат, убравший сообщение из контекста и ленты; 0 — не убрано.
+	RevertedBy int64
 }
 
 // PendingKind — вид карточки, ждущей человека.
@@ -117,6 +119,8 @@ type Compaction struct {
 	UpTo      int64
 	Content   json.RawMessage
 	CreatedAt time.Time
+	// RevertedBy — откат диалога к сообщению не позже UpTo: сжатие содержит убранное.
+	RevertedBy int64
 }
 
 // Store — открытое хранилище; методы можно звать из разных горутин.
@@ -219,6 +223,33 @@ CREATE TABLE agents (
 	FOREIGN KEY (session_id, turn) REFERENCES turns(session_id, number) ON DELETE CASCADE
 );
 CREATE INDEX idx_agents_session ON agents(session_id, turn);
+`, `
+ALTER TABLE messages ADD COLUMN reverted_by INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compactions ADD COLUMN reverted_by INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE actions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	turn INTEGER NOT NULL,
+	message INTEGER NOT NULL,
+	tool TEXT NOT NULL,
+	before TEXT NOT NULL,
+	after TEXT NOT NULL,
+	head TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX idx_actions_session ON actions(session_id, message);
+CREATE TABLE reverts (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	message INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	before TEXT NOT NULL,
+	after TEXT NOT NULL,
+	paths TEXT NOT NULL,
+	state TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX idx_reverts_session ON reverts(session_id);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -384,26 +415,74 @@ const (
 
 // CreateSession создаёт диалог; ID и времена ставит хранилище.
 func (s *Store) CreateSession(ctx context.Context, in Session) (Session, error) {
+	in, err := s.newSession(in)
+	if err == nil {
+		err = insertSession(ctx, s.db, in)
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("create chat session: %w", err)
+	}
+	return in, nil
+}
+
+// ForkSession создаёт диалог in, ответвлённый от from: ParentID — from, в нём копии
+// сообщений from с id меньше before, не убранных откатом, и их ходов.
+func (s *Store) ForkSession(ctx context.Context, from string, before int64, in Session) (Session, error) {
+	in.ParentID = from
+	in, err := s.newSession(in)
+	if err != nil {
+		return Session{}, fmt.Errorf("fork chat session: %w", err)
+	}
+	err = s.tx(ctx, "fork chat session", func(tx *sql.Tx) error {
+		if err := exists(ctx, tx, sessionExists, from); err != nil {
+			return err
+		}
+		if err := insertSession(ctx, tx, in); err != nil {
+			return err
+		}
+		const kept = "FROM messages WHERE session_id = ? AND id < ? AND reverted_by = 0"
+		if _, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at)
+			SELECT ?, number, state, reason, started_at, ended_at FROM turns
+			WHERE session_id = ? AND number IN (SELECT turn `+kept+`)`, in.ID, from, from, before); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO messages
+			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
+			SELECT ?, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at `+kept+` ORDER BY id`,
+			in.ID, from, before)
+		return err
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return in, nil
+}
+
+// newSession проверяет диалог и ставит ему ID и времена.
+func (s *Store) newSession(in Session) (Session, error) {
 	if in.Repo == "" {
-		return Session{}, errors.New("create chat session: repository is not set")
+		return Session{}, errors.New("repository is not set")
 	}
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
-		return Session{}, fmt.Errorf("create chat session: %w", err)
+		return Session{}, err
 	}
 	in.ID = hex.EncodeToString(raw)
 	in.Title = strings.TrimSpace(in.Title)
 	in.CreatedAt = s.stamp()
 	in.UpdatedAt = in.CreatedAt
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
+	return in, nil
+}
+
+func insertSession(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, in Session) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO sessions
 		(id, repo, title, title_search, model, mode, slider, draft, parent_id, created_at, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 		in.ID, in.Repo, in.Title, strings.ToLower(in.Title), in.Model, in.Mode, in.Slider, in.Draft, in.ParentID,
 		formatTime(in.CreatedAt), formatTime(in.UpdatedAt))
-	if err != nil {
-		return Session{}, fmt.Errorf("create chat session: %w", err)
-	}
-	return in, nil
+	return err
 }
 
 // selectSessions — запрос диалогов; к нему дописываются условие и порядок.
@@ -691,14 +770,14 @@ func (s *Store) Messages(ctx context.Context, sessionID string) ([]Message, erro
 		var m Message
 		var content, created string
 		err := scan(&m.ID, &m.SessionID, &m.Turn, &m.Role, &content, &m.Model,
-			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created)
+			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created, &m.RevertedBy)
 		if err != nil {
 			return Message{}, err
 		}
 		m.Content = json.RawMessage(content)
 		m.CreatedAt, err = parseTime(created)
 		return m, err
-	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at
+	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at, reverted_by
 		FROM messages WHERE session_id = ? ORDER BY id`, sessionID)
 }
 
@@ -788,7 +867,7 @@ func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, er
 func scanCompaction(scan func(...any) error) (Compaction, error) {
 	var c Compaction
 	var content, created string
-	err := scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created)
+	err := scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created, &c.RevertedBy)
 	if err != nil {
 		return Compaction{}, err
 	}
@@ -797,7 +876,7 @@ func scanCompaction(scan func(...any) error) (Compaction, error) {
 	return c, err
 }
 
-const selectCompactions = `SELECT id, session_id, up_to, content, created_at FROM compactions WHERE session_id = ? `
+const selectCompactions = `SELECT id, session_id, up_to, content, created_at, reverted_by FROM compactions WHERE session_id = ? `
 
 // LastCompaction возвращает последнее сжатие диалога; false — сжатий не было.
 func (s *Store) LastCompaction(ctx context.Context, sessionID string) (Compaction, bool, error) {

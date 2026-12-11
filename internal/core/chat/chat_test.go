@@ -207,6 +207,7 @@ type chtEnv struct {
 	svc     *chat.Service
 	cfgErr  error
 	window  int                                  // context_window профилей
+	clock   func() time.Time                     // часы журнала; nil — time.Now
 	load    func(string) (*config.Config, error) // nil — config
 
 	mu     sync.Mutex
@@ -238,10 +239,11 @@ func (e *chtEnv) config(string) (*config.Config, error) {
 func (e *chtEnv) start() {
 	e.t.Helper()
 	var err error
-	if e.store, err = history.Open(context.Background(), e.db, nil); err != nil {
+	if e.store, err = history.Open(context.Background(), e.db, e.clock); err != nil {
 		e.t.Fatal(err)
 	}
-	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}})}
+	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}}),
+		SnapshotRoot: filepath.Join(filepath.Dir(e.db), "snapshots")}
 	if e.load != nil {
 		opts.Config = e.load
 	}
