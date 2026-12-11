@@ -446,3 +446,35 @@ func TestOpenLayout(t *testing.T) {
 		t.Errorf("DefaultRoot: %s %v", p, err)
 	}
 }
+
+// Проект — подкаталог репозитория: правила игнорирования выше проекта действуют,
+// пути с особыми знаками исключаются буквально.
+func TestTakeSubdirectoryProject(t *testing.T) {
+	root := snpProject(t)
+	snpWrite(t, root, ".gitignore", "dist/\n*.log\nnode_modules/\n", 0o644)
+	snpWrite(t, filepath.Join(root, ".git", "info"), "exclude", "/web/tmp/\n/src/\n", 0o644)
+	dir := filepath.Join(root, "web")
+	snpWrite(t, dir, "a.go", "a", 0o644)
+	snpWrite(t, dir, "dist/app.js", "js", 0o644)
+	snpWrite(t, dir, "x.log", "log", 0o644)
+	snpWrite(t, dir, "[ab].log", "log", 0o644)
+	snpWrite(t, dir, "a.log.txt", "txt", 0o644)
+	snpWrite(t, dir, "tmp/t.txt", "t", 0o644)
+	snpWrite(t, dir, "node_modules/m/index.js", "m", 0o644)
+	snpWrite(t, dir, "src/tmp/s.txt", "s", 0o644)
+	r := snpOpen(t, dir)
+	s := snpTake(t, r, "", "dist/forced.js")
+	got := snpEntries(t, r, s.Tree, "a.go", "dist/app.js", "x.log", "[ab].log", "a.log.txt", "tmp/t.txt", "node_modules/m/index.js", "src/tmp/s.txt")
+	for p, want := range map[string]bool{"a.go": true, "a.log.txt": true, "src/tmp/s.txt": true,
+		"dist/app.js": false, "x.log": false, "[ab].log": false, "tmp/t.txt": false, "node_modules/m/index.js": false} {
+		if (got[p].Mode != "") != want {
+			t.Errorf("%s: в снимке %v, ждали %v", p, got[p].Mode != "", want)
+		}
+	}
+	// Записанный инструментом игнорируемый файл входит.
+	snpWrite(t, dir, "dist/forced.js", "f", 0o644)
+	s = snpTake(t, r, "", "dist/forced.js")
+	if e := snpEntries(t, r, s.Tree, "dist/forced.js", "dist/app.js"); e["dist/forced.js"].Mode == "" || e["dist/app.js"].Mode != "" {
+		t.Errorf("forced: %+v", e)
+	}
+}

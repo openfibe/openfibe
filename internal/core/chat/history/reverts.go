@@ -186,24 +186,34 @@ func (s *Store) SealReverts(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// LastRevert — последний откат диалога; false — откатов не было.
-func (s *Store) LastRevert(ctx context.Context, sessionID string) (Revert, bool, error) {
+const selectReverts = `SELECT id, session_id, message, kind, before, after, paths, state, created_at FROM reverts WHERE session_id = ? `
+
+func scanRevert(scan func(...any) error) (Revert, error) {
 	var r Revert
 	var paths, created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, session_id, message, kind, before, after, paths, state, created_at
-		FROM reverts WHERE session_id = ? ORDER BY id DESC LIMIT 1`, sessionID).
-		Scan(&r.ID, &r.SessionID, &r.Message, &r.Kind, &r.Before, &r.After, &paths, &r.State, &created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Revert{}, false, nil
-	}
+	err := scan(&r.ID, &r.SessionID, &r.Message, &r.Kind, &r.Before, &r.After, &paths, &r.State, &created)
 	if err == nil {
 		err = json.Unmarshal([]byte(paths), &r.Paths)
 	}
 	if err == nil {
 		r.CreatedAt, err = parseTime(created)
 	}
+	return r, err
+}
+
+// LastRevert — последний откат диалога; false — откатов не было.
+func (s *Store) LastRevert(ctx context.Context, sessionID string) (Revert, bool, error) {
+	r, err := scanRevert(s.db.QueryRowContext(ctx, selectReverts+"ORDER BY id DESC LIMIT 1", sessionID).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Revert{}, false, nil
+	}
 	if err != nil {
 		return Revert{}, false, fmt.Errorf("read chat revert: %w", err)
 	}
 	return r, true, nil
+}
+
+// DoneReverts — законченные и ещё не запечатанные откаты диалога по порядку.
+func (s *Store) DoneReverts(ctx context.Context, sessionID string) ([]Revert, error) {
+	return collect(ctx, s.db, "read chat reverts", scanRevert, selectReverts+"AND state = ? ORDER BY id", sessionID, RevertDone)
 }

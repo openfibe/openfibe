@@ -379,3 +379,49 @@ func TestRevertContextUse(t *testing.T) {
 		t.Errorf("заполнение после отката: %d, ждали %d", got, used)
 	}
 }
+
+// Несколько откатов до сообщения: заметка называет пути всех откатов файлов.
+func TestRevertFilesNoteAccumulates(t *testing.T) {
+	for _, then := range []history.RevertKind{history.RevertFiles, history.RevertDialog} {
+		t.Run(string(then), func(t *testing.T) {
+			st := chtNewStand(t, chtSteps(
+				chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("ответ 1"),
+				chtCalls(chtCall("w2", "write_file", `{"path":"c.go","content":"c1"}`), chtCall("w3", "write_file", `{"path":"a.go","content":"a2"}`)), chtText("ответ 2"),
+				chtText("ответ 3"),
+			))
+			e := chtNew(t, st, nil)
+			e.write("a.go", "a0")
+			id := e.create()
+			rvtTurn(e, id, 1, "вопрос 1", 0)
+			rvtTurn(e, id, 2, "вопрос 2", 0)
+			ctx := context.Background()
+			second := rvtUser(e, id, 1)
+			pre, err := e.svc.PreviewRevert(ctx, id, second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.svc.Revert(ctx, id, second, history.RevertFiles, pre.Files, nil); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"- c.go (removed)", "- a.go\\n"}
+			if then == history.RevertFiles {
+				first := rvtUser(e, id, 0)
+				if pre, err = e.svc.PreviewRevert(ctx, id, first); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.svc.Revert(ctx, id, first, history.RevertFiles, pre.Files, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := e.svc.Revert(ctx, id, second, history.RevertDialog, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			rvtTurn(e, id, 3, "дальше", 0)
+			reqs := st.all()
+			last := reqs[len(reqs)-1].last()
+			chtContains(t, "заметка", last, append(want, "files-restored")...)
+			if strings.Count(last, "- a.go") != 1 {
+				t.Errorf("путь повторён: %s", last)
+			}
+		})
+	}
+}

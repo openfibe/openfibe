@@ -408,3 +408,40 @@ func TestRevertTouchesSession(t *testing.T) {
 		t.Errorf("чужой диалог: %v", got)
 	}
 }
+
+// DoneReverts — законченные, ещё не запечатанные откаты по порядку.
+func TestDoneReverts(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	id := hstSession(t, s, history.Session{}).ID
+	turn := hstTurn(t, s, id)
+	m := hstSay(t, s, id, turn, "user", `"1"`)
+	add := func(kind history.RevertKind, finish bool) history.Revert {
+		t.Helper()
+		r, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m.ID, Kind: kind, Paths: []history.RevertPath{{Path: string(kind)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finish {
+			if err := s.FinishRevert(ctx, r.ID, "after"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return r
+	}
+	sealed := add(history.RevertFiles, true)
+	if err := s.SealReverts(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	undone := add(history.RevertFiles, true)
+	if err := s.UndoRevert(ctx, undone.ID); err != nil {
+		t.Fatal(err)
+	}
+	a := add(history.RevertFiles, true)
+	b := add(history.RevertDialog, true)
+	add(history.RevertFiles, false)
+	got, err := s.DoneReverts(ctx, id)
+	if err != nil || len(got) != 2 || got[0].ID != a.ID || got[1].ID != b.ID || got[0].Paths[0].Path != "files" || got[0].After != "after" {
+		t.Errorf("DoneReverts: %+v %v (запечатан %d)", got, err, sealed.ID)
+	}
+}

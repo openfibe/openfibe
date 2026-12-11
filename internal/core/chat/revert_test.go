@@ -220,7 +220,7 @@ func TestRevertFailureAndRecovery(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет в закрытый каталог")
 	}
-	for _, finish := range []string{"retry", "cancel"} {
+	for _, finish := range []string{"retry", "cancel", "edited"} {
 		t.Run(finish, func(t *testing.T) {
 			e, id := rvtEnv(t,
 				chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`), chtCall("w2", "write_file", `{"path":"locked/x.go","content":"x1"}`)),
@@ -258,6 +258,15 @@ func TestRevertFailureAndRecovery(t *testing.T) {
 				t.Fatalf("после перезапуска: %+v", st.Revert)
 			}
 			e.must(os.Chmod(e.path("locked"), 0o755))
+			// Пользователь сам поправил невозвращённый файл: повтор его не трогает.
+			if finish == "edited" {
+				e.write("locked/x.go", "мой")
+				res, err = e.svc.RetryRevert(ctx, id)
+				if err != nil || !slices.Equal(res.Written, []string{"a.go"}) || !slices.Equal(res.Kept, []string{"locked/x.go"}) || e.read("locked/x.go") != "мой" {
+					t.Fatalf("повтор после правки: %+v %v, x %q", res, err, e.read("locked/x.go"))
+				}
+				return
+			}
 			if finish == "retry" {
 				res, err = e.svc.RetryRevert(ctx, id)
 				if err != nil || !slices.Equal(res.Written, []string{"a.go", "locked/x.go"}) || res.Revert.State != history.RevertDone {
@@ -483,5 +492,30 @@ func TestRevertAfterRevert(t *testing.T) {
 	}
 	if res, err := e.svc.Revert(ctx, id, msg, history.RevertFiles, pre.Files, nil); err != nil || e.read("a.go") != "a0" {
 		t.Errorf("откат: %+v %v, a %q", res, err, e.read("a.go"))
+	}
+}
+
+// Выбранная к перезаписи чужая правка, изменённая ещё раз после показа, остаётся.
+func TestRevertOverwriteChangedAgain(t *testing.T) {
+	e, id := rvtEnv(t, chtCalls(chtCall("w1", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("готово"))
+	rvtTurn(e, id, 1, "раз", 0)
+	ctx := context.Background()
+	msg := rvtUser(e, id, 0)
+	e.write("b.go", "пользователь")
+	pre, err := e.svc.PreviewRevert(ctx, id, msg)
+	if err != nil || !maps(rvtFiles(pre.Files), map[string]snapshot.PathState{"b.go": snapshot.ChangedAfter}) {
+		t.Fatalf("превью: %+v %v", pre, err)
+	}
+	e.write("b.go", "пользователь ещё раз")
+	res, err := e.svc.Revert(ctx, id, msg, history.RevertFiles, pre.Files, []string{"b.go"})
+	if err != nil || e.read("b.go") != "пользователь ещё раз" || !slices.Equal(res.Kept, []string{"b.go"}) {
+		t.Errorf("откат: %+v %v, b %q", res, err, e.read("b.go"))
+	}
+	// Показанная и не менявшаяся чужая правка по явному выбору перезаписывается.
+	if pre, err = e.svc.PreviewRevert(ctx, id, msg); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := e.svc.Revert(ctx, id, msg, history.RevertFiles, pre.Files, []string{"b.go"}); err != nil || e.read("b.go") != "b0" {
+		t.Errorf("перезапись: %+v %v, b %q", res, err, e.read("b.go"))
 	}
 }

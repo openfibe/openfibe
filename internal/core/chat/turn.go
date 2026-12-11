@@ -124,12 +124,12 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 	if err != nil {
 		return err
 	}
+	d.turn = turn.Number
+	d.hold = false
 	// После сообщения прежние откаты не отменить.
 	if err := s.opts.Store.SealReverts(ctx, d.id); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
-	d.turn = turn.Number
-	d.hold = false
 	s.emit(d, Event{Kind: EventTurn, Turn: &turn})
 	if len(d.queue) > 0 {
 		d.queue = nil

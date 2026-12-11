@@ -83,7 +83,7 @@ func (r *Repo) applyOne(ctx context.Context, w Write) error {
 	case "120000":
 		err = os.Symlink(string(res.Stdout), tmp)
 	case "100644", "100755":
-		err = writeTemp(tmp, res.Stdout, w.Entry.Mode == "100755")
+		err = writeTemp(tmp, res.Stdout, filePerm(abs, w.Entry.Mode == "100755"))
 	default:
 		return fmt.Errorf("unsupported mode %s", w.Entry.Mode)
 	}
@@ -97,11 +97,23 @@ func (r *Repo) applyOne(ctx context.Context, w Write) error {
 	return nil
 }
 
-func writeTemp(name string, data []byte, exec bool) error {
+// filePerm — права записываемого файла: прежние права файла на месте (0600 остаётся
+// 0600), исполняемость — из снимка; файла не было — 0644 или 0755.
+func filePerm(abs string, exec bool) os.FileMode {
 	perm := os.FileMode(0o644)
-	if exec {
-		perm = 0o755
+	if info, err := os.Lstat(abs); err == nil && info.Mode().IsRegular() {
+		perm = info.Mode().Perm()
 	}
+	if !exec {
+		return perm &^ 0o111
+	}
+	if perm&0o111 == 0 {
+		perm |= (perm & 0o444) >> 2
+	}
+	return perm
+}
+
+func writeTemp(name string, data []byte, perm os.FileMode) error {
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
@@ -110,7 +122,7 @@ func writeTemp(name string, data []byte, exec bool) error {
 		_ = f.Close()
 		return err
 	}
-	// Права не зависят от umask: исполняемость — часть снимка.
+	// Права не зависят от umask.
 	if err := f.Chmod(perm); err != nil {
 		_ = f.Close()
 		return err

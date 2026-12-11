@@ -205,8 +205,8 @@ func withText(content json.RawMessage, text string) json.RawMessage {
 	return mustJSON(append(blocks, mustJSON(map[string]string{"type": "text", "text": text})))
 }
 
-// revertNote — заметка к следующему сообщению после отката только файлов: модель
-// должна знать, что файлы стали прежними. Незаконченный откат сообщение не пускает.
+// revertNote — заметка к следующему сообщению после откатов только файлов: модель
+// должна знать, какие файлы стали прежними. Незаконченный откат сообщение не пускает.
 func (s *Service) revertNote(ctx context.Context, id string) (string, error) {
 	last, ok, err := s.opts.Store.LastRevert(ctx, id)
 	if err != nil || !ok {
@@ -215,14 +215,33 @@ func (s *Service) revertNote(ctx context.Context, id string) (string, error) {
 	if last.State == history.RevertApplying {
 		return "", errRevertUnfinished
 	}
-	if last.State != history.RevertDone || last.Kind != history.RevertFiles || len(last.Paths) == 0 {
+	done, err := s.opts.Store.DoneReverts(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	// Все откаты файлов с прошлого сообщения; состояние пути — по последнему.
+	removed := map[string]bool{}
+	var paths []string
+	for _, r := range done {
+		if r.Kind != history.RevertFiles {
+			continue
+		}
+		for _, p := range r.Paths {
+			if _, seen := removed[p.Path]; !seen {
+				paths = append(paths, p.Path)
+			}
+			removed[p.Path] = p.Mode == ""
+		}
+	}
+	if len(paths) == 0 {
 		return "", nil
 	}
+	slices.Sort(paths)
 	var b strings.Builder
 	b.WriteString("<files-restored>\nThe user restored these files to their state before one of their earlier messages in this chat. Read a file again before relying on what you saw of it earlier:\n")
-	for _, p := range last.Paths {
-		b.WriteString("- " + p.Path)
-		if p.Mode == "" {
+	for _, p := range paths {
+		b.WriteString("- " + p)
+		if removed[p] {
 			b.WriteString(" (removed)")
 		}
 		b.WriteString("\n")
@@ -619,7 +638,10 @@ func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Rep
 		if len(msgs) > 0 {
 			last = msgs[len(msgs)-1].ID
 		}
-		x, _ := s.opts.Store.Session(bg, d.id)
+		x, err := s.opts.Store.Session(bg, d.id)
+		if err != nil {
+			return res, fmt.Errorf("record the revert: %w", err)
+		}
 		a := history.Action{SessionID: d.id, Message: last, Tool: tool, Before: before, After: after.Tree, Head: userHead(bg, x.Repo)}
 		if _, err := s.opts.Store.AddAction(bg, a); err != nil {
 			return res, fmt.Errorf("record the revert: %w", err)

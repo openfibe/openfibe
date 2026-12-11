@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 )
 
@@ -26,7 +27,8 @@ func (s *Service) shadow(ctx context.Context, repo string) (*snapshot.Repo, bool
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	// Проект на месте — тот же Repo, что у ходов: его мьютекс общий.
+	// Проект на месте — тот же Repo, что у ходов (один на проект). От Take и превью уборку
+	// отделяет замок рабочей копии, который берёт forget.
 	if _, err := os.Stat(repo); err == nil {
 		r, err = s.snapshots(ctx, repo)
 		return r, err == nil, err
@@ -35,7 +37,9 @@ func (s *Service) shadow(ctx context.Context, repo string) (*snapshot.Repo, bool
 }
 
 // forget убирает снимки диалогов ids одного проекта и, если что-то убрано, их объекты.
-func (s *Service) forget(ctx context.Context, repo string, ids []string) error {
+// still (nil — все) решает под замком рабочей копии, убирать ли диалог: пока уборка
+// ждала замка, в диалоге мог пройти ход.
+func (s *Service) forget(ctx context.Context, repo string, ids []string, still func(id string) (bool, error)) error {
 	r, ok, err := s.shadow(ctx, repo)
 	if err != nil || !ok {
 		return err
@@ -47,6 +51,13 @@ func (s *Service) forget(ctx context.Context, repo string, ids []string) error {
 	defer release()
 	removed := 0
 	for _, id := range ids {
+		if still != nil {
+			if ok, err := still(id); err != nil {
+				return err
+			} else if !ok {
+				continue
+			}
+		}
 		n, err := r.Forget(ctx, keepRef(id)+"/")
 		if err != nil {
 			return err
@@ -81,9 +92,16 @@ func (s *Service) Cleanup(ctx context.Context) error {
 		}
 		expired[x.Repo] = append(expired[x.Repo], x.ID)
 	}
+	expiredNow := func(id string) (bool, error) {
+		x, err := s.opts.Store.Session(ctx, id)
+		if errors.Is(err, history.ErrNotFound) {
+			return false, nil // удалён: его снимки убрал Delete
+		}
+		return err == nil && x.UpdatedAt.Before(cutoff), err
+	}
 	var errs []error
 	for _, repo := range repos {
-		if err := s.forget(ctx, repo, expired[repo]); err != nil {
+		if err := s.forget(ctx, repo, expired[repo], expiredNow); err != nil {
 			errs = append(errs, fmt.Errorf("clean up snapshots of %s: %w", repo, err))
 		}
 	}

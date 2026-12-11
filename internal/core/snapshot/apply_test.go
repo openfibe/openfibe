@@ -203,3 +203,41 @@ func TestApplyDeleteMissingAndKeepUserDirectory(t *testing.T) {
 		t.Error("удаление задело чужое или не удалило своё")
 	}
 }
+
+// Права файла на месте сохраняются: закрытый 0600 файл откат не открывает.
+func TestApplyKeepsPermissions(t *testing.T) {
+	dir := snpProject(t)
+	snpWrite(t, dir, "secret.env", "old", 0o600)
+	snpWrite(t, dir, "tool.sh", "#!/bin/sh\n", 0o700)
+	snpWrite(t, dir, "plain.go", "p", 0o640)
+	r := snpOpen(t, dir)
+	before := snpTake(t, r, "refs/fibe/s/1")
+	e := snpEntries(t, r, before.Tree, "secret.env", "tool.sh", "plain.go")
+	snpWrite(t, dir, "secret.env", "new", 0o600)
+	snpWrite(t, dir, "tool.sh", "changed", 0o600) // исполняемость потеряна
+	snpWrite(t, dir, "plain.go", "q", 0o750)      // стал исполняемым
+	snpTake(t, r, "")
+	var writes []snapshot.Write
+	for _, p := range []string{"secret.env", "tool.sh", "plain.go"} {
+		writes = append(writes, snapshot.Write{Path: p, Entry: e[p]})
+	}
+	for _, res := range r.Apply(context.Background(), writes) {
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+	}
+	for p, want := range map[string]os.FileMode{"secret.env": 0o600, "tool.sh": 0o700, "plain.go": 0o640} {
+		info, err := os.Stat(filepath.Join(dir, p))
+		if err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, ждали %v", p, info.Mode().Perm(), err, want)
+		}
+	}
+	// Нового файла не было — права по умолчанию.
+	if err := os.Remove(filepath.Join(dir, "secret.env")); err != nil {
+		t.Fatal(err)
+	}
+	r.Apply(context.Background(), writes[:1])
+	if info, err := os.Stat(filepath.Join(dir, "secret.env")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("новый файл: %v %v", info.Mode().Perm(), err)
+	}
+}

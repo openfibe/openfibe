@@ -248,3 +248,33 @@ func TestDeletePruneFails(t *testing.T) {
 		t.Errorf("ссылки: %v", refs)
 	}
 }
+
+// Диалог, оживший, пока уборка ждала замка рабочей копии, своих снимков не теряет.
+func TestCleanupSkipsRevived(t *testing.T) {
+	e, _ := rvtEnv(t,
+		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
+		chtCalls(chtTerminal("t1", "sleep 1 && touch done.txt")), chtText("команда"),
+	)
+	ctx := context.Background()
+	e.clock = func() time.Time { return time.Now().Add(-chat.SnapshotRetention - time.Hour) }
+	e.restart()
+	old := e.create()
+	rvtTurn(e, old, 1, "давно", 0)
+	e.clock = nil
+	e.restart()
+	busy := e.create()
+	e.send(busy, "команда")
+	p := e.card(busy, 1)
+	e.must(e.svc.Decide(ctx, busy, p.ID, chat.Decision{Allow: true}))
+	done := make(chan error, 1)
+	go func() { done <- e.svc.Cleanup(ctx) }()
+	time.Sleep(200 * time.Millisecond) // уборка составила список и ждёт замка
+	if _, err := e.svc.Revert(ctx, old, rvtUser(e, old, 0), history.RevertDialog, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.must(<-done)
+	if refs := rtnRefs(e); !rtnHasPrefix(refs, old) {
+		t.Errorf("снимки ожившего диалога убраны: %v", refs)
+	}
+	e.ended(busy, 1)
+}

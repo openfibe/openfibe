@@ -260,9 +260,23 @@ func checkPath(p string) (string, error) {
 }
 
 // writeExcludes собирает info/exclude теневого: .fibe и правила игнорирования пользователя.
+// Проект в подкаталоге репозитория: правила выше проекта теневой git не видит, а шаблоны
+// info/exclude привязаны к корню репозитория — поэтому берутся сами игнорируемые пути.
 func (r *Repo) writeExcludes(ctx context.Context) error {
 	var buf bytes.Buffer
 	buf.WriteString("/.fibe\n")
+	ignored, sub, err := r.ignoredInSubdir(ctx)
+	if err != nil {
+		return fmt.Errorf("read ignore rules: %w", err)
+	}
+	if sub {
+		for _, p := range ignored {
+			if pat, ok := literalPattern(p); ok {
+				buf.WriteString(pat + "\n")
+			}
+		}
+		return r.saveExcludes(buf.Bytes())
+	}
 	files, err := r.userExcludeFiles(ctx)
 	if err != nil {
 		return fmt.Errorf("read ignore rules: %w", err)
@@ -278,10 +292,51 @@ func (r *Repo) writeExcludes(ctx context.Context) error {
 		buf.Write(data)
 		buf.WriteString("\n")
 	}
-	if err := os.WriteFile(filepath.Join(r.gitDir, "info", "exclude"), buf.Bytes(), 0o600); err != nil {
+	return r.saveExcludes(buf.Bytes())
+}
+
+func (r *Repo) saveExcludes(data []byte) error {
+	if err := os.WriteFile(filepath.Join(r.gitDir, "info", "exclude"), data, 0o600); err != nil {
 		return fmt.Errorf("write ignore rules: %w", err)
 	}
 	return nil
+}
+
+// ignoredInSubdir — для проекта в подкаталоге репозитория пользователя его неотслеживаемые
+// игнорируемые пути (каталог — одной строкой с «/»); sub = false — проект не такой.
+func (r *Repo) ignoredInSubdir(ctx context.Context) (paths []string, sub bool, err error) {
+	res, err := gitx.Run(ctx, r.project, nil, nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		return nil, false, nil // не репозиторий
+	}
+	if strings.TrimSpace(string(res.Stdout)) == "" {
+		return nil, false, nil
+	}
+	res, err = gitx.Run(ctx, r.project, nil, nil, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return nil, true, fmt.Errorf("git ls-files: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return splitZ(res.Stdout), true, nil
+}
+
+// literalPattern — шаблон gitignore, совпадающий ровно с путём p от корня; путь с
+// переводом строки шаблоном не записать.
+func literalPattern(p string) (string, bool) {
+	if strings.ContainsAny(p, "\n\r") {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("/")
+	for i, c := range p {
+		if strings.ContainsRune(`\*?[`, c) || c == ' ' && strings.TrimRight(p[i:], " /") == "" {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String(), true
 }
 
 // userExcludeFiles — info/exclude репозитория пользователя и его core.excludesFile.

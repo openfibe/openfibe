@@ -562,7 +562,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	// Ссылки снимков — до записи: иначе они пережили бы диалог. Объекты, не убранные
 	// сейчас, уберёт следующая уборка.
-	pruneErr := s.forget(ctx, x.Repo, []string{id})
+	pruneErr := s.forget(ctx, x.Repo, []string{id}, nil)
 	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
 		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)
 	}
