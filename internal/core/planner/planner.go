@@ -334,6 +334,11 @@ func BuildPrompt(in PromptInput) string {
 	}
 	b.WriteString("\n")
 
+	b.WriteString("Task text rules:\n")
+	b.WriteString("- the *_test.go files and testdata already in the repository are frozen: a candidate that changes them is disqualified, so never ask to edit or extend them;\n")
+	b.WriteString("- if the task needs tests, ask for a new *_test.go file and give it a name that does not exist yet.\n")
+	b.WriteString("\n")
+
 	b.WriteString("Journal history (only cells with sufficient data):\n")
 	reliable := 0
 	for _, c := range in.History {

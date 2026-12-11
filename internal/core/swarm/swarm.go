@@ -37,6 +37,9 @@ func LensesFor(n int) []Lens {
 	return out
 }
 
+// frozenTestsRule — правило для кандидата (текст для модели): тесты базового коммита заморожены.
+const frozenTestsRule = "Frozen tests: the *_test.go files and the testdata files of the base commit must not be changed or deleted, a candidate that does it is disqualified. This rule takes precedence over the task text: if the task asks to add or change tests, write them in a new *_test.go file."
+
 // LensInstruction возвращает текст рамки для указанного ракурса.
 func LensInstruction(l Lens) string {
 	switch l {
@@ -320,7 +323,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,
-		SystemAppend: LensInstruction(lens),
+		SystemAppend: LensInstruction(lens) + "\n\n" + frozenTestsRule,
 		Profile:      profile,
 		Mode:         executor.ModeImplement,
 		Timeout:      opts.AgentTimeout,
