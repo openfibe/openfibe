@@ -52,6 +52,20 @@ type ExecRequest struct {
 	// sandbox-repo-trust §4): хуки .claude/settings.json и серверы .mcp.json
 	// чужого репозитория не исполняются на машине.
 	IgnoreRepoSettings bool
+	// OnProgress получает ход агента (add-gui, design §5.1); nil — никому не нужен.
+	// Зовёт только NativeExecutor, из своей горутины.
+	OnProgress func(AgentProgress)
+}
+
+// AgentProgress — шаг агента: начало инструмента или, при пустом Tool, ответ модели.
+type AgentProgress struct {
+	Tool          string
+	Target        string // путь, шаблон или команда
+	ContextUsed   int    // вход последнего ответа вместе с кэшем и его выход
+	Window        int
+	InputTokens   int // за весь запуск
+	OutputTokens  int
+	Condensations int
 }
 
 // ExecResult содержит нормализованный результат работы агента.

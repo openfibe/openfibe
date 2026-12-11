@@ -163,7 +163,7 @@ func TestChatSkills(t *testing.T) {
 		t.Errorf("явный скилл: %q", got)
 	}
 	chtContains(t, "промпт", first.System, "- lint: про lint", "- plain: про plain")
-	if n := len(first.Tools); first.Tools[n-2].Name != "invoke_skill" || first.Tools[n-1].Name != "ask_user" {
+	if n := len(first.Tools); first.Tools[n-3].Name != "invoke_skill" || first.Tools[n-2].Name != "explore" || first.Tools[n-1].Name != "ask_user" {
 		t.Errorf("инструменты: %+v", first.Tools)
 	}
 	e.send(id, "запусти линтер")

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/stand"
 )
 
 const (
@@ -66,6 +69,22 @@ func contextUse(msgs []history.Message, compactions []history.Compaction, model 
 		}
 	}
 	return u
+}
+
+// active дополняет профиль без model активной моделью стенда, как fibe run.
+func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile, error) {
+	if p.Model != "" {
+		return p, nil
+	}
+	res, err := stand.NewClient(nil).Probe(ctx, p)
+	if err != nil {
+		return p, fmt.Errorf("%w: %w", run.ErrStandUnavailable, err)
+	}
+	p.Model = res.ModelID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.served[p.BaseURL] = p.Model
+	return p, nil
 }
 
 // window возвращает окно модели: из профиля, иначе от сервера (удачный ответ запоминается).
@@ -121,29 +140,32 @@ func serverWindow(ctx context.Context, p config.Profile) int {
 	return 0
 }
 
-// knownWindow — окно выбранной модели без обращения к серверу.
-func (s *Service) knownWindow(ctx context.Context, id string) int {
+// known — окно выбранной модели без обращения к серверу и платная ли она.
+func (s *Service) known(ctx context.Context, id string) (window int, paid bool) {
 	x, err := s.opts.Store.Session(ctx, id)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	cfg, err := s.opts.Config(x.Repo)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	p, ok := cfg.Profiles[x.Model]
+	paid = p.Lane == config.LanePaid
 	if !ok || p.ContextWindow > 0 {
-		return p.ContextWindow
+		return p.ContextWindow, paid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.windows[p.BaseURL+" "+p.Model]
+	return s.windows[p.BaseURL+" "+cmp.Or(p.Model, s.served[p.BaseURL])], paid
 }
 
 func (r *turnRun) emitContext(u ContextUse) {
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
 	r.s.emit(r.d, Event{Kind: EventContext, Context: &u})
+	r.d.main.Context = u
+	r.s.emitMain(r.d)
 }
 
 // tooLong — сервер отказал, потому что запрос не помещается в окно.
@@ -190,6 +212,7 @@ func (r *turnRun) request(msgs []history.Message) ([]native.Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.account(msgs, u)
 	if u.Window == 0 || u.Used <= u.Threshold {
 		return request, nil
 	}

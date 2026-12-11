@@ -14,6 +14,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -44,6 +45,7 @@ type Options struct {
 	MaxSteps       int                             // 0 — 200 ответов модели на ход
 	CommandTimeout time.Duration                   // 0 — 10 минут
 	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
+	Explorer       executor.Executor               // nil — native.New
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -63,6 +65,7 @@ type State struct {
 	Context  ContextUse
 	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде.
 	Compactions []history.Compaction
+	Agents      []AgentState // первый — оркестратор, дальше субагенты
 	Seq         uint64
 }
 
@@ -81,6 +84,7 @@ const (
 	EventContext  EventKind = "context"
 	// EventCompaction — история для модели сжата.
 	EventCompaction EventKind = "compaction"
+	EventAgent      EventKind = "agent"
 	// EventNotice — предупреждение пользователю; в базу не пишется.
 	EventNotice EventKind = "notice"
 )
@@ -101,6 +105,7 @@ type Event struct {
 	Context    *ContextUse
 	Compaction *history.Compaction
 	Notice     string
+	Agent      *AgentState
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -115,6 +120,8 @@ type Service struct {
 	dialogs map[string]*dialog
 	copies  map[string]chan struct{} // замки рабочих копий
 	windows map[string]int           // окна, сообщённые серверами моделей
+	served  map[string]string        // модели стендов, чьи профили их не называют
+	jobs    map[string]chan struct{} // места субагентов по адресам стендов
 	subs    map[int]func(Event)
 	nextSub int
 }
@@ -136,6 +143,8 @@ type dialog struct {
 	partial    []native.StreamEvent
 	always     map[string]bool // команды, разрешённые до закрытия приложения
 	decisions  map[int64]chan Decision
+	main       AgentState   // оркестратор; Context считает Open
+	agents     []AgentState // работающие субагенты
 
 	run  *turnRun              // текущий цикл; читает только он сам через Approve
 	sets map[string]*tools.Set // по режимам; трогает только цикл
@@ -152,10 +161,13 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if opts.CommandTimeout <= 0 {
 		opts.CommandTimeout = defaultCommandTimeout
 	}
+	if opts.Explorer == nil {
+		opts.Explorer = native.New(native.Options{})
+	}
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
-	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, subs: map[int]func(Event){}}
+	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, subs: map[int]func(Event){}}
 	s.base, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
 }
@@ -233,6 +245,7 @@ func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
 	if n := len(turns); n > 0 && turns[n-1].State == history.TurnRunning {
 		d.turn = turns[n-1].Number
 	}
+	d.main = orchestrator(turns)
 	s.dialogs[id] = d
 	return d, nil
 }
@@ -270,7 +283,7 @@ func (s *Service) List(ctx context.Context, repo, query string) ([]history.Sessi
 
 // Open возвращает снимок диалога, согласованный с событиями по Seq.
 func (s *Service) Open(ctx context.Context, id string) (State, error) {
-	window := s.knownWindow(ctx, id)
+	window, paid := s.known(ctx, id)
 	d, err := s.lock(ctx, id)
 	if err != nil {
 		return State{}, err
@@ -292,6 +305,9 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	st.Context = contextUse(st.Messages, st.Compactions, st.Session.Model, window)
 	st.Context.Compacting = d.compacting
 	if st.Pending, err = s.opts.Store.OpenPending(ctx, id); err != nil {
+		return State{}, err
+	}
+	if st.Agents, err = s.agentStates(ctx, d, st, paid); err != nil {
 		return State{}, err
 	}
 	return st, nil
@@ -321,6 +337,9 @@ func (s *Service) SetModel(ctx context.Context, id, model string) error {
 	}
 	defer d.mu.Unlock()
 	s.emit(d, Event{Kind: EventContext, Context: &st.Context})
+	if d.turn == 0 {
+		s.emit(d, Event{Kind: EventAgent, Agent: &st.Agents[0]})
+	}
 	return nil
 }
 

@@ -7,6 +7,7 @@ package native
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -276,6 +277,20 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 	}
 
+	// progress сообщает о шаге, дополняя его накопленным (add-gui, design §5.1).
+	contextUsed := 0
+	progress := func(p executor.AgentProgress) {
+		if req.OnProgress == nil {
+			return
+		}
+		if p.ContextUsed > 0 {
+			contextUsed = p.ContextUsed
+		}
+		p.ContextUsed, p.Window = contextUsed, cmp.Or(max(req.Profile.ContextWindow, 0), defaultContextWindow)
+		p.InputTokens, p.OutputTokens, p.Condensations = inputTokens, outputTokens, condensations
+		req.OnProgress(p)
+	}
+
 	// buildResult собирает итог с транскриптом (дизайн §8).
 	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {
 		exitCode := 0
@@ -351,6 +366,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		turns++
 		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
 		outputTokens += resp.Usage.OutputTokens
+		progress(executor.AgentProgress{ContextUsed: respInputTokens(resp.Usage) + resp.Usage.OutputTokens})
 		// ответ ассистента возвращается модели как есть, включая thinking (дизайн §4);
 		appendMessage(chatMessage{Role: "assistant", Content: resp.Content})
 
@@ -381,6 +397,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		if len(toolUses) > 0 {
 			results := make([]toolResultBlock, 0, len(toolUses))
 			for _, tu := range toolUses {
+				progress(executor.AgentProgress{Tool: tu.Name, Target: ToolTarget(tu.Input)})
 				switch {
 				case hasSchema && tu.Name == "structured_output":
 					input, problem := checkStructuredInput(tu.Input, required)
@@ -445,6 +462,18 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		return buildResult(strings.Join(textParts, "\n"), false, false), nil
 	}
+}
+
+// ToolTarget — на что направлен вызов: путь, шаблон, команда или имя из входа.
+func ToolTarget(input json.RawMessage) string {
+	var in struct{ Path, Command, Pattern, Name string }
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	if in.Pattern != "" && in.Path != "" {
+		return in.Pattern + " " + in.Path
+	}
+	return cmp.Or(in.Path, in.Command, in.Pattern, in.Name)
 }
 
 // SkillCatalogSection, InvokeSkillSpec и InvokeSkill — скиллы агента для диалога

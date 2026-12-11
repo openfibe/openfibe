@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -198,6 +198,27 @@ CREATE TABLE compactions (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX idx_compactions_session ON compactions(session_id);
+`, `
+CREATE TABLE agents (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	turn INTEGER NOT NULL,
+	role TEXT NOT NULL,
+	title TEXT NOT NULL,
+	prompt TEXT NOT NULL,
+	model TEXT NOT NULL,
+	state TEXT NOT NULL,
+	result TEXT NOT NULL,
+	context_used INTEGER NOT NULL,
+	window INTEGER NOT NULL,
+	input_tokens INTEGER NOT NULL,
+	output_tokens INTEGER NOT NULL,
+	transcript TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL,
+	FOREIGN KEY (session_id, turn) REFERENCES turns(session_id, number) ON DELETE CASCADE
+);
+CREATE INDEX idx_agents_session ON agents(session_id, turn);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -550,7 +571,9 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 			}
 		}
 		count = len(broken)
-		return nil
+		// Агент не переживает приложение, даже если его ход ждёт человека.
+		_, err = tx.ExecContext(ctx, "UPDATE agents SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at)
+		return err
 	})
 	if err != nil {
 		return 0, err

@@ -45,6 +45,7 @@ type turnModel struct {
 	catalog *skills.Catalog
 	skills  []executor.SkillRef
 	rules   string // AGENTS.md
+	scout   scout  // кому поручать поиск
 }
 
 // turnRun — один запуск цикла хода.
@@ -81,8 +82,11 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if !ok {
 		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
 	}
-	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" || p.Model == "" {
-		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url and model is required", x.Model)
+	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" {
+		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url is required", x.Model)
+	}
+	if p, err = s.active(ctx, p); err != nil {
+		return turnModel{}, err
 	}
 	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
 	if m.rules, err = repoRules(x.Repo); err != nil {
@@ -97,6 +101,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		}
 		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
 	}
+	m.scout = scoutOf(cfg)
 	m.window = s.window(ctx, p)
 	return m, nil
 }
@@ -120,6 +125,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
 	}
+	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1]), StartedAt: turn.StartedAt}
 	// Первое сообщение даёт диалогу название, а каждое — место в списке.
 	if err := s.emitSession(ctx, d); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
@@ -142,6 +148,7 @@ func (s *Service) launch(d *dialog, model turnModel) {
 	r := &turnRun{s: s, d: d, ctx: ctx, turn: d.turn, model: model, copy: s.copies[model.repo]}
 	done := make(chan struct{})
 	d.cancel, d.done, d.run = cancel, done, r
+	d.main.State, d.main.Model, d.main.Paid = AgentRunning, model.name, model.profile.Lane == config.LanePaid
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -189,6 +196,8 @@ func (s *Service) finish(d *dialog, state history.TurnState, reason string) erro
 		s.emit(d, Event{Kind: EventResolved, Resolved: p.ID})
 	}
 	s.emit(d, Event{Kind: EventTurn, Turn: &t})
+	d.main.State, d.main.Action, d.main.EndedAt = string(t.State), "", t.EndedAt
+	s.emitMain(d)
 	return err
 }
 
@@ -275,7 +284,11 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	if len(r.model.skills) > 0 {
 		specs = append(specs, native.InvokeSkillSpec())
 	}
+	if r.model.scout.name != "" {
+		specs = append(specs, exploreSpec)
+	}
 	specs = append(specs, askUserSpec)
+	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
 			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
@@ -303,7 +316,9 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	if m, err = r.append(m); err != nil {
 		return history.TurnFailed, err.Error()
 	}
-	r.emitContext(contextUse([]history.Message{m}, nil, r.model.name, r.model.window))
+	u := contextUse([]history.Message{m}, nil, r.model.name, r.model.window)
+	r.account(append(msgs, m), u)
+	r.emitContext(u)
 	if reply.StopReason == "max_tokens" && len(callsOf(reply.Content)) == 0 {
 		return history.TurnFailed, "model reply was cut off by the output limit"
 	}
@@ -368,6 +383,7 @@ func (r *turnRun) prepareTools() error {
 // exec исполняет вызов; waits — вопрос показан, и ход ждёт человека.
 func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 	r.call = c.ID
+	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
 	case "ask_user":
 		if err := r.question(c); err != nil {
@@ -380,6 +396,11 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 		}
 		content, isErr := native.InvokeSkill(r.model.skills, c.Input)
 		return tools.Result{Content: content, IsError: isErr}, false
+	case "explore":
+		if r.model.scout.name == "" {
+			break
+		}
+		return r.explore(c.Input), false
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":
@@ -449,6 +470,8 @@ func (r *turnRun) card(kind history.PendingKind, payload any) (history.Pending, 
 		return history.Pending{}, err
 	}
 	r.s.emit(r.d, Event{Kind: EventPending, Pending: &p})
+	r.d.main.State = AgentWaiting
+	r.s.emitMain(r.d)
 	return p, nil
 }
 
@@ -502,6 +525,8 @@ func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decisio
 	}
 	if answer := d.decisions[card]; answer != nil {
 		delete(d.decisions, card)
+		d.main.State = AgentRunning
+		s.emitMain(d)
 		answer <- dec
 	}
 	return nil
