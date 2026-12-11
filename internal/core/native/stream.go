@@ -1,0 +1,349 @@
+package native
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+)
+
+// Потоковый клиент Messages API для диалога (add-gui, design §4.1).
+// Цикл кандидата его не использует.
+
+// Message — сообщение диалога; content — строка или массив блоков.
+type Message struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+// StreamRequest — один запрос к модели.
+type StreamRequest struct {
+	BaseURL   string
+	Model     string
+	System    string
+	MaxTokens int
+	Messages  []Message
+	Tools     []tools.Spec
+}
+
+// StreamEventKind — вид события потока.
+type StreamEventKind string
+
+const (
+	StreamText      StreamEventKind = "text"
+	StreamThinking  StreamEventKind = "thinking"
+	StreamToolStart StreamEventKind = "tool_start"
+	// StreamRetry — ответ запрашивается заново: показанная часть недействительна.
+	StreamRetry StreamEventKind = "retry"
+)
+
+// StreamEvent — часть ответа; Text — кусок текста, рассуждений или причина повтора.
+type StreamEvent struct {
+	Kind     StreamEventKind
+	Index    int
+	Text     string
+	ToolID   string
+	ToolName string
+}
+
+// StreamUsage — токены ответа; вход из кэша в InputTokens не входит.
+type StreamUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+}
+
+// StreamReply — законченный ответ; Content возвращается модели как есть.
+type StreamReply struct {
+	Content    json.RawMessage
+	StopReason string
+	Usage      StreamUsage
+}
+
+// ModelError — отказ сервера модели; Status 0 — отказ пришёл событием потока.
+type ModelError struct {
+	Status  int
+	Type    string
+	Message string
+}
+
+func (e *ModelError) Error() string {
+	if e.Status == 0 {
+		return fmt.Sprintf("model stream error %s: %s", e.Type, e.Message)
+	}
+	return fmt.Sprintf("model returned %d: %s", e.Status, e.Message)
+}
+
+// StreamOptions — настройки клиента; нулевые значения — как у Options.
+type StreamOptions struct {
+	HTTPClient  *http.Client
+	RetryDelays []time.Duration
+}
+
+// StreamClient — потоковый клиент; состояние только для чтения.
+type StreamClient struct {
+	httpClient  *http.Client
+	retryDelays []time.Duration
+}
+
+// NewStreamClient создаёт клиент.
+func NewStreamClient(opts StreamOptions) *StreamClient {
+	c := &StreamClient{httpClient: opts.HTTPClient, retryDelays: opts.RetryDelays}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{}
+	}
+	if c.retryDelays == nil {
+		c.retryDelays = defaultRetryDelays
+	}
+	return c
+}
+
+// Send запрашивает ответ и сообщает о его частях по мере поступления. onEvent может быть nil.
+func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func(StreamEvent)) (StreamReply, error) {
+	if onEvent == nil {
+		onEvent = func(StreamEvent) {}
+	}
+	body, err := json.Marshal(struct {
+		Model     string       `json:"model"`
+		MaxTokens int          `json:"max_tokens"`
+		System    string       `json:"system,omitempty"`
+		Messages  []Message    `json:"messages"`
+		Tools     []tools.Spec `json:"tools,omitempty"`
+		Stream    bool         `json:"stream"`
+	}{req.Model, req.MaxTokens, req.System, req.Messages, req.Tools, true})
+	if err != nil {
+		return StreamReply{}, fmt.Errorf("build model request: %w", err)
+	}
+	endpoint := strings.TrimRight(req.BaseURL, "/") + "/v1/messages"
+	for attempt := 0; ; attempt++ {
+		reply, retryable, err := c.attempt(ctx, endpoint, body, onEvent)
+		if err == nil {
+			return reply, nil
+		}
+		// Отмена важнее причины сбоя: оборванный ею запрос не повторяется.
+		if ctx.Err() != nil {
+			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
+		}
+		if !retryable || attempt >= len(c.retryDelays) {
+			return StreamReply{}, err
+		}
+		timer := time.NewTimer(c.retryDelays[attempt])
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
+		}
+		onEvent(StreamEvent{Kind: StreamRetry, Text: err.Error()})
+	}
+}
+
+// attempt выполняет один запрос; второй результат — имеет ли смысл повтор.
+func (c *StreamClient) attempt(ctx context.Context, endpoint string, body []byte, onEvent func(StreamEvent)) (StreamReply, bool, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return StreamReply{}, false, fmt.Errorf("model request: %w", err)
+	}
+	httpReq.Header.Set("content-type", "application/json")
+	httpReq.Header.Set("anthropic-version", anthropicVersion)
+	httpReq.Header.Set("x-api-key", "local")
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return StreamReply{}, true, fmt.Errorf("model request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		return StreamReply{}, retryable, statusError(resp.StatusCode, data)
+	}
+	return readStream(resp.Body, onEvent)
+}
+
+// statusError разбирает тело отказа; тело без известной формы идёт в текст как есть.
+func statusError(status int, data []byte) *ModelError {
+	var parsed struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &parsed) == nil && parsed.Error.Message != "" {
+		return &ModelError{Status: status, Type: parsed.Error.Type, Message: parsed.Error.Message}
+	}
+	return &ModelError{Status: status, Message: bodyPreview(data)}
+}
+
+// streamBlock — собираемый блок ответа.
+type streamBlock struct {
+	fields map[string]json.RawMessage
+	kind   string
+	text   strings.Builder // текст или рассуждения
+	sign   strings.Builder // подпись рассуждений
+	input  strings.Builder // вход инструмента
+}
+
+// streamData — поля всех известных событий потока.
+type streamData struct {
+	Type    string `json:"type"`
+	Index   int    `json:"index"`
+	Message struct {
+		Usage json.RawMessage `json:"usage"`
+	} `json:"message"`
+	ContentBlock map[string]json.RawMessage `json:"content_block"`
+	Delta        struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
+	} `json:"delta"`
+	Usage json.RawMessage `json:"usage"`
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// readStream читает поток до message_stop; поток, кончившийся раньше, — обрыв.
+func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, error) {
+	var (
+		reply  StreamReply
+		order  []int
+		blocks = map[int]*streamBlock{}
+	)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), maxResponseBytes)
+	for sc.Scan() {
+		// Вид события повторён внутри data, строки event и комментарии не нужны.
+		payload, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
+		if !ok {
+			continue
+		}
+		var d streamData
+		if err := json.Unmarshal(payload, &d); err != nil {
+			return StreamReply{}, true, fmt.Errorf("parse model stream: %w", err)
+		}
+		switch d.Type {
+		case "message_start":
+			if err := mergeUsage(&reply.Usage, d.Message.Usage); err != nil {
+				return StreamReply{}, true, err
+			}
+		case "content_block_start":
+			b := &streamBlock{fields: d.ContentBlock, kind: rawString(d.ContentBlock["type"])}
+			if _, dup := blocks[d.Index]; !dup {
+				order = append(order, d.Index)
+			}
+			blocks[d.Index] = b
+			if b.kind == "tool_use" {
+				onEvent(StreamEvent{Kind: StreamToolStart, Index: d.Index,
+					ToolID: rawString(b.fields["id"]), ToolName: rawString(b.fields["name"])})
+			}
+		case "content_block_delta":
+			b := blocks[d.Index]
+			if b == nil {
+				return StreamReply{}, true, fmt.Errorf("model stream: delta for unknown block %d", d.Index)
+			}
+			switch d.Delta.Type {
+			case "text_delta":
+				b.text.WriteString(d.Delta.Text)
+				onEvent(StreamEvent{Kind: StreamText, Index: d.Index, Text: d.Delta.Text})
+			case "thinking_delta":
+				b.text.WriteString(d.Delta.Thinking)
+				onEvent(StreamEvent{Kind: StreamThinking, Index: d.Index, Text: d.Delta.Thinking})
+			case "signature_delta":
+				b.sign.WriteString(d.Delta.Signature)
+			case "input_json_delta":
+				b.input.WriteString(d.Delta.PartialJSON)
+			}
+		case "message_delta":
+			if d.Delta.StopReason != "" {
+				reply.StopReason = d.Delta.StopReason
+			}
+			if err := mergeUsage(&reply.Usage, d.Usage); err != nil {
+				return StreamReply{}, true, err
+			}
+		case "message_stop":
+			content, err := joinBlocks(order, blocks, reply.StopReason)
+			if err != nil {
+				return StreamReply{}, true, err
+			}
+			reply.Content = content
+			return reply, false, nil
+		case "error":
+			retryable := d.Error.Type == "overloaded_error" || d.Error.Type == "api_error"
+			return StreamReply{}, retryable, &ModelError{Type: d.Error.Type, Message: d.Error.Message}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return StreamReply{}, true, fmt.Errorf("read model stream: %w", err)
+	}
+	return StreamReply{}, true, errors.New("model stream ended before the reply was complete")
+}
+
+// mergeUsage накладывает присланные поля поверх известных: message_delta сильнее message_start.
+func mergeUsage(u *StreamUsage, raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, u); err != nil {
+		return fmt.Errorf("parse model usage: %w", err)
+	}
+	return nil
+}
+
+// joinBlocks собирает блоки в content; незаконченный вызов при max_tokens отбрасывается.
+func joinBlocks(order []int, blocks map[int]*streamBlock, stop string) (json.RawMessage, error) {
+	out := make([]map[string]json.RawMessage, 0, len(order))
+	for _, i := range order {
+		b := blocks[i]
+		switch b.kind {
+		case "text":
+			b.fields["text"] = jsonString(rawString(b.fields["text"]) + b.text.String())
+		case "thinking":
+			b.fields["thinking"] = jsonString(rawString(b.fields["thinking"]) + b.text.String())
+			b.fields["signature"] = jsonString(rawString(b.fields["signature"]) + b.sign.String())
+		case "tool_use":
+			cut := stop == "max_tokens"
+			if b.input.Len() == 0 && cut {
+				continue
+			}
+			if b.input.Len() > 0 {
+				if !json.Valid([]byte(b.input.String())) {
+					if cut {
+						continue
+					}
+					return nil, fmt.Errorf("model returned unparsable input of tool %s", rawString(b.fields["name"]))
+				}
+				b.fields["input"] = json.RawMessage(b.input.String())
+			}
+		}
+		out = append(out, b.fields)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("build model reply: %w", err)
+	}
+	return raw, nil
+}
+
+// rawString — строка из JSON; не строка или отсутствие — пусто.
+func rawString(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+func jsonString(s string) json.RawMessage { return stringContent(s) }

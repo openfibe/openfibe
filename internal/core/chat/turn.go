@@ -1,0 +1,533 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/skills"
+)
+
+// maxReplyTokens — предел одного ответа модели, как у native.
+const maxReplyTokens = 16384
+
+// Decision — решение человека о команде; Always — до закрытия приложения
+// не спрашивать об этом же тексте в этом диалоге.
+type Decision struct {
+	Allow   bool   `json:"allow"`
+	Always  bool   `json:"always"`
+	Comment string `json:"comment"`
+}
+
+// CommandCard — содержимое карточки history.PendingCommand.
+type CommandCard struct {
+	ToolUseID string   `json:"tool_use_id"`
+	Command   string   `json:"command"`
+	Secrets   []string `json:"secrets"` // файлы секретов, названные в команде
+}
+
+// turnModel — модель и режим, взятые в начале хода.
+type turnModel struct {
+	name    string // имя профиля
+	profile config.Profile
+	mode    string
+	repo    string
+	window  int // окно контекста; 0 — неизвестно
+	catalog *skills.Catalog
+	skills  []executor.SkillRef
+	rules   string // AGENTS.md
+	scout   scout  // кому поручать поиск
+}
+
+// turnRun — один запуск цикла хода.
+type turnRun struct {
+	s     *Service
+	d     *dialog
+	ctx   context.Context
+	turn  int
+	model turnModel
+	set   *tools.Set
+	call  string // id исполняемого вызова
+	copy  chan struct{}
+	held  bool // замок рабочей копии взят этим циклом
+}
+
+// model читает диалог и его профиль модели.
+func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return turnModel{}, err
+	}
+	cfg, err := s.opts.Config(x.Repo)
+	if err != nil {
+		return turnModel{}, err
+	}
+	// Чужой конфиг не решает, куда уйдёт код: проверка — до любого запроса.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return turnModel{}, err
+	}
+	if x.Model == "" {
+		return turnModel{}, errors.New("no model is selected")
+	}
+	p, ok := cfg.Profiles[x.Model]
+	if !ok {
+		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
+	}
+	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" {
+		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url is required", x.Model)
+	}
+	if p, err = s.active(ctx, p); err != nil {
+		return turnModel{}, err
+	}
+	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
+	if m.rules, err = repoRules(x.Repo); err != nil {
+		return turnModel{}, err
+	}
+	if s.opts.SkillRoots != nil {
+		if m.catalog, err = skills.Discover(s.opts.SkillRoots(x.Repo), cfg.Skills.AllowShell); err != nil {
+			return turnModel{}, err
+		}
+		for _, sk := range m.catalog.Skills {
+			m.skills = append(m.skills, executor.SkillRef{Name: sk.Name, Description: sk.Description, Body: skills.StubBody(sk)})
+		}
+		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
+	}
+	m.scout = scoutOf(cfg)
+	m.window = s.window(ctx, p)
+	return m, nil
+}
+
+// start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
+func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) error {
+	ctx := context.Background()
+	turn, err := s.opts.Store.StartTurn(ctx, d.id)
+	if err != nil {
+		return err
+	}
+	d.turn = turn.Number
+	d.hold = false
+	s.emit(d, Event{Kind: EventTurn, Turn: &turn})
+	if len(d.queue) > 0 {
+		d.queue = nil
+		s.emit(d, Event{Kind: EventQueue})
+	}
+	for _, content := range msgs {
+		if _, err := s.append(d, history.Message{Role: "user", Content: content}); err != nil {
+			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+		}
+	}
+	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1]), StartedAt: turn.StartedAt}
+	// Первое сообщение даёт диалогу название, а каждое — место в списке.
+	if err := s.emitSession(ctx, d); err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+	}
+	s.launch(d, model)
+	return nil
+}
+
+// launch запускает цикл идущего хода; d.mu взят.
+func (s *Service) launch(d *dialog, model turnModel) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if s.copies[model.repo] == nil {
+		s.copies[model.repo] = make(chan struct{}, 1)
+	}
+	ctx, cancel := context.WithCancelCause(s.base)
+	r := &turnRun{s: s, d: d, ctx: ctx, turn: d.turn, model: model, copy: s.copies[model.repo]}
+	done := make(chan struct{})
+	d.cancel, d.done, d.run = cancel, done, r
+	d.main.State, d.main.Model, d.main.Paid = AgentRunning, model.name, model.profile.Lane == config.LanePaid
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer cancel(nil)
+		state, reason := r.loop()
+		d.mu.Lock()
+		d.cancel, d.partial = nil, nil
+		// Закрытие приложения хода не заканчивает (§4.3, Close).
+		closing := errors.Is(context.Cause(ctx), ErrClosed)
+		if state != "" && !closing {
+			_ = s.finish(d, state, reason) // сбой записи виден в событии хода
+		}
+		next := !closing && len(d.queue) > 0 && (state == history.TurnDone || state == history.TurnLimit)
+		close(done)
+		d.mu.Unlock()
+		if next {
+			s.sendQueue(d)
+		}
+	}()
+}
+
+// sendQueue отправляет очередь после окончания хода; при сбое она остаётся.
+func (s *Service) sendQueue(d *dialog) {
+	if err := s.begin(s.base, d.id, nil); err != nil {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		s.emit(d, Event{Kind: EventNotice, Notice: err.Error()})
+	}
+}
+
+// finish заканчивает идущий ход и закрывает его карточки; d.mu взят.
+func (s *Service) finish(d *dialog, state history.TurnState, reason string) error {
+	ctx := context.Background()
+	open, _ := s.opts.Store.OpenPending(ctx, d.id)
+	err := s.opts.Store.FinishTurn(ctx, d.id, d.turn, state, reason)
+	t := history.Turn{SessionID: d.id, Number: d.turn, State: state, Reason: reason}
+	if err != nil {
+		t.State, t.Reason = history.TurnFailed, err.Error()
+	} else if turns, tErr := s.opts.Store.Turns(ctx, d.id); tErr == nil && len(turns) > 0 {
+		t = turns[len(turns)-1]
+	}
+	d.turn = 0
+	clear(d.decisions)
+	for _, p := range open {
+		s.emit(d, Event{Kind: EventResolved, Resolved: p.ID})
+	}
+	s.emit(d, Event{Kind: EventTurn, Turn: &t})
+	d.main.State, d.main.Action, d.main.EndedAt = string(t.State), "", t.EndedAt
+	s.emitMain(d)
+	return err
+}
+
+// append записывает сообщение идущего хода; d.mu взят.
+func (s *Service) append(d *dialog, m history.Message) (history.Message, error) {
+	m.SessionID, m.Turn = d.id, d.turn
+	m, err := s.opts.Store.AppendMessage(context.Background(), m)
+	if err != nil {
+		return history.Message{}, err
+	}
+	if m.Role == "assistant" {
+		d.partial = nil
+	}
+	s.emit(d, Event{Kind: EventMessage, Message: &m})
+	return m, nil
+}
+
+func (r *turnRun) append(m history.Message) (history.Message, error) {
+	r.d.mu.Lock()
+	defer r.d.mu.Unlock()
+	return r.s.append(r.d, m)
+}
+
+// loop ведёт ход от записанной истории до его конца; пустое состояние — ход
+// ждёт ответа человека. Всё состояние — в истории, поэтому продолжение после
+// ответа или перезапуска ничем не отличается от начала.
+func (r *turnRun) loop() (history.TurnState, string) {
+	fail := func(err error) (history.TurnState, string) { return history.TurnFailed, err.Error() }
+	if err := r.prepareTools(); err != nil {
+		return fail(err)
+	}
+	for {
+		msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
+		if err != nil {
+			return fail(err)
+		}
+		for _, c := range openCalls(msgs, r.turn) {
+			if r.ctx.Err() != nil {
+				break
+			}
+			res, waits := r.exec(c)
+			if waits {
+				return "", ""
+			}
+			m, err := r.append(history.Message{Role: "user", Content: resultContent(c.ID, res.Content, res.IsError)})
+			if err != nil {
+				return fail(err)
+			}
+			msgs = append(msgs, m)
+		}
+		if r.ctx.Err() != nil {
+			return history.TurnStopped, errStopped.Error()
+		}
+		if msgs[len(msgs)-1].Role == "assistant" {
+			return history.TurnDone, ""
+		}
+		if r.steps(msgs) >= r.s.opts.MaxSteps {
+			return history.TurnLimit, fmt.Sprintf("step limit reached (%d model replies)", r.s.opts.MaxSteps)
+		}
+		if state, reason := r.ask(msgs); state != "" {
+			return state, reason
+		}
+	}
+}
+
+// steps — число ответов модели в этом ходе.
+func (r *turnRun) steps(msgs []history.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Turn == r.turn && m.Role == "assistant" {
+			n++
+		}
+	}
+	return n
+}
+
+// ask запрашивает один ответ модели и записывает его; непустое состояние кончает ход.
+func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
+	request, err := r.request(msgs)
+	if err != nil && r.ctx.Err() == nil {
+		return history.TurnFailed, err.Error()
+	}
+	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
+	if len(r.model.skills) > 0 {
+		specs = append(specs, native.InvokeSkillSpec())
+	}
+	if r.model.scout.name != "" {
+		specs = append(specs, exploreSpec)
+	}
+	specs = append(specs, askUserSpec)
+	r.act("")
+	send := func(request []native.Message) (native.StreamReply, error) {
+		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
+			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
+			System: systemPrompt(r.model), Messages: request, Tools: specs,
+		}, r.delta)
+	}
+	reply, err := send(request)
+	if tooLong(err) {
+		if request, err = r.compact(msgs, request, true); err == nil {
+			reply, err = send(request)
+		}
+		if tooLong(err) || errors.Is(err, ErrNothingToCompact) {
+			err = fmt.Errorf("the dialogue does not fit into the context window even after compaction: %w", err)
+		}
+	}
+	if r.ctx.Err() != nil {
+		return history.TurnStopped, errors.Join(errStopped, r.keepPartial()).Error()
+	}
+	if err != nil {
+		return history.TurnFailed, err.Error()
+	}
+	m := history.Message{Role: "assistant", Content: reply.Content, Model: r.model.name,
+		InputTokens:  reply.Usage.InputTokens + reply.Usage.CacheCreationInputTokens,
+		CachedTokens: reply.Usage.CacheReadInputTokens, OutputTokens: reply.Usage.OutputTokens}
+	if m, err = r.append(m); err != nil {
+		return history.TurnFailed, err.Error()
+	}
+	u := contextUse([]history.Message{m}, nil, r.model.name, r.model.window)
+	r.account(append(msgs, m), u)
+	r.emitContext(u)
+	if reply.StopReason == "max_tokens" && len(callsOf(reply.Content)) == 0 {
+		return history.TurnFailed, "model reply was cut off by the output limit"
+	}
+	return "", ""
+}
+
+// delta показывает часть ответа и копит её для Open.
+func (r *turnRun) delta(ev native.StreamEvent) {
+	d := r.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ev.Kind == native.StreamRetry {
+		d.partial = nil
+	} else if i := slices.IndexFunc(d.partial, func(p native.StreamEvent) bool { return p.Index == ev.Index && p.Kind == ev.Kind }); i >= 0 {
+		d.partial[i].Text += ev.Text
+	} else {
+		d.partial = append(d.partial, ev)
+	}
+	r.s.emit(d, Event{Kind: EventDelta, Delta: &ev})
+}
+
+// keepPartial записывает текст ответа, полученный до остановки.
+func (r *turnRun) keepPartial() error {
+	r.d.mu.Lock()
+	defer r.d.mu.Unlock()
+	var text strings.Builder
+	for _, p := range r.d.partial {
+		if p.Kind == native.StreamText {
+			text.WriteString(p.Text)
+		}
+	}
+	if strings.TrimSpace(text.String()) == "" {
+		return nil
+	}
+	_, err := r.s.append(r.d, history.Message{Role: "assistant", Content: textContent(text.String()), Model: r.model.name})
+	return err
+}
+
+// prepareTools берёт набор инструментов режима. Набор живёт столько же, сколько
+// диалог в памяти: он помнит файлы, созданные оркестратором.
+func (r *turnRun) prepareTools() error {
+	if r.set = r.d.sets[r.model.mode]; r.set != nil {
+		return nil
+	}
+	opts := tools.Options{Root: r.model.repo, Mode: executor.ModeReadOnly, TerminalTimeout: r.s.opts.CommandTimeout}
+	if r.model.mode != ModePlan {
+		opts.Mode = executor.ModeImplement
+		// go mod нужна сеть, а из белого списка go работает без неё: пусть спрашивает.
+		opts.Allow = slices.DeleteFunc(tools.AllowList(opts.Mode), func(c string) bool { return c == "go mod" })
+		opts.Approve = func(ctx context.Context, req tools.ApprovalRequest) (tools.Decision, error) {
+			return r.d.run.approve(ctx, req)
+		}
+	}
+	set, err := tools.New(opts)
+	if err != nil {
+		return err
+	}
+	r.set, r.d.sets[r.model.mode] = set, set
+	return nil
+}
+
+// exec исполняет вызов; waits — вопрос показан, и ход ждёт человека.
+func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
+	r.call = c.ID
+	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
+	switch c.Name {
+	case "ask_user":
+		if err := r.question(c); err != nil {
+			return tools.Result{Content: err.Error(), IsError: true}, false
+		}
+		return tools.Result{}, true
+	case "invoke_skill":
+		if len(r.model.skills) == 0 {
+			break
+		}
+		content, isErr := native.InvokeSkill(r.model.skills, c.Input)
+		return tools.Result{Content: content, IsError: isErr}, false
+	case "explore":
+		if r.model.scout.name == "" {
+			break
+		}
+		return r.explore(c.Input), false
+	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
+		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
+	case "write_file", "edit_file", "terminal":
+		if err := r.lockCopy(r.ctx); err != nil {
+			return tools.Result{Content: "interrupted: " + err.Error(), IsError: true}, false
+		}
+		defer r.unlockCopy()
+	}
+	return r.set.Exec(r.ctx, c.Name, c.Input), false
+}
+
+func (r *turnRun) lockCopy(ctx context.Context) error {
+	select {
+	case r.copy <- struct{}{}:
+		r.held = true
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *turnRun) unlockCopy() {
+	if r.held {
+		r.held = false
+		<-r.copy
+	}
+}
+
+// approve показывает карточку команды и ждёт решения, не держа рабочую копию.
+func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools.Decision, error) {
+	d := r.d
+	d.mu.Lock()
+	if d.always[req.Command] {
+		d.mu.Unlock()
+		return tools.Decision{Allow: true}, nil
+	}
+	p, err := r.card(history.PendingCommand, CommandCard{ToolUseID: r.call, Command: req.Command, Secrets: req.Secrets})
+	if err != nil {
+		d.mu.Unlock()
+		return tools.Decision{}, err
+	}
+	answer := make(chan Decision, 1)
+	d.decisions[p.ID] = answer
+	d.mu.Unlock()
+
+	r.unlockCopy()
+	select {
+	case got := <-answer:
+		if !got.Allow {
+			return tools.Decision{Comment: got.Comment}, nil
+		}
+		return tools.Decision{Allow: true}, r.lockCopy(ctx)
+	case <-ctx.Done():
+		return tools.Decision{}, ctx.Err()
+	}
+}
+
+// card записывает и показывает карточку; d.mu взят.
+func (r *turnRun) card(kind history.PendingKind, payload any) (history.Pending, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return history.Pending{}, fmt.Errorf("build card: %w", err)
+	}
+	p, err := r.s.opts.Store.AddPending(context.Background(),
+		history.Pending{SessionID: r.d.id, Turn: r.turn, Kind: kind, Payload: raw})
+	if err != nil {
+		return history.Pending{}, err
+	}
+	r.s.emit(r.d, Event{Kind: EventPending, Pending: &p})
+	r.d.main.State = AgentWaiting
+	r.s.emitMain(r.d)
+	return p, nil
+}
+
+// openCard возвращает открытую карточку вида kind; d.mu взят.
+func (s *Service) openCard(ctx context.Context, d *dialog, id int64, kind history.PendingKind) (history.Pending, error) {
+	cards, err := s.opts.Store.OpenPending(ctx, d.id)
+	if err != nil {
+		return history.Pending{}, err
+	}
+	for _, p := range cards {
+		if p.ID == id && p.Kind == kind {
+			return p, nil
+		}
+	}
+	return history.Pending{}, fmt.Errorf("open %s card %d: %w", kind, id, history.ErrNotFound)
+}
+
+// resolve закрывает карточку ответом; d.mu взят.
+func (s *Service) resolve(d *dialog, id int64, answer any) error {
+	raw, err := json.Marshal(answer)
+	if err != nil {
+		return fmt.Errorf("build answer: %w", err)
+	}
+	if err := s.opts.Store.ResolvePending(context.Background(), id, raw); err != nil {
+		return err
+	}
+	s.emit(d, Event{Kind: EventResolved, Resolved: id})
+	return nil
+}
+
+// Decide отвечает на карточку команды.
+func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decision) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	p, err := s.openCard(ctx, d, card, history.PendingCommand)
+	if err != nil {
+		return err
+	}
+	var c CommandCard
+	if err := json.Unmarshal(p.Payload, &c); err != nil {
+		return fmt.Errorf("read command card: %w", err)
+	}
+	if err := s.resolve(d, card, dec); err != nil {
+		return err
+	}
+	if dec.Allow && dec.Always {
+		d.always[c.Command] = true
+	}
+	if answer := d.decisions[card]; answer != nil {
+		delete(d.decisions, card)
+		d.main.State = AgentRunning
+		s.emitMain(d)
+		answer <- dec
+	}
+	return nil
+}

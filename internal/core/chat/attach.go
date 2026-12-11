@@ -1,0 +1,184 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/skills"
+)
+
+// maxRulesBytes — предел AGENTS.md в системном промпте.
+const maxRulesBytes = 64 << 10
+
+// repoRules читает AGENTS.md из корня рабочей копии; ссылка наружу не читается.
+func repoRules(repo string) (string, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", fmt.Errorf("open the working copy: %w", err)
+	}
+	defer root.Close()
+	fi, err := root.Stat("AGENTS.md")
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", nil // нет файла или это ссылка наружу — инструкций нет
+	}
+	f, err := root.Open("AGENTS.md")
+	if err != nil {
+		return "", fmt.Errorf("read AGENTS.md: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read AGENTS.md: %w", err)
+	}
+	if len(data) <= maxRulesBytes {
+		return strings.TrimSpace(string(data)), nil
+	}
+	cut := maxRulesBytes
+	for cut > 0 && !utf8.RuneStart(data[cut]) {
+		cut--
+	}
+	return string(data[:cut]) + fmt.Sprintf("\n[AGENTS.md is cut: %d bytes shown of %d]", cut, fi.Size()), nil
+}
+
+// mentionRe — упоминание файла: @путь или @"путь" в начале, после пробела, скобки или кавычки.
+var mentionRe = regexp.MustCompile(`(?:^|[\s(\[{«"'])@(?:"([^"\n]+)"|([^\s"]+))`)
+
+// mentions возвращает упомянутые пути, которые есть в рабочей копии и не каталоги.
+func mentions(repo, text string) []string {
+	var out []string
+	for _, m := range mentionRe.FindAllStringSubmatch(text, -1) {
+		names := []string{m[1]}
+		if m[1] == "" {
+			// Знак в конце может быть и частью имени: сначала имя целиком.
+			names = []string{m[2], strings.TrimRight(m[2], ".,;:!?)]}»'")}
+		}
+		for _, name := range names {
+			name = filepath.Clean(name)
+			if !filepath.IsLocal(name) {
+				continue
+			}
+			fi, err := os.Stat(filepath.Join(repo, name))
+			// Файл без доступа — тоже файл: причину назовёт чтение.
+			if err != nil && errors.Is(err, fs.ErrNotExist) || err == nil && fi.IsDir() {
+				continue
+			}
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+			break
+		}
+	}
+	return out
+}
+
+// attachments читает упомянутые файлы по правилам read_file.
+func attachments(ctx context.Context, repo, text string) ([]string, error) {
+	names := mentions(repo, text)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	set, err := tools.New(tools.Options{Root: repo, Mode: executor.ModeReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range names {
+		res := set.Exec(ctx, "read_file", mustJSON(map[string]string{"path": name}))
+		if res.IsError {
+			return nil, fmt.Errorf("attach @%s: %s", name, res.Content)
+		}
+		if strings.ContainsRune(res.Content, 0) {
+			return nil, fmt.Errorf("attach @%s: the file is binary", name)
+		}
+		out = append(out, fmt.Sprintf("<file path=%q>\n%s\n</file>", name, strings.TrimSuffix(res.Content, "\n")))
+	}
+	return out, nil
+}
+
+// compose собирает содержимое сообщений: слова пользователя, файлы и скиллы — отдельными блоками.
+func (s *Service) compose(ctx context.Context, id string, model turnModel, texts []string) (msgs []json.RawMessage, notices []string, err error) {
+	used, err := s.injectedSkills(ctx, id, model)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, text := range texts {
+		blocks := []string{text}
+		files, err := attachments(ctx, model.repo, text)
+		if err != nil {
+			// Файл стал негодным, пока сообщение ждало: слова пользователя важнее вложения.
+			notices = append(notices, err.Error())
+		}
+		blocks = append(blocks, files...)
+		if model.catalog != nil {
+			explicit := explicitSkill(model.catalog, text)
+			catalog := *model.catalog
+			catalog.Skills = slices.DeleteFunc(slices.Clone(catalog.Skills), func(x skills.Skill) bool {
+				return used[x.Name] && !slices.Contains(explicit, x.Name)
+			})
+			res, err := skills.Prepare(ctx, skills.Request{Catalog: &catalog, Explicit: explicit, Task: text, RepoRoot: model.repo})
+			if err != nil {
+				return nil, nil, err
+			}
+			if res.Block != "" {
+				blocks = append(blocks, strings.TrimSpace(res.Block))
+			}
+			for _, a := range res.Applied {
+				used[a.Name] = true
+			}
+			notices = append(notices, res.Warnings...)
+		}
+		out := make([]map[string]string, len(blocks))
+		for i, b := range blocks {
+			out[i] = map[string]string{"type": "text", "text": b}
+		}
+		msgs = append(msgs, mustJSON(out))
+	}
+	return msgs, notices, nil
+}
+
+// explicitSkill — скилл, названный первым словом «/имя».
+func explicitSkill(c *skills.Catalog, text string) []string {
+	first, _, _ := strings.Cut(strings.TrimSpace(strings.ReplaceAll(text, "\n", " ")), " ")
+	name, ok := strings.CutPrefix(first, "/")
+	if !ok || !slices.ContainsFunc(c.Skills, func(x skills.Skill) bool { return x.Name == name }) {
+		return nil
+	}
+	return []string{name}
+}
+
+// injectedSkills — скиллы, чьи тела уже есть в сообщениях диалога.
+func (s *Service) injectedSkills(ctx context.Context, id string, model turnModel) (map[string]bool, error) {
+	used := map[string]bool{}
+	if model.catalog == nil {
+		return used, nil
+	}
+	msgs, err := s.opts.Store.Messages(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		for _, text := range textsOf(m.Content) {
+			for _, x := range model.catalog.Skills {
+				if strings.Contains(text, fmt.Sprintf("<skill name=%q dir=%q>", x.Name, x.Dir)) {
+					used[x.Name] = true
+				}
+			}
+		}
+	}
+	return used, nil
+}

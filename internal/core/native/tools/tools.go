@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/openfibe/openfibe/internal/core/executor"
@@ -63,6 +64,21 @@ type Options struct {
 	// Sandbox — среда исполнения команд terminal (design add-sandbox §7);
 	// nil — машина пользователя.
 	Sandbox sandbox.Env
+	// Approve спрашивает человека о команде terminal, которую набор сам не разрешил
+	// (add-gui, design §4.2); nil — такая команда отклоняется.
+	Approve func(ctx context.Context, req ApprovalRequest) (Decision, error)
+}
+
+// ApprovalRequest — команда, ждущая решения человека.
+type ApprovalRequest struct {
+	Command string   // текст модели без изменений
+	Secrets []string // слова команды, похожие на файлы секретов
+}
+
+// Decision — решение человека; Comment уходит модели вместе с отказом.
+type Decision struct {
+	Allow   bool
+	Comment string
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
@@ -79,6 +95,7 @@ type Set struct {
 	allow           []string
 	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
 	sandboxEnv sandbox.Env
+	approve    func(ctx context.Context, req ApprovalRequest) (Decision, error)
 	// tainted — ошибка заражения от terminal (design add-sandbox §13):
 	// запомнена до конца цикла, каждый следующий вызов отклоняется ею же.
 	tainted error
@@ -109,7 +126,10 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: root %q: %w", opts.Root, err)
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, created: map[string]bool{}}
+	if opts.Approve != nil && opts.Sandbox != nil {
+		return nil, errors.New("tools: command approval is not supported together with a sandbox")
+	}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, created: map[string]bool{}}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -192,6 +212,11 @@ var descriptions = map[string]string{
 	"attempt_completion": "Finish the agent's work and report the summary.",
 }
 
+// Описание terminal для набора с Approve: запрет становится вопросом человеку.
+const approveDescription = "Run a command in the working copy root with a time limit. A simple command from an allow list (go build, go test, ls, cat, grep, git status, git diff and the like) runs at once, without a shell; `go` then works without network access. Any other command — a pipeline, quotes, `$`, `&&`, a program outside the list, a path outside the working copy, `rm` of a file you did not create with write_file — is shown to the user and runs through `sh -c` only if the user agrees; the user may reject it and say why. A simple command from the list that names a secret file (.env, *.pem and the like) is refused without asking."
+
+var approveSchema = schema(`{"command":`+strProp("command line")+`}`, jsonQuote("command"))
+
 var toolOrder = []string{"read_file", "write_file", "edit_file", "grep", "glob", "terminal", "attempt_completion"}
 
 // Specs возвращает описания инструментов в фиксированном порядке;
@@ -202,7 +227,11 @@ func (s *Set) Specs() []Spec {
 		if s.mode == executor.ModeReadOnly && (name == "write_file" || name == "edit_file") {
 			continue
 		}
-		out = append(out, Spec{Name: name, Description: descriptions[name], InputSchema: schemas[name]})
+		spec := Spec{Name: name, Description: descriptions[name], InputSchema: schemas[name]}
+		if name == "terminal" && s.asks() {
+			spec.Description, spec.InputSchema = approveDescription, approveSchema
+		}
+		out = append(out, spec)
 	}
 	return out
 }
@@ -473,6 +502,10 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	abs, err := s.resolve(in.Path, true)
 	if err != nil {
 		return errRes(err)
+	}
+	// В диалоге рабочая копия — самого человека: его секреты не затираются молча.
+	if s.approve != nil && isSecret(filepath.Base(abs)) {
+		return errRes(fmt.Errorf("file %q is a secret: writing is forbidden", in.Path))
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errRes(fmt.Errorf("create directories for %q: %w", in.Path, err))
@@ -751,6 +784,9 @@ var modeWhitelist = map[executor.Mode][]string{
 	executor.ModeReadOnly:  {"ls", "cat", "git diff", "git status"},
 }
 
+// AllowList возвращает копию белого списка terminal для режима.
+func AllowList(mode executor.Mode) []string { return slices.Clone(modeWhitelist[mode]) }
+
 // Сеть у go выключена: модули не скачиваются, база контрольных сумм не опрашивается.
 var goOfflineEnv = []string{"GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off"}
 
@@ -791,6 +827,9 @@ var rgSecretExcludes = []string{
 // devNull — слово, которое пропускается без проверки пути (go build -o /dev/null).
 const devNull = "/dev/null"
 
+// errSecretArg — команда называет файл секрета.
+var errSecretArg = errors.New("is a secret")
+
 // checkTerminalArgs проверяет слова команды: путь — внутри рабочей копии,
 // секрет — под запретом чтения, компонент ".." — под запретом (ОС идёт по
 // ссылке раньше, чем поднимается на ".."). Проверяются и слова на "-":
@@ -806,7 +845,7 @@ func (s *Set) checkTerminalArgs(words []string) error {
 		// у git — часть после последнего «:» (git show HEAD:.env).
 		name := filepath.Base(p[strings.LastIndex(p, ":")+1:])
 		if !excluding && (isSecret(filepath.Base(abs)) || isSecret(name)) {
-			return fmt.Errorf("file %q is a secret: reading is forbidden", p)
+			return fmt.Errorf("file %q %w: reading is forbidden", p, errSecretArg)
 		}
 		// resolve сокращает «..» по тексту, а ОС сначала идёт по ссылке.
 		if slices.Contains(strings.Split(p, "/"), "..") {
@@ -856,33 +895,105 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		return *bad
 	}
 	cmd := in.Command
+	words, err := s.checkCommand(cmd)
+	// Секрет в простой команде из списка — отказ и при согласии человека
+	// (спека native-executor, «Ограничения команды терминала»).
+	if errors.Is(err, errSecretArg) {
+		return errRes(err)
+	}
+	if err != nil {
+		return s.ask(ctx, cmd, errRes(err))
+	}
+	// rm работает внутри набора и в контейнер не уходит (design candidate-guardrails §2).
+	if words[0] == "rm" {
+		res, refused := s.removeOwn(cmd, words[1:])
+		if refused {
+			return s.ask(ctx, cmd, res)
+		}
+		return res
+	}
+	return s.runListed(ctx, words)
+}
+
+// checkCommand разбирает команду на слова и проверяет, что её можно исполнить
+// без вопроса; ошибка — причина отказа.
+func (s *Set) checkCommand(cmd string) ([]string, error) {
 	if strings.ContainsAny(cmd, compositionChars) || strings.Contains(cmd, "$(") {
-		return errRes(fmt.Errorf("command composition is forbidden: %q", cmd))
+		return nil, fmt.Errorf("command composition is forbidden: %q", cmd)
 	}
 	words := strings.Fields(cmd)
 	if len(words) == 0 {
-		return errRes(errors.New("empty command"))
+		return nil, errors.New("empty command")
 	}
 	// Команда исполняется без шелла, но кавычки и подстановки в входе всё равно
 	// означают попытку обхода разбора слов ('-delete', -de\lete, ${IFS}).
 	if slices.ContainsFunc(words, func(w string) bool { return strings.ContainsAny(w, "'\"\\$") }) {
-		return errRes(errors.New("shell quotes and substitutions are not supported"))
+		return nil, errors.New("shell quotes and substitutions are not supported")
 	}
 	allow := s.allow
 	if len(allow) == 0 {
 		allow = modeWhitelist[s.mode]
 	}
 	if !commandAllowed(words, allow) || hasDangerousFlags(words) {
-		return errRes(fmt.Errorf("command not allowed: %q", cmd))
+		return nil, fmt.Errorf("command not allowed: %q", cmd)
 	}
 	// Слова проверяются у всех команд и до запуска: и на машине, и в песочнице.
 	if err := s.checkTerminalArgs(words); err != nil {
-		return errRes(err)
+		return nil, err
 	}
-	// rm работает внутри набора и в контейнер не уходит (design candidate-guardrails §2).
-	if words[0] == "rm" {
-		return s.removeOwn(cmd, words[1:])
+	return words, nil
+}
+
+// asks — отклонённая команда становится вопросом человеку.
+func (s *Set) asks() bool { return s.approve != nil && s.mode != executor.ModeReadOnly }
+
+// ask спрашивает человека о команде, отклонённой с результатом refused,
+// и после согласия исполняет её шеллом в окружении пользователя (add-gui, design §4.2).
+func (s *Set) ask(ctx context.Context, cmd string, refused Result) Result {
+	if !s.asks() || strings.TrimSpace(cmd) == "" {
+		return refused
 	}
+	d, err := s.approve(ctx, ApprovalRequest{Command: cmd, Secrets: secretWords(cmd)})
+	if err != nil {
+		return errRes(fmt.Errorf("wait for the user's decision: %w", err))
+	}
+	if !d.Allow {
+		text := "the user rejected the command"
+		if c := strings.TrimSpace(d.Comment); c != "" {
+			text += ": " + c
+		}
+		return errRes(errors.New(text))
+	}
+	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
+	defer cancel()
+	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
+	res, err := proc.RunNoLinger(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
+	out := s.commandResult(res, err)
+	if res.Lingered {
+		out.Content += lingeredNote
+	}
+	return out
+}
+
+// lingeredNote — команда вышла, а её фоновый процесс держал вывод.
+const lingeredNote = "\n[the command left a background process that kept the output open; unless it runs in its own session, it was stopped. To keep one running, redirect its output to a file]"
+
+// secretWords — слова команды, чьё имя файла в перечне секретов, без повторов.
+// Это предупреждение человеку, а не защита: шаблон шелла оно не раскрывает.
+func secretWords(cmd string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(cmd, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(";|&<>()`'\"$=:,", r)
+	}) {
+		if isSecret(filepath.Base(w)) && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// runListed исполняет проверенную команду белого списка без шелла.
+func (s *Set) runListed(ctx context.Context, words []string) Result {
 	args := searchArgs(words)
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
@@ -929,6 +1040,11 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		}
 		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
+	return s.commandResult(res, err)
+}
+
+// commandResult превращает итог процесса в результат инструмента.
+func (s *Set) commandResult(res proc.Result, err error) Result {
 	out := fmt.Sprintf("exit=%d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	// Заражение рабочей копии проверяется первым — при любом коде выхода и сроке
 	// (design add-sandbox §13): ошибка инструмента с её текстом, набор её запоминает.
@@ -972,8 +1088,8 @@ func rmFlag(a string) (recursive, ok bool) {
 
 // removeOwn исполняет rm без программы: удаляет только файлы, созданные write_file,
 // и каталоги, где нет ничего другого (design candidate-guardrails §2). Сначала
-// проверяются все пути: отказ по одному не удаляет ничего.
-func (s *Set) removeOwn(cmd string, args []string) Result {
+// проверяются все пути: отказ по одному (refusal) не удаляет ничего.
+func (s *Set) removeOwn(cmd string, args []string) (res Result, refusal bool) {
 	refused := errRes(fmt.Errorf("command not allowed: %q: rm removes only files you created with write_file (and directories that hold nothing else)", cmd))
 	recursive := false
 	var paths []string
@@ -988,21 +1104,21 @@ func (s *Set) removeOwn(cmd string, args []string) Result {
 		}
 		rec, ok := rmFlag(a)
 		if !ok {
-			return refused
+			return refused, true
 		}
 		recursive = recursive || rec
 	}
 	if len(paths) == 0 {
-		return refused
+		return refused, true
 	}
 	var files, dirs []string
 	for _, p := range paths {
 		abs, err := s.resolve(p, true)
 		if err != nil {
-			return errRes(err)
+			return errRes(err), true
 		}
 		if abs == s.root {
-			return refused
+			return refused, true
 		}
 		// WalkDir не переходит по ссылкам; у файла обход — он сам.
 		err = filepath.WalkDir(abs, func(path string, d fs.DirEntry, walkErr error) error {
@@ -1019,27 +1135,27 @@ func (s *Set) removeOwn(cmd string, args []string) Result {
 			return nil
 		})
 		if err != nil {
-			return refused
+			return refused, true
 		}
 	}
 	root, err := os.OpenRoot(s.root)
 	if err != nil {
-		return errRes(fmt.Errorf("rm: %w", err))
+		return errRes(fmt.Errorf("rm: %w", err)), false
 	}
 	defer root.Close()
 	slices.Reverse(dirs) // вложенные каталоги — раньше внешних
 	for _, abs := range append(files, dirs...) {
 		rel, err := filepath.Rel(s.root, abs)
 		if err != nil {
-			return errRes(fmt.Errorf("rm: %w", err))
+			return errRes(fmt.Errorf("rm: %w", err)), false
 		}
 		// Путь мог быть назван дважды: файл и его каталог.
 		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errRes(fmt.Errorf("rm: %w", err))
+			return errRes(fmt.Errorf("rm: %w", err)), false
 		}
 		delete(s.created, abs)
 	}
-	return Result{Content: "exit=0\nremoved " + strings.Join(paths, " ")}
+	return Result{Content: "exit=0\nremoved " + strings.Join(paths, " ")}, false
 }
 
 // searchArgs — аргументы программы: у поиска к аргументам модели добавляются

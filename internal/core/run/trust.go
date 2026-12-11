@@ -16,15 +16,15 @@ func CheckSandbox(ctx context.Context, env sandbox.Env, cfg *config.Config) erro
 	if env == nil {
 		return nil
 	}
-	if err := checkRepoTrust(ctx, cfg); err != nil {
+	if err := CheckRepoTrust(ctx, cfg); err != nil {
 		return err
 	}
 	return env.Check(ctx)
 }
 
-// checkRepoTrust проверяет, не задаёт ли отслеживаемый git .fibe/profiles.yaml
+// CheckRepoTrust проверяет, не задаёт ли отслеживаемый git .fibe/profiles.yaml
 // программы и адреса: чужой конфиг не решает, что исполнится на машине.
-func checkRepoTrust(ctx context.Context, cfg *config.Config) error {
+func CheckRepoTrust(ctx context.Context, cfg *config.Config) error {
 	if cfg == nil || len(cfg.RepoExec) == 0 {
 		return nil
 	}

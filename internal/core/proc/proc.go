@@ -7,7 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -19,13 +22,61 @@ type Result struct {
 	ExitCode int
 	TimedOut bool
 	Duration time.Duration
+	// Lingered — команда вышла, а её фоновый процесс держал вывод (только RunNoLinger).
+	Lingered bool
+}
+
+// output копит вывод процесса из своего канала. Каналы свои, а не exec.Cmd: тот
+// сообщает об удержанном выводе только при нулевом коде команды.
+// close закрывает канал: оставшийся процесс не держит ни память, ни горутину.
+type output struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	closed bool
+	r, w   *os.File
+}
+
+// copy читает канал до конца: пока его не закроют все процессы, получившие вывод.
+func (o *output) copy() error {
+	_, err := io.Copy(o, o.r)
+	_ = o.r.Close()
+	return err
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return o.buf.Write(p)
+}
+
+func (o *output) close() []byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.closed = true
+	_ = o.r.Close()
+	return o.buf.Bytes()
 }
 
 // DefaultGracePeriod — пауза между SIGTERM и SIGKILL для группы процессов.
 const DefaultGracePeriod = 3 * time.Second
 
-// Run запускает команду в каталоге dir в отдельной группе процессов.
+// Run запускает команду в каталоге dir в отдельной группе процессов и ждёт, пока
+// закроется её вывод. Снятую команду ждёт не дольше двух пауз grace: процесс,
+// ушедший в свою сессию, сигнал группе не получает и может держать вывод сколько угодно.
 func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, name string, args ...string) (Result, error) {
+	return run(ctx, dir, env, stdin, grace, false, name, args...)
+}
+
+// RunNoLinger — Run, который и после обычного выхода команды ждёт её вывод не дольше
+// grace: оставшиеся в группе процессы снимаются, ушедшие в свою сессию работают дальше.
+func RunNoLinger(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, name string, args ...string) (Result, error) {
+	return run(ctx, dir, env, stdin, grace, true, name, args...)
+}
+
+func run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, name string, args ...string) (Result, error) {
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
@@ -42,22 +93,58 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	var stdout, stderr output
+	var err error
+	if stdout.r, stdout.w, err = os.Pipe(); err != nil {
+		return Result{}, fmt.Errorf("create output pipe: %w", err)
+	}
+	if stderr.r, stderr.w, err = os.Pipe(); err != nil {
+		_, _ = stdout.r.Close(), stdout.w.Close()
+		return Result{}, fmt.Errorf("create output pipe: %w", err)
+	}
+	cmd.Stdout = stdout.w
+	cmd.Stderr = stderr.w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	t0 := time.Now()
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	// Запись остаётся только у процесса: иначе конец вывода не наступит.
+	_, _ = stdout.w.Close(), stderr.w.Close()
+	if err != nil {
+		_, _ = stdout.r.Close(), stderr.r.Close()
 		return Result{Duration: time.Since(t0)}, fmt.Errorf("start %s: %w", name, err)
 	}
 
+	copied := make(chan error, 2)
+	go func() { copied <- stdout.copy() }()
+	go func() { copied <- stderr.copy() }()
+
+	// held: команда вышла, а вывод ещё держат. Читать после done.
+	held := false
 	done := make(chan error, 1)
 	go func() {
-		done <- cmd.Wait()
+		err := cmd.Wait()
+		var expired <-chan time.Time
+		if noLinger {
+			expired = time.After(grace)
+		}
+		for range 2 {
+			select {
+			case copyErr := <-copied:
+				if err == nil {
+					err = copyErr
+				}
+			case <-expired:
+				held = true
+				done <- err
+				return
+			}
+		}
+		done <- err
 	}()
 
 	var waitErr error
+	finished := true
 	timedOut := false
 	// killed: процесс снят именно по контексту (сигнал отправлялся). Если процесс успел
 	// завершиться сам к моменту отмены, его результат сохраняется и отменой не считается.
@@ -77,18 +164,27 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 			case waitErr = <-done:
 			case <-time.After(grace):
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
-				waitErr = <-done
+				select {
+				case waitErr = <-done:
+				case <-time.After(grace):
+					finished, waitErr = false, exec.ErrWaitDelay
+				}
 			}
 		}
 	}
 
 	res := Result{
-		Stdout:   stdout.Bytes(),
-		Stderr:   stderr.Bytes(),
+		Stdout:   stdout.close(),
+		Stderr:   stderr.close(),
 		TimedOut: timedOut,
 		Duration: time.Since(t0),
 	}
 
+	// При любом коде и при остановке: держащий вывод мог не послушать SIGTERM.
+	if finished && held {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		res.Lingered = !killed
+	}
 	if waitErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {

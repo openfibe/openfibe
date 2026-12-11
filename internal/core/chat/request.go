@@ -1,0 +1,206 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/native"
+)
+
+// interruptedText — результат вызова, который не успел закончиться.
+const interruptedText = "interrupted: the call did not finish"
+
+const basePrompt = `You are the OpenFibe orchestrator: you work with the user on the project in the working copy.
+The working copy is the root of all paths: resolve relative paths from it.
+
+How to work:
+- Look before you act: read the files the task touches, search instead of guessing.
+- If something is unclear and the answer changes what you do, call ask_user. Do not ask about what the code can answer, and do not ask for permission to do what the user has asked for.
+- Otherwise do the task to the end: edit the files, run the checks of the project, fix what you broke.
+- Make only the changes the task needs. Do not commit and do not switch branches unless the user asks.
+- A tool error is information: read it and choose another way. If the user rejected a command, do not run it in another form.
+- Answer in the language of the user. Finish with a short reply: what you did, what you checked and what is left.`
+
+const planPrompt = `
+
+The dialogue is in the Plan mode: you can only read, search and ask. Do not try to change files or run other commands. Finish with a plan the user can approve.`
+
+// systemPrompt — промпт режима, каталог скиллов и правила репозитория.
+func systemPrompt(m turnModel) string {
+	out := basePrompt
+	if m.mode == ModePlan {
+		out += planPrompt
+	}
+	if len(m.skills) > 0 {
+		out += native.SkillCatalogSection(m.skills)
+	}
+	if m.rules != "" {
+		out += "\n\n## Repository instructions (AGENTS.md)\n" + m.rules
+	}
+	return out
+}
+
+// toolCall — вызов инструмента моделью.
+type toolCall struct {
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+func textContent(text string) json.RawMessage {
+	return mustJSON([]map[string]string{{"type": "text", "text": text}})
+}
+
+func resultContent(id, text string, isError bool) json.RawMessage {
+	return mustJSON([]toolResult{{Type: "tool_result", ToolUseID: id, Content: text, IsError: isError}})
+}
+
+type toolResult struct {
+	Type      string `json:"type"`
+	ToolUseID string `json:"tool_use_id"`
+	Content   string `json:"content"`
+	IsError   bool   `json:"is_error,omitempty"`
+}
+
+// mustJSON кодирует значение из строк и булевых: ошибки у него не бывает.
+func mustJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// block — поля блока, нужные сборке запроса.
+type block struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ToolUseID string `json:"tool_use_id"`
+}
+
+// blocksOf разбирает содержимое на блоки; строка становится блоком text.
+func blocksOf(content json.RawMessage) ([]json.RawMessage, error) {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		content = textContent(text)
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(content, &raw); err != nil {
+		return nil, fmt.Errorf("read message content: %w", err)
+	}
+	return raw, nil
+}
+
+// callsOf возвращает вызовы инструментов ответа по порядку.
+func callsOf(content json.RawMessage) []toolCall {
+	raw, err := blocksOf(content)
+	if err != nil {
+		return nil
+	}
+	var out []toolCall
+	for _, b := range raw {
+		var c struct {
+			Type string `json:"type"`
+			toolCall
+		}
+		if json.Unmarshal(b, &c) == nil && c.Type == "tool_use" {
+			out = append(out, c.toolCall)
+		}
+	}
+	return out
+}
+
+// openCalls возвращает вызовы последнего ответа хода, у которых ещё нет результата.
+func openCalls(msgs []history.Message, turn int) []toolCall {
+	last := len(msgs) - 1
+	for last >= 0 && msgs[last].Role != "assistant" {
+		last--
+	}
+	if last < 0 || msgs[last].Turn != turn {
+		return nil
+	}
+	closed := map[string]bool{}
+	for _, m := range msgs[last+1:] {
+		raw, _ := blocksOf(m.Content)
+		for _, b := range raw {
+			var x block
+			if json.Unmarshal(b, &x) == nil && x.Type == "tool_result" {
+				closed[x.ToolUseID] = true
+			}
+		}
+	}
+	var out []toolCall
+	for _, c := range callsOf(msgs[last].Content) {
+		if !closed[c.ID] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// modelMessages собирает запрос из истории: соседние сообщения одной роли сливаются,
+// результаты инструментов идут раньше текста, незаконченным вызовам подставляется
+// «прервано», рассуждения другой модели не отправляются.
+func modelMessages(msgs []history.Message, model string) ([]native.Message, error) {
+	var out []native.Message
+	var role string
+	var results, rest []json.RawMessage // блоки собираемого сообщения
+	var open []string                   // вызовы последнего ответа без результата
+	flush := func() {
+		if role == "user" {
+			for _, id := range open {
+				results = append(results, mustJSON(toolResult{Type: "tool_result", ToolUseID: id, Content: interruptedText, IsError: true}))
+			}
+			open = nil
+		}
+		if all := append(results, rest...); len(all) > 0 {
+			out = append(out, native.Message{Role: role, Content: mustJSON(all)})
+		}
+		results, rest = nil, nil
+	}
+	for _, m := range msgs {
+		raw, err := blocksOf(m.Content)
+		if err != nil {
+			return nil, err
+		}
+		var kept []json.RawMessage
+		var kinds []block
+		for _, b := range raw {
+			var x block
+			if err := json.Unmarshal(b, &x); err != nil {
+				return nil, fmt.Errorf("read message block: %w", err)
+			}
+			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
+				continue
+			}
+			kept, kinds = append(kept, b), append(kinds, x)
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		if m.Role != role {
+			flush()
+			role = m.Role
+		}
+		for i, x := range kinds {
+			switch x.Type {
+			case "tool_use":
+				open = append(open, x.ID)
+				rest = append(rest, kept[i])
+			case "tool_result":
+				for j, id := range open {
+					if id == x.ToolUseID {
+						open = append(open[:j:j], open[j+1:]...)
+						break
+					}
+				}
+				results = append(results, kept[i])
+			default:
+				rest = append(rest, kept[i])
+			}
+		}
+	}
+	flush()
+	return out, nil
+}

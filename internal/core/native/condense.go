@@ -73,6 +73,19 @@ func condenseHistory(messages []chatMessage) []chatMessage {
 	return out
 }
 
+// CondenseMessages — то же сжатие для диалога (add-gui, design §5).
+func CondenseMessages(messages []Message) []Message {
+	in := make([]chatMessage, len(messages))
+	for i, m := range messages {
+		in[i] = chatMessage(m)
+	}
+	out := make([]Message, len(messages))
+	for i, m := range condenseHistory(in) {
+		out[i] = Message(m)
+	}
+	return out
+}
+
 // collectToolCalls строит карту tool_use_id → вызов по всем ответам ассистента
 // в истории (дизайн §4).
 func collectToolCalls(messages []chatMessage) map[string]toolCallInfo {
