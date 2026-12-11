@@ -173,7 +173,7 @@ Read it with care:
 - **The model may have seen these fixes in training:** the repository is public and the fixes
   date from 2022–2025.
 - **Green means that the build, `go vet` and the tests of the affected packages pass,** not
-  that the patch is good. In one task a green candidate left a scratch directory behind.
+  that the patch is good. In two tasks a green candidate left scratch files behind.
 
 How the tasks were chosen: a fix commit that touches 1–4 source files and at least 8 source
 lines, changes tests and leaves `go.mod` alone; the gate is green on the fix and red on its

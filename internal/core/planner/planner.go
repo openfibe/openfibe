@@ -328,7 +328,7 @@ func BuildPrompt(in PromptInput) string {
 	if strings.TrimSpace(in.ConfigGateCmd) != "" {
 		b.WriteString("- the repository sets gate_cmd: ")
 		b.WriteString(in.ConfigGateCmd)
-		b.WriteString("; propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n")
+		b.WriteString(" — propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n")
 	} else {
 		b.WriteString("- leave gate_cmd empty: the configuration does not set it, the gate is defined only by pkgs.\n")
 	}
