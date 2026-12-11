@@ -39,7 +39,7 @@ func TestProbe07SpecsEnglish(t *testing.T) {
 	if desc["glob"] != "Find files by a path pattern; a ** segment matches any number of directories." {
 		t.Errorf("glob: %q", desc["glob"])
 	}
-	if !strings.Contains(desc["terminal"], "`go` works without network access, `go get` and `go install` are unavailable.") ||
+	if !strings.Contains(desc["terminal"], "`go` works without network access, `go get` and `go install` are unavailable; `rm` deletes only files you created with write_file.") ||
 		!strings.Contains(desc["terminal"], "composition (;, &&, |, >) is forbidden") {
 		t.Errorf("terminal: %q", desc["terminal"])
 	}
