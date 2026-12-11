@@ -955,148 +955,91 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	return Result{Content: out}
 }
 
-// errRmOwn — содержимое каталога не своё для rm (сигнал отказа обходу).
-var errRmOwn = errors.New("rm: directory holds foreign content")
-
-// removeOwn — rm в terminal (design candidate-guardrails §2): программа не
-// запускается, работают правила набора. Отказ по флагам, чужим файлам,
-// чужому содержимому каталогов и корню копии — один текст; сначала проверяются
-// все пути команды, и отказ по одному не удаляет ничего. Удаление — только
-// через os.OpenRoot и Root.Remove (RemoveAll не используется: в каталоге
-// могло появиться чужое); fs.ErrNotExist при удалении не ошибка (путь могли
-// назвать дважды).
-func (s *Set) removeOwn(cmd string, args []string) Result {
-	reject := func() Result {
-		return errRes(fmt.Errorf("command not allowed: %q: rm removes only files you created with write_file (and directories that hold nothing else)", cmd))
+// rmFlag разбирает флаг rm: --recursive, --force или короткий из букв r, R, f.
+func rmFlag(a string) (recursive, ok bool) {
+	switch a {
+	case "--recursive":
+		return true, true
+	case "--force":
+		return false, true
 	}
-	// Разбор флагов: допустимы --recursive, --force и короткие из букв r, R, f.
+	letters := strings.TrimPrefix(a, "-")
+	if letters == "" || strings.Trim(letters, "rRf") != "" {
+		return false, false
+	}
+	return strings.ContainsAny(letters, "rR"), true
+}
+
+// removeOwn исполняет rm без программы: удаляет только файлы, созданные write_file,
+// и каталоги, где нет ничего другого (design candidate-guardrails §2). Сначала
+// проверяются все пути: отказ по одному не удаляет ничего.
+func (s *Set) removeOwn(cmd string, args []string) Result {
+	refused := errRes(fmt.Errorf("command not allowed: %q: rm removes only files you created with write_file (and directories that hold nothing else)", cmd))
 	recursive := false
 	var paths []string
-	onlyPaths := false
-	for _, w := range args {
-		if onlyPaths {
-			paths = append(paths, w)
+	for i, a := range args {
+		if a == "--" {
+			paths = append(paths, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			paths = append(paths, a)
 			continue
 		}
-		switch {
-		case w == "--":
-			onlyPaths = true
-		case w == "--recursive":
-			recursive = true
-		case w == "--force":
-			// force ни на что не влияет: отказ решает множество created.
-		case strings.HasPrefix(w, "-") && len(w) > 1:
-			for _, c := range w[1:] {
-				if !strings.ContainsRune("rRf", c) {
-					return reject()
-				}
-			}
-			if strings.ContainsAny(w, "rR") {
-				recursive = true
-			}
-		default:
-			paths = append(paths, w)
+		rec, ok := rmFlag(a)
+		if !ok {
+			return refused
 		}
+		recursive = recursive || rec
 	}
 	if len(paths) == 0 {
-		return reject()
+		return refused
 	}
-	// Проверка всех путей: resolve отклоняет выход из копии, .git и ссылки,
-	// корень копии отклоняется здесь же. seen убирает повторы пути команды.
-	var files, dirs, origs []string
-	seen := map[string]bool{}
-	add := func(list *[]string, p, orig string) {
-		if seen[p] {
-			return
-		}
-		seen[p] = true
-		*list = append(*list, p)
-		origs = append(origs, orig)
-	}
+	var files, dirs []string
 	for _, p := range paths {
 		abs, err := s.resolve(p, true)
 		if err != nil {
 			return errRes(err)
 		}
 		if abs == s.root {
-			return reject()
+			return refused
 		}
-		fi, lErr := os.Lstat(abs)
-		if lErr != nil {
-			// Файла нет: своим он был после записи; удаление такого пути
-			// ErrNotExist не считается ошибкой (путь могли назвать дважды).
-			if !s.created[abs] {
-				return reject()
+		// WalkDir не переходит по ссылкам; у файла обход — он сам.
+		err = filepath.WalkDir(abs, func(path string, d fs.DirEntry, walkErr error) error {
+			switch {
+			case walkErr != nil:
+				return walkErr
+			case d.IsDir() && recursive:
+				dirs = append(dirs, path)
+			case d.Type().IsRegular() && s.created[path]:
+				files = append(files, path)
+			default:
+				return fs.ErrPermission
 			}
-			add(&files, abs, p)
-			continue
+			return nil
+		})
+		if err != nil {
+			return refused
 		}
-		if fi.IsDir() {
-			if !recursive {
-				return reject()
-			}
-			// Каталог годится, если в нём нет ничего, кроме каталогов
-			// и обычных файлов из множества (обход ссылки не проходит).
-			walkErr := filepath.WalkDir(abs, func(wp string, d fs.DirEntry, stepErr error) error {
-				if stepErr != nil {
-					return stepErr
-				}
-				if d.IsDir() {
-					if wp != abs {
-						add(&dirs, wp, p)
-					}
-					return nil
-				}
-				if !d.Type().IsRegular() || !s.created[wp] {
-					return errRmOwn
-				}
-				add(&files, wp, p)
-				return nil
-			})
-			if walkErr != nil {
-				if errors.Is(walkErr, errRmOwn) {
-					return reject()
-				}
-				return errRes(fmt.Errorf("rm %q: %w", p, walkErr))
-			}
-			add(&dirs, abs, p)
-			continue
-		}
-		if !fi.Mode().IsRegular() || !s.created[abs] {
-			return reject()
-		}
-		add(&files, abs, p)
 	}
-	// Каталоги — снизу вверх: вложенные раньше родителей.
-	slices.SortFunc(dirs, func(a, b string) int {
-		return strings.Count(b, string(os.PathSeparator)) - strings.Count(a, string(os.PathSeparator))
-	})
-	openRoot, err := os.OpenRoot(s.root)
+	root, err := os.OpenRoot(s.root)
 	if err != nil {
-		return errRes(fmt.Errorf("open working copy root: %w", err))
+		return errRes(fmt.Errorf("rm: %w", err))
 	}
-	defer openRoot.Close()
-	removeAll := func(list []string) error {
-		for _, p := range list {
-			rel, relErr := filepath.Rel(s.root, p)
-			if relErr != nil {
-				return fmt.Errorf("remove %q: %w", p, relErr)
-			}
-			if rmErr := openRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-				return fmt.Errorf("remove %q: %w", p, rmErr)
-			}
-			delete(s.created, p)
+	defer root.Close()
+	slices.Reverse(dirs) // вложенные каталоги — раньше внешних
+	for _, abs := range append(files, dirs...) {
+		rel, err := filepath.Rel(s.root, abs)
+		if err != nil {
+			return errRes(fmt.Errorf("rm: %w", err))
 		}
-		return nil
+		// Путь мог быть назван дважды: файл и его каталог.
+		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errRes(fmt.Errorf("rm: %w", err))
+		}
+		delete(s.created, abs)
 	}
-	// Файлы — первыми, каталоги — после: Root.Remove не трогает непустой каталог.
-	if err := removeAll(files); err != nil {
-		return errRes(err)
-	}
-	if err := removeAll(dirs); err != nil {
-		return errRes(err)
-	}
-	return Result{Content: "exit=0\nremoved " + strings.Join(origs, " ")}
+	return Result{Content: "exit=0\nremoved " + strings.Join(paths, " ")}
 }
 
 // searchArgs — аргументы программы: у поиска к аргументам модели добавляются
