@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/skills"
+	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -46,6 +47,7 @@ type Options struct {
 	CommandTimeout time.Duration                   // 0 — 10 минут
 	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
 	Explorer       executor.Executor               // nil — native.New
+	SnapshotRoot   string                          // "" — snapshot.DefaultRoot
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -66,7 +68,10 @@ type State struct {
 	// Compactions — сжатия: сообщения до UpTo модель видит в сжатом виде.
 	Compactions []history.Compaction
 	Agents      []AgentState // первый — оркестратор, дальше субагенты
-	Seq         uint64
+	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
+	// и applying, applying ещё и повторить.
+	Revert *history.Revert
+	Seq    uint64
 }
 
 // EventKind — вид события диалога.
@@ -87,6 +92,8 @@ const (
 	EventAgent      EventKind = "agent"
 	// EventNotice — предупреждение пользователю; в базу не пишется.
 	EventNotice EventKind = "notice"
+	// EventRevert — откат или его отмена: сообщения и файлы могли измениться.
+	EventRevert EventKind = "revert"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -106,6 +113,7 @@ type Event struct {
 	Compaction *history.Compaction
 	Notice     string
 	Agent      *AgentState
+	Revert     *history.Revert
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -122,6 +130,7 @@ type Service struct {
 	windows map[string]int           // окна, сообщённые серверами моделей
 	served  map[string]string        // модели стендов, чьи профили их не называют
 	jobs    map[string]chan struct{} // места субагентов по адресам стендов
+	snaps   map[string]*snapshot.Repo // теневые репозитории по проектам
 	subs    map[int]func(Event)
 	nextSub int
 }
@@ -167,7 +176,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
-	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, subs: map[int]func(Event){}}
+	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
 	s.base, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
 }
@@ -309,6 +318,11 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	}
 	if st.Agents, err = s.agentStates(ctx, d, st, paid); err != nil {
 		return State{}, err
+	}
+	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {
+		return State{}, err
+	} else if ok {
+		st.Revert = &last
 	}
 	return st, nil
 }

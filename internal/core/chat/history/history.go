@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 2
+const SchemaVersion = 3 // 2 — agents; 3 — actions, reverts, messages.reverted_by
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -89,6 +89,8 @@ type Message struct {
 	CachedTokens int
 	OutputTokens int
 	CreatedAt    time.Time
+	// RevertedBy — откат, убравший сообщение из контекста и ленты; 0 — не убрано.
+	RevertedBy int64
 }
 
 // PendingKind — вид карточки, ждущей человека.
@@ -219,6 +221,32 @@ CREATE TABLE agents (
 	FOREIGN KEY (session_id, turn) REFERENCES turns(session_id, number) ON DELETE CASCADE
 );
 CREATE INDEX idx_agents_session ON agents(session_id, turn);
+`, `
+ALTER TABLE messages ADD COLUMN reverted_by INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE actions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	turn INTEGER NOT NULL,
+	message INTEGER NOT NULL,
+	tool TEXT NOT NULL,
+	before TEXT NOT NULL,
+	after TEXT NOT NULL,
+	head TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX idx_actions_session ON actions(session_id, message);
+CREATE TABLE reverts (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	message INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	before TEXT NOT NULL,
+	after TEXT NOT NULL,
+	paths TEXT NOT NULL,
+	state TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX idx_reverts_session ON reverts(session_id);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -691,14 +719,14 @@ func (s *Store) Messages(ctx context.Context, sessionID string) ([]Message, erro
 		var m Message
 		var content, created string
 		err := scan(&m.ID, &m.SessionID, &m.Turn, &m.Role, &content, &m.Model,
-			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created)
+			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created, &m.RevertedBy)
 		if err != nil {
 			return Message{}, err
 		}
 		m.Content = json.RawMessage(content)
 		m.CreatedAt, err = parseTime(created)
 		return m, err
-	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at
+	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at, reverted_by
 		FROM messages WHERE session_id = ? ORDER BY id`, sessionID)
 }
 

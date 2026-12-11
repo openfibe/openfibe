@@ -36,6 +36,7 @@ var xlTranslated = []string{
 	"internal/core/sandbox",
 	"internal/core/selector",
 	"internal/core/skills",
+	"internal/core/snapshot",
 	"internal/core/stand",
 	"internal/core/store",
 	"internal/core/swarm",

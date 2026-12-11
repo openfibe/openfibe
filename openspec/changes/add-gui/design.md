@@ -364,13 +364,14 @@ type Repo struct{ … }               // один на проект в проц�
 func Open(ctx context.Context, root, project string) (*Repo, error)
 
 type Snapshot struct { Tree string; Skipped, Nested []string }
-func (r *Repo) Take(ctx, ref string, force []string) (Snapshot, error)
+func (r *Repo) Take(ctx, keep string, force []string) (Snapshot, error)
 
 type Entry struct { Mode, Blob string }  // Mode "" — пути нет; 100644, 100755, 120000
 type Change struct { Path string; Old, New Entry }
 func (r *Repo) Changes(ctx, from, to string) ([]Change, error)
 func (r *Repo) Entries(ctx, tree string, paths []string) (map[string]Entry, error)
 func (r *Repo) Patch(ctx, from, to string, paths []string) (string, error)
+func (r *Repo) Compose(ctx, base string, entries map[string]Entry) (string, error)
 func (r *Repo) Has(ctx, tree string) (bool, error)
 
 type Step struct { Changes []Change; AfterMissing bool }
@@ -380,18 +381,68 @@ func Plan(steps []Step, current map[string]Entry) []PathPlan
 
 type Write struct { Path string; Entry Entry }
 type WriteResult struct { Path string; Err error }
-func (r *Repo) Apply(ctx, tree string, writes []Write) []WriteResult
+func (r *Repo) Apply(ctx, writes []Write) []WriteResult
 ```
 
 - **`Open`.** Теневой репозиторий — `<root>/<sha256 RepoKey>.git`, голый, каталоги 0700; создаётся при первом вызове. В его `config`: `core.autocrlf=false`, `core.fileMode=true`, `core.symlinks=true`, `core.hooksPath=/dev/null`, `gc.auto=0`; `core.ignoreCase` и `core.precomposeUnicode` git выставляет сам при создании. `info/attributes` — строка из §7.
 - **Окружение git.** Все `GIT_*` пользователя отбрасываются; задаются `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` теневого, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`. Вызов идёт через `gitx.Run` из корня проекта. Репозиторий пользователя только читается: `rev-parse --git-path info/exclude`, `config --path core.excludesFile` (не задан — `$XDG_CONFIG_HOME/git/ignore` или `~/.config/git/ignore`), `ls-files` для больших файлов. Проект не репозиторий — правил пользователя нет, снимки работают.
-- **`Take`.** Под мьютексом `Repo`: `info/exclude` теневого = `/.fibe` + файлы правил пользователя; `ls-files -o --exclude-standard -z` даёт новые для теневого индекса пути. Путь с `/` на конце — вложенный репозиторий: в `Nested` и исключается. Обычный файл больше `MaxNewFile`, не отслеживаемый пользователем и не названный в `force`, — в `Skipped` и исключается. Затем `add -A` с исключениями `:(exclude,literal)` через `--pathspec-from-file`, `add -f` для существующих путей из `force` (`.git`, `.fibe`, выход за корень — ошибка без снимка), `write-tree`; непустой `ref` — `update-ref` на дерево. `Skipped` и `Nested` — в порядке путей, как их отдаёт git.
+- **`Take`.** Под мьютексом `Repo`: `info/exclude` теневого = `/.fibe` + файлы правил пользователя; `ls-files -o --exclude-standard -z` даёт новые для теневого индекса пути. Путь с `/` на конце — вложенный репозиторий: в `Nested` и исключается. Обычный файл больше `MaxNewFile`, не отслеживаемый пользователем и не названный в `force`, — в `Skipped` и исключается. Затем `add -A` с исключениями `:(exclude,literal)` через `--pathspec-from-file`, `add -f` для существующих путей из `force` (`.git`, `.fibe`, выход за корень — ошибка без снимка), `write-tree`; непустой `keep` (только `refs/fibe/…`) — ссылка `<keep>/<дерево>`. `Skipped` и `Nested` — в порядке путей, как их отдаёт git.
 - **`Changes`** — `diff-tree -r -z --no-renames --raw`, по путям. Подмодули в снимок не попадают, поэтому изменений `160000` не бывает.
 - **`Entries`** — записи путей в дереве; отсутствующий путь — `Entry{}` в ответе. **`Has`** — дерево на месте (`rev-parse --verify`): `gc` убирает недостижимое целиком, блобы отдельно проверять не нужно.
 - **`Patch`** — `diff-tree -p --no-renames`, только по `paths`; двоичный файл git называет строкой `Binary files … differ`.
+- **`Compose`** — дерево `base` с заменёнными записями (`Entry{}` — путь убран), через временный индекс; для дифа окна от текущего снимка к целям отката.
 - **`Plan`** — чистая функция, §7 «План отката». Шаги — действия диалога после выбранного места по порядку. Для пути `p`: цель — `Old` первого шага, менявшего `p`; `clean` — текущая запись равна `New` последнего такого шага и между соседними такими шагами `New` предыдущего равно `Old` следующего; иначе `changed_after` (расходится текущая) или `changed_between`. Шаг с `AfterMissing` — его `Changes` вызывающий берёт до следующего снимка, все его пути получают `unknown`. Путь, у которого цель совпала с текущей записью, в план не попадает. Порядок — по пути.
-- **`Apply`** пишет записи из `tree` в рабочую копию: сначала удаления от глубоких путей к мелким, затем запись — во временный файл в том же каталоге и `rename`; режим 100755 даёт исполняемый файл, 120000 — ссылку. Опустевший каталог удаляется, если в `tree` под ним ничего нет. Ошибка одного пути не останавливает остальные; путь вне корня, в `.git` или `.fibe` — ошибка этого пути без записи.
+- **`Apply`** пишет записи в рабочую копию: сначала удаления (на месте удалённого каталога может встать файл), затем запись — во временный файл в том же каталоге и `rename`; режим 100755 даёт исполняемый файл, 120000 — ссылку. Каталог, опустевший после удаления, удаляется вверх до корня. Путь, чей родитель — символическая ссылка, — ошибка этого пути: запись не уходит за корень. Ошибка одного пути не останавливает остальные; путь вне корня, в `.git` или `.fibe` — ошибка этого пути без записи.
 - **Отмена отката** — тот же `Plan` по одному шагу: от снимка перед откатом к снимку после него.
+
+### 7.2. Действия и откат в `chat` (задачи 2.3–2.5)
+
+**Запись действий.** `tools.Options.Change func(ctx context.Context, path string, do func() Result) Result` — обёртка вокруг каждого действия, способного изменить копию: записи `write_file`/`edit_file` (`path` — путь от корня) и команды `terminal`, кроме команд из белого списка режима `readonly` (`path` пустой). У команды с согласия обёртка вызывается после согласия: чужие правки, пока вопрос ждал ответа, в действие не попадают. `nil` — без обёртки. `chat` держит один `snapshot.Repo` на проект (`Options.SnapshotRoot`, пусто — `snapshot.DefaultRoot`) и в обёртке, держа замок рабочей копии:
+1. снимок «до» (`force` — `path`); не снят — действие не исполняется, модель получает ошибку, окно — событие `notice`;
+2. `HEAD` пользователя (`gitx`, пусто — не репозиторий);
+3. действие;
+4. снимок «после»; не снят — действие записывается с пустым `After`, ход останавливается с состоянием `failed` и этой причиной.
+Действие без изменений (деревья равны) не записывается. Снимки держит `keep = refs/fibe/<сессия>`. Снимок «после» снимается и при остановке хода: команда могла успеть что-то изменить.
+
+**`history`, схема 3** — таблицы `actions` и `reverts`, столбец `messages.reverted_by`:
+
+```go
+type Action struct { ID int64; SessionID string; Turn int; Message int64; Tool, Before, After, Head string; CreatedAt time.Time }
+func (s *Store) AddAction(ctx, Action) (Action, error)
+func (s *Store) Actions(ctx, sessionID string, from int64) ([]Action, error) // Message >= from, по id
+
+type RevertKind string  // all, files, dialog
+type RevertState string // applying, done, undone, sealed
+type RevertPath struct { Path, Mode, Blob string } // цель записи
+type Revert struct { ID int64; SessionID string; Message int64; Kind RevertKind; Before, After string; Paths []RevertPath; State RevertState; CreatedAt time.Time }
+func (s *Store) AddRevert(ctx, Revert) (Revert, error)        // applying; kind ≠ files — сообщения ≥ Message получают reverted_by
+func (s *Store) FinishRevert(ctx, id int64, after string) error // applying → done
+func (s *Store) UndoRevert(ctx, id int64) error                // done/applying → undone, reverted_by снимается
+func (s *Store) SealReverts(ctx, sessionID string) error       // done → sealed
+func (s *Store) LastRevert(ctx, sessionID string) (Revert, bool, error)
+```
+
+`Action.Message` — последнее сообщение диалога в момент действия: действие «после» сообщения `M`, если `Message >= M`. Откат и его отмена тоже записываются действиями (`revert`, `unrevert`): иначе следующий откат принял бы их правки за чужие.
+
+**Сервис:**
+
+```go
+type RevertPreview struct { Message int64; Files []snapshot.PathPlan; Patch string; HeadMoved bool; Unavailable string }
+var ErrBusy error // идёт ход
+type RevertResult struct { Revert history.Revert; Written, Kept []string; Failed []FailedPath }
+type FailedPath struct { Path, Error string }
+func (s *Service) PreviewRevert(ctx, id string, message int64) (RevertPreview, error)
+func (s *Service) Revert(ctx, id string, message int64, kind history.RevertKind, shown []snapshot.PathPlan, overwrite []string) (RevertResult, error)
+func (s *Service) RetryRevert(ctx, id string) (RevertResult, error)
+func (s *Service) Unrevert(ctx, id string, overwrite []string) (RevertResult, error)
+```
+
+- Во время хода диалога все три — `ErrBusy`; исполнение — под замком рабочей копии.
+- **План.** Шаги — действия с `Message >= message`; `Changes` шага — от `Before` к `After`, при пустом `After` — к `Before` следующего действия или к текущему снимку (`AfterMissing`). Текущие записи — из нового снимка. `Unavailable` — `Before` первого действия убран сроком хранения. `HeadMoved` — `Head` первого действия не равен текущему.
+- **`Revert`.** Пишутся пути `clean` и названные в `overwrite`; путь, которого нет в `shown` или чья `Current` в `shown` другая, остаётся и попадает в `Kept` (файл изменили после показа). `Patch` превью — от текущего снимка к `Compose` целей. Сообщение — своё сообщение пользователя этого диалога, иначе ошибка; при откате `applying` новый откат — ошибка, пока прежний не доведён или не отменён. Порядок: снимок перед откатом со ссылкой → `AddRevert` с целями → `Apply` → снимок после → действие `revert` → `FinishRevert`. Сбой записи — откат остаётся `applying`, `Failed` его называет. `kind = dialog` файлы не трогает.
+- **`RetryRevert`** доводит `applying`: путь, чья текущая запись равна цели, уже возвращён; равна записи в `Before` — пишется; иначе — `Kept`.
+- **`Unrevert`** — последний откат `done` или `applying`: шаг из одного изменения на путь — от записи в `Before` к цели; дальше как `Revert` без `shown`. Затем `UndoRevert` и действие `unrevert`.
+- `Open` отдаёт последний откат (`State.Revert`): окно показывает `applying` после сбоя с перечнем и даёт повторить или отменить.
 
 ### 8. Рой
 

@@ -241,7 +241,8 @@ func (e *chtEnv) start() {
 	if e.store, err = history.Open(context.Background(), e.db, nil); err != nil {
 		e.t.Fatal(err)
 	}
-	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}})}
+	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}}),
+		SnapshotRoot: filepath.Join(filepath.Dir(e.db), "snapshots")}
 	if e.load != nil {
 		opts.Config = e.load
 	}

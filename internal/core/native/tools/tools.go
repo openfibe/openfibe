@@ -67,6 +67,11 @@ type Options struct {
 	// Approve спрашивает человека о команде terminal, которую набор сам не разрешил
 	// (add-gui, design §4.2); nil — такая команда отклоняется.
 	Approve func(ctx context.Context, req ApprovalRequest) (Decision, error)
+	// Change оборачивает каждое действие, способное изменить копию: запись файла
+	// (path — путь от корня) и команду terminal, кроме команд из списка режима
+	// readonly (path пуст); у команды с согласия — после согласия (add-gui, design §7.2).
+	// Не позвав do, Change отменяет действие. nil — без обёртки.
+	Change func(ctx context.Context, path string, do func() Result) Result
 }
 
 // ApprovalRequest — команда, ждущая решения человека.
@@ -96,6 +101,7 @@ type Set struct {
 	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
 	sandboxEnv sandbox.Env
 	approve    func(ctx context.Context, req ApprovalRequest) (Decision, error)
+	onChange   func(ctx context.Context, path string, do func() Result) Result
 	// tainted — ошибка заражения от terminal (design add-sandbox §13):
 	// запомнена до конца цикла, каждый следующий вызов отклоняется ею же.
 	tainted error
@@ -129,7 +135,7 @@ func New(opts Options) (*Set, error) {
 	if opts.Approve != nil && opts.Sandbox != nil {
 		return nil, errors.New("tools: command approval is not supported together with a sandbox")
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, created: map[string]bool{}}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, onChange: opts.Change, created: map[string]bool{}}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -264,9 +270,9 @@ func (s *Set) exec(ctx context.Context, name string, input json.RawMessage) Resu
 			return errRes(fmt.Errorf("tool %s is not available in readonly mode", name))
 		}
 		if name == "write_file" {
-			return s.writeFile(input)
+			return s.writeFile(ctx, input)
 		}
-		return s.editFile(input)
+		return s.editFile(ctx, input)
 	case "grep":
 		return s.grep(input)
 	case "glob":
@@ -284,6 +290,14 @@ func (s *Set) exec(ctx context.Context, name string, input json.RawMessage) Resu
 	default:
 		return errRes(fmt.Errorf("unknown tool: %s", name))
 	}
+}
+
+// change исполняет do через обёртку Options.Change.
+func (s *Set) change(ctx context.Context, path string, do func() Result) Result {
+	if s.onChange == nil {
+		return do()
+	}
+	return s.onChange(ctx, path, do)
 }
 
 func errRes(err error) Result {
@@ -490,7 +504,7 @@ func splitKeepNewline(text string) []string {
 
 // --- write_file -----------------------------------------------------------------------
 
-func (s *Set) writeFile(input json.RawMessage) Result {
+func (s *Set) writeFile(ctx context.Context, input json.RawMessage) Result {
 	var in writeFileInput
 	if bad := badInput("write_file", input, &in); bad != nil {
 		return *bad
@@ -507,6 +521,11 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	if s.approve != nil && isSecret(filepath.Base(abs)) {
 		return errRes(fmt.Errorf("file %q is a secret: writing is forbidden", in.Path))
 	}
+	return s.change(ctx, filepath.ToSlash(s.rel(abs)), func() Result { return s.writeChecked(in, abs) })
+}
+
+// writeChecked пишет проверенный write_file.
+func (s *Set) writeChecked(in writeFileInput, abs string) Result {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errRes(fmt.Errorf("create directories for %q: %w", in.Path, err))
 	}
@@ -524,7 +543,7 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 
 // --- edit_file (дизайн §3) ---------------------------------------------------------------
 
-func (s *Set) editFile(input json.RawMessage) Result {
+func (s *Set) editFile(ctx context.Context, input json.RawMessage) Result {
 	var in editFileInput
 	if bad := badInput("edit_file", input, &in); bad != nil {
 		return *bad
@@ -544,6 +563,11 @@ func (s *Set) editFile(input json.RawMessage) Result {
 	if isSecret(filepath.Base(abs)) {
 		return errRes(fmt.Errorf("file %q is a secret: editing is forbidden", in.Path))
 	}
+	return s.change(ctx, filepath.ToSlash(s.rel(abs)), func() Result { return s.editChecked(in, abs) })
+}
+
+// editChecked правит проверенный edit_file.
+func (s *Set) editChecked(in editFileInput, abs string) Result {
 	// Только обычный файл и до чтения: именованный канал иначе подвесил бы цикл.
 	fi, err := os.Stat(abs)
 	if err != nil {
@@ -906,13 +930,17 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	// rm работает внутри набора и в контейнер не уходит (design candidate-guardrails §2).
 	if words[0] == "rm" {
-		res, refused := s.removeOwn(cmd, words[1:])
+		res, refused := s.removeOwn(ctx, cmd, words[1:])
 		if refused {
 			return s.ask(ctx, cmd, res)
 		}
 		return res
 	}
-	return s.runListed(ctx, words)
+	// Команды списка режима readonly копию не меняют: снимки им не нужны.
+	if commandAllowed(words, modeWhitelist[executor.ModeReadOnly]) {
+		return s.runListed(ctx, words)
+	}
+	return s.change(ctx, "", func() Result { return s.runListed(ctx, words) })
 }
 
 // checkCommand разбирает команду на слова и проверяет, что её можно исполнить
@@ -964,15 +992,17 @@ func (s *Set) ask(ctx context.Context, cmd string, refused Result) Result {
 		}
 		return errRes(errors.New(text))
 	}
-	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
-	defer cancel()
-	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
-	res, err := proc.RunNoLinger(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
-	out := s.commandResult(res, err)
-	if res.Lingered {
-		out.Content += lingeredNote
-	}
-	return out
+	return s.change(ctx, "", func() Result {
+		tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
+		defer cancel()
+		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
+		res, err := proc.RunNoLinger(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
+		out := s.commandResult(res, err)
+		if res.Lingered {
+			out.Content += lingeredNote
+		}
+		return out
+	})
 }
 
 // lingeredNote — команда вышла, а её фоновый процесс держал вывод.
@@ -1089,7 +1119,7 @@ func rmFlag(a string) (recursive, ok bool) {
 // removeOwn исполняет rm без программы: удаляет только файлы, созданные write_file,
 // и каталоги, где нет ничего другого (design candidate-guardrails §2). Сначала
 // проверяются все пути: отказ по одному (refusal) не удаляет ничего.
-func (s *Set) removeOwn(cmd string, args []string) (res Result, refusal bool) {
+func (s *Set) removeOwn(ctx context.Context, cmd string, args []string) (res Result, refusal bool) {
 	refused := errRes(fmt.Errorf("command not allowed: %q: rm removes only files you created with write_file (and directories that hold nothing else)", cmd))
 	recursive := false
 	var paths []string
@@ -1138,24 +1168,29 @@ func (s *Set) removeOwn(cmd string, args []string) (res Result, refusal bool) {
 			return refused, true
 		}
 	}
+	slices.Reverse(dirs) // вложенные каталоги — раньше внешних
+	return s.change(ctx, "", func() Result { return s.removeChecked(append(files, dirs...), paths) }), false
+}
+
+// removeChecked удаляет проверенные пути rm.
+func (s *Set) removeChecked(abss, paths []string) Result {
 	root, err := os.OpenRoot(s.root)
 	if err != nil {
-		return errRes(fmt.Errorf("rm: %w", err)), false
+		return errRes(fmt.Errorf("rm: %w", err))
 	}
 	defer root.Close()
-	slices.Reverse(dirs) // вложенные каталоги — раньше внешних
-	for _, abs := range append(files, dirs...) {
+	for _, abs := range abss {
 		rel, err := filepath.Rel(s.root, abs)
 		if err != nil {
-			return errRes(fmt.Errorf("rm: %w", err)), false
+			return errRes(fmt.Errorf("rm: %w", err))
 		}
 		// Путь мог быть назван дважды: файл и его каталог.
 		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errRes(fmt.Errorf("rm: %w", err)), false
+			return errRes(fmt.Errorf("rm: %w", err))
 		}
 		delete(s.created, abs)
 	}
-	return Result{Content: "exit=0\nremoved " + strings.Join(paths, " ")}, false
+	return Result{Content: "exit=0\nremoved " + strings.Join(paths, " ")}
 }
 
 // searchArgs — аргументы программы: у поиска к аргументам модели добавляются

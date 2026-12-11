@@ -57,8 +57,11 @@ type turnRun struct {
 	model turnModel
 	set   *tools.Set
 	call  string // id исполняемого вызова
+	tool  string // имя исполняемого инструмента
+	last  int64  // последнее сообщение диалога: место действий в истории
 	copy  chan struct{}
-	held  bool // замок рабочей копии взят этим циклом
+	held  bool  // замок рабочей копии взят этим циклом
+	abort error // ход нельзя продолжать: снимок после действия не записан
 }
 
 // model читает диалог и его профиль модели.
@@ -238,6 +241,7 @@ func (r *turnRun) loop() (history.TurnState, string) {
 			if r.ctx.Err() != nil {
 				break
 			}
+			r.last = msgs[len(msgs)-1].ID
 			res, waits := r.exec(c)
 			if waits {
 				return "", ""
@@ -247,6 +251,9 @@ func (r *turnRun) loop() (history.TurnState, string) {
 				return fail(err)
 			}
 			msgs = append(msgs, m)
+			if r.abort != nil {
+				return fail(r.abort)
+			}
 		}
 		if r.ctx.Err() != nil {
 			return history.TurnStopped, errStopped.Error()
@@ -371,6 +378,9 @@ func (r *turnRun) prepareTools() error {
 		opts.Approve = func(ctx context.Context, req tools.ApprovalRequest) (tools.Decision, error) {
 			return r.d.run.approve(ctx, req)
 		}
+		opts.Change = func(ctx context.Context, path string, do func() tools.Result) tools.Result {
+			return r.d.run.change(ctx, path, do)
+		}
 	}
 	set, err := tools.New(opts)
 	if err != nil {
@@ -382,7 +392,7 @@ func (r *turnRun) prepareTools() error {
 
 // exec исполняет вызов; waits — вопрос показан, и ход ждёт человека.
 func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
-	r.call = c.ID
+	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
 	case "ask_user":

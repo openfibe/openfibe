@@ -158,14 +158,15 @@ type Snapshot struct {
 }
 
 // Take снимает рабочую копию; force — пути, записанные инструментом правки: они входят
-// в снимок, даже игнорируемые или большие. Непустой ref — ссылка refs/fibe/… на дерево.
-func (r *Repo) Take(ctx context.Context, ref string, force []string) (Snapshot, error) {
+// в снимок, даже игнорируемые или большие. Непустой keep (refs/fibe/…) — ссылка
+// keep/<дерево>: снимок переживает уборку теневого репозитория.
+func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot, error) {
 	forced, err := cleanPaths(force)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if ref != "" && !strings.HasPrefix(ref, "refs/fibe/") {
-		return Snapshot{}, fmt.Errorf("take snapshot: ref %q is outside refs/fibe/", ref)
+	if keep != "" && !strings.HasPrefix(keep, "refs/fibe/") {
+		return Snapshot{}, fmt.Errorf("take snapshot: ref %q is outside refs/fibe/", keep)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -221,8 +222,8 @@ func (r *Repo) Take(ctx context.Context, ref string, force []string) (Snapshot, 
 		return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 	}
 	snap.Tree = strings.TrimSpace(string(res.Stdout))
-	if ref != "" {
-		if _, err := r.shadow(ctx, nil, "update-ref", ref, snap.Tree); err != nil {
+	if keep != "" {
+		if _, err := r.shadow(ctx, nil, "update-ref", keep+"/"+snap.Tree, snap.Tree); err != nil {
 			return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 		}
 	}
@@ -233,20 +234,29 @@ func (r *Repo) Take(ctx context.Context, ref string, force []string) (Snapshot, 
 func cleanPaths(paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		slash := filepath.ToSlash(p)
-		c := path.Clean(slash)
-		bad := path.IsAbs(slash) || c == "." || c == ".." || strings.HasPrefix(c, "../")
-		for _, part := range strings.Split(c, "/") {
-			if part == ".git" {
-				bad = true
-			}
-		}
-		if bad || c == ".fibe" || strings.HasPrefix(c, ".fibe/") {
-			return nil, fmt.Errorf("take snapshot: path %q is outside the working copy", p)
+		c, err := checkPath(p)
+		if err != nil {
+			return nil, fmt.Errorf("take snapshot: %w", err)
 		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// checkPath — путь от корня в виде с «/»; вне корня, в .git или .fibe — ошибка.
+func checkPath(p string) (string, error) {
+	slash := filepath.ToSlash(p)
+	c := path.Clean(slash)
+	bad := path.IsAbs(slash) || c == "." || c == ".." || strings.HasPrefix(c, "../")
+	for _, part := range strings.Split(c, "/") {
+		if part == ".git" {
+			bad = true
+		}
+	}
+	if bad || c == ".fibe" || strings.HasPrefix(c, ".fibe/") {
+		return "", fmt.Errorf("path %q is outside the working copy", p)
+	}
+	return c, nil
 }
 
 // writeExcludes собирает info/exclude теневого: .fibe и правила игнорирования пользователя.
@@ -417,6 +427,38 @@ func (r *Repo) Patch(ctx context.Context, from, to string, paths []string) (stri
 		return "", fmt.Errorf("diff snapshots: %w", err)
 	}
 	return string(res.Stdout), nil
+}
+
+// Compose — дерево base с заменёнными записями; Entry{} убирает путь.
+func (r *Repo) Compose(ctx context.Context, base string, entries map[string]Entry) (string, error) {
+	tmp, err := os.CreateTemp(r.gitDir, "compose-index-")
+	if err != nil {
+		return "", fmt.Errorf("compose snapshot: %w", err)
+	}
+	index := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(index) // git создаёт индекс сам: пустой файл он счёл бы испорченным
+	defer os.Remove(index)
+	env := cleanEnv("GIT_DIR="+r.gitDir, "GIT_WORK_TREE="+r.project, "GIT_INDEX_FILE="+index)
+	if _, err := r.git(ctx, env, nil, "read-tree", base); err != nil {
+		return "", fmt.Errorf("compose snapshot: %w", err)
+	}
+	var info bytes.Buffer
+	for p, e := range entries {
+		if e.Mode == "" {
+			fmt.Fprintf(&info, "0 %s\t%s\x00", strings.Repeat("0", len(base)), p)
+			continue
+		}
+		fmt.Fprintf(&info, "%s %s\t%s\x00", e.Mode, e.Blob, p)
+	}
+	if _, err := r.git(ctx, env, info.Bytes(), "update-index", "-z", "--index-info"); err != nil {
+		return "", fmt.Errorf("compose snapshot: %w", err)
+	}
+	res, err := r.git(ctx, env, nil, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("compose snapshot: %w", err)
+	}
+	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
 // Has — дерево снимка на месте (его не убрал срок хранения).
