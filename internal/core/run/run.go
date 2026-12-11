@@ -237,7 +237,7 @@ func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 }
 
 // frozenTestsNote — приписка к тексту задачи для модели (не сообщение пользователю).
-const frozenTestsNote = "\n\nЗамороженные тесты задачи (написал test_author, изменять их нельзя): "
+const frozenTestsNote = "\n\nFrozen tests of the task (written by test_author, they must not be changed): "
 
 // RunTask выполняет полный цикл fibe run:
 // preflight стенда -> валидация Cross-Family -> frozenBase + RED гейт -> best_of_n ->
@@ -1089,11 +1089,10 @@ func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf con
 	return localProf, paidProf, nil
 }
 
-// gateFailureHeader и allAttemptsFailedNote — тексты для модели (фидбек дожима);
-// остаются русскими (change english-messages, круг 4).
+// gateFailureHeader и allAttemptsFailedNote — тексты для модели (фидбек дожима).
 const (
-	gateFailureHeader     = "Вывод падения гейта:\n"
-	allAttemptsFailedNote = "Все предыдущие попытки не прошли гейт."
+	gateFailureHeader     = "Output of the gate failure:\n"
+	allAttemptsFailedNote = "All previous attempts failed the gate."
 )
 
 func buildRepairInput(candidates []swarm.CandidateResult, verdict *selector.JudgeVerdict) (seedPatch, feedback string) {
@@ -1247,13 +1246,12 @@ func winnerAccepted(v *selector.JudgeVerdict) bool {
 	return v != nil && v.Verdict == "winner" && v.WinnerIndex > 0
 }
 
-// advisoryCriticPrompt собирает промпт критика-консультанта (текст для модели,
-// остаётся русским байт в байт; change english-messages, круг 4).
+// advisoryCriticPrompt собирает промпт критика-консультанта (текст для модели).
 func advisoryCriticPrompt(patch string) string {
-	prompt := "Ты — независимый кросс-семейный критик-консультант кода. У тебя нет права вето: " +
-		"итоговое решение принимает человек. Проведи ревью эскалированного патча и напиши краткие замечания "
+	prompt := "You are an independent cross-family advisory code critic. You have no veto: " +
+		"a human makes the final decision. Review the escalated patch and write short remarks "
 	// Двоичное содержимое патча в запрос не уходит (design own-git-config §2а).
-	prompt += "по корректности, граничным случаям и риску регрессий.\n\nЭскалированный патч:\n" + gitx.TextPatch(patch)
+	prompt += "on correctness, edge cases and the risk of regressions.\n\nEscalated patch:\n" + gitx.TextPatch(patch)
 	return prompt
 }
 

@@ -231,21 +231,20 @@ type ProbeOptions struct {
 	Sandbox sandbox.Env
 }
 
-// probeAuthorPrompt строит промпт автора зондов; текст читает модель, поэтому
-// он остаётся русским.
+// probeAuthorPrompt строит промпт автора зондов.
 func probeAuthorPrompt(task string) string {
-	return fmt.Sprintf(`Ты независимый автор проверочных тестов-зондов (probe_author).
-Напиши дополнительные граничные тесты по условию задачи, не видя реализаций кандидатов.
+	return fmt.Sprintf(`You are an independent author of probe tests (probe_author).
+Write additional edge-case tests from the task statement, without seeing the candidates' implementations.
 
-Задача:
+Task:
 %s
 
-Правила:
-- Существующие файлы кода и *_test.go НЕ изменяй.
-- Существующие файлы fibe_probe_*_test.go — зонды прошлых задач: их нельзя изменять и удалять; новым файлам давай свободные номера (в пределах каталога).
-- Создай от 2 до 5 отдельных файлов — строго ПО ОДНОМУ ЗОНДУ НА ФАЙЛ с именами вида fibe_probe_01_test.go, fibe_probe_02_test.go в целевом пакете.
-- Предпочитай внешний пакет (package <pkg>_test), опирайся только на публичный API пакета и требования задачи.
-- Не запускай git commit.`, task)
+Rules:
+- Do NOT change existing code files or *_test.go files.
+- Existing fibe_probe_*_test.go files are probes of past tasks: they must not be changed or deleted; give new files free numbers (within the directory).
+- Create 2 to 5 separate files, strictly ONE PROBE PER FILE, with names like fibe_probe_01_test.go, fibe_probe_02_test.go in the target package.
+- Prefer an external package (package <pkg>_test); rely only on the public API of the package and the requirements of the task.
+- Do not run git commit.`, task)
 }
 
 // RunBlindProbes запускает probe_author на чистой базе (без патчей кандидатов),
@@ -639,25 +638,24 @@ type JudgeOptions struct {
 	IgnoreRepoSettings bool
 }
 
-// buildJudgePrompt строит промпт судьи-компаратора; текст читает модель, поэтому
-// он остаётся русским.
+// buildJudgePrompt строит промпт судьи-компаратора.
 func buildJudgePrompt(opts JudgeOptions, wsPath string) string {
 	var sb strings.Builder
-	sb.WriteString("Ты независимый судья-компаратор решений в Go-репозитории.\n")
-	sb.WriteString("Тесты гейта уже зелёные у всех кандидатов ниже. Твоя задача — сравнить кандидатов бок о бок против условия задачи и правил репозитория (при необходимости читай окружающий код через Read/Grep/Glob в текущем базовом каталоге).\n")
-	sb.WriteString("НЕ предпочитай короткий дифф только за длину: часто короткий дифф срезает проверки границ или каналов.\n\n")
-	sb.WriteString("Задача:\n")
+	sb.WriteString("You are an independent judge who compares solutions in a Go repository.\n")
+	sb.WriteString("The gate tests are already green for every candidate below. Your job is to compare the candidates side by side against the task statement and the repository rules (read the surrounding code with Read/Grep/Glob in the current base directory when needed).\n")
+	sb.WriteString("Do NOT prefer a short diff just for its length: a short diff often cuts boundary or channel checks.\n\n")
+	sb.WriteString("Task:\n")
 	sb.WriteString(opts.TaskPrompt)
 	sb.WriteString("\n\n")
 
 	if agentsBytes, rErr := os.ReadFile(filepath.Join(wsPath, "AGENTS.md")); rErr == nil && len(agentsBytes) > 0 {
-		sb.WriteString("Правила репозитория (AGENTS.md):\n")
+		sb.WriteString("Repository rules (AGENTS.md):\n")
 		sb.Write(agentsBytes)
 		sb.WriteString("\n\n")
 	}
 
 	if opts.Probes != nil && len(opts.Probes.FileNames) > 0 {
-		sb.WriteString("Результаты слепых тестов-зондов (матрица кандидат × зонд):\n")
+		sb.WriteString("Results of the blind probe tests (candidate × probe matrix):\n")
 		for _, pf := range opts.Probes.FileNames {
 			sb.WriteString("  " + pf + ":")
 			for _, g := range opts.Groups {
@@ -674,8 +672,8 @@ func buildJudgePrompt(opts JudgeOptions, wsPath string) string {
 		sb.WriteString(fmt.Sprintf("=== Candidate %s ===\n%s\n\n", g.Label, gitx.TextPatch(g.Representative.Patch)))
 	}
 
-	sb.WriteString("Пиши `summary` и `defects` по-русски; `verdict`, `winner`, `status` — значения схемы, не переводи их.\n")
-	sb.WriteString("Если есть хотя бы один кандидат, полностью и корректно решающий задачу без существенных дефектов — верни verdict=\"winner\" и его метку в winner. Если у каждого кандидата есть существенный пропуск или баг — верни verdict=\"all_incomplete\", winner=\"\" и конкретный список дефектов.\n")
+	sb.WriteString("Write `summary` and `defects` in English; `verdict`, `winner` and `status` are schema values, use them as is.\n")
+	sb.WriteString("If at least one candidate solves the task fully and correctly without significant defects, return verdict=\"winner\" and its label in winner. If every candidate has a significant omission or bug, return verdict=\"all_incomplete\", winner=\"\" and a specific list of defects.\n")
 
 	return sb.String()
 }

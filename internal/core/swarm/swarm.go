@@ -41,11 +41,11 @@ func LensesFor(n int) []Lens {
 func LensInstruction(l Lens) string {
 	switch l {
 	case LensSurgical:
-		return "Ракурс surgical: внеси минимальную, хирургически точную правку строго в точке дефекта без лишней перестройки окружающего кода."
+		return "Angle surgical: make a minimal, surgically precise change exactly at the point of the defect, without needless restructuring of the surrounding code."
 	case LensContract:
-		return "Ракурс contract: сначала прочитай вызывающий код, соседние пакеты, AGENTS.md и доменные инварианты состояния/каналов; проверь все точки входа в меняемую сущность, и только затем вноси правку."
+		return "Angle contract: first read the calling code, the neighboring packages, AGENTS.md and the domain invariants of state and channels; check every entry point of the entity you change, and only then make the change."
 	case LensBoundary:
-		return "Ракурс boundary: проверь граничные режимы и отказы — порядок context.WithTimeout/cancel, независимость от порядка элементов в коллекциях, переполнения, пустые и неподтверждённые состояния."
+		return "Angle boundary: check boundary modes and failures: the order of context.WithTimeout/cancel, independence from the order of elements in collections, overflows, empty and unconfirmed states."
 	default:
 		return ""
 	}
@@ -286,8 +286,8 @@ func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (Candida
 }
 
 // repairFeedbackHeader — заголовок блока замечаний предыдущей проверки в промпте
-// дожима/эскалации; читается моделью, поэтому остаётся русским.
-const repairFeedbackHeader = "\n\nЗамечания предыдущей проверки (исправь все указанные дефекты):\n"
+// дожима/эскалации; читается моделью.
+const repairFeedbackHeader = "\n\nFindings of the previous check (fix every listed defect):\n"
 
 // paidDiffTimeout — срок снятия диффа платного кандидата на неотменяемом контексте:
 // git add -A и два git diff на практике занимают доли секунды (design §2).

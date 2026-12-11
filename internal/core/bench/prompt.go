@@ -9,25 +9,25 @@ import (
 // с сообщением коммита без трейлеров и пометкой о падении.
 func Prompt(t Task) string {
 	msg := stripTrailers(t.Msg)
-	failing := "пакет не собирается: тесты ссылаются на то, чего в коде ещё нет"
+	failing := "the package does not build: the tests refer to something the code does not have yet"
 	if t.Red != "build" {
 		failing = strings.Join(t.Failing, ", ")
 	}
 	pkgs := strings.Join(t.Pkgs, " ")
 	gate := GateCmd(t)
-	return fmt.Sprintf(`Задача в Go-репозитории: исправь код так, чтобы прошли тесты.
+	return fmt.Sprintf(`A task in a Go repository: fix the code so that the tests pass.
 
-Описание задачи:
+Task description:
 %s
 
-Сейчас падает: %s
-Пакеты: %s
-Проверка (должна стать зелёной): %s
+Currently failing: %s
+Packages: %s
+Check (must turn green): %s
 
-Правила:
-- существующие *_test.go и testdata не меняй — их правка считается провалом;
-- не коммить и не переключай ветки;
-- закончи, когда проверка зелёная, и в двух строках напиши, что изменил.
+Rules:
+- do not change existing *_test.go files or testdata: editing them counts as a failure;
+- do not commit and do not switch branches;
+- finish when the check is green, and say in two lines what you changed.
 `, msg, failing, pkgs, gate)
 }
 
