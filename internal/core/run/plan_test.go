@@ -165,7 +165,7 @@ func TestPlanTaskSavesPlanAndCallsPlannerOnce(t *testing.T) {
 	if wd := req.WorkDir; wd == "" || wd == repoDir || wd == jRepoKey(t, repoDir) {
 		t.Fatalf("планировщик должен работать в отдельном рабочем дереве, а не в корне: %q", req.WorkDir)
 	}
-	for _, want := range []string{plRequest, "qwen/qwen4-35b-a3b", "optimal_jobs=2", "best_of_n", "Истории с достаточными данными нет."} {
+	for _, want := range []string{plRequest, "qwen/qwen4-35b-a3b", "optimal_jobs=2", "best_of_n", "No history with sufficient data."} {
 		if !strings.Contains(req.Prompt, want) {
 			t.Fatalf("промпт планировщика должен содержать %q:\n%s", want, req.Prompt)
 		}
@@ -196,7 +196,7 @@ func TestPlanTaskRetriesWithValidatorErrors(t *testing.T) {
 		t.Fatalf("исправление со второй попытки: saved=%+v err=%v calls=%d", saved, err, ex.planCalls())
 	}
 	second := ex.planReqs[1].Prompt
-	if !strings.Contains(second, "отвергнут валидатором") || !strings.Contains(second, "class") || !strings.Contains(second, "docs") {
+	if !strings.Contains(second, "rejected by the validator") || !strings.Contains(second, "class") || !strings.Contains(second, "docs") {
 		t.Fatalf("второй промпт должен содержать ошибку о class:\n%s", second)
 	}
 }

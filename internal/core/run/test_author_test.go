@@ -710,7 +710,7 @@ func TestRunTaskTestAuthorPromptReachesRepairAndEscalate(t *testing.T) {
 		}
 		if q.Profile.Lane == config.LanePaid {
 			escSeen = true
-		} else if strings.Contains(q.Prompt, "Замечания предыдущей проверки") {
+		} else if strings.Contains(q.Prompt, "Findings of the previous check") {
 			repairSeen = true
 		}
 	}

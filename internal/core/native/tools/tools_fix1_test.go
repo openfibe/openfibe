@@ -110,7 +110,7 @@ func TestFix1TerminalNoShell(t *testing.T) {
 		"cat ${HOME} sub/a.txt",
 		"cat $HOME",
 	} {
-		wantErr(t, call(t, s, "terminal", map[string]any{"command": cmd}), "шелл")
+		wantErr(t, call(t, s, "terminal", map[string]any{"command": cmd}), "shell quotes")
 	}
 	if got := read(t, filepath.Join(root, "sub", "a.txt")); got != "a\n" {
 		t.Fatalf("sub/a.txt изменён: %q", got)
@@ -121,7 +121,7 @@ func TestFix1TerminalNoShell(t *testing.T) {
 	if !strings.HasPrefix(r.Content, "exit=0") || !strings.Contains(r.Content, "a.txt") {
 		t.Fatalf("ls sub: %q", r.Content)
 	}
-	wantErr(t, call(t, s, "terminal", map[string]any{"command": "rg --hostname-bin=sh x"}), "команда не разрешена")
+	wantErr(t, call(t, s, "terminal", map[string]any{"command": "rg --hostname-bin=sh x"}), "command not allowed")
 }
 
 func TestFix1ReadOnlyQuotedOutput(t *testing.T) {
@@ -148,7 +148,7 @@ func TestFix1SecretsCaseInsensitive(t *testing.T) {
 	s := newSet(t, root, executor.ModeImplement)
 	for _, p := range []string{".ENV", "keys/SERVER.PEM"} {
 		r := call(t, s, "read_file", map[string]any{"path": p})
-		wantErr(t, r, "секрет")
+		wantErr(t, r, "is a secret")
 		if strings.Contains(r.Content, "TOKEN") {
 			t.Fatalf("%s: содержимое секрета утекло", p)
 		}
@@ -164,7 +164,7 @@ func TestFix1TruncateMidRune(t *testing.T) {
 	}
 	r := call(t, s, "read_file", map[string]any{"path": "ya.txt"})
 	wantOK(t, r)
-	if !utf8.ValidString(r.Content) || !strings.Contains(r.Content, "[вывод обрезан: 98 байт из 2000]") {
+	if !utf8.ValidString(r.Content) || !strings.Contains(r.Content, "[output truncated: 98 bytes of 2000]") {
 		t.Fatalf("обрезка посреди символа: %q", r.Content)
 	}
 }

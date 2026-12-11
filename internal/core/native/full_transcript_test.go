@@ -37,9 +37,9 @@ func TestFullTranscriptWhenCondensed(t *testing.T) {
 	)
 	big := strings.Repeat("x", 5000)
 	raw := string(res.RawOutput)
-	if !strings.Contains(raw, "[вывод сжат: ") || strings.Contains(raw, big) || strings.Contains(raw, "думаю") {
+	if !strings.Contains(raw, "[output condensed: ") || strings.Contains(raw, big) || strings.Contains(raw, "думаю") {
 		t.Fatalf("RawOutput должен остаться сжатым: отметка=%v файл=%v thinking=%v",
-			strings.Contains(raw, "[вывод сжат: "), strings.Contains(raw, big), strings.Contains(raw, "думаю"))
+			strings.Contains(raw, "[output condensed: "), strings.Contains(raw, big), strings.Contains(raw, "думаю"))
 	}
 	if len(res.FullOutput) == 0 {
 		t.Fatal("после сжатия FullOutput не должен быть пустым")
@@ -50,7 +50,7 @@ func TestFullTranscriptWhenCondensed(t *testing.T) {
 			t.Fatalf("FullOutput должен содержать %.20q", want)
 		}
 	}
-	if strings.Contains(full, "[вывод сжат: ") {
+	if strings.Contains(full, "[output condensed: ") {
 		t.Fatal("в FullOutput не должно быть отметок сжатия")
 	}
 	rawTr, rawMsgs := ftParse(t, "RawOutput", res.RawOutput)
@@ -123,7 +123,7 @@ func TestFullTranscriptOnFailureAfterCondensation(t *testing.T) {
 	}
 	fullTr, fullMsgs := ftParse(t, "FullOutput", res.FullOutput)
 	full := string(res.FullOutput)
-	if !strings.Contains(full, big) || !strings.Contains(full, "думаю") || strings.Contains(full, "[вывод сжат: ") {
+	if !strings.Contains(full, big) || !strings.Contains(full, "думаю") || strings.Contains(full, "[output condensed: ") {
 		t.Fatal("FullOutput после двух сжатий должен хранить исходные сообщения")
 	}
 	if fullTr["is_error"] != true || fullTr["condensations"] != float64(2) {

@@ -66,7 +66,7 @@ func csRepairRun(t *testing.T, repoDir, taskID string) *RunReport {
 			}
 			return rateLimited(rateLimitText), nil
 		}
-		if strings.Contains(req.Prompt, "Замечания предыдущей проверки") {
+		if strings.Contains(req.Prompt, "Findings of the previous check") {
 			_ = os.WriteFile(filepath.Join(req.WorkDir, "calc.go"), []byte(repairVariant), 0o644)
 			return executor.ExecResult{ExitCode: 0}, nil
 		}

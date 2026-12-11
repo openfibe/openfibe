@@ -88,7 +88,7 @@ func TestSpecsOrderAndSchemas(t *testing.T) {
 
 func TestUnknownToolAndBadInput(t *testing.T) {
 	s := newSet(t, t.TempDir(), executor.ModeImplement)
-	wantErr(t, s.Exec(context.Background(), "rm_rf", json.RawMessage(`{}`)), "неизвестный инструмент")
+	wantErr(t, s.Exec(context.Background(), "rm_rf", json.RawMessage(`{}`)), "unknown tool")
 	wantErr(t, s.Exec(context.Background(), "read_file", json.RawMessage(`{"path": 5}`)), "read_file")
 }
 
@@ -110,12 +110,12 @@ func TestPathsStayInsideRoot(t *testing.T) {
 	s := newSet(t, root, executor.ModeImplement)
 	for _, p := range []string{"../outside/secret.txt", filepath.Join(outside, "secret.txt"), "link/secret.txt"} {
 		r := call(t, s, "read_file", map[string]any{"path": p})
-		wantErr(t, r, "вне рабочей копии")
+		wantErr(t, r, "outside the working copy")
 		if strings.Contains(r.Content, "TOP-SECRET") {
 			t.Fatalf("%s: содержимое файла вне корня утекло", p)
 		}
 	}
-	wantErr(t, call(t, s, "write_file", map[string]any{"path": "link/new.txt", "content": "x"}), "вне рабочей копии")
+	wantErr(t, call(t, s, "write_file", map[string]any{"path": "link/new.txt", "content": "x"}), "outside the working copy")
 	if _, err := os.Stat(filepath.Join(outside, "new.txt")); err == nil {
 		t.Fatal("запись через ссылку наружу создала файл вне корня")
 	}
@@ -203,15 +203,15 @@ func TestSecretsHidden(t *testing.T) {
 	s := newSet(t, root, executor.ModeImplement)
 	for _, p := range []string{".env", "cfg/.env.local", "keys/server.pem", "keys/id_ed25519"} {
 		r := call(t, s, "read_file", map[string]any{"path": p})
-		wantErr(t, r, "секрет")
+		wantErr(t, r, "is a secret")
 		if strings.Contains(r.Content, "TOKEN") {
 			t.Fatalf("%s: содержимое секрета утекло", p)
 		}
 	}
-	if r := call(t, s, "grep", map[string]any{"pattern": "TOKEN"}); !strings.Contains(r.Content, "совпадений нет") {
+	if r := call(t, s, "grep", map[string]any{"pattern": "TOKEN"}); !strings.Contains(r.Content, "no matches") {
 		t.Fatalf("grep не должен читать секреты: %q", r.Content)
 	}
-	if r := call(t, s, "glob", map[string]any{"pattern": "**/.env*"}); !strings.Contains(r.Content, "файлов нет") {
+	if r := call(t, s, "glob", map[string]any{"pattern": "**/.env*"}); !strings.Contains(r.Content, "no files") {
 		t.Fatalf("glob не должен показывать секреты: %q", r.Content)
 	}
 }
@@ -228,7 +228,7 @@ func TestEditFile(t *testing.T) {
 	}
 
 	put(t, root, "e.go", "return nil\nreturn nil\n")
-	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "return nil", "new_string": "return err"}), "неоднозначн")
+	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "return nil", "new_string": "return err"}), "ambiguous")
 	if got := read(t, p); got != "return nil\nreturn nil\n" {
 		t.Fatalf("неоднозначная правка изменила файл: %q", got)
 	}
@@ -243,10 +243,10 @@ func TestEditFile(t *testing.T) {
 		t.Fatalf("нечёткая замена по отступам: %q", got)
 	}
 
-	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "nothing here", "new_string": "x"}), "не найден")
+	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "nothing here", "new_string": "x"}), "not found")
 
 	put(t, root, "e.go", "\tfoo()\n\tbar()\n\t  foo()\n\tbar()\n")
-	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "foo()\nbar()", "new_string": "baz()"}), "неоднозначн")
+	wantErr(t, call(t, s, "edit_file", map[string]any{"path": "e.go", "old_string": "foo()\nbar()", "new_string": "baz()"}), "ambiguous")
 }
 
 func TestGrep(t *testing.T) {
@@ -272,7 +272,7 @@ func TestGrep(t *testing.T) {
 	}
 	r = call(t, s, "grep", map[string]any{"pattern": "Nothing"})
 	wantOK(t, r)
-	if !strings.Contains(r.Content, "совпадений нет") {
+	if !strings.Contains(r.Content, "no matches") {
 		t.Fatalf("нет совпадений: %q", r.Content)
 	}
 	wantErrAny(t, call(t, s, "grep", map[string]any{"pattern": "("}))
@@ -294,7 +294,7 @@ func TestGlob(t *testing.T) {
 	if strings.TrimRight(r.Content, "\n") != "pkg/a/y.go\npkg/a/y_test.go" {
 		t.Fatalf("glob без **: %q", r.Content)
 	}
-	if r := call(t, s, "glob", map[string]any{"pattern": "*.rs"}); !strings.Contains(r.Content, "файлов нет") {
+	if r := call(t, s, "glob", map[string]any{"pattern": "*.rs"}); !strings.Contains(r.Content, "no files") {
 		t.Fatalf("нет файлов: %q", r.Content)
 	}
 }
@@ -333,11 +333,11 @@ func TestTerminalRejects(t *testing.T) {
 	if got := read(t, filepath.Join(root, "pkg/a.go")); got != "package pkg\n" {
 		t.Fatalf("файл изменён отклонённой командой: %q", got)
 	}
-	wantErr(t, call(t, s, "terminal", map[string]any{"command": "rm -rf pkg"}), "команда не разрешена")
-	wantErr(t, call(t, s, "terminal", map[string]any{"command": "ls ; ls"}), "композиция")
-	wantErr(t, call(t, s, "terminal", map[string]any{"command": "ls > pkg/a.go"}), "композиция")
+	wantErr(t, call(t, s, "terminal", map[string]any{"command": "rm -rf pkg"}), "command not allowed")
+	wantErr(t, call(t, s, "terminal", map[string]any{"command": "ls ; ls"}), "command composition")
+	wantErr(t, call(t, s, "terminal", map[string]any{"command": "ls > pkg/a.go"}), "command composition")
 	for _, cmd := range []string{"find . -delete", "find . -exec rm {} +", "rg --pre=sh x", "git diff --output=pkg/a.go"} {
-		wantErr(t, call(t, s, "terminal", map[string]any{"command": cmd}), "команда не разрешена")
+		wantErr(t, call(t, s, "terminal", map[string]any{"command": cmd}), "command not allowed")
 	}
 }
 
@@ -351,7 +351,7 @@ func TestTerminalTimeout(t *testing.T) {
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("срок не соблюдён: %s", time.Since(start))
 	}
-	wantErr(t, r, "срок")
+	wantErr(t, r, "timed out")
 }
 
 func TestTerminalCanceled(t *testing.T) {
@@ -408,11 +408,11 @@ func TestOutputTruncatedOnRuneBoundary(t *testing.T) {
 	}
 	r := call(t, s, "read_file", map[string]any{"path": "ya.txt"})
 	wantOK(t, r)
-	i := strings.Index(r.Content, "\n[вывод обрезан: ")
+	i := strings.Index(r.Content, "\n[output truncated: ")
 	if i < 0 || i > 100 {
 		t.Fatalf("обрезка: строка обрезки на позиции %d: %q", i, r.Content)
 	}
-	if !utf8.ValidString(r.Content) || !strings.Contains(r.Content, "из 2000]") {
+	if !utf8.ValidString(r.Content) || !strings.Contains(r.Content, "of 2000]") {
 		t.Fatalf("обрезка по границе руны и счёт байт: %q", r.Content)
 	}
 }

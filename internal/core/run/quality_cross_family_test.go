@@ -67,7 +67,7 @@ func (e *qcfExec) Run(ctx context.Context, req executor.ExecRequest) (executor.E
 		if e.paidImpl == 1 {
 			e.paid(req)
 		}
-	case strings.Contains(req.Prompt, "Замечания предыдущей проверки"):
+	case strings.Contains(req.Prompt, "Findings of the previous check"):
 		e.repairs++
 		e.repairPrompt = req.Prompt
 		calc, _ := os.ReadFile(filepath.Join(req.WorkDir, "calc.go"))

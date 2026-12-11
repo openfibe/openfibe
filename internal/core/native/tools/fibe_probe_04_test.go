@@ -46,7 +46,7 @@ func TestProbeReadFileEdges(t *testing.T) {
 		}
 	}
 	r = call("read_file", map[string]any{"path": "id_rsa_x"})
-	if !r.IsError || !strings.Contains(r.Content, "секрет") {
+	if !r.IsError || !strings.Contains(r.Content, "is a secret") {
 		t.Errorf("секрет: %+v", r)
 	}
 	r = call("write_file", map[string]any{"path": "x/y/z.txt", "content": "héllo"})

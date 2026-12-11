@@ -42,7 +42,7 @@ func TestSkillCatalogInPrompt(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	sys := skillSystem(t, f)
-	for _, want := range []string{"## Скиллы", "go-style", "Стиль кода Go"} {
+	for _, want := range []string{"## Skills", "go-style", "Стиль кода Go"} {
 		if !strings.Contains(sys, want) {
 			t.Fatalf("system без %q:\n%s", want, sys)
 		}
@@ -76,7 +76,7 @@ func TestNoSkillsNoCatalog(t *testing.T) {
 	if _, err := testExecutor().Run(context.Background(), testRequest(t, srv)); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if strings.Contains(skillSystem(t, f), "## Скиллы") || hasName(reqToolNames(t, f.req(0)), "invoke_skill") {
+	if strings.Contains(skillSystem(t, f), "## Skills") || hasName(reqToolNames(t, f.req(0)), "invoke_skill") {
 		t.Fatal("без каталога не должно быть раздела и invoke_skill")
 	}
 }
@@ -135,7 +135,7 @@ func TestInvokeSkillBodyTruncated(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	text := skillResultText(t, lastResult(t, f.req(1)))
-	i := strings.Index(text, "[скилл обрезан: ")
+	i := strings.Index(text, "[skill truncated: ")
 	if i < 0 || i > 32768+1 || !utf8.ValidString(text) {
 		t.Fatalf("обрезка тела: позиция %d, корректный UTF-8 %v", i, utf8.ValidString(text))
 	}
@@ -168,7 +168,7 @@ func TestInvokeSkillBadInput(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	tr := lastResult(t, f.req(1))
-	if e, _ := tr["is_error"].(bool); !e || !strings.Contains(skillResultText(t, tr), "некорректный вход invoke_skill") {
+	if e, _ := tr["is_error"].(bool); !e || !strings.Contains(skillResultText(t, tr), "invalid invoke_skill input") {
 		t.Fatalf("ожидалась ошибка входа: %v", tr)
 	}
 	if len(res.SkillsInvoked) != 0 {

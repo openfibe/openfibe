@@ -119,7 +119,7 @@ func TestProbeCondenseDefaultWindowAndCacheSum(t *testing.T) {
 		t.Fatal("420000 не должно сжимать")
 	}
 	reqs, res = cdpRun(t, 0, nil, big, cdpRead("t2", cdpUsage(1)), cdpRead("t3", cdpUsage(1)), cdpRead("t4", over), cdpEnd())
-	if got := cdpContent(t, reqs, 4, 2, 0); !strings.HasPrefix(got, "[вывод сжат: ") {
+	if got := cdpContent(t, reqs, 4, 2, 0); !strings.HasPrefix(got, "[output condensed: ") {
 		t.Fatalf("420001 должно сжимать: %.60q", got)
 	}
 	if cdpCount(t, res) != 1 {

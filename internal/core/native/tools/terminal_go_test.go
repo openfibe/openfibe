@@ -64,7 +64,7 @@ func TestTerminalGoSubcommandRejected(t *testing.T) {
 		"go",
 		"go -C sub get example.com/x",
 	} {
-		tgRejected(t, cmd, "команда не разрешена")
+		tgRejected(t, cmd, "command not allowed")
 	}
 }
 
@@ -85,7 +85,7 @@ func TestTerminalGoSubcommandTestOnlyMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		tgRejectedIn(t, s, env, cmd, "команда не разрешена")
+		tgRejectedIn(t, s, env, cmd, "command not allowed")
 		tgPassedIn(t, s, env, "go test ./...")
 	}
 }
@@ -98,7 +98,7 @@ func TestTerminalGoEnvWriteRejected(t *testing.T) {
 		"go env -u GOPROXY",
 		"go env -json --u=true GOPROXY",
 	} {
-		tgRejected(t, cmd, "команда не разрешена")
+		tgRejected(t, cmd, "command not allowed")
 	}
 }
 
@@ -114,13 +114,13 @@ func TestTerminalGoCleanCachesRejected(t *testing.T) {
 		"go clean -n -r -cache",
 		"go clean -- -modcache",
 	} {
-		tgRejected(t, cmd, "команда не разрешена")
+		tgRejected(t, cmd, "command not allowed")
 	}
 }
 
 func TestTerminalGoDocServerRejected(t *testing.T) {
 	for _, cmd := range []string{"go doc -http", "go doc --http=:6060 fmt"} {
-		tgRejected(t, cmd, "команда не разрешена")
+		tgRejected(t, cmd, "command not allowed")
 	}
 }
 
@@ -143,7 +143,7 @@ func TestTerminalGoFlagsWithOwnWhitelist(t *testing.T) {
 		"go -C sub clean -modcache",
 	} {
 		s, env := tgAllowGo(t)
-		tgRejectedIn(t, s, env, cmd, "команда не разрешена")
+		tgRejectedIn(t, s, env, cmd, "command not allowed")
 	}
 	s, env := tgAllowGo(t)
 	tgPassedIn(t, s, env, "go tool cover -func=c.out")
@@ -198,7 +198,7 @@ func TestTerminalGoWriteIntoGit(t *testing.T) {
 		"go build -o sub/.git/x ./cmd/x",
 		"gofmt -cpuprofile=.git/p.out a.go",
 	} {
-		tgRejected(t, cmd, "запись в .git запрещена")
+		tgRejected(t, cmd, "writing to .git is forbidden")
 	}
 }
 
@@ -210,7 +210,7 @@ func TestTerminalGoWriteThroughSymlink(t *testing.T) {
 		if err := os.Symlink("a.txt", filepath.Join(root, "link")); err != nil {
 			t.Skipf("символические ссылки недоступны: %v", err)
 		}
-		tgRejectedIn(t, s, env, cmd, "символическую ссылку")
+		tgRejectedIn(t, s, env, cmd, "symbolic link")
 	}
 }
 
@@ -248,13 +248,13 @@ func TestTerminalNestedFlagValueOutside(t *testing.T) {
 		"go build -ldflags=-o=" + out + "=x ./...",
 		"go mod edit -replace=example.com/x=../other",
 	} {
-		tgRejected(t, cmd, "вне рабочей копии")
+		tgRejected(t, cmd, "outside the working copy")
 	}
 }
 
 func TestTerminalNestedFlagValueGitAndSecret(t *testing.T) {
-	tgRejected(t, "go build -ldflags=-cpuprofile=.git/hooks/x ./...", "запись в .git запрещена")
-	tgRejected(t, "go build -gcflags=-embedcfg=.env ./...", "секрет")
+	tgRejected(t, "go build -ldflags=-cpuprofile=.git/hooks/x ./...", "writing to .git is forbidden")
+	tgRejected(t, "go build -gcflags=-embedcfg=.env ./...", "is a secret")
 }
 
 func TestTerminalNestedFlagValueOrdinary(t *testing.T) {
@@ -278,7 +278,7 @@ func TestTerminalDevNull(t *testing.T) {
 		tgPassed(t, cmd)
 	}
 	for _, cmd := range []string{"go build -o /dev/null/x ./...", "go test -coverprofile=/dev/null/x ./...", "cat /dev/zero"} {
-		tgRejected(t, cmd, "вне рабочей копии")
+		tgRejected(t, cmd, "outside the working copy")
 	}
 }
 
@@ -310,7 +310,7 @@ func TestTerminalDescriptionNamesGoRules(t *testing.T) {
 		if spec.Name != "terminal" {
 			continue
 		}
-		for _, want := range []string{"без сети", "go get", "go install"} {
+		for _, want := range []string{"without network access", "go get", "go install"} {
 			if !strings.Contains(spec.Description, want) {
 				t.Fatalf("описание terminal не называет ограничение %q: %s", want, spec.Description)
 			}
@@ -328,7 +328,7 @@ func TestTerminalGoVendorTargetRejected(t *testing.T) {
 		"go mod vendor --o .",
 		"go work vendor -o .",
 	} {
-		tgRejected(t, cmd, "команда не разрешена")
+		tgRejected(t, cmd, "command not allowed")
 	}
 }
 
@@ -395,5 +395,5 @@ func TestTerminalFlagValueWithEqualsIsCheckedWhole(t *testing.T) {
 	if err := os.Symlink(".env", filepath.Join(root, "k=v")); err != nil {
 		t.Skipf("ссылки недоступны: %v", err)
 	}
-	tgRejectedIn(t, s, env, "grep --file=k=v a.txt", "секрет")
+	tgRejectedIn(t, s, env, "grep --file=k=v a.txt", "is a secret")
 }

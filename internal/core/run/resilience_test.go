@@ -289,7 +289,7 @@ func TestRunTaskProbesUnavailableContinuesWithoutProbes(t *testing.T) {
 	if !strings.Contains(rep.ProbesUnavailable, "weekly limit") {
 		t.Fatalf("ProbesUnavailable должен содержать текст отказа, получили %q", rep.ProbesUnavailable)
 	}
-	if strings.Contains(judgePrompt, "тестов-зондов") {
+	if strings.Contains(judgePrompt, "probe tests") {
 		t.Fatalf("судья не должен получать матрицу зондов при их отказе")
 	}
 	if rep.PaidCalls != 2 {

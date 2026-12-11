@@ -18,7 +18,7 @@ func TestPromptForbidsSymlinks(t *testing.T) {
 		return executor.ExecResult{}, nil
 	}}
 	_, _ = Run(context.Background(), gitx.NewRepo(repoDir), ex, opts(repoDir, base, "ta-prompt-links", goGate))
-	if !strings.Contains(prompt, "Не создавай символические ссылки") {
+	if !strings.Contains(prompt, "Do not create symbolic links") {
 		t.Fatalf("промпт должен запрещать символические ссылки:\n%s", prompt)
 	}
 }

@@ -63,7 +63,7 @@ func TestRunTaskProbeProcessingFailureContinuesWithoutProbes(t *testing.T) {
 	if rep.Error != "" {
 		t.Fatalf("ошибка обработки зондов не должна попадать в поле Error успешного прогона, получили %q", rep.Error)
 	}
-	if strings.Contains(judgePrompt, "тестов-зондов") {
+	if strings.Contains(judgePrompt, "probe tests") {
 		t.Fatalf("судья не должен получать матрицу зондов при ошибке их обработки")
 	}
 	if rep.PaidCalls != 2 {

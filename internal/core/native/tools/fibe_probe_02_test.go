@@ -45,7 +45,7 @@ func TestProbeGlobAndGrepSkips(t *testing.T) {
 		t.Errorf(".git не должен обходиться: %s", r.Content)
 	}
 	r = call("glob", map[string]any{"pattern": "**/*.rs"})
-	if r.IsError || !strings.Contains(r.Content, "файлов нет") {
+	if r.IsError || !strings.Contains(r.Content, "no files") {
 		t.Errorf("пустой glob: %+v", r)
 	}
 	r = call("grep", map[string]any{"pattern": "needle"})
@@ -61,7 +61,7 @@ func TestProbeGlobAndGrepSkips(t *testing.T) {
 		t.Errorf("grep без main.go: %s", r.Content)
 	}
 	r = call("grep", map[string]any{"pattern": "zzzzqq"})
-	if r.IsError || !strings.Contains(r.Content, "совпадений нет") {
+	if r.IsError || !strings.Contains(r.Content, "no matches") {
 		t.Errorf("пустой grep: %+v", r)
 	}
 }

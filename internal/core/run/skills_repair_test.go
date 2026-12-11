@@ -30,7 +30,7 @@ func TestRepairGetsSkillCatalog(t *testing.T) {
 			}
 			return judgeAnswer("winner", "A"), nil
 		}
-		if strings.Contains(req.Prompt, "Замечания предыдущей проверки") {
+		if strings.Contains(req.Prompt, "Findings of the previous check") {
 			mu.Lock()
 			repairReqs = append(repairReqs, req)
 			mu.Unlock()

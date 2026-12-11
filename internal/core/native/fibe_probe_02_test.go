@@ -99,14 +99,14 @@ func TestProbeSkillCatalogFormat(t *testing.T) {
 		t.Fatalf("запросов %d", len(r))
 	}
 	sys, _ := r[0]["system"].(string)
-	head := "\n\n## Скиллы\nСкиллы проекта — инструкции для типовых задач. Если задача подходит под скилл, загрузи его вызовом invoke_skill."
+	head := "\n\n## Skills\nProject skills are instructions for typical tasks. If the task matches a skill, load it by calling invoke_skill."
 	if !strings.Contains(sys, head+"\n- a: строка1 строка2\n- b") {
 		t.Fatalf("неверный раздел:\n%q", sys)
 	}
 	if strings.Contains(sys, "- b:") {
 		t.Fatalf("при пустом описании не должно быть двоеточия:\n%q", sys)
 	}
-	if strings.Index(sys, "## Скиллы") > strings.Index(sys, "APPEND-MARK") {
+	if strings.Index(sys, "## Skills") > strings.Index(sys, "APPEND-MARK") {
 		t.Fatalf("раздел должен идти до SystemAppend:\n%q", sys)
 	}
 	tools, _ := r[0]["tools"].([]any)
@@ -118,7 +118,7 @@ func TestProbeSkillCatalogFormat(t *testing.T) {
 		t.Fatalf("последний инструмент %v", last["name"])
 	}
 	schema, _ := json.Marshal(last["input_schema"])
-	if string(schema) != `{"properties":{"name":{"description":"имя скилла","type":"string"}},"required":["name"],"type":"object"}` {
+	if string(schema) != `{"properties":{"name":{"description":"skill name","type":"string"}},"required":["name"],"type":"object"}` {
 		t.Fatalf("схема: %s", schema)
 	}
 }
@@ -148,7 +148,7 @@ func TestProbeInvokeSkillErrorsAndInvoked(t *testing.T) {
 	if len(trs) != 6 {
 		t.Fatalf("результатов %d", len(trs))
 	}
-	if trs[0]["is_error"] != true || !strings.Contains(skProbeText2(trs[0]), "неизвестный скилл zzz; доступны: a, b") {
+	if trs[0]["is_error"] != true || !strings.Contains(skProbeText2(trs[0]), "unknown skill zzz; available: a, b") {
 		t.Fatalf("t1: %v", trs[0])
 	}
 	if e, _ := trs[1]["is_error"].(bool); e {
@@ -157,7 +157,7 @@ func TestProbeInvokeSkillErrorsAndInvoked(t *testing.T) {
 	if e, _ := trs[2]["is_error"].(bool); e || skProbeText2(trs[2]) != "тело-a" {
 		t.Fatalf("t3: %v", trs[2])
 	}
-	if trs[4]["is_error"] != true || !strings.Contains(skProbeText2(trs[4]), "некорректный вход invoke_skill") {
+	if trs[4]["is_error"] != true || !strings.Contains(skProbeText2(trs[4]), "invalid invoke_skill input") {
 		t.Fatalf("t5: %v", trs[4])
 	}
 	if trs[5]["is_error"] != true {

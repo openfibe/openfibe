@@ -12,7 +12,7 @@ import (
 
 // fix-judge-verdict: язык вердикта и недоступность судьи по коду выхода.
 
-func TestJudgePromptRequiresRussian(t *testing.T) {
+func TestJudgePromptRequiresEnglish(t *testing.T) {
 	repo, sha := initSelectorRepo(t)
 	var prompt string
 	exec := &stubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -20,8 +20,8 @@ func TestJudgePromptRequiresRussian(t *testing.T) {
 		return executor.ExecResult{ExitCode: 0, ResultText: "не JSON"}, nil
 	}}
 	_, _ = Judge(context.Background(), repo, exec, judgeOpts(sha))
-	if !strings.Contains(prompt, "по-русски") || !strings.Contains(prompt, "summary") || !strings.Contains(prompt, "defects") {
-		t.Fatalf("промпт судьи должен требовать summary и defects по-русски:\n%s", prompt)
+	if !strings.Contains(prompt, "in English") || !strings.Contains(prompt, "summary") || !strings.Contains(prompt, "defects") {
+		t.Fatalf("промпт судьи должен требовать summary и defects по-английски:\n%s", prompt)
 	}
 }
 

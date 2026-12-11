@@ -17,7 +17,7 @@ func TestCondenseKeepsTail(t *testing.T) {
 		condReadSmall("t4", condUsage(701)),
 		fakeOK(fakeMessage("end_turn", "", fakeText("ок"))),
 	)
-	if got := condResult(t, f, 4, 2, 0); !strings.HasPrefix(got, "[вывод сжат: ") {
+	if got := condResult(t, f, 4, 2, 0); !strings.HasPrefix(got, "[output condensed: ") {
 		t.Fatalf("сообщение вне хвоста не сжато: %.80q", got)
 	}
 	for i := 3; i <= 6; i++ {
@@ -43,7 +43,7 @@ func TestCondenseSkillNotRecut(t *testing.T) {
 		fakeOK(fakeMessage("end_turn", "", fakeText("ок"))),
 	)
 	first, second := condResult(t, f, 4, 2, 0), condResult(t, f, 5, 2, 0)
-	if !strings.Contains(first, "[скилл сжат: показано 20000 байт из 30000]") {
+	if !strings.Contains(first, "[skill condensed: 20000 bytes shown of 30000]") {
 		t.Fatalf("первое сжатие: %q", first[min(len(first), 20000):])
 	}
 	if second != first {
@@ -59,7 +59,7 @@ func TestCondenseSkillMidRune(t *testing.T) {
 		condReadSmall("t4", condUsage(701)),
 		fakeOK(fakeMessage("end_turn", "", fakeText("ок"))),
 	)
-	want := strings.Repeat("日", 6666) + "\n[скилл сжат: показано 19998 байт из 20100]"
+	want := strings.Repeat("日", 6666) + "\n[skill condensed: 19998 bytes shown of 20100]"
 	if got := condResult(t, f, 4, 2, 0); got != want {
 		t.Fatalf("обрезка скилла: длина %d, хвост %q", len(got), got[max(0, len(got)-60):])
 	}

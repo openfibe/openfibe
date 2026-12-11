@@ -96,7 +96,7 @@ func TestTerminalSandboxReadsInEnv(t *testing.T) {
 	}
 	// Путь вне рабочей копии отклоняется до запуска контейнера (check-terminal-paths).
 	r = tsbxTerminal(t, s, "cat /etc/hosts")
-	if !r.IsError || !strings.Contains(r.Content, "вне рабочей копии") {
+	if !r.IsError || !strings.Contains(r.Content, "outside the working copy") {
 		t.Fatalf("ожидали отказ «вне рабочей копии», получили %+v", r)
 	}
 	if len(env.calls) != 1 {

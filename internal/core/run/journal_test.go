@@ -75,7 +75,7 @@ func winnerExec() *stubExecutor {
 		if isJudgeCall(req) {
 			return judgeAnswer("winner", "B"), nil
 		}
-		if strings.Contains(req.SystemAppend, "Ракурс boundary") {
+		if strings.Contains(req.SystemAppend, "Angle boundary") {
 			return executor.ExecResult{ExitCode: 0}, nil
 		}
 		writeFix(req)
@@ -342,7 +342,7 @@ func TestRunTaskJournalRepairRejectsGreen(t *testing.T) {
 			}
 			return judgeAnswer("winner", "A"), nil
 		}
-		if strings.Contains(req.Prompt, "Замечания предыдущей проверки") {
+		if strings.Contains(req.Prompt, "Findings of the previous check") {
 			_ = os.WriteFile(filepath.Join(req.WorkDir, "calc.go"), []byte(repairVariant), 0o644)
 			return executor.ExecResult{ExitCode: 0}, nil
 		}

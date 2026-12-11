@@ -40,15 +40,15 @@ func TestSecretUnicodeNameInTools(t *testing.T) {
 	s := newSet(t, root, executor.ModeImplement)
 
 	for _, name := range []string{"id_rſa", "ID_ECDſA.pub"} {
-		tpWantErr(t, "read_file "+name, call(t, s, "read_file", map[string]any{"path": name}), "секрет", "TOKEN")
+		tpWantErr(t, "read_file "+name, call(t, s, "read_file", map[string]any{"path": name}), "is a secret", "TOKEN")
 		tpWantErr(t, "edit_file "+name, call(t, s, "edit_file", map[string]any{
 			"path": name, "old_string": "TOKEN", "new_string": "X",
-		}), "секрет")
+		}), "is a secret")
 		if data, err := os.ReadFile(filepath.Join(root, name)); err != nil || !strings.HasPrefix(string(data), "TOKEN=") {
 			t.Fatalf("%s изменён: %v, %q", name, err, data)
 		}
 	}
-	tpWantErr(t, "cat", tpTerminal(t, s, "cat id_rſa"), "секрет", "TOKEN")
+	tpWantErr(t, "cat", tpTerminal(t, s, "cat id_rſa"), "is a secret", "TOKEN")
 
 	grep := call(t, s, "grep", map[string]any{"pattern": "TOKEN"})
 	if !strings.Contains(grep.Content, "public") || strings.Contains(grep.Content, "jkl") || strings.Contains(grep.Content, "mno") {
