@@ -376,11 +376,11 @@ What runs in the container:
 
 - every gate: the preflight check, candidates, the test author, probes, repair, escalation,
   and the gate of `fibe doctor --sandbox`;
-- `terminal` commands of the built-in executor (`native`), except `git`.
+- `terminal` commands of the built-in executor (`native`), except `git` and `rm`.
 
 What still runs on your machine, even with `--sandbox`:
 
-- `git` commands of the `terminal` tool — their arguments are checked by the rules above;
+- `git` commands of the `terminal` tool — their arguments are checked by the rules above — and its `rm`, which `fibe` carries out itself;
 - the file tools of the built-in executor — they are confined to the working copy by the
   rules above, not by the container;
 - `claude` itself — the `cli` executor and the whole paid lane — with its own file tools. In
