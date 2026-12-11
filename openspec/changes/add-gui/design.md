@@ -350,7 +350,7 @@ func (s *Service) AgentTranscript(ctx, id string, agent int64) (json.RawMessage,
 
 Исполнение: снимок текущего состояния → запись `reverts(applying)` → файлы через временный файл и `rename` → `done`. Отмена — тот же план в обратную сторону. `applying`, найденный при запуске, показывается пользователю с перечнем.
 
-Уборка при запуске: диалоги без изменений 30 дней теряют ссылки снимков, затем `git gc --prune=now` в теневом репозитории.
+Уборка при запуске: диалоги без изменений 30 дней теряют ссылки снимков, затем `git gc --prune=now` в теневом репозитории (подробно — §7.2 «Срок хранения»).
 
 ### 7.1. Пакет `internal/core/snapshot` (задачи 2.1–2.3)
 
@@ -382,6 +382,10 @@ func Plan(steps []Step, current map[string]Entry) []PathPlan
 type Write struct { Path string; Entry Entry }
 type WriteResult struct { Path string; Err error }
 func (r *Repo) Apply(ctx, writes []Write) []WriteResult
+
+func Existing(root, project string) (*Repo, bool, error) // есть ли теневой; проекта может не быть
+func (r *Repo) Forget(ctx, prefix string) (int, error)   // убрать ссылки refs/fibe/<имя>/…
+func (r *Repo) Prune(ctx) error                          // git gc --prune=now под мьютексом Repo
 ```
 
 - **`Open`.** Теневой репозиторий — `<root>/<sha256 RepoKey>.git`, голый, каталоги 0700; создаётся при первом вызове. В его `config`: `core.autocrlf=false`, `core.fileMode=true`, `core.symlinks=true`, `core.hooksPath=/dev/null`, `gc.auto=0`; `core.ignoreCase` и `core.precomposeUnicode` git выставляет сам при создании. `info/attributes` — строка из §7.
@@ -451,6 +455,10 @@ func (s *Service) Unrevert(ctx, id string, overwrite []string) (RevertResult, er
 - Откат только файлов: к следующему сообщению пользователя дописывается блок `<files-restored>` с путями цели (удалённые — с пометкой `(removed)`), один раз.
 - Новое сообщение запечатывает откаты (`SealReverts`) в начале хода; при откате `applying` сообщение не отправляется — файлы остались бы наполовину возвращёнными.
 - Ход Claude собирается тем же `modelMessages`, отдельного пути нет: сценарий «Откат с Claude» покрыт тем же тестом запроса.
+
+**Срок хранения (задача 2.5).** `chat.SnapshotRetention` = 30 дней от `UpdatedAt` диалога; откат и его отмена тоже обновляют `UpdatedAt`. `Service.Cleanup(ctx)` — синхронная уборка, приложение зовёт её при запуске в фоне: для диалогов старше срока, по проектам, под замком рабочей копии — `Forget(refs/fibe/<сессия>/)`, и если что-то убрано — `Prune`. Последний снимок держит ещё и теневой индекс — его объекты остаются, это текущее состояние копии. Теневой репозиторий ищется `Existing`: проекта может уже не быть, новый репозиторий уборка не создаёт; `Has`, `Forget` и `Prune` работают из каталога теневого. После уборки `PreviewRevert` отдаёт `Unavailable` с причиной, `Revert` файлов — ошибку, откат диалога работает. `PreviewRevert` берёт замок рабочей копии: `gc` не удалит деревья, собранные для показа.
+
+**Удаление диалога.** `Delete` убирает ссылки его снимков до удаления записи (иначе они пережили бы диалог), затем `Prune`. Сбой `Prune` удаления не останавливает: диалог удалён, ошибка возвращается, недостижимые объекты уберёт следующий `Prune`.
 
 **Ответвление.** `Fork(ctx, id, message) (history.Session, error)` — своё живое сообщение пользователя, не во время хода (`ErrBusy`). `history.ForkSession` в одной транзакции создаёт диалог с `ParentID`, копирует живые сообщения `< message` с новыми id и их ходы с прежними номерами. Сжатия и действия не копируются: первый запрос при переполнении сожмёт заново, а откат ответвления видит только свои действия. Текст `message` — в черновике ответвления; название, модель, режим и ползунок — как у исходного.
 

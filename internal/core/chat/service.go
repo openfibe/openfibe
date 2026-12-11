@@ -556,6 +556,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if d.deleted {
 		return nil
 	}
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	// Ссылки снимков — до записи: иначе они пережили бы диалог. Объекты, не убранные
+	// сейчас, уберёт следующая уборка.
+	pruneErr := s.forget(ctx, x.Repo, []string{id})
+	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
+		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)
+	}
 	if err := s.opts.Store.DeleteSession(ctx, id); err != nil {
 		return err
 	}
@@ -564,5 +574,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	delete(s.dialogs, id)
 	s.mu.Unlock()
 	s.emit(d, Event{Kind: EventDeleted})
+	if pruneErr != nil {
+		return fmt.Errorf("chat deleted, but %w", pruneErr)
+	}
 	return nil
 }

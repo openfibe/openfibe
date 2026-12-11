@@ -463,7 +463,7 @@ func (r *Repo) Compose(ctx context.Context, base string, entries map[string]Entr
 
 // Has — дерево снимка на месте (его не убрал срок хранения).
 func (r *Repo) Has(ctx context.Context, tree string) (bool, error) {
-	res, err := gitx.Run(ctx, r.project, r.env(), nil, "rev-parse", "--verify", "--quiet", tree+"^{tree}")
+	res, err := gitx.Run(ctx, r.gitDir, cleanEnv("GIT_DIR="+r.gitDir), nil, "rev-parse", "--verify", "--quiet", tree+"^{tree}")
 	if err == nil {
 		return true, nil
 	}

@@ -57,14 +57,11 @@ func (s *Service) snapshots(ctx context.Context, repo string) (*snapshot.Repo, e
 	if r != nil {
 		return r, nil
 	}
-	root := s.opts.SnapshotRoot
-	if root == "" {
-		var err error
-		if root, err = snapshot.DefaultRoot(); err != nil {
-			return nil, err
-		}
+	root, err := s.snapshotRoot()
+	if err != nil {
+		return nil, err
 	}
-	r, err := snapshot.Open(ctx, root, repo)
+	r, err = snapshot.Open(ctx, root, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +72,13 @@ func (s *Service) snapshots(ctx context.Context, repo string) (*snapshot.Repo, e
 	}
 	s.snaps[repo] = r
 	return r, nil
+}
+
+func (s *Service) snapshotRoot() (string, error) {
+	if s.opts.SnapshotRoot != "" {
+		return s.opts.SnapshotRoot, nil
+	}
+	return snapshot.DefaultRoot()
 }
 
 // copyLock берёт замок рабочей копии: ни один диалог проекта её не меняет.
@@ -343,6 +347,12 @@ func (s *Service) PreviewRevert(ctx context.Context, id string, message int64) (
 	if err != nil {
 		return RevertPreview{}, err
 	}
+	// Под замком: уборка снимков не удалит деревья, собранные для показа.
+	release, err := s.copyLock(ctx, x.Repo)
+	if err != nil {
+		return RevertPreview{}, err
+	}
+	defer release()
 	p, err := s.planRevert(ctx, repo, id, message, "")
 	if err != nil {
 		return RevertPreview{}, fmt.Errorf("preview revert: %w", err)

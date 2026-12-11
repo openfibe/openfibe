@@ -379,3 +379,32 @@ func TestForkSession(t *testing.T) {
 		t.Errorf("исходный после удаления ветки: %d %v", len(all), err)
 	}
 }
+
+// Откат и его отмена — изменения диалога: от них считается срок хранения снимков.
+func TestRevertTouchesSession(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	id := hstSession(t, s, history.Session{}).ID
+	turn := hstTurn(t, s, id)
+	m := hstSay(t, s, id, turn, "user", `"1"`)
+	other := hstSession(t, s, history.Session{}).ID
+	was := hstGet(t, s, id).UpdatedAt
+	r, err := s.AddRevert(ctx, history.Revert{SessionID: id, Message: m.ID, Kind: history.RevertFiles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverted := hstGet(t, s, id).UpdatedAt
+	if !reverted.After(was) || !reverted.Equal(r.CreatedAt) {
+		t.Errorf("откат: было %v, стало %v", was, reverted)
+	}
+	otherWas := hstGet(t, s, other).UpdatedAt
+	if err := s.UndoRevert(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := hstGet(t, s, id).UpdatedAt; !got.After(reverted) {
+		t.Errorf("отмена: %v", got)
+	}
+	if got := hstGet(t, s, other).UpdatedAt; !got.Equal(otherWas) {
+		t.Errorf("чужой диалог: %v", got)
+	}
+}

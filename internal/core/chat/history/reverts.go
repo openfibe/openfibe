@@ -118,6 +118,10 @@ func (s *Store) AddRevert(ctx context.Context, r Revert) (Revert, error) {
 		if err := exists(ctx, tx, "SELECT 1 FROM messages WHERE session_id = ? AND id = ?", r.SessionID, r.Message); err != nil {
 			return err
 		}
+		// Откат — изменение диалога: срок хранения снимков считается и от него.
+		if err := touch(ctx, tx, r.SessionID, r.CreatedAt); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO reverts (session_id, message, kind, before, after, paths, state, created_at)
 			VALUES (?,?,?,?,?,?,?,?)`, r.SessionID, r.Message, r.Kind, r.Before, r.After, string(paths), r.State, formatTime(r.CreatedAt))
 		if err != nil {
@@ -159,6 +163,10 @@ func (s *Store) UndoRevert(ctx context.Context, id int64) error {
 		res, err := tx.ExecContext(ctx, "UPDATE reverts SET state = ? WHERE id = ? AND state IN (?, ?)",
 			RevertUndone, id, RevertApplying, RevertDone)
 		if err := affected(res, err, ErrNotFound); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET updated_at = ? WHERE id = (SELECT session_id FROM reverts WHERE id = ?)",
+			formatTime(s.stamp()), id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE messages SET reverted_by = 0 WHERE reverted_by = ?", id); err != nil {
