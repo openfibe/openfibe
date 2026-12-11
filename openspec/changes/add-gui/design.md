@@ -82,6 +82,31 @@ gui/                      отдельный модуль: main.go, привяз
 
 **Системный промпт** — английский: роль, правила (спросить при неясности, не угадывать; мелкое делать самому; крупное предложить рою), режим, каталог скиллов, `AGENTS.md` как есть.
 
+### 4.1. Потоковый клиент (задача 1.1)
+
+Файл `internal/core/native/stream.go`; цикл кандидата его не использует.
+
+```go
+type Message struct { Role string; Content json.RawMessage }      // json: role, content
+type StreamRequest struct { BaseURL, Model, System string; MaxTokens int; Messages []Message; Tools []tools.Spec }
+type StreamEventKind string // StreamText "text", StreamThinking "thinking", StreamToolStart "tool_start", StreamRetry "retry"
+type StreamEvent struct { Kind StreamEventKind; Index int; Text, ToolID, ToolName string }
+type StreamUsage struct { InputTokens, CacheReadInputTokens, CacheCreationInputTokens, OutputTokens int }
+type StreamReply struct { Content json.RawMessage; StopReason string; Usage StreamUsage }
+type ModelError struct { Status int; Type, Message string }       // Status 0 — ошибка пришла событием потока
+type StreamOptions struct { HTTPClient *http.Client; RetryDelays []time.Duration } // нули — как у Options
+func NewStreamClient(StreamOptions) *StreamClient
+func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func(StreamEvent)) (StreamReply, error)
+```
+
+- `Content` собирается из блоков потока и пригоден для возврата модели как есть: `thinking` с подписью, `text`, `tool_use` с полным `input` (без кусков — `{}`).
+- Токены: значения `message_delta` сильнее значений `message_start`, отсутствующие берутся из него.
+- Повтор — при сбое транспорта, 5xx, 429, обрыве до `message_stop`, событии `error` вида `overloaded_error` и `api_error`, неразбираемом `input`. Перед повтором — событие `StreamRetry` с причиной в `Text`: наблюдатель отбрасывает показанную часть ответа.
+- `stop_reason = max_tokens` посреди `input` или до него: незаконченный `tool_use` в `Content` не попадает, повтора нет.
+- Отмена контекста — сразу, без повтора, `errors.Is(err, ctx.Err())`.
+- Незнакомые события и виды кусков пропускаются; длина строки потока не ограничена меньше 64 МиБ.
+- Проверено на стенде 2026-12-11: ошибки запроса приходят до потока кодом 400; переполнение окна — `invalid_request_error` с текстом `exceeds the context window`; `input_tokens` не включает `cache_read_input_tokens`; пока модель думает, идут комментарии `: keep-alive`.
+
 ### 5. Контекст и сжатие
 
 Занято = вход последнего ответа вместе с кэшем + его выход (`respInputTokens` + `output_tokens`). Окно: `context_window` профиля → сообщённое сервером (`meta.n_ctx`) или `claude` → неизвестно. Профиль сильнее: у стенда владельца сервер сообщает 1 048 576, а рабочее окно задано в 600 000. При неизвестном окне автоматического порога нет, сжатие — по отказу сервера, один раз. После смены модели — неизвестно до первого ответа.
