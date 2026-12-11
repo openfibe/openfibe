@@ -34,11 +34,11 @@ const (
 )
 
 // systemPrompt — системный промпт исполнителя (дизайн §3).
-const systemPrompt = `Ты — агентный исполнитель OpenFibe.
-Рабочая копия — корень всех путей: относительные пути разрешай от него.
-Пользуйся инструментами: читай и правь файлы, ищи, запускай команды в терминале.
-Не выполняй git commit и не переключай ветки: изменения остаются в рабочей копии.
-Завершай работу вызовом attempt_completion с кратким итогом.`
+const systemPrompt = `You are the OpenFibe agent executor.
+The working copy is the root of all paths: resolve relative paths from it.
+Use the tools: read and edit files, search, run commands in the terminal.
+Do not run git commit and do not switch branches: the changes stay in the working copy.
+Finish by calling attempt_completion with a short summary.`
 
 // defaultRetryDelays — паузы повторов при сбоях сети, 5xx и 429 (дизайн §7).
 var defaultRetryDelays = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
@@ -155,10 +155,10 @@ func stringContent(s string) json.RawMessage {
 }
 
 const (
-	schemaSystemNote                = "\nЗадана схема структурированного ответа: вместо attempt_completion используй structured_output."
-	structuredOutputDescription     = "Верни структурированный ответ: объект по схеме из задания."
-	attemptCompletionWithSchemaNote = "при схеме используй structured_output вместо attempt_completion"
-	structuredOutputReminder        = "Ответь вызовом инструмента structured_output."
+	schemaSystemNote                = "\nA structured answer schema is set: use structured_output instead of attempt_completion."
+	structuredOutputDescription     = "Return the structured answer: an object that follows the schema of the task."
+	attemptCompletionWithSchemaNote = "a schema is set: use structured_output instead of attempt_completion"
+	structuredOutputReminder        = "Answer by calling the structured_output tool."
 )
 
 // Run ведёт диалог с моделью профиля и исполняет инструменты до итога.
@@ -452,8 +452,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 // (описание до 1536 рунов, переводы строк заменены пробелами; без описания — «- имя»).
 func skillCatalogSection(skills []executor.SkillRef) string {
 	var b strings.Builder
-	b.WriteString("\n\n## Скиллы\nСкиллы проекта — инструкции для типовых задач. " +
-		"Если задача подходит под скилл, загрузи его вызовом invoke_skill.")
+	b.WriteString("\n\n## Skills\nProject skills are instructions for typical tasks. " +
+		"If the task matches a skill, load it by calling invoke_skill.")
 	for _, s := range skills {
 		desc := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s.Description)
 		if r := []rune(desc); len(r) > maxSkillDescRunes {
@@ -471,8 +471,8 @@ func skillCatalogSection(skills []executor.SkillRef) string {
 func invokeSkillSpec() tools.Spec {
 	return tools.Spec{
 		Name:        "invoke_skill",
-		Description: "Загрузить инструкции скилла по имени из раздела «Скиллы» системного промпта.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"имя скилла"}},"required":["name"]}`),
+		Description: "Load the instructions of a skill by its name from the Skills section of the system prompt.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"skill name"}},"required":["name"]}`),
 	}
 }
 
@@ -484,7 +484,7 @@ func invokeSkillResult(catalog []executor.SkillRef, input json.RawMessage) (cont
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
-		return fmt.Sprintf("некорректный вход invoke_skill: %v", err), true, ""
+		return fmt.Sprintf("invalid invoke_skill input: %v", err), true, ""
 	}
 	var names []string
 	for _, s := range catalog {
@@ -493,7 +493,7 @@ func invokeSkillResult(catalog []executor.SkillRef, input json.RawMessage) (cont
 			return truncateSkillBody(s.Body), false, s.Name
 		}
 	}
-	return fmt.Sprintf("неизвестный скилл %s; доступны: %s", in.Name, strings.Join(names, ", ")), true, ""
+	return fmt.Sprintf("unknown skill %s; available: %s", in.Name, strings.Join(names, ", ")), true, ""
 }
 
 // truncateSkillBody обрезает тело скилла до skills.MaxInjectBytes байт с откатом
@@ -506,7 +506,7 @@ func truncateSkillBody(body string) string {
 	for limit > 0 && !utf8.RuneStart(body[limit]) {
 		limit--
 	}
-	return body[:limit] + fmt.Sprintf("\n[скилл обрезан: %d байт из %d]", limit, len(body))
+	return body[:limit] + fmt.Sprintf("\n[skill truncated: %d bytes of %d]", limit, len(body))
 }
 
 // containsName проверяет наличие имени в списке.
@@ -525,7 +525,7 @@ func containsName(list []string, s string) bool {
 func checkStructuredInput(input json.RawMessage, required []string) (json.RawMessage, string) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil {
-		return nil, fmt.Sprintf("structured_output: некорректный вход: %v", err)
+		return nil, fmt.Sprintf("structured_output: invalid input: %v", err)
 	}
 	var missing []string
 	for _, name := range required {
@@ -534,7 +534,7 @@ func checkStructuredInput(input json.RawMessage, required []string) (json.RawMes
 		}
 	}
 	if len(missing) > 0 {
-		return nil, "нет обязательных полей: " + strings.Join(missing, ", ")
+		return nil, "missing required fields: " + strings.Join(missing, ", ")
 	}
 	return input, ""
 }

@@ -167,7 +167,7 @@ func TestRunTaskRespectsMaxPaidCallsBudget(t *testing.T) {
 		if req.Mode == executor.ModeImplement && req.Profile.Lane == config.LanePaid {
 			atomic.AddInt32(&paidImplCalls, 1)
 		}
-		if strings.Contains(req.Prompt, "Замечания предыдущей проверки") {
+		if strings.Contains(req.Prompt, "Findings of the previous check") {
 			// repair(1) проваливает гейт.
 			return executor.ExecResult{ExitCode: 0}, nil
 		}

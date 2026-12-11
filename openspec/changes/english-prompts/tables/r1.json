@@ -101,7 +101,7 @@
   "- pkgs — затронутые задачей Go-пакеты вида ./путь или ./путь/...;\n": "- pkgs: the Go packages affected by the task, of the form ./path or ./path/...;\n",
   "- gate_mode regression — только для рефакторинга без изменения поведения; для bugfix и feature он недопустим.\n": "- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n",
   "- в репозитории задан gate_cmd: ": "- the repository sets gate_cmd: ",
-  " — предложи его дословно, если pkgs не покрывают задачу; другой gate_cmd недопустим.\n": "; propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n",
+  " — предложи его дословно, если pkgs не покрывают задачу; другой gate_cmd недопустим.\n": " — propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n",
   "- gate_cmd оставь пустым: в конфигурации его нет, гейт задаётся только через pkgs.\n": "- leave gate_cmd empty: the configuration does not set it, the gate is defined only by pkgs.\n",
   "История журнала (только ячейки с достаточными данными):\n": "Journal history (only cells with sufficient data):\n",
   "- %s/%s/%s/%s: n=%d, готово=%d, отбраковка судьёй=%d, repair=%d, эскалация=%d, ср. платных=%.1f\n": "- %s/%s/%s/%s: n=%d, ready=%d, rejected by judge=%d, repair=%d, escalation=%d, avg paid=%.1f\n",

@@ -281,10 +281,10 @@ func TestBuildPromptContents(t *testing.T) {
 			t.Fatalf("промпт должен содержать %q:\n%s", want, p)
 		}
 	}
-	if !strings.Contains(p, "Истории с достаточными данными нет.") {
+	if !strings.Contains(p, "No history with sufficient data.") {
 		t.Fatalf("без истории промпт должен прямо это сказать:\n%s", p)
 	}
-	if strings.Contains(p, "отвергнут валидатором") {
+	if strings.Contains(p, "rejected by the validator") {
 		t.Fatalf("на первой попытке нет ошибок предыдущего плана:\n%s", p)
 	}
 }
@@ -304,19 +304,19 @@ func TestBuildPromptHistoryOnlyReliable(t *testing.T) {
 	if strings.Contains(p, "model-THIN") {
 		t.Fatalf("ячейка ниже порога не должна попадать в промпт:\n%s", p)
 	}
-	if strings.Contains(p, "Истории с достаточными данными нет.") {
+	if strings.Contains(p, "No history with sufficient data.") {
 		t.Fatalf("при достаточной ячейке строки «нет истории» быть не должно:\n%s", p)
 	}
 
 	in.History = in.History[1:]
-	if p := BuildPrompt(in); !strings.Contains(p, "Истории с достаточными данными нет.") || strings.Contains(p, "model-THIN") {
+	if p := BuildPrompt(in); !strings.Contains(p, "No history with sufficient data.") || strings.Contains(p, "model-THIN") {
 		t.Fatalf("только ячейки ниже порога — истории нет:\n%s", p)
 	}
 }
 
 func TestBuildPromptPrevErrors(t *testing.T) {
 	p := BuildPrompt(PromptInput{Request: "x", PrevErrors: []string{"class: ОШИБКА-КЛАССА", "task: ОШИБКА-ЗАДАЧИ"}})
-	for _, want := range []string{"отвергнут валидатором", "ОШИБКА-КЛАССА", "ОШИБКА-ЗАДАЧИ"} {
+	for _, want := range []string{"rejected by the validator", "ОШИБКА-КЛАССА", "ОШИБКА-ЗАДАЧИ"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("промпт повторной попытки должен содержать %q:\n%s", want, p)
 		}

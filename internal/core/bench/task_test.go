@@ -129,9 +129,9 @@ func TestPromptStripsTrailers(t *testing.T) {
 	tk.Msg += "\nsigned-off-by: Someone <s@x>"
 	p := Prompt(tk)
 	for _, want := range []string{
-		"Задача в Go-репозитории: исправь код так, чтобы прошли тесты.",
+		"A task in a Go repository: fix the code so that the tests pass.",
 		"fix: слово не делится",
-		"Сейчас падает: TestA, TestB",
+		"Currently failing: TestA, TestB",
 		"./internal/do",
 		GateCmd(tk),
 		"*_test.go",
@@ -155,7 +155,7 @@ func TestPromptBuildTask(t *testing.T) {
 	tk := tasks[0]
 	tk.Failing = []string{"TestStale"}
 	p := Prompt(tk)
-	if !strings.Contains(p, "пакет не собирается") {
+	if !strings.Contains(p, "the package does not build") {
 		t.Fatalf("нет пометки о сборке:\n%s", p)
 	}
 	if strings.Contains(p, "TestStale") {

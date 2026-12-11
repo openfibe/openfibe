@@ -142,7 +142,7 @@ func TestRunBlindProbesCollectsOnlyNewProbes(t *testing.T) {
 	if _, ok := passing["fibe_probe_01_test.go"]; ok || len(passing) != 2 {
 		t.Fatalf("в ветку идут только новые зонды, получили %d файлов", len(passing))
 	}
-	if !strings.Contains(prompt, "зонды прошлых задач") {
+	if !strings.Contains(prompt, "probes of past tasks") {
 		t.Fatalf("промпт probe_author должен предупреждать о зондах прошлых задач, получили:\n%s", prompt)
 	}
 }

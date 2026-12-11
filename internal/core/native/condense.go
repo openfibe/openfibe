@@ -19,7 +19,7 @@ const (
 )
 
 // skillMarker — начало строки отметки о сжатии тела скилла.
-const skillMarker = "\n[скилл сжат: "
+const skillMarker = "\n[skill condensed: "
 
 // condenseThreshold возвращает порог сжатия в токенах: окно профиля × 70% (дизайн §2).
 func condenseThreshold(contextWindow int) int {
@@ -143,7 +143,7 @@ func condenseToolResult(tr toolResultBlock, st *condenseState) (string, bool) {
 		}
 	}
 	if len(tr.Content) > keepSmallResult {
-		return fmt.Sprintf("[вывод сжат: %d байт]", len(tr.Content)), true
+		return fmt.Sprintf("[output condensed: %d bytes]", len(tr.Content)), true
 	}
 	return tr.Content, false
 }
@@ -177,14 +177,14 @@ func condenseSkillResult(content, name string, st *condenseState) (string, bool)
 	}
 
 	if dup || st.used+bodyLen > skillBudgetBytes {
-		return fmt.Sprintf("[скилл %s сжат: при необходимости загрузи заново через invoke_skill]", name), true
+		return fmt.Sprintf("[skill %s condensed: reload it with invoke_skill if needed]", name), true
 	}
 	st.used += bodyLen
 	if markerAt >= 0 {
 		return content, false
 	}
 	if len(content) > skillKeepBytes {
-		return content[:bodyLen] + fmt.Sprintf("\n[скилл сжат: показано %d байт из %d]", bodyLen, len(content)), true
+		return content[:bodyLen] + fmt.Sprintf("\n[skill condensed: %d bytes shown of %d]", bodyLen, len(content)), true
 	}
 	return content, false
 }
@@ -232,7 +232,7 @@ func condenseAssistantContent(content json.RawMessage) json.RawMessage {
 		return nil
 	}
 	if len(kept) == 0 {
-		return json.RawMessage(`[{"type":"text","text":"[сжато]"}]`)
+		return json.RawMessage(`[{"type":"text","text":"[condensed]"}]`)
 	}
 	b, err := json.Marshal(kept) // у типов пакета ошибка сериализации невозможна
 	if err != nil {
@@ -258,7 +258,7 @@ func condenseToolUseInput(raw json.RawMessage) json.RawMessage {
 		if json.Unmarshal(val, &s) != nil || len(s) <= longInputBytes {
 			continue
 		}
-		fields[key] = stringContent(fmt.Sprintf("[сжато: %d байт]", len(s)))
+		fields[key] = stringContent(fmt.Sprintf("[condensed: %d bytes]", len(s)))
 		changed = true
 	}
 	if !changed {

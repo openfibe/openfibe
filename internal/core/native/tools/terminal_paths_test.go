@@ -79,7 +79,7 @@ func TestTerminalPathOutsideWorkingCopy(t *testing.T) {
 		"ls /",
 		"git diff /dev/null " + outFile,
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "вне рабочей копии", "outside-content")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "outside the working copy", "outside-content")
 	}
 }
 
@@ -90,7 +90,7 @@ func TestTerminalPathSymlinkOutside(t *testing.T) {
 		t.Skipf("символические ссылки недоступны: %v", err)
 	}
 	s := newSet(t, root, executor.ModeImplement)
-	tpWantErr(t, "cat link", tpTerminal(t, s, "cat link"), "вне рабочей копии", "outside-content")
+	tpWantErr(t, "cat link", tpTerminal(t, s, "cat link"), "outside the working copy", "outside-content")
 }
 
 func TestTerminalPathInFlagValue(t *testing.T) {
@@ -99,7 +99,7 @@ func TestTerminalPathInFlagValue(t *testing.T) {
 	_, outFile := tpOutside(t)
 	s := newSet(t, root, executor.ModeImplement)
 	cmd := "grep --file=" + outFile + " f.txt"
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "вне рабочей копии", "outside-content")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "outside the working copy", "outside-content")
 }
 
 func TestTerminalPathCommandNotStarted(t *testing.T) {
@@ -111,7 +111,7 @@ func TestTerminalPathCommandNotStarted(t *testing.T) {
 	}
 	marker := filepath.Join(outDir, "marker")
 	cmd := "touch " + marker
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "вне рабочей копии")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "outside the working copy")
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatalf("команда запущена: появился %s", marker)
 	}
@@ -147,7 +147,7 @@ func TestTerminalGofmtWriteIntoGit(t *testing.T) {
 	put(t, root, ".git/x.go", "package  x\n")
 	s := newSet(t, root, executor.ModeImplement)
 	cmd := "gofmt -w .git/x.go"
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "запись в .git")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "writing to .git")
 	if got := read(t, filepath.Join(root, ".git", "x.go")); got != "package  x\n" {
 		t.Fatalf(".git/x.go изменён: %q", got)
 	}
@@ -161,7 +161,7 @@ func TestTerminalGofmtWriteThroughSymlink(t *testing.T) {
 	}
 	s := newSet(t, root, executor.ModeImplement)
 	cmd := "gofmt -w alias.go"
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "символическую ссылку")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "symbolic link")
 	if got := read(t, filepath.Join(root, "real.go")); got != "package  x\n" {
 		t.Fatalf("real.go изменён: %q", got)
 	}
@@ -193,7 +193,7 @@ func TestTerminalSecretArgument(t *testing.T) {
 		"cat a.txt -/../.env",
 		"cat -- -server.pem",
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc", "def", "ghi")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "is a secret", "abc", "def", "ghi")
 	}
 }
 
@@ -212,7 +212,7 @@ func TestTerminalDashWordIsPath(t *testing.T) {
 	s, root := tpNested(t)
 	put(t, root, "-/a.txt", "x\n")
 	for _, cmd := range []string{"cat -- -/../../out.txt", "cat f.txt -/../../out.txt"} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "вне рабочей копии", "outside-content")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "outside the working copy", "outside-content")
 	}
 }
 
@@ -228,7 +228,7 @@ func TestTerminalDotDotAfterSymlink(t *testing.T) {
 		"grep --file=sub/up/../out.txt f.txt",
 		"cat -- -/../sub/up/../out.txt",
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "«..»", "outside-content")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), `".." in a path`, "outside-content")
 	}
 }
 
@@ -242,7 +242,7 @@ func TestTerminalDotDotLookalikes(t *testing.T) {
 	}
 	s, _ := tpNested(t)
 	for _, cmd := range []string{"git log main..HEAD", "git diff HEAD~1..HEAD"} {
-		if r := tpTerminal(t, s, cmd); r.IsError || strings.Contains(r.Content, "«..»") {
+		if r := tpTerminal(t, s, cmd); r.IsError || strings.Contains(r.Content, `".." in a path`) {
 			t.Fatalf("%q: диапазон git принят за путь: %s", cmd, r.Content)
 		}
 	}
@@ -255,7 +255,7 @@ func TestTerminalSymlinkNamedSecret(t *testing.T) {
 		t.Skipf("символические ссылки недоступны: %v", err)
 	}
 	s := newSet(t, root, executor.ModeImplement)
-	tpWantErr(t, "cat link.pem", tpTerminal(t, s, "cat link.pem"), "секрет", "hello")
+	tpWantErr(t, "cat link.pem", tpTerminal(t, s, "cat link.pem"), "is a secret", "hello")
 }
 
 func TestTerminalSecretThroughSymlink(t *testing.T) {
@@ -265,7 +265,7 @@ func TestTerminalSecretThroughSymlink(t *testing.T) {
 		t.Skipf("символические ссылки недоступны: %v", err)
 	}
 	s := newSet(t, root, executor.ModeImplement)
-	tpWantErr(t, "cat notes", tpTerminal(t, s, "cat notes"), "секрет", "abc")
+	tpWantErr(t, "cat notes", tpTerminal(t, s, "cat notes"), "is a secret", "abc")
 }
 
 func TestTerminalSecretInGitArguments(t *testing.T) {
@@ -277,7 +277,7 @@ func TestTerminalSecretInGitArguments(t *testing.T) {
 		"git show HEAD:.env",
 		"git show HEAD:cfg/.env.local",
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc", "def")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "is a secret", "abc", "def")
 	}
 }
 
@@ -294,7 +294,7 @@ func TestTerminalSecretInFlagValue(t *testing.T) {
 		"grep --exclude-from=.env hello f.txt",
 		"grep --file=!x.pem f.txt",
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "is a secret", "abc")
 	}
 }
 
@@ -307,7 +307,7 @@ func TestTerminalSecretSymlinkInFlagValue(t *testing.T) {
 	}
 	s := newSet(t, root, executor.ModeImplement)
 	cmd := "grep --file=notes f.txt"
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "секрет", "abc")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "is a secret", "abc")
 }
 
 func TestTerminalExcludeFlagMayNameSecret(t *testing.T) {
@@ -327,7 +327,7 @@ func TestTerminalExcludeFlagMayNameSecret(t *testing.T) {
 	// Исключающий шаблон rg (значение с «!») секретом не считается; rg может быть
 	// не установлен — тогда ошибка запуска, но не отказ «секрет».
 	for _, cmd := range []string{"rg --iglob=!*.pem hello .", "rg --glob=!*.key hello ."} {
-		if r := tpTerminal(t, s, cmd); strings.Contains(r.Content, "секрет") {
+		if r := tpTerminal(t, s, cmd); strings.Contains(r.Content, "is a secret") {
 			t.Fatalf("%q: исключающий шаблон принят за секрет: %s", cmd, r.Content)
 		}
 	}
@@ -512,7 +512,7 @@ func TestTerminalGitNoIndexRejected(t *testing.T) {
 	}
 	s := newSet(t, root, executor.ModeImplement)
 	cmd := "git diff --no-index cfg empty"
-	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "команда не разрешена", "def")
+	tpWantErr(t, cmd, tpTerminal(t, s, cmd), "command not allowed", "def")
 }
 
 func TestTerminalRgSkipsSecrets(t *testing.T) {
@@ -543,7 +543,7 @@ func TestTerminalSearchFollowingSymlinksRejected(t *testing.T) {
 		"rg -nL TOKEN .",
 		"rg --follow TOKEN .",
 	} {
-		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "команда не разрешена", "abc")
+		tpWantErr(t, cmd, tpTerminal(t, s, cmd), "command not allowed", "abc")
 	}
 }
 
@@ -584,7 +584,7 @@ func TestTerminalDescriptionNamesArgumentRules(t *testing.T) {
 		if spec.Name != "terminal" {
 			continue
 		}
-		for _, want := range []string{"только внутри рабочей копии", "файлы секретов недоступны"} {
+		for _, want := range []string{"must stay inside the working copy", "secret files are unavailable"} {
 			if !strings.Contains(spec.Description, want) {
 				t.Fatalf("описание terminal не называет ограничение %q: %s", want, spec.Description)
 			}

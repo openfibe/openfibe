@@ -110,7 +110,7 @@ func TestCondenseAboveThreshold(t *testing.T) {
 	if !strings.Contains(condResult(t, f, 3, 2, 0), strings.Repeat("x", 5000)) {
 		t.Fatal("до порога вывод должен быть целым")
 	}
-	if got := condResult(t, f, 4, 2, 0); !strings.HasPrefix(got, "[вывод сжат: ") {
+	if got := condResult(t, f, 4, 2, 0); !strings.HasPrefix(got, "[output condensed: ") {
 		t.Fatalf("вывод не сжат: %.80q", got)
 	}
 	if !condSameMsg(t, f, 4, 0, 3, 0) {
@@ -203,7 +203,7 @@ func TestCondenseLongSkill(t *testing.T) {
 	if !strings.HasPrefix(got, strings.Repeat("a", 20000)) || strings.HasPrefix(got, strings.Repeat("a", 20001)) {
 		t.Fatalf("сохранено не 20000 байт скилла: длина %d", len(got))
 	}
-	if !strings.Contains(got, "[скилл сжат: показано 20000 байт из 30000]") {
+	if !strings.Contains(got, "[skill condensed: 20000 bytes shown of 30000]") {
 		t.Fatalf("нет строки сжатия скилла: %q", got[20000:])
 	}
 }
@@ -223,7 +223,7 @@ func TestCondenseSkillBudget(t *testing.T) {
 		condReadSmall("t4", condUsage(701)),
 		fakeOK(fakeMessage("end_turn", "", fakeText("ок"))),
 	)
-	if got := condResult(t, f, 4, 2, 0); !strings.Contains(got, "загрузи заново через invoke_skill") {
+	if got := condResult(t, f, 4, 2, 0); !strings.Contains(got, "reload it with invoke_skill") {
 		t.Fatalf("s1 вне бюджета должен быть заменён отметкой: %.80q", got)
 	}
 	for j := 1; j < 6; j++ {
@@ -242,7 +242,7 @@ func TestCondenseRepeatedSkill(t *testing.T) {
 		condReadSmall("t5", condUsage(701)),
 		fakeOK(fakeMessage("end_turn", "", fakeText("ок"))),
 	)
-	if got := condResult(t, f, 5, 2, 0); !strings.Contains(got, "загрузи заново через invoke_skill") {
+	if got := condResult(t, f, 5, 2, 0); !strings.Contains(got, "reload it with invoke_skill") {
 		t.Fatalf("первый вызов должен быть заменён отметкой: %q", got)
 	}
 	if got := condResult(t, f, 5, 4, 0); got != "ОШИБКИ-ЧЕРЕЗ-W" {
@@ -277,7 +277,7 @@ func TestCondenseAssistantMessages(t *testing.T) {
 		t.Fatalf("в старом ответе пропал tool_use или текст: %v", condBlocks(t, f, 4, 1))
 	}
 	in, _ := use["input"].(map[string]any)
-	if in["path"] != "a.txt" || in["content"] != "[сжато: 5000 байт]" {
+	if in["path"] != "a.txt" || in["content"] != "[condensed: 5000 bytes]" {
 		t.Fatalf("вход write_file после сжатия: %v", in)
 	}
 	fresh := condBlocks(t, f, 4, 7)

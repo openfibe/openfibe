@@ -20,7 +20,7 @@ func TestInvokeSkillBodyTruncatedMidRune(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	got := skillResultText(t, lastResult(t, f.req(1)))
-	want := strings.Repeat("日", 10922) + "\n[скилл обрезан: 32766 байт из 36000]"
+	want := strings.Repeat("日", 10922) + "\n[skill truncated: 32766 bytes of 36000]"
 	if got != want {
 		t.Fatalf("обрезка: длина %d, хвост %q", len(got), got[max(0, len(got)-60):])
 	}

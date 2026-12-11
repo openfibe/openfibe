@@ -71,13 +71,13 @@ func schema() string {
 	}{
 		Type: "object",
 		Properties: map[string]prop{
-			"class":     prop{Type: "string", Description: "класс задачи из перечня журнала", Enum: store.Classes},
-			"workflow":  prop{Type: "string", Description: "воркфлоу выполнения", Enum: []string{WorkflowBestOfN}},
-			"gate_mode": prop{Type: "string", Description: "режим гейта", Enum: []string{"red_green", "regression"}},
-			"pkgs":      prop{Type: "array", Description: "пакеты Go вида ./путь или ./путь/... (пусто, если задан gate_cmd)", Items: &items{Type: "string"}},
-			"gate_cmd":  prop{Type: "string", Description: "явная команда гейта (пусто, если задан pkgs)"},
-			"task":      prop{Type: "string", Description: "текст задачи для роя"},
-			"rationale": prop{Type: "string", Description: "обоснование плана"},
+			"class":     prop{Type: "string", Description: "task class from the journal list", Enum: store.Classes},
+			"workflow":  prop{Type: "string", Description: "execution workflow", Enum: []string{WorkflowBestOfN}},
+			"gate_mode": prop{Type: "string", Description: "gate mode", Enum: []string{"red_green", "regression"}},
+			"pkgs":      prop{Type: "array", Description: "Go packages of the form ./path or ./path/... (empty if gate_cmd is set)", Items: &items{Type: "string"}},
+			"gate_cmd":  prop{Type: "string", Description: "explicit gate command (empty if pkgs is set)"},
+			"task":      prop{Type: "string", Description: "task text for the swarm"},
+			"rationale": prop{Type: "string", Description: "rationale of the plan"},
 		},
 		Required:   []string{"class", "workflow", "gate_mode", "pkgs", "gate_cmd", "task", "rationale"},
 		Additional: false,
@@ -293,69 +293,69 @@ type PromptInput struct {
 // только ячейки с признаком достаточности данных (Reliable).
 func BuildPrompt(in PromptInput) string {
 	var b strings.Builder
-	b.WriteString("Ты — планировщик OpenFibe. Прочитай репозиторий через Read/Grep/Glob и построй план задачи.\n")
-	b.WriteString("Ничего не меняй: ты работаешь в режиме только чтения и возвращаешь план по заданной JSON-схеме.\n\n")
+	b.WriteString("You are the OpenFibe planner. Read the repository with Read/Grep/Glob and build a plan for the task.\n")
+	b.WriteString("Do not change anything: you work in read-only mode and return a plan that follows the given JSON schema.\n\n")
 
-	b.WriteString("Задача:\n")
+	b.WriteString("Task:\n")
 	b.WriteString(in.Request)
 	b.WriteString("\n\n")
 
 	if strings.TrimSpace(in.AgentsMD) != "" {
-		b.WriteString("AGENTS.md репозитория (правила для агентов):\n")
+		b.WriteString("AGENTS.md of the repository (rules for agents):\n")
 		b.WriteString(in.AgentsMD)
 		b.WriteString("\n\n")
 	}
 
-	b.WriteString("Ползунок: ")
+	b.WriteString("Slider: ")
 	b.WriteString(in.Slider)
 	b.WriteString("\n")
-	b.WriteString("Активная локальная модель: ")
+	b.WriteString("Active local model: ")
 	b.WriteString(in.StandModel)
 	fmt.Fprintf(&b, " (optimal_jobs=%d)\n\n", in.OptimalJobs)
 
-	b.WriteString("Классы задачи (class):\n")
+	b.WriteString("Task classes (class):\n")
 	for _, h := range classHints {
 		fmt.Fprintf(&b, "- %s — %s\n", h.class, h.hint)
 	}
 	b.WriteString("\n")
-	b.WriteString("Поддерживаемые воркфлоу:\n")
-	b.WriteString("- best_of_n — N локальных кандидатов с разными ракурсами, гейт, судья; ")
-	b.WriteString("при зелёной базе в red_green сначала пишется падающий тест (test_author)\n\n")
+	b.WriteString("Supported workflows:\n")
+	b.WriteString("- best_of_n: N local candidates with different angles, the gate, the judge; ")
+	b.WriteString("when the base is green in red_green mode, a failing test is written first (test_author)\n\n")
 
-	b.WriteString("Правила гейта:\n")
-	b.WriteString("- pkgs — затронутые задачей Go-пакеты вида ./путь или ./путь/...;\n")
-	b.WriteString("- gate_mode regression — только для рефакторинга без изменения поведения; для bugfix и feature он недопустим.\n")
+	b.WriteString("Gate rules:\n")
+	b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...;\n")
+	b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
 	if strings.TrimSpace(in.ConfigGateCmd) != "" {
-		b.WriteString("- в репозитории задан gate_cmd: ")
+		b.WriteString("- the repository sets gate_cmd: ")
 		b.WriteString(in.ConfigGateCmd)
-		b.WriteString(" — предложи его дословно, если pkgs не покрывают задачу; другой gate_cmd недопустим.\n")
+		b.WriteString(" — propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n")
 	} else {
-		b.WriteString("- gate_cmd оставь пустым: в конфигурации его нет, гейт задаётся только через pkgs.\n")
+		b.WriteString("- leave gate_cmd empty: the configuration does not set it, the gate is defined only by pkgs.\n")
 	}
 	b.WriteString("\n")
 
-	b.WriteString("История журнала (только ячейки с достаточными данными):\n")
+	b.WriteString("Journal history (only cells with sufficient data):\n")
 	reliable := 0
 	for _, c := range in.History {
 		if !c.Reliable {
 			continue
 		}
 		reliable++
-		fmt.Fprintf(&b, "- %s/%s/%s/%s: n=%d, готово=%d, отбраковка судьёй=%d, repair=%d, эскалация=%d, ср. платных=%.1f\n",
+		fmt.Fprintf(&b, "- %s/%s/%s/%s: n=%d, ready=%d, rejected by judge=%d, repair=%d, escalation=%d, avg paid=%.1f\n",
 			c.Class, c.Workflow, c.LocalModel, c.Executor, c.N,
 			c.Statuses["READY_FOR_REVIEW"], c.JudgeRejectedGreen, c.Repairs, c.Escalations, c.AvgPaidCalls)
 	}
 	if reliable == 0 {
-		b.WriteString("Истории с достаточными данными нет.\n")
+		b.WriteString("No history with sufficient data.\n")
 	}
 	b.WriteString("\n")
 
 	if len(in.PrevErrors) > 0 {
-		b.WriteString("Предыдущий план отвергнут валидатором:\n")
+		b.WriteString("The previous plan was rejected by the validator:\n")
 		for _, e := range in.PrevErrors {
 			fmt.Fprintf(&b, "- %s\n", e)
 		}
-		b.WriteString("Исправь и верни план заново.\n")
+		b.WriteString("Fix it and return the plan again.\n")
 	}
 	return b.String()
 }
@@ -365,12 +365,12 @@ type classHint struct{ class, hint string }
 
 // classHints — подсказки к перечню store.Classes (порядок — как в store.Classes).
 var classHints = []classHint{
-	{class: "bugfix", hint: "дефект в существующем поведении"},
-	{class: "feature", hint: "новая функциональность"},
-	{class: "refactor", hint: "рефакторинг без изменения поведения"},
-	{class: "test", hint: "только тесты"},
-	{class: "config_docs", hint: "конфигурация и документация"},
-	{class: "perf_sec", hint: "производительность и безопасность"},
+	{class: "bugfix", hint: "a defect in existing behavior"},
+	{class: "feature", hint: "new functionality"},
+	{class: "refactor", hint: "refactoring that does not change behavior"},
+	{class: "test", hint: "tests only"},
+	{class: "config_docs", hint: "configuration and documentation"},
+	{class: "perf_sec", hint: "performance and security"},
 }
 
 // containsString — наличие значения в срезе.

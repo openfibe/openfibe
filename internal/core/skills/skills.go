@@ -451,8 +451,8 @@ func matchedTrigger(task string, triggers []string) string {
 }
 
 // skillBlockHeader — заголовок блока скиллов в тексте задачи; в лимит объёма не входит.
-const skillBlockHeader = "\n\n## Скиллы проекта\n\nСледуй указаниям скиллов ниже. " +
-	"Файлы, на которые они ссылаются, лежат в каталоге из атрибута dir.\n\n"
+const skillBlockHeader = "\n\n## Project skills\n\nFollow the instructions of the skills below. " +
+	"The files they refer to are in the directory given by the dir attribute.\n\n"
 
 // Prepare выбирает скиллы, рендерит их тела (shell-вставки по политике allow_shell)
 // и собирает блок для текста задачи.

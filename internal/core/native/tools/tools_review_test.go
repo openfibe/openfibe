@@ -25,7 +25,7 @@ func TestEditSecretRefused(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, ".env", "TOKEN=abc\n")
 	s := newSet(t, root, executor.ModeImplement)
-	wantErr(t, call(t, s, "edit_file", map[string]any{"path": ".env", "old_string": "TOKEN", "new_string": "X"}), "секрет")
+	wantErr(t, call(t, s, "edit_file", map[string]any{"path": ".env", "old_string": "TOKEN", "new_string": "X"}), "is a secret")
 	if got := read(t, filepath.Join(root, ".env")); got != "TOKEN=abc\n" {
 		t.Fatalf(".env изменён: %q", got)
 	}

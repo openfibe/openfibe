@@ -8,7 +8,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
-const prbNoHist = "Истории с достаточными данными нет."
+const prbNoHist = "No history with sufficient data."
 
 // Зонд: пустая история и история без Reliable дают ровно одну строку; без PrevErrors заголовка нет.
 func TestProbeBuildPromptHistoryAndErrors(t *testing.T) {
@@ -20,7 +20,7 @@ func TestProbeBuildPromptHistoryAndErrors(t *testing.T) {
 		if strings.Count(p, prbNoHist) != 1 {
 			t.Fatalf("ожидалась ровно одна строка %q:\n%s", prbNoHist, p)
 		}
-		if strings.Contains(p, "Предыдущий план отвергнут валидатором:") {
+		if strings.Contains(p, "The previous plan was rejected by the validator:") {
 			t.Fatalf("без PrevErrors блока ошибок быть не должно")
 		}
 		for _, w := range []string{"ЗАДАЧА-X", "quality", "qwen-M", "optimal_jobs=3", "make gate", "best_of_n"} {
@@ -49,8 +49,8 @@ func TestProbeBuildPromptHistoryLineAndOrder(t *testing.T) {
 	}
 	p := planner.BuildPrompt(in)
 	for _, w := range []string{
-		"История журнала (только ячейки с достаточными данными):",
-		"- bugfix/best_of_n/m1/cli: n=20, готово=15, отбраковка судьёй=2, repair=3, эскалация=1, ср. платных=",
+		"Journal history (only cells with sufficient data):",
+		"- bugfix/best_of_n/m1/cli: n=20, ready=15, rejected by judge=2, repair=3, escalation=1, avg paid=",
 	} {
 		if !strings.Contains(p, w) {
 			t.Errorf("нет фрагмента %q:\n%s", w, p)
@@ -59,15 +59,15 @@ func TestProbeBuildPromptHistoryLineAndOrder(t *testing.T) {
 	if strings.Contains(p, "m-thin") {
 		t.Errorf("ненадёжная ячейка просочилась")
 	}
-	h := strings.Index(p, "История журнала")
-	e := strings.Index(p, "Предыдущий план отвергнут валидатором:")
+	h := strings.Index(p, "Journal history")
+	e := strings.Index(p, "The previous plan was rejected by the validator:")
 	if h < 0 || e < 0 || h > e {
 		t.Fatalf("блок ошибок должен идти после истории: h=%d e=%d", h, e)
 	}
 	if !strings.Contains(p[e:], "./zz") || !strings.Contains(p[e:], "task: пусто") {
 		t.Errorf("ошибки должны идти после заголовка")
 	}
-	if i := strings.Index(p, "Задача:"); i < 0 || i > h {
+	if i := strings.Index(p, "Task:"); i < 0 || i > h {
 		t.Errorf("«Задача:» должна идти раньше истории")
 	}
 }

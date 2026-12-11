@@ -270,7 +270,7 @@ type DoSpec struct {
 }
 
 // originalRequestHeader — приписка к тексту задачи для модели (не сообщение пользователю).
-const originalRequestHeader = "\n\nИсходная формулировка задачи:\n"
+const originalRequestHeader = "\n\nOriginal wording of the task:\n"
 
 // DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
 // же движком, что fibe run (design §4). Бюджет платных вызовов: потолок

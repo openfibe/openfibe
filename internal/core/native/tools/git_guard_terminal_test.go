@@ -105,7 +105,7 @@ func TestTerminalGitRefusesDiffPrograms(t *testing.T) {
 		for envName, env := range map[string]sandbox.Env{"песочница": &tsbxEnv{}, "без песочницы": nil} {
 			s, mark := tggRepo(t, env, config)
 			for _, cmd := range []string{"git diff --ext-diff", "git diff --textconv", "git log -p --ext-diff", "git show --ext-diff HEAD", "git show HEAD --textconv"} {
-				if res := tsbxTerminal(t, s, cmd); !res.IsError || !strings.Contains(res.Content, "команда не разрешена") {
+				if res := tsbxTerminal(t, s, cmd); !res.IsError || !strings.Contains(res.Content, "command not allowed") {
 					t.Errorf("%s, %s, %s: %+v", envName, name, cmd, res)
 				}
 			}
@@ -125,7 +125,7 @@ func TestTerminalGitRefusesDiffPrograms(t *testing.T) {
 // Настройки git не читаются — отказ с причиной, а не запуск без защиты.
 func TestTerminalGitReportsBrokenConfig(t *testing.T) {
 	s, _ := tggRepo(t, &tsbxEnv{}, "[broken\n")
-	if res := tsbxTerminal(t, s, "git status"); !res.IsError || !strings.Contains(res.Content, "подготовка настроек git") {
+	if res := tsbxTerminal(t, s, "git status"); !res.IsError || !strings.Contains(res.Content, "prepare git settings") {
 		t.Errorf("git status: %+v", res)
 	}
 }

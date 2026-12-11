@@ -47,12 +47,12 @@ func TestProbeEditFuzzyAndEdges(t *testing.T) {
 		t.Errorf("пустой old_string должен быть ошибкой")
 	}
 	r = call(map[string]any{"path": "a.txt", "old_string": "нет такого", "new_string": "q"})
-	if !r.IsError || !strings.Contains(r.Content, "не найден") {
+	if !r.IsError || !strings.Contains(r.Content, "not found") {
 		t.Errorf("ожидали «не найден»: %+v", r)
 	}
 	put("b.txt", "  a\nb\n a\nc\n", 0o644)
 	r = call(map[string]any{"path": "b.txt", "old_string": "a", "new_string": "Z"})
-	if !r.IsError || !strings.Contains(r.Content, "неоднозначн") {
+	if !r.IsError || !strings.Contains(r.Content, "ambiguous") {
 		t.Errorf("ожидали «неоднозначн»: %+v", r)
 	}
 	r = call(map[string]any{"path": "b.txt", "old_string": "a", "new_string": "Z", "replace_all": true})

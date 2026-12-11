@@ -84,23 +84,22 @@ func isNewTestPath(slashed string) bool {
 	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
 }
 
-// authorPrompt строит промпт автора воспроизводящих тестов; текст читает модель,
-// поэтому он остаётся русским.
+// authorPrompt строит промпт автора воспроизводящих тестов.
 func authorPrompt(task string) string {
-	return fmt.Sprintf(`Ты — автор воспроизводящих тестов (test_author).
-Напиши падающий тест, воспроизводящий задачу: требуемое поведение ещё не реализовано.
+	return fmt.Sprintf(`You are the author of reproducing tests (test_author).
+Write a failing test that reproduces the task: the required behavior is not implemented yet.
 
-Задача:
+Task:
 %s
 
-Правила:
-- Создавай только новые файлы *_test.go и новые файлы в testdata/.
-- Существующие файлы не изменяй и не удаляй.
-- Реализацию не пиши.
-- Тест должен падать на текущем коде, потому что требуемого поведения ещё нет.
-- Новые символы называй так, как они названы в задаче.
-- Не запускай git commit.
-- Не создавай символические ссылки.`, task)
+Rules:
+- Create only new *_test.go files and new files in testdata/.
+- Do not change or delete existing files.
+- Do not write the implementation.
+- The test must fail on the current code because the required behavior does not exist yet.
+- Name new symbols the way the task names them.
+- Do not run git commit.
+- Do not create symbolic links.`, task)
 }
 
 // Run выполняет одну попытку test_author. Отклонённая попытка — Accepted == false

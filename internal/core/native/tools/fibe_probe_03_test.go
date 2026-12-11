@@ -25,7 +25,7 @@ func TestProbeTerminalPolicy(t *testing.T) {
 	impl := tools.Options{Mode: executor.ModeImplement}
 	for _, c := range []string{"ls $(pwd)", "ls `pwd`", "ls > x", "ls < x", "ls & ls", "ls\nls", "ls | cat", "ls; ls"} {
 		r := probeTerm(t, impl, c)
-		if !r.IsError || !strings.Contains(r.Content, "композиция") {
+		if !r.IsError || !strings.Contains(r.Content, "command composition") {
 			t.Errorf("%q: ожидали композицию: %+v", c, r)
 		}
 	}
@@ -46,7 +46,7 @@ func TestProbeTerminalPolicy(t *testing.T) {
 
 func TestProbeTerminalReadonlyAndAllow(t *testing.T) {
 	r := probeTerm(t, tools.Options{Mode: executor.ModeReadOnly}, "go version")
-	if !r.IsError || !strings.Contains(r.Content, "команда не разрешена") {
+	if !r.IsError || !strings.Contains(r.Content, "command not allowed") {
 		t.Errorf("readonly go: %+v", r)
 	}
 	if r := probeTerm(t, tools.Options{Mode: executor.ModeReadOnly}, "ls"); r.IsError {

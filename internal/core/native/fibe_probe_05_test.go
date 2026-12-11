@@ -55,10 +55,10 @@ func TestProbeFullOutputOnFailureAfterCondense(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("ожидали сбой: %+v", res.ResultText)
 	}
-	if !strings.Contains(string(res.RawOutput), "[вывод сжат: ") || strings.Contains(string(res.RawOutput), big) {
+	if !strings.Contains(string(res.RawOutput), "[output condensed: ") || strings.Contains(string(res.RawOutput), big) {
 		t.Fatal("RawOutput должен быть сжат")
 	}
-	if !strings.Contains(string(res.FullOutput), big) || strings.Contains(string(res.FullOutput), "[вывод сжат: ") {
+	if !strings.Contains(string(res.FullOutput), big) || strings.Contains(string(res.FullOutput), "[output condensed: ") {
 		t.Fatal("FullOutput при сбое после сжатия должен быть полным")
 	}
 }
