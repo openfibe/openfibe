@@ -40,6 +40,7 @@ var xlTranslated = []string{
 	"internal/core/store",
 	"internal/core/swarm",
 	"internal/core/testauthor",
+	"internal/testgo",
 }
 
 // xlFinding — литерал с кириллицей.
