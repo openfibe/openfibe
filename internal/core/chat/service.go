@@ -415,6 +415,7 @@ func (s *Service) begin(ctx context.Context, id string, text *string) error {
 		if d.busy() {
 			defer d.mu.Unlock()
 			if text != nil {
+				d.hold = false
 				d.lastQueued++
 				d.queue = append(d.queue, Queued{ID: d.lastQueued, Text: *text})
 				s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})

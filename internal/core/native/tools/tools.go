@@ -503,6 +503,10 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	if err != nil {
 		return errRes(err)
 	}
+	// В диалоге рабочая копия — самого человека: его секреты не затираются молча.
+	if s.approve != nil && isSecret(filepath.Base(abs)) {
+		return errRes(fmt.Errorf("file %q is a secret: writing is forbidden", in.Path))
+	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errRes(fmt.Errorf("create directories for %q: %w", in.Path, err))
 	}
@@ -963,8 +967,16 @@ func (s *Set) ask(ctx context.Context, cmd string, refused Result) Result {
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
-	return s.commandResult(proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd))
+	res, err := proc.RunNoLinger(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
+	out := s.commandResult(res, err)
+	if res.Lingered {
+		out.Content += lingeredNote
+	}
+	return out
 }
+
+// lingeredNote — команда вышла, а её фоновый процесс держал вывод.
+const lingeredNote = "\n[the command left a background process that kept the output open; unless it runs in its own session, it was stopped. To keep one running, redirect its output to a file]"
 
 // secretWords — слова команды, чьё имя файла в перечне секретов, без повторов.
 // Это предупреждение человеку, а не защита: шаблон шелла оно не раскрывает.

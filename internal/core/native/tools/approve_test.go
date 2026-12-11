@@ -349,3 +349,53 @@ func TestApproveWithSandboxIsRejected(t *testing.T) {
 		t.Error("Approve вместе с Sandbox принят")
 	}
 }
+
+// write_file в диалоге секрет не пишет: ни поверх, ни новый, ни сквозь ссылку. Рой — как раньше.
+func TestApproveSecretIsNotWritten(t *testing.T) {
+	write := func(s *tools.Set, path string) tools.Result {
+		return s.Exec(context.Background(), "write_file", json.RawMessage(`{"path":"`+path+`","content":"NEW=1"}`))
+	}
+	root := t.TempDir()
+	aprWrite(t, filepath.Join(root, ".env"), "TOKEN=1\n")
+	if err := os.Symlink(".env", filepath.Join(root, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	h := &aprHuman{answer: tools.Decision{Allow: true}}
+	s := aprSet(t, root, h, nil)
+	if r := write(s, "notes"); !r.IsError {
+		t.Errorf("сквозь ссылку: %+v", r)
+	}
+	for _, path := range []string{".env", "keys/server.PEM"} {
+		if r := write(s, path); !r.IsError || !strings.Contains(r.Content, "is a secret") {
+			t.Errorf("%s: %+v", path, r)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, ".env")); err != nil || string(data) != "TOKEN=1\n" {
+		t.Errorf(".env: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "keys")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("каталог создан: %v", err)
+	}
+	if r := write(s, "env.txt"); r.IsError || len(h.asked) != 0 {
+		t.Errorf("обычный файл: %+v", r)
+	}
+	if r := write(aprSet(t, root, nil, nil), ".env"); r.IsError {
+		t.Errorf("набор роя: %+v", r)
+	}
+}
+
+// Команда оставила фоновый процесс с открытым выводом: итог — с пояснением, а не через весь срок.
+func TestApproveBackgroundProcess(t *testing.T) {
+	s := aprSet(t, t.TempDir(), &aprHuman{answer: tools.Decision{Allow: true}}, nil)
+	begin := time.Now()
+	r := aprRun(t, s, "sleep 40 & echo started")
+	if took := time.Since(begin); took > 20*time.Second {
+		t.Errorf("ждали %s", took)
+	}
+	if r.IsError || !strings.HasPrefix(r.Content, "exit=0\nstarted\n") || !strings.Contains(r.Content, "background") {
+		t.Errorf("результат: %+v", r)
+	}
+	if r := aprRun(t, s, "echo one | cat"); r.Content != "exit=0\none\n" {
+		t.Errorf("обычная команда: %+v", r)
+	}
+}

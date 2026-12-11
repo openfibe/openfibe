@@ -380,7 +380,8 @@ func (s *Service) Compact(ctx context.Context, id string) error {
 	defer cancel(nil)
 	defer context.AfterFunc(s.base, func() { cancel(ErrClosed) })()
 	done := make(chan struct{})
-	d.cancel, d.done, d.compacting, d.hold = cancel, done, true, false
+	// Ждавшее после остановки или сбоя сжатие не отправляет: его отпустит новый Send.
+	d.cancel, d.done, d.compacting, d.hold = cancel, done, true, true
 	d.mu.Unlock()
 
 	err = (&turnRun{s: s, d: d, ctx: runCtx, model: model}).compactAll()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -427,4 +428,78 @@ func TestChatCompactKeepsPairs(t *testing.T) {
 	last := reqs[len(reqs)-1]
 	chtPaired(t, last)
 	chtContains(t, "запрос", chtBody(last), "СВОДКА", "найди причину", "дальше")
+}
+
+// Сообщения, ждавшие до сжатия, сжатие не отправляет: их отпускает только новый Send.
+func TestChatCompactKeepsWaitingQueue(t *testing.T) {
+	ctx := context.Background()
+	for _, stopped := range []bool{true, false} {
+		for _, sendMore := range []bool{false, true} {
+			t.Run(fmt.Sprintf("остановлен %v, новое сообщение %v", stopped, sendMore), func(t *testing.T) {
+				turn, summary := make(chan struct{}), make(chan struct{})
+				var mu sync.Mutex
+				last := false
+				st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
+					if chtIsSummary(r) {
+						reply := chtText("СВОДКА")
+						reply.hold = summary
+						return reply
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					if last {
+						last = false
+						reply := chtText("обрыв")
+						reply.hold, reply.broken = turn, true
+						return reply
+					}
+					return chtText(chtLong("ответ"))
+				})
+				e := chtNew(t, st, nil)
+				id := e.create()
+				for i := 1; i <= 5; i++ {
+					e.send(id, fmt.Sprintf("вопрос %d", i))
+					e.ended(id, i)
+				}
+				mu.Lock()
+				last = true
+				mu.Unlock()
+				e.send(id, "вопрос 6")
+				e.wait(id, 1, "часть ответа", func(ev chat.Event) bool { return ev.Kind == chat.EventDelta && ev.Delta.Text == "об" })
+				e.send(id, "ждёт")
+				if stopped {
+					e.must(e.svc.Stop(ctx, id))
+				} else {
+					close(turn)
+				}
+				if got := e.ended(id, 6).State; stopped != (got == history.TurnStopped) || !stopped && got != history.TurnFailed {
+					t.Fatalf("ход 6: %s", got)
+				}
+				done := make(chan error, 1)
+				go func() { done <- e.svc.Compact(ctx, id) }()
+				e.wait(id, 1, "идёт сжатие", func(ev chat.Event) bool { return ev.Kind == chat.EventContext && ev.Context.Compacting })
+				if sendMore {
+					e.send(id, "новое")
+				}
+				close(summary)
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				if sendMore {
+					e.ended(id, 7)
+					reqs := st.all()
+					chtContains(t, "запрос", chtBody(reqs[len(reqs)-1]), "ждёт", "новое")
+					return
+				}
+				if s := e.open(id); len(s.Turns) != 6 || len(s.Queue) != 1 {
+					t.Errorf("после сжатия: ходов %d, очередь %+v", len(s.Turns), s.Queue)
+				}
+				// Сжимать нечего — очередь всё равно ждёт.
+				_ = e.svc.Compact(ctx, id)
+				if s := e.open(id); len(s.Turns) != 6 || len(s.Queue) != 1 {
+					t.Errorf("после второго сжатия: ходов %d, очередь %+v", len(s.Turns), s.Queue)
+				}
+			})
+		}
+	}
 }

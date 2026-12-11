@@ -72,7 +72,7 @@ gui/                      отдельный модуль: main.go, привяз
 Зависит только от стандартной библиотеки и `modernc.org/sqlite`. Схема растёт шагами миграции: версия 1 — таблицы `sessions`, `turns`, `messages`, `pending`, `compactions`; остальные таблицы добавляет следующим шагом та задача, которой они нужны. `turns` (сессия, номер, состояние, причина, времена) отделена от `messages`: прерванный ход может не иметь ни одного ответа.
 
 ```go
-const SchemaVersion = 1
+const SchemaVersion = 2 // 2 — таблица agents (§5.1)
 var ErrSchemaTooNew, ErrNotFound, ErrTurnRunning, ErrTurnNotRunning error
 
 func DefaultPath() (string, error)                       // FIBE_SESSIONS или <home>/.local/share/fibe/sessions.db
@@ -175,6 +175,8 @@ Options.Approve func(ctx context.Context, req ApprovalRequest) (Decision, error)
 - Пустая команда и любой отказ в `ModeReadOnly` (режим `Plan`) — сразу ошибка, без вопроса.
 - `Command` — текст модели без изменений. `Secrets` — слова команды, чьё имя файла в перечне секретов, по порядку и без повторов; слова делятся пробелами и знаками шелла, `=`, `:` и запятой (`--env-file=.env` даёт `.env`). Это предупреждение, а не защита: `cat .e*` оно не увидит.
 - После согласия — `sh -c <Command>` в корне, в своей группе процессов, без stdin, со сроком набора; срок отсчитывается после решения. Окружение — пользователя плюс `PAGER=cat`, `GIT_PAGER=cat`: запрет сети для `go` и отсечки рабочей копии кандидата сюда не переносятся, иначе согласие на `go get` ничего бы не значило. Вывод и коды — как у прежних команд.
+- Команда, чей фоновый процесс держит вывод, не ждёт его: через 3 с (`proc.RunNoLinger`) результат уходит модели с пояснением, оставшиеся в группе процессы снимаются, ушедшие в свою сессию (`pg_ctl start`) работают дальше. У роя и проверок (`proc.Run`) обычный выход прежний; после снятия по сроку или остановке ожидание вывода конечно у всех: раньше такой процесс вешал вызов навсегда.
+- `write_file` при `Approve` отказывает для файлов секретов, как `edit_file`: рабочая копия — самого человека. Если нужен `.env.example`, остаётся команда с согласием. У роя запись прежняя.
 - Отказ — ошибка инструмента `the user rejected the command` и, если есть, `: <Comment>`. Ошибка `Approve` (отмена хода) — ошибка инструмента, команда не запускается.
 - Описание инструмента при `Approve` вне `ModeReadOnly` своё: модель должна знать, что конвейер возможен, но спросит человека.
 - Диалог передаёт свой `Allow` без `go mod`: из белого списка он шёл бы без сети, а так спрашивает и работает с сетью. Мьютекс рабочей копии `Approve` отпускает на время ожидания и берёт снова до возврата.
@@ -226,7 +228,7 @@ type Event struct { SessionID string; Seq uint64; Kind EventKind; Session *histo
 
 **Запрос к модели** собирается из истории: соседние сообщения одной роли сливаются, внутри `user` сначала `tool_result`, потом текст. Вызову, оставшемуся без результата в законченном ходе, подставляется `tool_result` с ошибкой «прервано» — в базу он не пишется. Рассуждения другой модели не отправляются; ставшее пустым сообщение пропускается. Инструменты — `tools.Set` без `attempt_completion` плюс `ask_user`.
 
-**Очередь.** `Send` при идущем ходе ставит сообщение в очередь, иначе начинает ход. Очередь уходит одним ходом, каждое сообщение — отдельной записью, после `done` и `limit`. После `stopped` и `failed` она ждёт: следующий `Send` добавит своё сообщение в конец и отправит всё. Живёт в памяти. Ошибка конфигурации или модели — ошибка `Send` до любой записи.
+**Очередь.** `Send` при идущем ходе ставит сообщение в очередь, иначе начинает ход. Очередь уходит одним ходом, каждое сообщение — отдельной записью, после `done` и `limit`. После `stopped` и `failed` она ждёт, и сжатие (`Compact`) её тоже не отправляет: следующий `Send` добавит своё сообщение в конец и отправит всё. Живёт в памяти. Ошибка конфигурации или модели — ошибка `Send` до любой записи.
 
 **Остановка** отменяет запрос или команду, дописывает полученную часть текста ответа и заканчивает ход `stopped`; возвращается, когда ход закончен. Не идущий ход — не ошибка.
 
@@ -298,7 +300,7 @@ ExecRequest.OnProgress func(AgentProgress)
 type Agent struct { ID int64; SessionID string; Turn int; Role, Title, Prompt, Model string; State TurnState; Result string
 	ContextUsed, Window, InputTokens, OutputTokens int; StartedAt, EndedAt time.Time }
 func (s *Store) AddAgent(ctx, Agent) (Agent, error)                      // State — running
-func (s *Store) FinishAgent(ctx, a Agent, transcript json.RawMessage) error
+func (s *Store) FinishAgent(ctx, a Agent, transcript json.RawMessage) (Agent, error)
 func (s *Store) Agents(ctx, sessionID string) ([]Agent, error)
 func (s *Store) AgentTranscript(ctx, sessionID string, id int64) (json.RawMessage, error)
 
