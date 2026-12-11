@@ -86,15 +86,15 @@ func TestApproveListedCommandsDoNotAsk(t *testing.T) {
 // Каждый прежний отказ становится вопросом, а согласие исполняет команду шеллом.
 func TestApproveAsksAndRuns(t *testing.T) {
 	for name, tc := range map[string]struct{ cmd, want string }{
-		"не из списка":  {"echo hello", "exit=0\nhello"},
-		"композиция":    {"echo one && echo two | tr a-z A-Z", "exit=0\none\nTWO"},
-		"кавычки":       {`echo "a  b" $((1+2))`, "exit=0\na  b 3"},
-		"перевод строк": {"echo one\necho two", "exit=0\none\ntwo"},
-		"путь наружу":   {"ls ..", "exit=0\n"},
-		"опасный флаг":  {"find . -name a.txt -exec cat {} +", "exit=0\nпривет"},
-		"секрет":        {"cat .env", "exit=0\nTOKEN=1"},
-		"код выхода":    {"echo err >&2; exit 7", "exit=7\nerr"},
-		"нет программы": {"no-such-program-xyz", "exit=127\n"},
+		"не из списка":       {"echo hello", "exit=0\nhello"},
+		"композиция":         {"echo one && echo two | tr a-z A-Z", "exit=0\none\nTWO"},
+		"кавычки":            {`echo "a  b" $((1+2))`, "exit=0\na  b 3"},
+		"перевод строк":      {"echo one\necho two", "exit=0\none\ntwo"},
+		"путь наружу":        {"ls ..", "exit=0\n"},
+		"опасный флаг":       {"find . -name a.txt -exec cat {} +", "exit=0\nпривет"},
+		"секрет в составной": {"cat .env | cat", "exit=0\nTOKEN=1"},
+		"код выхода":         {"echo err >&2; exit 7", "exit=7\nerr"},
+		"нет программы":      {"no-such-program-xyz", "exit=127\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -115,6 +115,38 @@ func TestApproveAsksAndRuns(t *testing.T) {
 				t.Errorf("второй раз вопросов %d", len(h.asked))
 			}
 		})
+	}
+}
+
+// /dev/null проверка слов пропускает, отказывает уже сам rm — и это тоже вопрос.
+func TestApproveRmOutside(t *testing.T) {
+	h := &aprHuman{}
+	if r := aprRun(t, aprSet(t, t.TempDir(), h, nil), "rm /dev/null"); !r.IsError || len(h.asked) != 1 {
+		t.Errorf("rm /dev/null: %+v, вопросов %d", r, len(h.asked))
+	}
+}
+
+// Простая команда из списка, назвавшая секрет, отклоняется без вопроса.
+func TestApproveSecretInListedCommand(t *testing.T) {
+	root := t.TempDir()
+	aprWrite(t, filepath.Join(root, "a.txt"), "привет\n")
+	aprWrite(t, filepath.Join(root, ".env"), "TOKEN=1\n")
+	if err := os.Symlink(".env", filepath.Join(root, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	h := &aprHuman{answer: tools.Decision{Allow: true}}
+	s := aprSet(t, root, h, nil)
+	for _, cmd := range []string{"cat .env", "cat notes", "grep --file=.env a.txt", "git show HEAD:.env", "rm .env"} {
+		r := aprRun(t, s, cmd)
+		if !r.IsError || !strings.Contains(r.Content, "is a secret") || strings.Contains(r.Content, "TOKEN") {
+			t.Errorf("%s: %+v", cmd, r)
+		}
+	}
+	if len(h.asked) != 0 {
+		t.Errorf("спросили: %+v", h.asked)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".env")); err != nil {
+		t.Error(err)
 	}
 }
 
