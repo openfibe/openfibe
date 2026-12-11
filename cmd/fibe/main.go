@@ -48,6 +48,8 @@ func main() {
 		os.Exit(cmdBench(os.Args[2:], os.Stdout, os.Stderr, benchDeps{}))
 	case "skills":
 		os.Exit(cmdSkills(os.Args[2:], os.Stdout, os.Stderr))
+	case "version", "--version":
+		os.Exit(cmdVersion(os.Args[2:], os.Stdout, os.Stderr))
 	case "-h", "--help", "help":
 		printUsage()
 	default:
@@ -67,7 +69,8 @@ func printUsage() {
   fibe bench  [flags]           — benchmark a task set: fibe bench --tasks <jsonl> --repo <git> [--json];
                                   compare with a baseline: fibe bench compare <baseline> <current>
   fibe report [flags]           — run journal statistics by task class and model
-  fibe skills  [flags]          — SKILL.md files found, triggers, allow_shell status`)
+  fibe skills  [flags]          — SKILL.md files found, triggers, allow_shell status
+  fibe version                  — version, platform and Go version of this binary`)
 }
 
 // formatEvent рендерит одно событие прогресса в одну строку для stderr (локальное время ЧЧ:ММ:СС).
