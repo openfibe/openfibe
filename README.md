@@ -224,8 +224,7 @@ Its `terminal` tool runs a command without a shell and only from an allowlist (`
 `cat`, `grep`, `rg`, `find`, `head`, `tail`, `wc`, `git diff|status|log|show` and
 `go build|clean|doc|env|fix|fmt|generate|help|list|mod|run|test|version|vet|work`). `rm` is
 there too, but `fibe` carries it out itself and only for files the model created with
-`write_file` in the same dialogue: a candidate can clean up after itself, and nothing else can
-be deleted.
+`write_file` in the same dialogue, so that a candidate can clean up after itself.
 Command chaining (`;`, `&&`, `|`, `>`) and dangerous `find` flags are rejected. Every argument
 and every flag value is checked as if it were a path:
 
