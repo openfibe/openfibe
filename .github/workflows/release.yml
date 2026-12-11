@@ -1,0 +1,110 @@
+# Выпуск по тегу v*: сборка архивов, запуск каждого на своей платформе, публикация.
+# Ручной запуск — то же без публикации.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Pick the version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$GITHUB_REF_NAME
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            # Ручной запуск на ветке: версию коммита назначает go.
+            go build -o "$RUNNER_TEMP/fibe" ./cmd/fibe
+            version=$(go version -m "$RUNNER_TEMP/fibe" | awk '$1 == "mod" { print $3 }')
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-release.sh "$VERSION" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, os: linux, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
+          - { runner: macos-15-intel, os: darwin, arch: amd64 }
+          - { runner: macos-latest, os: darwin, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - name: Run the binary on its own platform
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          PLATFORM: ${{ matrix.os }}/${{ matrix.arch }}
+          NAME: ${{ matrix.os }}_${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c checksums.txt
+          dir="fibe_${VERSION#v}_$NAME"
+          tar -xzf "$dir.tar.gz"
+          line=$("$dir/fibe" version)
+          echo "$line"
+          case "$line" in
+            "fibe $VERSION $PLATFORM "*) ;;
+            *) echo "unexpected version line" >&2; exit 1 ;;
+          esac
+          # Файл должен быть: без него report не открывает базу и SQLite не проверяется.
+          : > "$RUNNER_TEMP/journal.db"
+          FIBE_JOURNAL="$RUNNER_TEMP/journal.db" "$dir/fibe" report
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # checkout кладёт аннотированный тег как лёгкий: сообщение читаем из настоящего.
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" != tag ]; then
+            echo "the tag has no message: create it with git tag -a" >&2
+            exit 1
+          fi
+          git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" ${prerelease[@]+"${prerelease[@]}"} "$RUNNER_TEMP"/dist/*

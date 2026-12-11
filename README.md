@@ -52,14 +52,34 @@ missing CLI as a failure.
 
 ## Quick start
 
-Install the binary into `$(go env GOPATH)/bin`, which must be on your `PATH`:
+Every [release](https://github.com/openfibe/openfibe/releases) has ready-made archives for macOS
+and Linux and their SHA-256 sums in `checksums.txt`. The platform is one of `linux_amd64`,
+`linux_arm64`, `darwin_amd64` (Intel Mac) and `darwin_arm64` (Apple silicon):
+
+```sh
+version=0.2.0 platform=linux_amd64
+url=https://github.com/openfibe/openfibe/releases/download/v$version
+curl -fLO "$url/fibe_${version}_$platform.tar.gz"
+curl -fLO "$url/checksums.txt"
+shasum -a 256 --ignore-missing -c checksums.txt
+tar -xzf "fibe_${version}_$platform.tar.gz"
+"fibe_${version}_$platform/fibe" version
+```
+
+If your Linux has no `shasum`, check the sum with `grep "$platform" checksums.txt | sha256sum -c`.
+
+Move `fibe` from the unpacked directory to a directory on your `PATH`. The macOS binaries are not
+notarized: if you downloaded the archive with a browser, macOS blocks the first start until you
+run `xattr -d com.apple.quarantine fibe`. Windows is not supported.
+
+With Go you can install it into `$(go env GOPATH)/bin` instead:
 
 ```sh
 go install github.com/openfibe/openfibe/cmd/fibe@latest
 ```
 
 Or build it from a clone: `go build -o fibe ./cmd/fibe`. The example profiles used below are in
-[examples/](examples/) of this repository.
+[examples/](examples/) of this repository and in every archive.
 
 ```sh
 # profiles: the shared config, or .fibe/profiles.yaml in the target repository
@@ -107,6 +127,7 @@ repository that is set only through `GIT_DIR`, without a `.git`, is not supporte
 | `fibe bench` | Runs a task set and compares it with a baseline (`fibe bench compare`). |
 | `fibe report` | Journal statistics by task class and model. |
 | `fibe skills` | Lists the `SKILL.md` files found, their triggers and `allow_shell` status. |
+| `fibe version` | Version, platform and Go version of the binary. |
 
 Flags: `fibe <command> -h`. Most commands accept `--json`. `fibe run`, `fibe do`,
 `fibe bench` and `fibe doctor` accept `--sandbox` (see “Security model”).
