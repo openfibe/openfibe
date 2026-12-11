@@ -66,7 +66,9 @@ tar -xzf "fibe_${version}_$platform.tar.gz"
 "fibe_${version}_$platform/fibe" version
 ```
 
-If your Linux has no `shasum`, use `sha256sum` with the same flags. Move `fibe` from the unpacked directory to a directory on your `PATH`. The macOS binaries are not
+If your Linux has no `shasum`, check the sum with `grep "$platform" checksums.txt | sha256sum -c`.
+
+Move `fibe` from the unpacked directory to a directory on your `PATH`. The macOS binaries are not
 notarized: if you downloaded the archive with a browser, macOS blocks the first start until you
 run `xattr -d com.apple.quarantine fibe`. Windows is not supported.
 
