@@ -22,6 +22,7 @@ import (
 var xlTranslated = []string{
 	"cmd/fibe",
 	"internal/core/bench",
+	"internal/core/chat/history",
 	"internal/core/config",
 	"internal/core/executor",
 	"internal/core/gate",
