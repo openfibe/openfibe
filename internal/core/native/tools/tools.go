@@ -66,8 +66,9 @@ type Options struct {
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
-// Состояние неизменяемо после New, кроме заражённой рабочей копии: набор
-// запоминает ошибку заражения terminal и отклоняет все последующие вызовы.
+// Состояние после New меняется в двух случаях: набор запоминает ошибку
+// заражения terminal и отклоняет все последующие вызовы; write_file отмечает
+// созданные файлы для rm (design candidate-guardrails §2).
 // Set пригоден для одного последовательного агентного цикла без гонок.
 type Set struct {
 	root            string // корень после EvalSymlinks
@@ -81,6 +82,9 @@ type Set struct {
 	// tainted — ошибка заражения от terminal (design add-sandbox §13):
 	// запомнена до конца цикла, каждый следующий вызов отклоняется ею же.
 	tainted error
+	// created — файлы, созданные write_file (ключ — разрешённый путь от resolve):
+	// их может удалять rm (design candidate-guardrails §2).
+	created map[string]bool
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -105,7 +109,7 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: root %q: %w", opts.Root, err)
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, created: map[string]bool{}}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -184,7 +188,7 @@ var descriptions = map[string]string{
 	"edit_file":          "Replace the fragment old_string with new_string in a file: an exact replacement or, if there is no exact occurrence, the only block of lines that matches when indentation is ignored.",
 	"grep":               "Search the contents of working copy files with a Go regular expression; the result is lines of the form path:number:text.",
 	"glob":               "Find files by a path pattern; a ** segment matches any number of directories.",
-	"terminal":           "Run one command in the working copy root with a time limit; the command runs without a shell: quotes, `$` and `*` patterns are not supported, composition (;, &&, |, >) is forbidden, commands come from an allow list; paths in arguments must stay inside the working copy, secret files are unavailable; `go` works without network access, `go get` and `go install` are unavailable.",
+	"terminal":           "Run one command in the working copy root with a time limit; the command runs without a shell: quotes, `$` and `*` patterns are not supported, composition (;, &&, |, >) is forbidden, commands come from an allow list; paths in arguments must stay inside the working copy, secret files are unavailable; `go` works without network access, `go get` and `go install` are unavailable; `rm` deletes only files you created with write_file.",
 	"attempt_completion": "Finish the agent's work and report the summary.",
 }
 
@@ -473,8 +477,14 @@ func (s *Set) writeFile(input json.RawMessage) Result {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errRes(fmt.Errorf("create directories for %q: %w", in.Path, err))
 	}
+	// Файл становится своим для rm, только если до записи его не было:
+	// перезапись существующего файла своим его не делает.
+	_, statErr := os.Lstat(abs)
 	if err := os.WriteFile(abs, []byte(*in.Content), 0o644); err != nil {
 		return errRes(fmt.Errorf("write %q: %w", in.Path, err))
+	}
+	if errors.Is(statErr, fs.ErrNotExist) {
+		s.created[abs] = true
 	}
 	return Result{Content: fmt.Sprintf("wrote %d bytes to %s", len(*in.Content), filepath.ToSlash(in.Path))}
 }
@@ -732,7 +742,7 @@ func (s *Set) rel(p string) string {
 var writeModeWhitelist = []string{
 	"go build", "go clean", "go doc", "go env", "go fix", "go fmt", "go generate", "go help",
 	"go list", "go mod", "go run", "go test", "go version", "go vet", "go work",
-	"gofmt", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "git diff", "git status", "git log", "git show",
+	"gofmt", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "git diff", "git status", "git log", "git show", "rm",
 }
 
 var modeWhitelist = map[executor.Mode][]string{
@@ -869,6 +879,10 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	if err := s.checkTerminalArgs(words); err != nil {
 		return errRes(err)
 	}
+	// rm работает внутри набора и в контейнер не уходит (design candidate-guardrails §2).
+	if words[0] == "rm" {
+		return s.removeOwn(cmd, words[1:])
+	}
 	args := searchArgs(words)
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
@@ -939,6 +953,150 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 	}
 	// Ненулевой код выхода — не ошибка инструмента: модель видит вывод и решает.
 	return Result{Content: out}
+}
+
+// errRmOwn — содержимое каталога не своё для rm (сигнал отказа обходу).
+var errRmOwn = errors.New("rm: directory holds foreign content")
+
+// removeOwn — rm в terminal (design candidate-guardrails §2): программа не
+// запускается, работают правила набора. Отказ по флагам, чужим файлам,
+// чужому содержимому каталогов и корню копии — один текст; сначала проверяются
+// все пути команды, и отказ по одному не удаляет ничего. Удаление — только
+// через os.OpenRoot и Root.Remove (RemoveAll не используется: в каталоге
+// могло появиться чужое); fs.ErrNotExist при удалении не ошибка (путь могли
+// назвать дважды).
+func (s *Set) removeOwn(cmd string, args []string) Result {
+	reject := func() Result {
+		return errRes(fmt.Errorf("command not allowed: %q: rm removes only files you created with write_file (and directories that hold nothing else)", cmd))
+	}
+	// Разбор флагов: допустимы --recursive, --force и короткие из букв r, R, f.
+	recursive := false
+	var paths []string
+	onlyPaths := false
+	for _, w := range args {
+		if onlyPaths {
+			paths = append(paths, w)
+			continue
+		}
+		switch {
+		case w == "--":
+			onlyPaths = true
+		case w == "--recursive":
+			recursive = true
+		case w == "--force":
+			// force ни на что не влияет: отказ решает множество created.
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			for _, c := range w[1:] {
+				if !strings.ContainsRune("rRf", c) {
+					return reject()
+				}
+			}
+			if strings.ContainsAny(w, "rR") {
+				recursive = true
+			}
+		default:
+			paths = append(paths, w)
+		}
+	}
+	if len(paths) == 0 {
+		return reject()
+	}
+	// Проверка всех путей: resolve отклоняет выход из копии, .git и ссылки,
+	// корень копии отклоняется здесь же. seen убирает повторы пути команды.
+	var files, dirs, origs []string
+	seen := map[string]bool{}
+	add := func(list *[]string, p, orig string) {
+		if seen[p] {
+			return
+		}
+		seen[p] = true
+		*list = append(*list, p)
+		origs = append(origs, orig)
+	}
+	for _, p := range paths {
+		abs, err := s.resolve(p, true)
+		if err != nil {
+			return errRes(err)
+		}
+		if abs == s.root {
+			return reject()
+		}
+		fi, lErr := os.Lstat(abs)
+		if lErr != nil {
+			// Файла нет: своим он был после записи; удаление такого пути
+			// ErrNotExist не считается ошибкой (путь могли назвать дважды).
+			if !s.created[abs] {
+				return reject()
+			}
+			add(&files, abs, p)
+			continue
+		}
+		if fi.IsDir() {
+			if !recursive {
+				return reject()
+			}
+			// Каталог годится, если в нём нет ничего, кроме каталогов
+			// и обычных файлов из множества (обход ссылки не проходит).
+			walkErr := filepath.WalkDir(abs, func(wp string, d fs.DirEntry, stepErr error) error {
+				if stepErr != nil {
+					return stepErr
+				}
+				if d.IsDir() {
+					if wp != abs {
+						add(&dirs, wp, p)
+					}
+					return nil
+				}
+				if !d.Type().IsRegular() || !s.created[wp] {
+					return errRmOwn
+				}
+				add(&files, wp, p)
+				return nil
+			})
+			if walkErr != nil {
+				if errors.Is(walkErr, errRmOwn) {
+					return reject()
+				}
+				return errRes(fmt.Errorf("rm %q: %w", p, walkErr))
+			}
+			add(&dirs, abs, p)
+			continue
+		}
+		if !fi.Mode().IsRegular() || !s.created[abs] {
+			return reject()
+		}
+		add(&files, abs, p)
+	}
+	// Каталоги — снизу вверх: вложенные раньше родителей.
+	slices.SortFunc(dirs, func(a, b string) int {
+		return strings.Count(b, string(os.PathSeparator)) - strings.Count(a, string(os.PathSeparator))
+	})
+	openRoot, err := os.OpenRoot(s.root)
+	if err != nil {
+		return errRes(fmt.Errorf("open working copy root: %w", err))
+	}
+	defer openRoot.Close()
+	removeAll := func(list []string) error {
+		for _, p := range list {
+			rel, relErr := filepath.Rel(s.root, p)
+			if relErr != nil {
+				return fmt.Errorf("remove %q: %w", p, relErr)
+			}
+			if rmErr := openRoot.Remove(rel); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				return fmt.Errorf("remove %q: %w", p, rmErr)
+			}
+			delete(s.created, p)
+		}
+		return nil
+	}
+	// Файлы — первыми, каталоги — после: Root.Remove не трогает непустой каталог.
+	if err := removeAll(files); err != nil {
+		return errRes(err)
+	}
+	if err := removeAll(dirs); err != nil {
+		return errRes(err)
+	}
+	return Result{Content: "exit=0\nremoved " + strings.Join(origs, " ")}
 }
 
 // searchArgs — аргументы программы: у поиска к аргументам модели добавляются
