@@ -1,0 +1,777 @@
+// Package history — хранилище диалогов приложения: файл sessions.db
+// (add-gui, design §3.1). Зависит только от стандартной библиотеки и драйвера
+// modernc.org/sqlite.
+package history
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// SchemaVersion — версия схемы, которую знает эта версия приложения.
+const SchemaVersion = 1
+
+var (
+	// ErrSchemaTooNew — файл создан более новой версией приложения.
+	ErrSchemaTooNew = errors.New("chat history was created by a newer version of the application")
+	// ErrNotFound — нет такого диалога, хода, сообщения или открытой карточки.
+	ErrNotFound = errors.New("not found in chat history")
+	// ErrTurnRunning — в диалоге уже идёт ход.
+	ErrTurnRunning = errors.New("a turn is already running")
+	// ErrTurnNotRunning — ход уже закончен или его нет.
+	ErrTurnNotRunning = errors.New("the turn is not running")
+)
+
+// titleRunes — предел названия, взятого из сообщения.
+const titleRunes = 80
+
+// timeLayout — время фиксированной ширины (UTC): порядок строк совпадает с хронологическим.
+const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+// Session — диалог.
+type Session struct {
+	ID        string
+	Repo      string
+	Title     string
+	Model     string
+	Mode      string
+	Slider    string
+	Draft     string
+	ParentID  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// TurnState — состояние хода.
+type TurnState string
+
+const (
+	TurnRunning     TurnState = "running"
+	TurnDone        TurnState = "done"
+	TurnLimit       TurnState = "limit"
+	TurnStopped     TurnState = "stopped"
+	TurnFailed      TurnState = "failed"
+	TurnInterrupted TurnState = "interrupted"
+)
+
+// Turn — ход диалога; EndedAt нулевое, пока ход идёт.
+type Turn struct {
+	SessionID string
+	Number    int
+	State     TurnState
+	Reason    string
+	StartedAt time.Time
+	EndedAt   time.Time
+}
+
+// Message — сообщение; Content — строка или массив блоков, как у модели.
+type Message struct {
+	ID           int64
+	SessionID    string
+	Turn         int
+	Role         string
+	Content      json.RawMessage
+	Model        string
+	InputTokens  int
+	CachedTokens int
+	OutputTokens int
+	CreatedAt    time.Time
+}
+
+// PendingKind — вид карточки, ждущей человека.
+type PendingKind string
+
+const (
+	PendingQuestion PendingKind = "question"
+	PendingCommand  PendingKind = "command"
+	PendingSwarm    PendingKind = "swarm"
+)
+
+// Pending — карточка, ждущая человека.
+type Pending struct {
+	ID        int64
+	SessionID string
+	Turn      int
+	Kind      PendingKind
+	Payload   json.RawMessage
+	CreatedAt time.Time
+}
+
+// Compaction — сжатие: Content заменяет для модели сообщения до UpTo включительно.
+type Compaction struct {
+	ID        int64
+	SessionID string
+	UpTo      int64
+	Content   json.RawMessage
+	CreatedAt time.Time
+}
+
+// Store — открытое хранилище; методы можно звать из разных горутин.
+type Store struct {
+	db  *sql.DB
+	now func() time.Time
+}
+
+// DefaultPath возвращает путь к файлу: непустая FIBE_SESSIONS — она;
+// иначе <home>/.local/share/fibe/sessions.db.
+func DefaultPath() (string, error) {
+	if p := os.Getenv("FIBE_SESSIONS"); p != "" {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".local", "share", "fibe", "sessions.db"), nil
+}
+
+// migrations — шаги схемы: шаг i переводит базу из версии i в i+1.
+var migrations = [SchemaVersion]string{`
+CREATE TABLE sessions (
+	id TEXT PRIMARY KEY,
+	repo TEXT NOT NULL,
+	title TEXT NOT NULL,
+	title_search TEXT NOT NULL,
+	model TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	slider TEXT NOT NULL,
+	draft TEXT NOT NULL,
+	parent_id TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE TABLE turns (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	number INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL,
+	PRIMARY KEY (session_id, number)
+);
+CREATE TABLE messages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	turn INTEGER NOT NULL,
+	role TEXT NOT NULL,
+	content TEXT NOT NULL,
+	search TEXT NOT NULL,
+	model TEXT NOT NULL,
+	input_tokens INTEGER NOT NULL,
+	cached_tokens INTEGER NOT NULL,
+	output_tokens INTEGER NOT NULL,
+	created_at TEXT NOT NULL,
+	FOREIGN KEY (session_id, turn) REFERENCES turns(session_id, number) ON DELETE CASCADE
+);
+CREATE INDEX idx_messages_session ON messages(session_id, turn);
+CREATE TABLE pending (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	turn INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	payload TEXT NOT NULL,
+	open INTEGER NOT NULL,
+	answer TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	resolved_at TEXT NOT NULL,
+	FOREIGN KEY (session_id, turn) REFERENCES turns(session_id, number) ON DELETE CASCADE
+);
+CREATE INDEX idx_pending_session ON pending(session_id, turn);
+CREATE TABLE compactions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	up_to INTEGER NOT NULL,
+	content TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX idx_compactions_session ON compactions(session_id);
+`}
+
+// createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
+// сняло бы блокировки SQLite с уже открытой базы.
+var createMu sync.Mutex
+
+// ensureFile создаёт файл с правами 0600, если его нет; существующий не открывает.
+func ensureFile(path string) error {
+	createMu.Lock()
+	defer createMu.Unlock()
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check chat history file: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create chat history file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("create chat history file: %w", err)
+	}
+	return nil
+}
+
+// Open открывает хранилище, создавая файл и доводя схему до SchemaVersion.
+// База более новой версии не меняется. now nil — time.Now.
+func Open(ctx context.Context, path string, now func() time.Time) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("chat history path is not set")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create chat history directory: %w", err)
+	}
+	if err := ensureFile(path); err != nil {
+		return nil, err
+	}
+	// Путь экранирован: ?, # и % в нём не должны стать параметрами URI.
+	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() +
+		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open chat history: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, now: now}
+	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close закрывает базу.
+func (s *Store) Close() error { return s.db.Close() }
+
+type queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// version читает версию схемы и отказывает на более новой.
+func version(ctx context.Context, q queryer) (int, error) {
+	var v int
+	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return 0, fmt.Errorf("read chat history version: %w", err)
+	}
+	if v > SchemaVersion {
+		return 0, fmt.Errorf("%w: schema version %d, this version knows %d", ErrSchemaTooNew, v, SchemaVersion)
+	}
+	return v, nil
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	if v, err := version(ctx, s.db); err != nil || v == SchemaVersion {
+		return err
+	}
+	return s.tx(ctx, "migrate chat history", func(tx *sql.Tx) error {
+		// Версия перечитывается под блокировкой: базу мог обновить другой процесс.
+		v, err := version(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for ; v < SchemaVersion; v++ {
+			if _, err := tx.ExecContext(ctx, migrations[v]); err != nil {
+				return fmt.Errorf("step %d: %w", v+1, err)
+			}
+		}
+		_, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion))
+		return err
+	})
+}
+
+// tx выполняет fn в одной транзакции; what — действие для текста ошибки.
+func (s *Store) tx(ctx context.Context, what string, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
+}
+
+func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
+
+// parseTime разбирает время базы; пустая строка — нулевое время.
+func parseTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(timeLayout, s)
+}
+
+// stamp возвращает текущее время в том виде, в каком оно вернётся из базы.
+func (s *Store) stamp() time.Time { return s.now().UTC().Round(0) }
+
+// affected превращает изменение нуля строк в ошибку missing.
+func affected(res sql.Result, err, missing error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return missing
+	}
+	return nil
+}
+
+// touch ставит время последнего изменения диалога; нет диалога — ErrNotFound.
+func touch(ctx context.Context, tx *sql.Tx, id string, at time.Time) error {
+	res, err := tx.ExecContext(ctx, "UPDATE sessions SET updated_at = ? WHERE id = ?", formatTime(at), id)
+	return affected(res, err, ErrNotFound)
+}
+
+// exists возвращает ErrNotFound, если запрос не нашёл строки.
+func exists(ctx context.Context, q queryer, query string, args ...any) error {
+	var one int
+	err := q.QueryRowContext(ctx, query, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+const (
+	sessionExists = "SELECT 1 FROM sessions WHERE id = ?"
+	turnExists    = "SELECT 1 FROM turns WHERE session_id = ? AND number = ?"
+)
+
+// CreateSession создаёт диалог; ID и времена ставит хранилище.
+func (s *Store) CreateSession(ctx context.Context, in Session) (Session, error) {
+	if in.Repo == "" {
+		return Session{}, errors.New("create chat session: repository is not set")
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return Session{}, fmt.Errorf("create chat session: %w", err)
+	}
+	in.ID = hex.EncodeToString(raw)
+	in.Title = strings.TrimSpace(in.Title)
+	in.CreatedAt = s.stamp()
+	in.UpdatedAt = in.CreatedAt
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
+		(id, repo, title, title_search, model, mode, slider, draft, parent_id, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, in.Repo, in.Title, strings.ToLower(in.Title), in.Model, in.Mode, in.Slider, in.Draft, in.ParentID,
+		formatTime(in.CreatedAt), formatTime(in.UpdatedAt))
+	if err != nil {
+		return Session{}, fmt.Errorf("create chat session: %w", err)
+	}
+	return in, nil
+}
+
+// selectSessions — запрос диалогов; к нему дописываются условие и порядок.
+const selectSessions = `SELECT id, repo, title, model, mode, slider, draft, parent_id, created_at, updated_at FROM sessions s `
+
+func scanSession(scan func(...any) error) (Session, error) {
+	var x Session
+	var created, updated string
+	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Slider, &x.Draft, &x.ParentID, &created, &updated)
+	if err != nil {
+		return Session{}, err
+	}
+	if x.CreatedAt, err = parseTime(created); err != nil {
+		return Session{}, err
+	}
+	x.UpdatedAt, err = parseTime(updated)
+	return x, err
+}
+
+// Session возвращает диалог по id.
+func (s *Store) Session(ctx context.Context, id string) (Session, error) {
+	x, err := scanSession(s.db.QueryRowContext(ctx, selectSessions+"WHERE id = ?", id).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("read chat session %q: %w", id, err)
+	}
+	return x, nil
+}
+
+// Sessions возвращает диалоги от недавних к давним: repo "" — всех проектов,
+// query — вхождение в название или текст сообщений без учёта регистра.
+func (s *Store) Sessions(ctx context.Context, repo, query string) ([]Session, error) {
+	// LIKE не подходит: SQLite не знает регистра кириллицы.
+	q := strings.ToLower(strings.TrimSpace(query))
+	return collect(ctx, s.db, "list chat sessions", scanSession, selectSessions+`
+		WHERE (?1 = '' OR repo = ?1)
+		  AND (?2 = '' OR instr(title_search, ?2) > 0
+		       OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND instr(m.search, ?2) > 0))
+		ORDER BY updated_at DESC, rowid DESC`, repo, q)
+}
+
+// collect читает все строки запроса.
+func collect[T any](ctx context.Context, db *sql.DB, what string, scan func(func(...any) error) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		x, err := scan(rows.Scan)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		out = append(out, x)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return out, nil
+}
+
+// UpdateSession записывает название, модель, режим, ползунок и черновик;
+// место в списке не меняется. Пустое название оставляет прежнее.
+func (s *Store) UpdateSession(ctx context.Context, in Session) error {
+	title := strings.TrimSpace(in.Title)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+		title = CASE WHEN ?1 = '' THEN title ELSE ?1 END,
+		title_search = CASE WHEN ?1 = '' THEN title_search ELSE ?2 END,
+		model = ?3, mode = ?4, slider = ?5, draft = ?6 WHERE id = ?7`,
+		title, strings.ToLower(title), in.Model, in.Mode, in.Slider, in.Draft, in.ID)
+	if err := affected(res, err, ErrNotFound); err != nil {
+		return fmt.Errorf("update chat session %q: %w", in.ID, err)
+	}
+	return nil
+}
+
+// DeleteSession удаляет диалог со всеми его записями.
+func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", id)
+	if err := affected(res, err, ErrNotFound); err != nil {
+		return fmt.Errorf("delete chat session %q: %w", id, err)
+	}
+	return nil
+}
+
+// StartTurn начинает следующий ход диалога.
+func (s *Store) StartTurn(ctx context.Context, sessionID string) (Turn, error) {
+	t := Turn{SessionID: sessionID, State: TurnRunning, StartedAt: s.stamp()}
+	err := s.tx(ctx, "start chat turn", func(tx *sql.Tx) error {
+		if err := touch(ctx, tx, sessionID, t.StartedAt); err != nil {
+			return err
+		}
+		var running int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1, COALESCE(SUM(state = 'running'), 0)
+			FROM turns WHERE session_id = ?`, sessionID).Scan(&t.Number, &running); err != nil {
+			return err
+		}
+		if running > 0 {
+			return ErrTurnRunning
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at)
+			VALUES (?,?,?,'',?,'')`, sessionID, t.Number, t.State, formatTime(t.StartedAt))
+		return err
+	})
+	if err != nil {
+		return Turn{}, err
+	}
+	return t, nil
+}
+
+// FinishTurn заканчивает идущий ход и закрывает его открытые карточки.
+func (s *Store) FinishTurn(ctx context.Context, sessionID string, number int, state TurnState, reason string) error {
+	switch state {
+	case TurnDone, TurnLimit, TurnStopped, TurnFailed, TurnInterrupted:
+	default:
+		return fmt.Errorf("finish chat turn: unexpected state %q", state)
+	}
+	return s.tx(ctx, "finish chat turn", func(tx *sql.Tx) error {
+		return finish(ctx, tx, sessionID, number, state, reason, formatTime(s.stamp()))
+	})
+}
+
+func finish(ctx context.Context, tx *sql.Tx, sessionID string, number int, state TurnState, reason, at string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE turns SET state = ?, reason = ?, ended_at = ?
+		WHERE session_id = ? AND number = ? AND state = 'running'`, state, reason, at, sessionID, number)
+	if err := affected(res, err, ErrTurnNotRunning); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE pending SET open = 0, resolved_at = ?
+		WHERE session_id = ? AND turn = ? AND open = 1`, at, sessionID, number)
+	return err
+}
+
+// Recover вызывается один раз при запуске: ходы, оборванные вместе с приложением,
+// становятся прерванными. Ход с открытым вопросом или карточкой роя ждёт человека
+// и остаётся идущим.
+func (s *Store) Recover(ctx context.Context) (int, error) {
+	count := 0
+	err := s.tx(ctx, "recover chat turns", func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT session_id, number FROM turns t WHERE state = 'running'
+			AND NOT EXISTS (SELECT 1 FROM pending p WHERE p.session_id = t.session_id AND p.turn = t.number
+				AND p.open = 1 AND p.kind IN ('question', 'swarm'))`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var broken []Turn
+		for rows.Next() {
+			var t Turn
+			if err := rows.Scan(&t.SessionID, &t.Number); err != nil {
+				return err
+			}
+			broken = append(broken, t)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		at := formatTime(s.stamp())
+		for _, t := range broken {
+			if err := finish(ctx, tx, t.SessionID, t.Number, TurnInterrupted, "", at); err != nil {
+				return err
+			}
+		}
+		count = len(broken)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// Turns возвращает ходы диалога по порядку.
+func (s *Store) Turns(ctx context.Context, sessionID string) ([]Turn, error) {
+	if err := exists(ctx, s.db, sessionExists, sessionID); err != nil {
+		return nil, fmt.Errorf("read chat turns: %w", err)
+	}
+	return collect(ctx, s.db, "read chat turns", func(scan func(...any) error) (Turn, error) {
+		var t Turn
+		var started, ended string
+		err := scan(&t.SessionID, &t.Number, &t.State, &t.Reason, &started, &ended)
+		if err != nil {
+			return Turn{}, err
+		}
+		if t.StartedAt, err = parseTime(started); err != nil {
+			return Turn{}, err
+		}
+		t.EndedAt, err = parseTime(ended)
+		return t, err
+	}, `SELECT session_id, number, state, reason, started_at, ended_at FROM turns
+		WHERE session_id = ? ORDER BY number`, sessionID)
+}
+
+// messageText возвращает текст сообщения для названия и поиска: строку целиком или блоки text.
+func messageText(content json.RawMessage) (string, error) {
+	var text *string
+	if err := json.Unmarshal(content, &text); err == nil && text != nil {
+		return *text, nil
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(content, &blocks); err != nil {
+		return "", fmt.Errorf("message content: %w", err)
+	}
+	if blocks == nil {
+		return "", errors.New("message content is neither a string nor an array of blocks")
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n"), nil
+}
+
+// titleFrom делает из текста сообщения название.
+func titleFrom(text string) string {
+	r := []rune(strings.Join(strings.Fields(text), " "))
+	if len(r) > titleRunes {
+		return string(r[:titleRunes]) + "…"
+	}
+	return string(r)
+}
+
+// AppendMessage дописывает сообщение хода; первое сообщение пользователя с текстом
+// даёт название диалогу без названия.
+func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
+	if m.Role != "user" && m.Role != "assistant" {
+		return Message{}, fmt.Errorf("append chat message: unexpected role %q", m.Role)
+	}
+	text, err := messageText(m.Content)
+	if err != nil {
+		return Message{}, fmt.Errorf("append chat message: %w", err)
+	}
+	m.CreatedAt = s.stamp()
+	err = s.tx(ctx, "append chat message", func(tx *sql.Tx) error {
+		if err := exists(ctx, tx, turnExists, m.SessionID, m.Turn); err != nil {
+			return err
+		}
+		if err := touch(ctx, tx, m.SessionID, m.CreatedAt); err != nil {
+			return err
+		}
+		if title := titleFrom(text); m.Role == "user" && title != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET title = ?, title_search = ? WHERE id = ? AND title = ''",
+				title, strings.ToLower(title), m.SessionID); err != nil {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO messages
+			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			m.SessionID, m.Turn, m.Role, string(m.Content), strings.ToLower(text), m.Model,
+			m.InputTokens, m.CachedTokens, m.OutputTokens, formatTime(m.CreatedAt))
+		if err != nil {
+			return err
+		}
+		m.ID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		return Message{}, err
+	}
+	return m, nil
+}
+
+// Messages возвращает сообщения диалога по порядку.
+func (s *Store) Messages(ctx context.Context, sessionID string) ([]Message, error) {
+	if err := exists(ctx, s.db, sessionExists, sessionID); err != nil {
+		return nil, fmt.Errorf("read chat messages: %w", err)
+	}
+	return collect(ctx, s.db, "read chat messages", func(scan func(...any) error) (Message, error) {
+		var m Message
+		var content, created string
+		err := scan(&m.ID, &m.SessionID, &m.Turn, &m.Role, &content, &m.Model,
+			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created)
+		if err != nil {
+			return Message{}, err
+		}
+		m.Content = json.RawMessage(content)
+		m.CreatedAt, err = parseTime(created)
+		return m, err
+	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at
+		FROM messages WHERE session_id = ? ORDER BY id`, sessionID)
+}
+
+// AddPending записывает карточку, ждущую человека.
+func (s *Store) AddPending(ctx context.Context, p Pending) (Pending, error) {
+	switch p.Kind {
+	case PendingQuestion, PendingCommand, PendingSwarm:
+	default:
+		return Pending{}, fmt.Errorf("add pending card: unexpected kind %q", p.Kind)
+	}
+	if !json.Valid(p.Payload) {
+		return Pending{}, errors.New("add pending card: payload is not valid JSON")
+	}
+	p.CreatedAt = s.stamp()
+	err := s.tx(ctx, "add pending card", func(tx *sql.Tx) error {
+		if err := exists(ctx, tx, turnExists, p.SessionID, p.Turn); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO pending
+			(session_id, turn, kind, payload, open, answer, created_at, resolved_at) VALUES (?,?,?,?,1,'',?,'')`,
+			p.SessionID, p.Turn, p.Kind, string(p.Payload), formatTime(p.CreatedAt))
+		if err != nil {
+			return err
+		}
+		p.ID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		return Pending{}, err
+	}
+	return p, nil
+}
+
+// OpenPending возвращает карточки диалога, ещё ждущие человека, по порядку.
+func (s *Store) OpenPending(ctx context.Context, sessionID string) ([]Pending, error) {
+	return collect(ctx, s.db, "read pending cards", func(scan func(...any) error) (Pending, error) {
+		var p Pending
+		var payload, created string
+		err := scan(&p.ID, &p.SessionID, &p.Turn, &p.Kind, &payload, &created)
+		if err != nil {
+			return Pending{}, err
+		}
+		p.Payload = json.RawMessage(payload)
+		p.CreatedAt, err = parseTime(created)
+		return p, err
+	}, `SELECT id, session_id, turn, kind, payload, created_at FROM pending
+		WHERE session_id = ? AND open = 1 ORDER BY id`, sessionID)
+}
+
+// ResolvePending записывает ответ и закрывает карточку; уже закрытая — ErrNotFound.
+func (s *Store) ResolvePending(ctx context.Context, id int64, answer json.RawMessage) error {
+	if !json.Valid(answer) {
+		return errors.New("resolve pending card: answer is not valid JSON")
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE pending SET open = 0, answer = ?, resolved_at = ? WHERE id = ? AND open = 1",
+		string(answer), formatTime(s.stamp()), id)
+	if err := affected(res, err, ErrNotFound); err != nil {
+		return fmt.Errorf("resolve pending card %d: %w", id, err)
+	}
+	return nil
+}
+
+// AddCompaction записывает сжатие до сообщения UpTo включительно.
+func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, error) {
+	if _, err := messageText(c.Content); err != nil {
+		return Compaction{}, fmt.Errorf("add chat compaction: %w", err)
+	}
+	c.CreatedAt = s.stamp()
+	err := s.tx(ctx, "add chat compaction", func(tx *sql.Tx) error {
+		if err := exists(ctx, tx, "SELECT 1 FROM messages WHERE id = ? AND session_id = ?", c.UpTo, c.SessionID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "INSERT INTO compactions (session_id, up_to, content, created_at) VALUES (?,?,?,?)",
+			c.SessionID, c.UpTo, string(c.Content), formatTime(c.CreatedAt))
+		if err != nil {
+			return err
+		}
+		c.ID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		return Compaction{}, err
+	}
+	return c, nil
+}
+
+// LastCompaction возвращает последнее сжатие диалога; false — сжатий не было.
+func (s *Store) LastCompaction(ctx context.Context, sessionID string) (Compaction, bool, error) {
+	var c Compaction
+	var content, created string
+	err := s.db.QueryRowContext(ctx, `SELECT id, session_id, up_to, content, created_at FROM compactions
+		WHERE session_id = ? ORDER BY id DESC LIMIT 1`, sessionID).Scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Compaction{}, false, nil
+	}
+	if err == nil {
+		c.Content = json.RawMessage(content)
+		c.CreatedAt, err = parseTime(created)
+	}
+	if err != nil {
+		return Compaction{}, false, fmt.Errorf("read chat compaction: %w", err)
+	}
+	return c, true, nil
+}
