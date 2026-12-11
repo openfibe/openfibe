@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -25,12 +26,21 @@ type Result struct {
 	Lingered bool
 }
 
-// output копит вывод процесса. После close запись — ошибка: копирование
-// прекращается, и оставшийся процесс память не расходует.
+// output копит вывод процесса из своего канала. Каналы свои, а не exec.Cmd: тот
+// сообщает об удержанном выводе только при нулевом коде команды.
+// close закрывает канал: оставшийся процесс не держит ни память, ни горутину.
 type output struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
 	closed bool
+	r, w   *os.File
+}
+
+// copy читает канал до конца: пока его не закроют все процессы, получившие вывод.
+func (o *output) copy() error {
+	_, err := io.Copy(o, o.r)
+	_ = o.r.Close()
+	return err
 }
 
 func (o *output) Write(p []byte) (int, error) {
@@ -46,6 +56,7 @@ func (o *output) close() []byte {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.closed = true
+	_ = o.r.Close()
 	return o.buf.Bytes()
 }
 
@@ -82,25 +93,58 @@ func run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	if noLinger {
-		cmd.WaitDelay = grace
-	}
 	var stdout, stderr output
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	var err error
+	if stdout.r, stdout.w, err = os.Pipe(); err != nil {
+		return Result{}, fmt.Errorf("create output pipe: %w", err)
+	}
+	if stderr.r, stderr.w, err = os.Pipe(); err != nil {
+		_, _ = stdout.r.Close(), stdout.w.Close()
+		return Result{}, fmt.Errorf("create output pipe: %w", err)
+	}
+	cmd.Stdout = stdout.w
+	cmd.Stderr = stderr.w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	t0 := time.Now()
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	// Запись остаётся только у процесса: иначе конец вывода не наступит.
+	_, _ = stdout.w.Close(), stderr.w.Close()
+	if err != nil {
+		_, _ = stdout.r.Close(), stderr.r.Close()
 		return Result{Duration: time.Since(t0)}, fmt.Errorf("start %s: %w", name, err)
 	}
 
+	copied := make(chan error, 2)
+	go func() { copied <- stdout.copy() }()
+	go func() { copied <- stderr.copy() }()
+
+	// held: команда вышла, а вывод ещё держат. Читать после done.
+	held := false
 	done := make(chan error, 1)
 	go func() {
-		done <- cmd.Wait()
+		err := cmd.Wait()
+		var expired <-chan time.Time
+		if noLinger {
+			expired = time.After(grace)
+		}
+		for range 2 {
+			select {
+			case copyErr := <-copied:
+				if err == nil {
+					err = copyErr
+				}
+			case <-expired:
+				held = true
+				done <- err
+				return
+			}
+		}
+		done <- err
 	}()
 
 	var waitErr error
+	finished := true
 	timedOut := false
 	// killed: процесс снят именно по контексту (сигнал отправлялся). Если процесс успел
 	// завершиться сам к моменту отмены, его результат сохраняется и отменой не считается.
@@ -123,7 +167,7 @@ func run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 				select {
 				case waitErr = <-done:
 				case <-time.After(grace):
-					waitErr = exec.ErrWaitDelay
+					finished, waitErr = false, exec.ErrWaitDelay
 				}
 			}
 		}
@@ -136,9 +180,10 @@ func run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 		Duration: time.Since(t0),
 	}
 
-	if errors.Is(waitErr, exec.ErrWaitDelay) && !killed {
+	// При любом коде и при остановке: держащий вывод мог не послушать SIGTERM.
+	if finished && held {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		res.Lingered, waitErr = true, nil
+		res.Lingered = !killed
 	}
 	if waitErr != nil {
 		var exitErr *exec.ExitError

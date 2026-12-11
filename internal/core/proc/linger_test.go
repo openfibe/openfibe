@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +29,9 @@ func TestLngDaemon(t *testing.T) {
 		if _, err := syscall.Setsid(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if os.Getenv("LNG_NOTERM") != "" {
+		signal.Ignore(syscall.SIGTERM)
 	}
 	if err := os.WriteFile(file, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		t.Fatal(err)
@@ -101,9 +107,20 @@ func TestRunWaitsForLateOutput(t *testing.T) {
 	}
 }
 
+// Ждут оба потока: один уже закрыт, второй ещё пишет.
+func TestRunWaitsForBothStreams(t *testing.T) {
+	for _, command := range []string{"(sleep 1; echo late >&2) >/dev/null &", "(sleep 1; echo late) 2>/dev/null &"} {
+		res, err := proc.Run(context.Background(), t.TempDir(), nil, nil, 100*time.Millisecond, "sh", "-c", command)
+		if err != nil || string(res.Stdout)+string(res.Stderr) != "late\n" {
+			t.Errorf("%s: %+v, %v", command, res, err)
+		}
+	}
+}
+
 // Команда вышла сама, а процесс в своей сессии работает дальше: итог — сразу, код и вывод на месте.
 func TestRunNoLingerLeavesDaemon(t *testing.T) {
 	command, pid := lngCommand(t, true, "echo готово")
+	before := runtime.NumGoroutine()
 	begin := time.Now()
 	res, err := proc.RunNoLinger(context.Background(), t.TempDir(), nil, nil, 300*time.Millisecond, "sh", "-c", command)
 	if took := time.Since(begin); took > 15*time.Second {
@@ -115,6 +132,13 @@ func TestRunNoLingerLeavesDaemon(t *testing.T) {
 	if err := syscall.Kill(pid(), 0); err != nil {
 		t.Errorf("отвязавшийся процесс снят: %v", err)
 	}
+	for range 40 {
+		if runtime.NumGoroutine() <= before {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("чтение вывода не закончилось: горутин %d, было %d", runtime.NumGoroutine(), before)
 }
 
 // Фоновый процесс той же группы, державший вывод, снимается.
@@ -133,5 +157,38 @@ func TestRunNoLingerKeepsExitCode(t *testing.T) {
 	res, err := proc.RunNoLinger(context.Background(), t.TempDir(), nil, nil, 0, "sh", "-c", "echo a; echo b >&2; exit 5")
 	if err == nil || res.ExitCode != 5 || res.Lingered || string(res.Stdout) != "a\n" || string(res.Stderr) != "b\n" {
 		t.Errorf("итог: %+v, %v", res, err)
+	}
+}
+
+// Ненулевой код команды не прячет фоновый процесс: он снят, код и вывод на месте.
+func TestRunNoLingerStopsBackgroundGroupOnFailure(t *testing.T) {
+	command, pid := lngCommand(t, false, "echo готово; exit 5")
+	res, err := proc.RunNoLinger(context.Background(), t.TempDir(), nil, nil, 300*time.Millisecond, "sh", "-c", command)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || res.ExitCode != 5 || !res.Lingered || !strings.Contains(string(res.Stdout), "готово") {
+		t.Errorf("итог: %+v, %v", res, err)
+	}
+	if lngAlive(pid()) {
+		t.Error("фоновый процесс остался")
+	}
+}
+
+// Остановка, пришедшая, пока ждут вывод вышедшей команды, снимает и процесс, глухой к SIGTERM.
+func TestRunNoLingerStopDuringOutputWait(t *testing.T) {
+	for _, code := range []string{"0", "5"} {
+		t.Run(code, func(t *testing.T) {
+			t.Setenv("LNG_NOTERM", "1")
+			command, pid := lngCommand(t, false, "exit "+code)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() { pid(); time.Sleep(700 * time.Millisecond); cancel() }()
+			res, err := proc.RunNoLinger(ctx, t.TempDir(), nil, nil, 2*time.Second, "sh", "-c", command)
+			if !errors.Is(err, context.Canceled) || res.Lingered {
+				t.Errorf("итог: %+v, %v", res, err)
+			}
+			if lngAlive(pid()) {
+				t.Error("фоновый процесс остался")
+			}
+		})
 	}
 }
