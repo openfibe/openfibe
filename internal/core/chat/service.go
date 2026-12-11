@@ -1,0 +1,449 @@
+// Package chat — диалоги пользователя с оркестратором над рабочей копией проекта
+// (add-gui, design §4.3): ходы, инструменты, вопросы, решения о командах, очередь.
+// От окна приложения не зависит.
+package chat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/store"
+)
+
+// Режимы диалога: Plan — только чтение и вопросы.
+const (
+	ModeBuild = "build"
+	ModePlan  = "plan"
+)
+
+const (
+	defaultMaxSteps       = 200
+	defaultCommandTimeout = 10 * time.Minute
+)
+
+// ErrClosed — сервис закрыт.
+var ErrClosed = errors.New("chat service is closed")
+
+var errStopped = errors.New("stopped by the user")
+
+// Options — зависимости и пределы сервиса.
+type Options struct {
+	Store          *history.Store
+	Config         func(repo string) (*config.Config, error) // читается перед каждым ходом
+	Client         *native.StreamClient
+	MaxSteps       int           // 0 — 200 ответов модели на ход
+	CommandTimeout time.Duration // 0 — 10 минут
+}
+
+// Queued — сообщение, ждущее окончания хода.
+type Queued struct {
+	ID   int64  `json:"id"`
+	Text string `json:"text"`
+}
+
+// State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
+type State struct {
+	Session  history.Session
+	Turns    []history.Turn
+	Messages []history.Message
+	Pending  []history.Pending
+	Queue    []Queued
+	Partial  []native.StreamEvent // части ещё не законченного ответа, по блокам
+	Seq      uint64
+}
+
+// EventKind — вид события диалога.
+type EventKind string
+
+const (
+	EventSession  EventKind = "session"
+	EventTurn     EventKind = "turn"
+	EventMessage  EventKind = "message"
+	EventDelta    EventKind = "delta"
+	EventPending  EventKind = "pending"
+	EventResolved EventKind = "resolved"
+	EventQueue    EventKind = "queue"
+	EventDeleted  EventKind = "deleted"
+)
+
+// Event — изменение диалога; заполнено поле, соответствующее Kind.
+type Event struct {
+	SessionID string
+	Seq       uint64
+	Kind      EventKind
+	Session   *history.Session
+	Turn      *history.Turn
+	Message   *history.Message
+	Delta     *native.StreamEvent
+	Pending   *history.Pending
+	Resolved  int64 // id закрытой карточки
+	Queue     []Queued
+}
+
+// Service ведёт диалоги; методы можно звать из разных горутин.
+type Service struct {
+	opts Options
+	base context.Context
+	stop context.CancelCauseFunc
+	wg   sync.WaitGroup
+
+	mu      sync.Mutex
+	closed  bool
+	dialogs map[string]*dialog
+	copies  map[string]chan struct{} // замки рабочих копий
+	subs    map[int]func(Event)
+	nextSub int
+}
+
+// dialog — состояние диалога в памяти; поля защищает mu.
+type dialog struct {
+	id string
+
+	mu         sync.Mutex
+	deleted    bool
+	seq        uint64
+	turn       int                     // идущий ход; 0 — хода нет
+	cancel     context.CancelCauseFunc // nil — цикл не работает: хода нет или он ждёт человека
+	done       chan struct{}           // закрыт, когда цикл вышел
+	hold       bool                    // пользователь остановил: очередь сама не уходит
+	queue      []Queued
+	lastQueued int64
+	partial    []native.StreamEvent
+	always     map[string]bool // команды, разрешённые до закрытия приложения
+	decisions  map[int64]chan Decision
+
+	run  *turnRun              // текущий цикл; читает только он сам через Approve
+	sets map[string]*tools.Set // по режимам; трогает только цикл
+}
+
+// New создаёт сервис и помечает прерванными ходы, оборванные прошлым запуском.
+func New(ctx context.Context, opts Options) (*Service, error) {
+	if opts.Store == nil || opts.Config == nil || opts.Client == nil {
+		return nil, errors.New("chat service: store, config and client are required")
+	}
+	if opts.MaxSteps <= 0 {
+		opts.MaxSteps = defaultMaxSteps
+	}
+	if opts.CommandTimeout <= 0 {
+		opts.CommandTimeout = defaultCommandTimeout
+	}
+	if _, err := opts.Store.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("chat service: %w", err)
+	}
+	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, subs: map[int]func(Event){}}
+	s.base, s.stop = context.WithCancelCause(context.Background())
+	return s, nil
+}
+
+// Close прерывает ходы и ждёт их циклы. Прерванными ходы пометит Recover
+// следующего запуска, а ждущие ответа останутся ждать.
+func (s *Service) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.stop(ErrClosed)
+	s.wg.Wait()
+	return nil
+}
+
+// Subscribe подписывает fn на события всех диалогов. События диалога приходят
+// по порядку; fn не должен звать сервис и ждать.
+func (s *Service) Subscribe(fn func(Event)) (cancel func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.nextSub
+	s.nextSub++
+	s.subs[id] = fn
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.subs, id)
+	}
+}
+
+// emit рассылает событие; d.mu взят.
+func (s *Service) emit(d *dialog, ev Event) {
+	d.seq++
+	ev.SessionID, ev.Seq = d.id, d.seq
+	s.mu.Lock()
+	fns := make([]func(Event), 0, len(s.subs))
+	for _, fn := range s.subs {
+		fns = append(fns, fn)
+	}
+	s.mu.Unlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
+// lock возвращает диалог со взятым d.mu.
+func (s *Service) lock(ctx context.Context, id string) (*dialog, error) {
+	d, err := s.load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	if d.deleted {
+		d.mu.Unlock()
+		return nil, fmt.Errorf("chat session %q: %w", id, history.ErrNotFound)
+	}
+	return d, nil
+}
+
+func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, ErrClosed
+	}
+	if d := s.dialogs[id]; d != nil {
+		return d, nil
+	}
+	turns, err := s.opts.Store.Turns(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	d := &dialog{id: id, always: map[string]bool{}, decisions: map[int64]chan Decision{}, sets: map[string]*tools.Set{}}
+	// Идущий после запуска ход ждёт ответа человека: остальные закрыл Recover.
+	if n := len(turns); n > 0 && turns[n-1].State == history.TurnRunning {
+		d.turn = turns[n-1].Number
+	}
+	s.dialogs[id] = d
+	return d, nil
+}
+
+// Create создаёт диалог над рабочей копией repo с моделью по умолчанию.
+func (s *Service) Create(ctx context.Context, repo string) (history.Session, error) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return history.Session{}, ErrClosed
+	}
+	key, err := store.RepoKey(repo)
+	if err != nil {
+		return history.Session{}, fmt.Errorf("create chat: %w", err)
+	}
+	cfg, err := s.opts.Config(key)
+	if err != nil {
+		return history.Session{}, fmt.Errorf("create chat: %w", err)
+	}
+	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: cfg.DefaultLocal, Mode: ModeBuild})
+}
+
+// List возвращает диалоги проекта от недавних к давним; repo "" — всех проектов.
+func (s *Service) List(ctx context.Context, repo, query string) ([]history.Session, error) {
+	if repo != "" {
+		key, err := store.RepoKey(repo)
+		if err != nil {
+			return nil, fmt.Errorf("list chats: %w", err)
+		}
+		repo = key
+	}
+	return s.opts.Store.Sessions(ctx, repo, query)
+}
+
+// Open возвращает снимок диалога, согласованный с событиями по Seq.
+func (s *Service) Open(ctx context.Context, id string) (State, error) {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return State{}, err
+	}
+	defer d.mu.Unlock()
+	st := State{Queue: slices.Clone(d.queue), Partial: slices.Clone(d.partial), Seq: d.seq}
+	if st.Session, err = s.opts.Store.Session(ctx, id); err != nil {
+		return State{}, err
+	}
+	if st.Turns, err = s.opts.Store.Turns(ctx, id); err != nil {
+		return State{}, err
+	}
+	if st.Messages, err = s.opts.Store.Messages(ctx, id); err != nil {
+		return State{}, err
+	}
+	if st.Pending, err = s.opts.Store.OpenPending(ctx, id); err != nil {
+		return State{}, err
+	}
+	return st, nil
+}
+
+// SetTitle переименовывает диалог.
+func (s *Service) SetTitle(ctx context.Context, id, title string) error {
+	if strings.TrimSpace(title) == "" {
+		return errors.New("rename chat: title is empty")
+	}
+	return s.update(ctx, id, func(x *history.Session) { x.Title = title })
+}
+
+// SetModel выбирает профиль модели; действует со следующего хода.
+func (s *Service) SetModel(ctx context.Context, id, model string) error {
+	return s.update(ctx, id, func(x *history.Session) { x.Model = model })
+}
+
+// SetMode выбирает режим; действует со следующего хода.
+func (s *Service) SetMode(ctx context.Context, id, mode string) error {
+	if mode != ModeBuild && mode != ModePlan {
+		return fmt.Errorf("set chat mode: unknown mode %q", mode)
+	}
+	return s.update(ctx, id, func(x *history.Session) { x.Mode = mode })
+}
+
+// SetSlider записывает положение переключателя роя.
+func (s *Service) SetSlider(ctx context.Context, id, slider string) error {
+	return s.update(ctx, id, func(x *history.Session) { x.Slider = slider })
+}
+
+// SetDraft записывает ненабранное до конца сообщение.
+func (s *Service) SetDraft(ctx context.Context, id, draft string) error {
+	return s.update(ctx, id, func(x *history.Session) { x.Draft = draft })
+}
+
+func (s *Service) update(ctx context.Context, id string, change func(*history.Session)) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	change(&x)
+	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
+		return err
+	}
+	return s.emitSession(ctx, d)
+}
+
+// emitSession рассылает текущую запись диалога; d.mu взят.
+func (s *Service) emitSession(ctx context.Context, d *dialog) error {
+	x, err := s.opts.Store.Session(ctx, d.id)
+	if err != nil {
+		return err
+	}
+	s.emit(d, Event{Kind: EventSession, Session: &x})
+	return nil
+}
+
+// Send начинает ход сообщением text, а при идущем ходе ставит его в очередь.
+func (s *Service) Send(ctx context.Context, id, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("send message: text is empty")
+	}
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	var model turnModel
+	if d.turn == 0 {
+		// Конфигурация читается без замка: диалог остаётся доступным.
+		d.mu.Unlock()
+		if model, err = s.model(ctx, id); err != nil {
+			return fmt.Errorf("send message: %w", err)
+		}
+		if d, err = s.lock(ctx, id); err != nil {
+			return err
+		}
+	}
+	defer d.mu.Unlock()
+	d.lastQueued++
+	q := Queued{ID: d.lastQueued, Text: text}
+	if d.turn != 0 {
+		d.queue = append(d.queue, q)
+		s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+		return nil
+	}
+	return s.start(d, model, append(slices.Clone(d.queue), q))
+}
+
+// Unqueue убирает сообщение из очереди.
+func (s *Service) Unqueue(ctx context.Context, id string, queued int64) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	i := slices.IndexFunc(d.queue, func(q Queued) bool { return q.ID == queued })
+	if i < 0 {
+		return fmt.Errorf("remove queued message %d: %w", queued, history.ErrNotFound)
+	}
+	d.queue = slices.Delete(slices.Clone(d.queue), i, i+1)
+	s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+	return nil
+}
+
+// Stop останавливает идущий ход и ждёт его окончания; очередь остаётся на месте.
+func (s *Service) Stop(ctx context.Context, id string) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	d.hold = true
+	turn := d.turn
+	if turn == 0 {
+		return nil
+	}
+	if err := d.waitLoop(ctx, errStopped); err != nil {
+		return err
+	}
+	if d.turn != turn {
+		return nil
+	}
+	// Цикла нет, а ход идёт: он ждал ответа человека.
+	return s.finish(d, history.TurnStopped, errStopped.Error())
+}
+
+// waitLoop ждёт выхода цикла; cause не nil — прерывает его. d.mu взят при входе и выходе.
+func (d *dialog) waitLoop(ctx context.Context, cause error) error {
+	if d.cancel == nil {
+		return nil
+	}
+	if cause != nil {
+		d.cancel(cause)
+	}
+	done := d.done
+	d.mu.Unlock()
+	defer d.mu.Lock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Delete останавливает ход и удаляет диалог со всеми записями.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	d.hold = true
+	for d.cancel != nil {
+		if err := d.waitLoop(ctx, errStopped); err != nil {
+			return err
+		}
+	}
+	if d.deleted {
+		return nil
+	}
+	if err := s.opts.Store.DeleteSession(ctx, id); err != nil {
+		return err
+	}
+	d.deleted = true
+	s.mu.Lock()
+	delete(s.dialogs, id)
+	s.mu.Unlock()
+	s.emit(d, Event{Kind: EventDeleted})
+	return nil
+}

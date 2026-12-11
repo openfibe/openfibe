@@ -780,6 +780,9 @@ var modeWhitelist = map[executor.Mode][]string{
 	executor.ModeReadOnly:  {"ls", "cat", "git diff", "git status"},
 }
 
+// AllowList возвращает копию белого списка terminal для режима.
+func AllowList(mode executor.Mode) []string { return slices.Clone(modeWhitelist[mode]) }
+
 // Сеть у go выключена: модули не скачиваются, база контрольных сумм не опрашивается.
 var goOfflineEnv = []string{"GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off"}
 
