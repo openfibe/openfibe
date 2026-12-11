@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -40,8 +41,9 @@ type Options struct {
 	Store          *history.Store
 	Config         func(repo string) (*config.Config, error) // читается перед каждым ходом
 	Client         *native.StreamClient
-	MaxSteps       int           // 0 — 200 ответов модели на ход
-	CommandTimeout time.Duration // 0 — 10 минут
+	MaxSteps       int                             // 0 — 200 ответов модели на ход
+	CommandTimeout time.Duration                   // 0 — 10 минут
+	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -79,6 +81,8 @@ const (
 	EventContext  EventKind = "context"
 	// EventCompaction — история для модели сжата.
 	EventCompaction EventKind = "compaction"
+	// EventNotice — предупреждение пользователю; в базу не пишется.
+	EventNotice EventKind = "notice"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -96,6 +100,7 @@ type Event struct {
 
 	Context    *ContextUse
 	Compaction *history.Compaction
+	Notice     string
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -369,30 +374,73 @@ func (s *Service) Send(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("send message: text is empty")
 	}
-	d, err := s.lock(ctx, id)
+	x, err := s.opts.Store.Session(ctx, id)
 	if err != nil {
 		return err
 	}
-	var model turnModel
-	if !d.busy() {
-		// Конфигурация читается без замка: диалог остаётся доступным.
+	// Негодное вложение видно сразу, а не когда до сообщения дойдёт очередь.
+	if _, err := attachments(ctx, x.Repo, text); err != nil {
+		return fmt.Errorf("send message: %w", err)
+	}
+	return s.begin(ctx, id, &text)
+}
+
+// begin начинает ход очередью и сообщением text (nil — только очередью). Конфигурация,
+// файлы и скиллы читаются без замка диалога, поэтому очередь потом сверяется.
+func (s *Service) begin(ctx context.Context, id string, text *string) error {
+	for {
+		d, err := s.lock(ctx, id)
+		if err != nil {
+			return err
+		}
+		if d.busy() {
+			defer d.mu.Unlock()
+			if text != nil {
+				d.lastQueued++
+				d.queue = append(d.queue, Queued{ID: d.lastQueued, Text: *text})
+				s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+			}
+			return nil
+		}
+		if text == nil && d.hold {
+			d.mu.Unlock()
+			return nil
+		}
+		queue := slices.Clone(d.queue)
 		d.mu.Unlock()
-		if model, err = s.model(ctx, id); err != nil {
+
+		texts := make([]string, 0, len(queue)+1)
+		for _, q := range queue {
+			texts = append(texts, q.Text)
+		}
+		if text != nil {
+			texts = append(texts, *text)
+		}
+		if len(texts) == 0 {
+			return nil
+		}
+		model, err := s.model(ctx, id)
+		if err != nil {
 			return fmt.Errorf("send message: %w", err)
 		}
+		msgs, notices, err := s.compose(ctx, id, model, texts)
+		if err != nil {
+			return fmt.Errorf("send message: %w", err)
+		}
+
 		if d, err = s.lock(ctx, id); err != nil {
 			return err
 		}
+		if d.busy() || !slices.Equal(queue, d.queue) || text == nil && d.hold {
+			d.mu.Unlock()
+			continue
+		}
+		defer d.mu.Unlock()
+		for _, n := range notices {
+			s.emit(d, Event{Kind: EventNotice, Notice: n})
+		}
+		return s.start(d, model, msgs)
 	}
-	defer d.mu.Unlock()
-	d.lastQueued++
-	q := Queued{ID: d.lastQueued, Text: text}
-	if d.busy() {
-		d.queue = append(d.queue, q)
-		s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
-		return nil
-	}
-	return s.start(d, model, append(slices.Clone(d.queue), q))
 }
 
 // Unqueue убирает сообщение из очереди.

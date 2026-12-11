@@ -447,6 +447,17 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 }
 
+// SkillCatalogSection, InvokeSkillSpec и InvokeSkill — скиллы агента для диалога
+// (add-gui, design §4.4): тот же каталог, инструмент и обрезка тела.
+func SkillCatalogSection(catalog []executor.SkillRef) string { return skillCatalogSection(catalog) }
+
+func InvokeSkillSpec() tools.Spec { return invokeSkillSpec() }
+
+func InvokeSkill(catalog []executor.SkillRef, input json.RawMessage) (content string, isErr bool) {
+	content, isErr, _ = invokeSkillResult(catalog, input)
+	return content, isErr
+}
+
 // skillCatalogSection — раздел «Скиллы» системного промпта (дизайн §4):
 // заголовок с приглашением загрузить скилл и по строке «- имя: описание»
 // (описание до 1536 рунов, переводы строк заменены пробелами; без описания — «- имя»).

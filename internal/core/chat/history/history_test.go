@@ -260,7 +260,7 @@ func TestHistoryTitle(t *testing.T) {
 	if got := hstGet(t, s, b.ID).Title; got != "" {
 		t.Fatalf("название без текста пользователя: %q", got)
 	}
-	hstSay(t, s, b.ID, n, "user", `[{"type":"image"},{"type":"text","text":" почини\n\n  это\tвсё "}]`)
+	hstSay(t, s, b.ID, n, "user", `[{"type":"image"},{"type":"text","text":" "},{"type":"text","text":" почини\n\n  это\tвсё "},{"type":"text","text":"вложение"}]`)
 	if got := hstGet(t, s, b.ID).Title; got != "почини это всё" {
 		t.Fatalf("пробелы названия: %q", got)
 	}

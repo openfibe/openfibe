@@ -83,7 +83,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	// Прогон был в песочнице: доверие к конфигу репозитория и пустые источники
 	// у судьи (design sandbox-repo-trust §3–§4); сама песочница select'у не нужна.
 	if report.Sandbox != nil {
-		if err := checkRepoTrust(ctx, spec.Config); err != nil {
+		if err := CheckRepoTrust(ctx, spec.Config); err != nil {
 			return nil, fmt.Errorf("fibe select %s: sandbox: %w", spec.TaskID, err)
 		}
 	}

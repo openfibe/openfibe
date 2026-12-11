@@ -13,6 +13,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
 // maxReplyTokens — предел одного ответа модели, как у native.
@@ -40,6 +42,9 @@ type turnModel struct {
 	mode    string
 	repo    string
 	window  int // окно контекста; 0 — неизвестно
+	catalog *skills.Catalog
+	skills  []executor.SkillRef
+	rules   string // AGENTS.md
 }
 
 // turnRun — один запуск цикла хода.
@@ -65,6 +70,10 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if err != nil {
 		return turnModel{}, err
 	}
+	// Чужой конфиг не решает, куда уйдёт код: проверка — до любого запроса.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return turnModel{}, err
+	}
 	if x.Model == "" {
 		return turnModel{}, errors.New("no model is selected")
 	}
@@ -75,11 +84,25 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" || p.Model == "" {
 		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url and model is required", x.Model)
 	}
-	return turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, window: s.window(ctx, p)}, nil
+	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
+	if m.rules, err = repoRules(x.Repo); err != nil {
+		return turnModel{}, err
+	}
+	if s.opts.SkillRoots != nil {
+		if m.catalog, err = skills.Discover(s.opts.SkillRoots(x.Repo), cfg.Skills.AllowShell); err != nil {
+			return turnModel{}, err
+		}
+		for _, sk := range m.catalog.Skills {
+			m.skills = append(m.skills, executor.SkillRef{Name: sk.Name, Description: sk.Description, Body: skills.StubBody(sk)})
+		}
+		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
+	}
+	m.window = s.window(ctx, p)
+	return m, nil
 }
 
 // start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
-func (s *Service) start(d *dialog, model turnModel, msgs []Queued) error {
+func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) error {
 	ctx := context.Background()
 	turn, err := s.opts.Store.StartTurn(ctx, d.id)
 	if err != nil {
@@ -92,8 +115,8 @@ func (s *Service) start(d *dialog, model turnModel, msgs []Queued) error {
 		d.queue = nil
 		s.emit(d, Event{Kind: EventQueue})
 	}
-	for _, q := range msgs {
-		if _, err := s.append(d, history.Message{Role: "user", Content: textContent(q.Text)}); err != nil {
+	for _, content := range msgs {
+		if _, err := s.append(d, history.Message{Role: "user", Content: content}); err != nil {
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
 	}
@@ -140,16 +163,12 @@ func (s *Service) launch(d *dialog, model turnModel) {
 	}()
 }
 
-// sendQueue отправляет очередь после окончания хода; при сбое конфигурации она остаётся.
+// sendQueue отправляет очередь после окончания хода; при сбое она остаётся.
 func (s *Service) sendQueue(d *dialog) {
-	model, err := s.model(s.base, d.id)
-	if err != nil {
-		return
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.busy() && !d.hold && !d.deleted && len(d.queue) > 0 {
-		_ = s.start(d, model, d.queue)
+	if err := s.begin(s.base, d.id, nil); err != nil {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		s.emit(d, Event{Kind: EventNotice, Notice: err.Error()})
 	}
 }
 
@@ -253,10 +272,14 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		return history.TurnFailed, err.Error()
 	}
 	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
+	if len(r.model.skills) > 0 {
+		specs = append(specs, native.InvokeSkillSpec())
+	}
+	specs = append(specs, askUserSpec)
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
 			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
-			System: systemPrompt(r.model.mode), Messages: request, Tools: append(specs, askUserSpec),
+			System: systemPrompt(r.model), Messages: request, Tools: specs,
 		}, r.delta)
 	}
 	reply, err := send(request)
@@ -351,6 +374,12 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 			return tools.Result{Content: err.Error(), IsError: true}, false
 		}
 		return tools.Result{}, true
+	case "invoke_skill":
+		if len(r.model.skills) == 0 {
+			break
+		}
+		content, isErr := native.InvokeSkill(r.model.skills, c.Input)
+		return tools.Result{Content: content, IsError: isErr}, false
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":

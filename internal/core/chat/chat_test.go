@@ -77,6 +77,7 @@ func chtTerminal(id, command string) string {
 type chtStand struct {
 	mu       sync.Mutex
 	requests []chtRequest
+	asked    int    // запросы списка моделей
 	dropped  int    // запросы, прерванные клиентом
 	models   string // ответ на GET /v1/models; "" — 404
 	script   func(n int, r chtRequest) chtReply
@@ -103,6 +104,9 @@ func chtNewStand(t *testing.T, script func(int, chtRequest) chtReply) *chtStand 
 
 func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		st.mu.Lock()
+		st.asked++
+		st.mu.Unlock()
 		if st.models == "" || r.URL.Path != "/v1/models" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -202,7 +206,8 @@ type chtEnv struct {
 	store   *history.Store
 	svc     *chat.Service
 	cfgErr  error
-	window  int // context_window профилей
+	window  int                                  // context_window профилей
+	load    func(string) (*config.Config, error) // nil — config
 
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -237,6 +242,9 @@ func (e *chtEnv) start() {
 		e.t.Fatal(err)
 	}
 	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}})}
+	if e.load != nil {
+		opts.Config = e.load
+	}
 	if e.options != nil {
 		e.options(&opts)
 	}

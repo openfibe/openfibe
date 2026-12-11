@@ -579,21 +579,21 @@ func (s *Store) Turns(ctx context.Context, sessionID string) ([]Turn, error) {
 		WHERE session_id = ? ORDER BY number`, sessionID)
 }
 
-// messageText возвращает текст сообщения для названия и поиска: строку целиком или блоки text.
-func messageText(content json.RawMessage) (string, error) {
+// messageTexts возвращает тексты сообщения для названия и поиска: строку целиком или блоки text.
+func messageTexts(content json.RawMessage) ([]string, error) {
 	var text *string
 	if err := json.Unmarshal(content, &text); err == nil && text != nil {
-		return *text, nil
+		return []string{*text}, nil
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if err := json.Unmarshal(content, &blocks); err != nil {
-		return "", fmt.Errorf("message content: %w", err)
+		return nil, fmt.Errorf("message content: %w", err)
 	}
 	if blocks == nil {
-		return "", errors.New("message content is neither a string nor an array of blocks")
+		return nil, errors.New("message content is neither a string nor an array of blocks")
 	}
 	var parts []string
 	for _, b := range blocks {
@@ -601,16 +601,21 @@ func messageText(content json.RawMessage) (string, error) {
 			parts = append(parts, b.Text)
 		}
 	}
-	return strings.Join(parts, "\n"), nil
+	return parts, nil
 }
 
-// titleFrom делает из текста сообщения название.
-func titleFrom(text string) string {
-	r := []rune(strings.Join(strings.Fields(text), " "))
-	if len(r) > titleRunes {
-		return string(r[:titleRunes]) + "…"
+// titleFrom делает название из первого непустого текста сообщения.
+func titleFrom(texts []string) string {
+	for _, text := range texts {
+		r := []rune(strings.Join(strings.Fields(text), " "))
+		if len(r) > titleRunes {
+			return string(r[:titleRunes]) + "…"
+		}
+		if len(r) > 0 {
+			return string(r)
+		}
 	}
-	return string(r)
+	return ""
 }
 
 // AppendMessage дописывает сообщение хода; первое сообщение пользователя с текстом
@@ -619,7 +624,7 @@ func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
 	if m.Role != "user" && m.Role != "assistant" {
 		return Message{}, fmt.Errorf("append chat message: unexpected role %q", m.Role)
 	}
-	text, err := messageText(m.Content)
+	texts, err := messageTexts(m.Content)
 	if err != nil {
 		return Message{}, fmt.Errorf("append chat message: %w", err)
 	}
@@ -631,7 +636,7 @@ func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
 		if err := touch(ctx, tx, m.SessionID, m.CreatedAt); err != nil {
 			return err
 		}
-		if title := titleFrom(text); m.Role == "user" && title != "" {
+		if title := titleFrom(texts); m.Role == "user" && title != "" {
 			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET title = ?, title_search = ? WHERE id = ? AND title = ''",
 				title, strings.ToLower(title), m.SessionID); err != nil {
 				return err
@@ -640,7 +645,7 @@ func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
 		res, err := tx.ExecContext(ctx, `INSERT INTO messages
 			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
 			VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			m.SessionID, m.Turn, m.Role, string(m.Content), strings.ToLower(text), m.Model,
+			m.SessionID, m.Turn, m.Role, string(m.Content), strings.ToLower(strings.Join(texts, "\n")), m.Model,
 			m.InputTokens, m.CachedTokens, m.OutputTokens, formatTime(m.CreatedAt))
 		if err != nil {
 			return err
@@ -735,7 +740,7 @@ func (s *Store) ResolvePending(ctx context.Context, id int64, answer json.RawMes
 
 // AddCompaction записывает сжатие до сообщения UpTo включительно.
 func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, error) {
-	if _, err := messageText(c.Content); err != nil {
+	if _, err := messageTexts(c.Content); err != nil {
 		return Compaction{}, fmt.Errorf("add chat compaction: %w", err)
 	}
 	c.CreatedAt = s.stamp()

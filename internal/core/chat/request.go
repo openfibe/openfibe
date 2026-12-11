@@ -26,12 +26,19 @@ const planPrompt = `
 
 The dialogue is in the Plan mode: you can only read, search and ask. Do not try to change files or run other commands. Finish with a plan the user can approve.`
 
-// systemPrompt — системный промпт режима.
-func systemPrompt(mode string) string {
-	if mode == ModePlan {
-		return basePrompt + planPrompt
+// systemPrompt — промпт режима, каталог скиллов и правила репозитория.
+func systemPrompt(m turnModel) string {
+	out := basePrompt
+	if m.mode == ModePlan {
+		out += planPrompt
 	}
-	return basePrompt
+	if len(m.skills) > 0 {
+		out += native.SkillCatalogSection(m.skills)
+	}
+	if m.rules != "" {
+		out += "\n\n## Repository instructions (AGENTS.md)\n" + m.rules
+	}
+	return out
 }
 
 // toolCall — вызов инструмента моделью.
