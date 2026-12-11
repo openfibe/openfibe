@@ -286,9 +286,37 @@ State.Context ContextUse; State.Compactions []history.Compaction; Event{Kind: Ev
 
 `ExecRequest.OnProgress func(AgentProgress)`, `nil` — ничего; вызывает только `native`: при начале инструмента (имя и цель) и после ответа модели (токены, окно, сжатия). `swarm` и `testauthor` превращают его в `run.Event` вида `agent_progress`. `formatEvent` для него возвращает пустую строку, `printEventProgress` пустое не печатает. Исполнителя `cli` не трогаем: его `--output-format json` отдаёт только итог.
 
-Инструмент `explore {tasks[1..3]: {title, prompt}}` запускает существующий `native.Executor` в `ModeReadOnly` на `default_local`, со сроком 10 минут на поручение; запросов к серверу одновременно не больше `optimal_jobs`. Если `default_local` идёт через исполнитель `cli`, субагенты всё равно берут `native`: им нужен только адрес стенда. Мьютекс рабочей копии им не нужен.
+```go
+// executor
+type AgentProgress struct { Tool, Target string // начало инструмента; пустой Tool — пришёл ответ модели
+	ContextUsed, Window, InputTokens, OutputTokens, Condensations int }
+ExecRequest.OnProgress func(AgentProgress)
 
-Модель панели строит ядро: `chat.AgentState` с деревом «оркестратор → субагенты, прогоны → агенты прогона», собранным из событий диалога и `run.Event` (у судьи, планировщика и автора зондов — из начала шага и отчёта). Записи субагентов — таблица `agents`: ход, роль, поручение, модель, состояние, токены, транскрипт.
+// history, шаг схемы 2
+type Agent struct { ID int64; SessionID string; Turn int; Role, Title, Prompt, Model string; State TurnState; Result string
+	ContextUsed, Window, InputTokens, OutputTokens int; StartedAt, EndedAt time.Time }
+func (s *Store) AddAgent(ctx, Agent) (Agent, error)                      // State — running
+func (s *Store) FinishAgent(ctx, a Agent, transcript json.RawMessage) error
+func (s *Store) Agents(ctx, sessionID string) ([]Agent, error)
+func (s *Store) AgentTranscript(ctx, sessionID string, id int64) (json.RawMessage, error)
+
+// chat
+type AgentState struct { ID int64 // 0 — оркестратор
+	Turn int; Role, Title, Model string; Paid bool; State, Action, Result string // State: idle, running, waiting или состояние хода
+	Context ContextUse; InputTokens, OutputTokens int; StartedAt, EndedAt time.Time }
+Options.Explorer executor.Executor // nil — native.New
+State.Agents []AgentState          // первый — оркестратор, дальше субагенты по порядку
+Event{Kind: EventAgent, Agent: *AgentState}
+func (s *Service) AgentTranscript(ctx, id string, agent int64) (json.RawMessage, error)
+```
+
+**`explore {tasks[1..3]: {title, prompt}}`** запускает `native.Executor` в `ModeReadOnly` на `default_local` со сроком 10 минут на поручение. Одновременно идёт не больше `optimal_jobs` субагентов на все диалоги (не задано — 3). Если `default_local` идёт через исполнитель `cli`, субагенты всё равно берут `native`: им нужен только адрес стенда. Замок рабочей копии им не нужен. Инструмент есть в обоих режимах; если `default_local` не `local_stand` с адресом и моделью, его нет в списке.
+
+Результат инструмента — по разделу `## <title>` на поручение, в порядке поручений: ответ субагента либо `failed: <причина>`. Ошибкой он становится, только если сорвались все. Негодный вход — ошибка инструмента. Остановка хода отменяет субагентов, их записи становятся `stopped`; `Recover` делает оборванных `interrupted`.
+
+**Оркестратор** в `State.Agents` живёт в памяти диалога: состояние, текущее действие (инструмент и его цель — путь, шаблон или команда; при запросе к модели пусто), заполнение контекста, сумма токенов диалога по выбранной модели. `waiting` — открыт вопрос или карточка команды. Событие `EventAgent` — на каждое изменение; из-за частей ответа оно не рассылается.
+
+Агенты прогонов роя добавляются к этому списку в задаче 3.4 из `run.Event`.
 
 ### 6. Claude
 
