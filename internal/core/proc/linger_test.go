@@ -62,6 +62,10 @@ func lngAlive(pid int) bool {
 		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 			return false
 		}
+		// В контейнере без init снятого никто не забирает: зомби — уже не живой.
+		if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil && strings.Contains(string(stat), ") Z ") {
+			return false
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	return true
