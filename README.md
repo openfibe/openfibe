@@ -182,11 +182,11 @@ overrides the path.
 fix, with the tests of the fix added, and the candidate has to make them pass.
 
 Result of 2026-12-11 with `qwen/qwen4-35b-a3b`, the `native` executor and `--cheap --sandbox`
-(2 candidates per task, no judge, no paid calls):
+(2 candidates per task, no judge, no paid calls), the same in two runs in a row:
 
 | Tasks solved | Green candidates | Median time per task | Paid calls |
 |---|---|---|---|
-| 12 of 12 | 24 of 24 | 61 s | 0 |
+| 12 of 12 | 24 of 24 | 47 s and 59 s | 0 |
 
 Read it with care:
 
@@ -195,7 +195,7 @@ Read it with care:
 - **The model may have seen these fixes in training:** the repository is public and the fixes
   date from 2022–2025.
 - **Green means that the build, `go vet` and the tests of the affected packages pass,** not
-  that the patch is good. In two tasks a green candidate left scratch files behind.
+  that the patch is good.
 
 How the tasks were chosen: a fix commit that touches 1–4 source files and at least 8 source
 lines, changes tests and leaves `go.mod` alone; the gate is green on the fix and red on its
