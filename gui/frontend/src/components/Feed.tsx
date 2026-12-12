@@ -41,7 +41,9 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
     <div className="feed-wrap">
       <div className="feed" ref={box} onScroll={onScroll} role="log" aria-label="Chat feed">
         {items.map((it) => (
-          <ItemBoundary key={it.key}>{renderItem(it, onOpenFile)}</ItemBoundary>
+          <ItemBoundary key={it.key}>
+            <Item it={it} onOpenFile={onOpenFile} />
+          </ItemBoundary>
         ))}
         {notices.map((n, i) => (
           <p key={`notice-${i}`} className="notice">
@@ -73,7 +75,8 @@ function MessageTools({ message }: { message: number }) {
   );
 }
 
-function renderItem(it: FeedItem, onOpenFile?: OpenFile) {
+// Item — отдельный компонент, чтобы ошибку в разборе элемента ловила его граница.
+function Item({ it, onOpenFile }: { it: FeedItem; onOpenFile?: OpenFile }) {
   switch (it.kind) {
     case "user":
       return (
@@ -104,15 +107,16 @@ function renderItem(it: FeedItem, onOpenFile?: OpenFile) {
 
 // ItemBoundary — ошибка отрисовки одного элемента не снимает ленту и окно:
 // вместо элемента — строка с причиной.
-class ItemBoundary extends Component<{ children: ReactNode }, { error: string }> {
-  state = { error: "" };
+// Признак — отдельный флаг: у ошибки может не быть текста. Новый элемент — новый key и новая граница.
+class ItemBoundary extends Component<{ children: ReactNode }, { failed: boolean; error: string }> {
+  state = { failed: false, error: "" };
 
   static getDerivedStateFromError(e: unknown) {
-    return { error: e instanceof Error ? e.message : String(e) };
+    return { failed: true, error: (e instanceof Error ? e.message : String(e)) || "unknown error" };
   }
 
   render() {
-    if (this.state.error) return <p className="notice error">This item cannot be shown: {this.state.error}</p>;
+    if (this.state.failed) return <p className="notice error">This item cannot be shown: {this.state.error}</p>;
     return this.props.children;
   }
 }

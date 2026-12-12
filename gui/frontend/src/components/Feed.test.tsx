@@ -122,3 +122,26 @@ test("an item that fails to render is replaced by a note, the rest stays", async
   spy.mockRestore();
   err.mockRestore();
 });
+
+// Ошибка без текста и ошибка в разборе самого элемента тоже ловятся (повторное ревью).
+test("an error without a message and a broken item are caught too", async () => {
+  const markdown = await import("../feed/markdown");
+  const spy = vi.spyOn(markdown, "renderMarkdown").mockImplementation((text: string) => {
+    if (text === "boom") throw new Error("");
+    return `<p>${text}</p>`;
+  });
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(
+    <Feed
+      items={[
+        { kind: "user", key: "u1", message: 1, text: "boom" },
+        { kind: "card", key: "c1" } as never,
+        { kind: "text", key: "t1", text: "still here", streaming: false } as never,
+      ]}
+    />,
+  );
+  expect(screen.getAllByText(/This item cannot be shown/)).toHaveLength(2);
+  expect(screen.getByText("still here")).toBeTruthy();
+  spy.mockRestore();
+  err.mockRestore();
+});
