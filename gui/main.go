@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/openfibe/openfibe/gui/internal/app"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -30,18 +32,41 @@ func main() {
 	}
 }
 
-func run() (err error) {
-	core, err := app.Open(context.Background(), app.Paths{})
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, core.Close()) }()
+// Dialogs — системные окна выбора для фронтенда.
+type Dialogs struct {
+	app *application.App
+}
 
+// PickDirectory — выбор каталога проекта; "" — пользователь передумал.
+func (d *Dialogs) PickDirectory() (string, error) {
+	return d.app.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).
+		SetTitle("Open project").PromptForSingleSelection()
+}
+
+func run() (err error) {
+	chatAPI, attachChat := app.NewChatAPI()
+	appAPI, attachApp := app.NewAppAPI()
+	var window *application.WebviewWindow
+	dialogs := &Dialogs{}
+	// Окно — раньше ядра: второй запуск завершается здесь, показав первое окно,
+	// и sessions.db не открывает.
 	wapp := application.New(application.Options{
 		Name:        "OpenFibe",
 		Description: "OpenFibe desktop app",
 		Services: []application.Service{
-			application.NewService(app.NewChatAPI(core.Chat)),
+			application.NewService(chatAPI),
+			application.NewService(appAPI),
+			application.NewService(dialogs),
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "dev.openfibe.app",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if window != nil {
+					window.Restore()
+					window.Show()
+					window.Focus()
+				}
+			},
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -50,10 +75,27 @@ func run() (err error) {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
+	dialogs.app = wapp
+
+	// Программы пользователя ищутся, как в его терминале (design §10).
+	home, _ := os.UserHomeDir()
+	path := app.ShellPATH(context.Background(), os.Getenv("SHELL"), 5*time.Second, os.Getenv("PATH"), home)
+	if err := os.Setenv("PATH", path.Path); err != nil {
+		return fmt.Errorf("set PATH: %w", err)
+	}
+	core, err := app.Open(context.Background(), app.Paths{})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, core.Close()) }()
+	globalDir, _ := config.GlobalDir()
+	attachChat(core.Chat)
+	attachApp(core.Store, path, globalDir)
+
 	stop := app.Forward(core.Chat, func(raw json.RawMessage) { wapp.Event.Emit(app.EventChat, raw) })
 	defer stop()
 
-	wapp.Window.NewWithOptions(application.WebviewWindowOptions{
+	window = wapp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  "OpenFibe",
 		Width:  1280,
 		Height: 800,

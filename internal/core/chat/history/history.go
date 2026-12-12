@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 4 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs
+const SchemaVersion = 5 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -274,6 +274,12 @@ CREATE TABLE runs (
 );
 CREATE INDEX idx_runs_session ON runs(session_id);
 CREATE INDEX idx_runs_state ON runs(state);
+`, `
+CREATE TABLE ui_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора

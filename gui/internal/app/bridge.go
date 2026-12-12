@@ -15,8 +15,14 @@ type ChatAPI struct {
 	svc *chat.Service
 }
 
-// NewChatAPI привязывает svc к окну.
-func NewChatAPI(svc *chat.Service) *ChatAPI { return &ChatAPI{svc: svc} }
+// NewChatAPI — привязка для окна и функция, подключающая к ней сервис. Окно
+// создаётся раньше ядра: второй экземпляр приложения завершается в
+// application.New и не должен открыть sessions.db (его Recover пометил бы ходы
+// первого прерванными).
+func NewChatAPI() (*ChatAPI, func(*chat.Service)) {
+	a := &ChatAPI{}
+	return a, func(svc *chat.Service) { a.svc = svc }
+}
 
 // Open — снимок диалога с его Seq: окно применяет только события новее.
 func (a *ChatAPI) Open(ctx context.Context, id string) (chat.State, error) {

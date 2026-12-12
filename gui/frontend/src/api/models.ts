@@ -4,8 +4,9 @@ import type * as chat from "../../bindings/github.com/openfibe/openfibe/internal
 import type * as history from "../../bindings/github.com/openfibe/openfibe/internal/core/chat/history/models";
 import type * as native from "../../bindings/github.com/openfibe/openfibe/internal/core/native/models";
 import type * as run from "../../bindings/github.com/openfibe/openfibe/internal/core/run/models";
+import type * as app from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/models";
 
-export type { chat, history, native, run };
+export type { app, chat, history, native, run };
 
 export type ChatEventKind =
   | "session"

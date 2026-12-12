@@ -25,7 +25,7 @@ npx vite build --logLevel warn
 cd "$root/gui"
 wails=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
 go run "github.com/wailsapp/wails/v3/cmd/wails3@$wails" generate bindings -ts -i -silent -d frontend/bindings ./...
-if [ -n "$(git status --porcelain -- frontend/bindings)" ]; then
+if ! git diff --quiet -- frontend/bindings || [ -n "$(git ls-files --others --exclude-standard -- frontend/bindings)" ]; then
 	git status --short -- frontend/bindings >&2
 	echo "check-gui: frontend/bindings differ from the Go API: commit the regenerated bindings" >&2
 	exit 1

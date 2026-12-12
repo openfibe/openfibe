@@ -27,7 +27,11 @@ type Paths struct {
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
 type Core struct {
 	Chat  *chat.Service
-	store *history.Store
+	Store *history.Store
+
+	cleanupDone chan struct{}
+	cleanupErr  error
+	stopCleanup context.CancelFunc
 }
 
 // Open собирает ядро: sessions.db, конфиг fibe, поток к модели, рой с журналом.
@@ -80,10 +84,26 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
 	}
-	return &Core{Chat: svc, store: st}, nil
+	c := &Core{Chat: svc, Store: st, cleanupDone: make(chan struct{})}
+	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
+	cctx, cancel := context.WithCancel(context.Background())
+	c.stopCleanup = cancel
+	go func() {
+		defer close(c.cleanupDone)
+		c.cleanupErr = svc.Cleanup(cctx)
+	}()
+	return c, nil
 }
 
-// Close останавливает ходы и закрывает хранилище.
+// CleanupDone закрывается, когда уборка при запуске закончилась.
+func (c *Core) CleanupDone() <-chan struct{} { return c.cleanupDone }
+
+// CleanupErr — ошибка уборки при запуске; читать после CleanupDone.
+func (c *Core) CleanupErr() error { return c.cleanupErr }
+
+// Close прерывает уборку, останавливает ходы и закрывает хранилище.
 func (c *Core) Close() error {
-	return errors.Join(c.Chat.Close(), c.store.Close())
+	c.stopCleanup()
+	<-c.cleanupDone
+	return errors.Join(c.Chat.Close(), c.Store.Close())
 }
