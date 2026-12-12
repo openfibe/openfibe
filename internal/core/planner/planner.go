@@ -74,7 +74,7 @@ func schema() string {
 			"class":     prop{Type: "string", Description: "task class from the journal list", Enum: store.Classes},
 			"workflow":  prop{Type: "string", Description: "execution workflow", Enum: []string{WorkflowBestOfN}},
 			"gate_mode": prop{Type: "string", Description: "gate mode", Enum: []string{"red_green", "regression"}},
-			"pkgs":      prop{Type: "array", Description: "Go packages of the form ./path or ./path/... (empty if gate_cmd is set)", Items: &items{Type: "string"}},
+			"pkgs":      prop{Type: "array", Description: "Go packages of the form ./path or ./path/...; the root package is \"./\" (empty if gate_cmd is set)", Items: &items{Type: "string"}},
 			"gate_cmd":  prop{Type: "string", Description: "explicit gate command (empty if pkgs is set)"},
 			"task":      prop{Type: "string", Description: "task text for the swarm"},
 			"rationale": prop{Type: "string", Description: "rationale of the plan"},
@@ -323,7 +323,7 @@ func BuildPrompt(in PromptInput) string {
 	b.WriteString("when the base is green in red_green mode, a failing test is written first (test_author)\n\n")
 
 	b.WriteString("Gate rules:\n")
-	b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...;\n")
+	b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
 	b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
 	if strings.TrimSpace(in.ConfigGateCmd) != "" {
 		b.WriteString("- the repository sets gate_cmd: ")

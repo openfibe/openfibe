@@ -6,7 +6,8 @@ export type Shortcut =
   | { kind: "next" }
   | { kind: "prev" }
   | { kind: "stop" }
-  | { kind: "waiting" };
+  | { kind: "waiting" }
+  | { kind: "quickOpen" };
 
 export interface KeyLike {
   key: string;
@@ -18,13 +19,15 @@ export interface KeyLike {
 
 export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
+// modKey — нажат ли модификатор окна: ⌘ на macOS, Ctrl на других системах, не оба.
+export const modKey = (e: KeyLike, mac: boolean) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
 // shortcut — что значит нажатие; null — не сочетание окна.
 export function shortcut(e: KeyLike, mac: boolean): Shortcut | null {
   if (e.altKey) return null;
   // Ctrl+Tab листает вкладки на любой системе.
   if (e.ctrlKey && !e.metaKey && e.key === "Tab") return { kind: e.shiftKey ? "prev" : "next" };
-  const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  if (!mod) return null;
+  if (!modKey(e, mac)) return null;
   if (e.shiftKey) {
     if (e.key === "]" || e.key === "}") return { kind: "next" };
     if (e.key === "[" || e.key === "{") return { kind: "prev" };
@@ -35,6 +38,7 @@ export function shortcut(e: KeyLike, mac: boolean): Shortcut | null {
   if (key === "w") return { kind: "close" };
   if (key === ".") return { kind: "stop" };
   if (key === "j") return { kind: "waiting" };
+  if (key === "p") return { kind: "quickOpen" };
   if (/^[1-9]$/.test(key)) return { kind: "tab", index: key === "9" ? -1 : Number(key) - 1 };
   return null;
 }

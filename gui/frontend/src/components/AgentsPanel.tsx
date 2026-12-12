@@ -8,7 +8,7 @@ import type { SessionView } from "../chat/session";
 // AGENTS_PANEL — ключ ui_state: видна ли панель (по умолчанию видна).
 export const AGENTS_PANEL = "agents_panel";
 
-const STATE_TEXT: Record<AgentRow["state"], string> = {
+export const STATE_TEXT: Record<AgentRow["state"], string> = {
   running: "working",
   waiting: "waiting for you",
   done: "finished",

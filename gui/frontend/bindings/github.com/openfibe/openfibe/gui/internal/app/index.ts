@@ -3,14 +3,26 @@
 
 import * as AppAPI from "./appapi.js";
 import * as ChatAPI from "./chatapi.js";
+import * as DiagramAPI from "./diagramapi.js";
+import * as FilesAPI from "./filesapi.js";
+import * as RunsAPI from "./runsapi.js";
+import * as SettingsAPI from "./settingsapi.js";
 export {
     AppAPI,
-    ChatAPI
+    ChatAPI,
+    DiagramAPI,
+    FilesAPI,
+    RunsAPI,
+    SettingsAPI
 };
 
 export type {
+    DataInfo,
+    DataPath,
     EnvItem,
     EnvReport,
+    JournalSummary,
     PathResult,
-    Project
+    Project,
+    Settings
 } from "./models.js";

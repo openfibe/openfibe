@@ -324,6 +324,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.seedPaid(spec.PlanPaidCalls)
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
 		// Строка журнала пишется при любом непустом отчёте, до task_done;
@@ -506,7 +507,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
-				report.PaidCalls++
+				em.spend(&report.PaidCalls)
 			} else {
 				report.LocalInTokens += a.InputTokens
 				report.LocalOutTokens += a.OutputTokens
@@ -604,7 +605,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
 		swarmOpts.ExtraPaidProfile = &p
-		report.PaidCalls++
+		em.spend(&report.PaidCalls)
 	}
 
 	runner := swarm.NewRunner(repo, e.exec)
@@ -662,7 +663,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Sandbox:      spec.Sandbox,
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
-				report.PaidCalls++
+				em.spend(&report.PaidCalls)
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return interruptedReport(report, ctxErr, t0)
 				}
@@ -689,7 +690,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Timeout:      spec.AgentTimeout,
 					Sandbox:      spec.Sandbox,
 				})
-				report.PaidCalls++
+				em.spend(&report.PaidCalls)
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return interruptedReport(report, ctxErr, t0)
 				}
@@ -778,7 +779,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						Timeout:      spec.AgentTimeout,
 						Sandbox:      spec.Sandbox,
 					})
-					report.PaidCalls++
+					em.spend(&report.PaidCalls)
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return interruptedReport(report, ctxErr, t0)
 					}
@@ -817,7 +818,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
-			report.PaidCalls++
+			em.spend(&report.PaidCalls)
 			report.Escalated = true
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Оплаченный патч не теряем: эскалация, вернувшаяся целиком в момент

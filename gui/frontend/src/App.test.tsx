@@ -33,10 +33,10 @@ test("open projects come back after a restart", async () => {
 });
 
 // Окно с двумя вкладками проекта /p: s1 работает, s2 нет.
-async function withTabs(over: Record<string, unknown> = {}) {
+async function withTabs(over: Record<string, unknown> = {}, first: Record<string, unknown> = {}, runs: Record<string, unknown> = {}) {
   const { tstState, tstTurn, tstSession } = await import("./test/state");
   const states: Record<string, unknown> = {
-    s1: tstState("s1", { Session: { ...tstSession("s1", "first", "/p") }, Turns: [tstTurn(1, "running")] }),
+    s1: tstState("s1", { Session: { ...tstSession("s1", "first", "/p") }, Turns: [tstTurn(1, "running")], ...first }),
     s2: tstState("s2", { Session: { ...tstSession("s2", "second", "/p") } }),
     s3: tstState("s3", { Session: { ...tstSession("s3", "third", "/p") } }),
   };
@@ -53,6 +53,7 @@ async function withTabs(over: Record<string, unknown> = {}) {
       ActionDiffs: vi.fn().mockResolvedValue([]),
       Models: vi.fn().mockResolvedValue([]),
     },
+    runs,
   });
   render(
     <BackendContext.Provider value={backend}>
@@ -142,7 +143,7 @@ test("a hidden agents panel shows how many agents work and remembers its state",
     } as never),
   );
   act(() => backend.emit({ SessionID: "s1", Seq: 2, Kind: "run_progress", RunID: 4, RunEvent: stage("swarm", 0) } as never));
-  act(() => backend.emit({ SessionID: "s1", Seq: 3, Kind: "run_progress", RunID: 4, RunEvent: candStart(0, "surgical", 0) } as never));
+  act(() => backend.emit({ SessionID: "s1", Seq: 3, Kind: "run_progress", RunID: 4, RunEvent: candStart(1, "surgical", 0) } as never));
   expect(screen.queryByRole("complementary", { name: "Agents" })).toBeNull();
   // Работает один кандидат: оркестратора в снимке теста нет.
   const button = await screen.findByRole("button", { name: "Agents (1 working)" });
@@ -152,4 +153,136 @@ test("a hidden agents panel shows how many agents work and remembers its state",
   expect(backend.app.SetUIState).toHaveBeenCalledWith("agents_panel", true);
   await userEvent.click(screen.getByRole("button", { name: "Agents" }));
   expect(backend.app.SetUIState).toHaveBeenLastCalledWith("agents_panel", false);
+});
+
+// desktop-app «Просмотрщик файлов»: файл из дерева, из поиска и по ⌘P открывается рядом с диалогом.
+test("files open beside the chat from the tree, the search and the keyboard", async () => {
+  const { backend } = await withTabs();
+  const read = vi.fn(async (_root: string, path: string) => ({ Path: path, Size: 3, Binary: false, Truncated: false, Text: `in ${path}\n`, Version: "1" }));
+  Object.assign(backend.files, {
+    List: vi.fn(async () => ({ Entries: [{ Name: "a.txt", Path: "a.txt", Kind: "file", Ignored: false, Size: 3, Target: "" }], Omitted: 0 })),
+    Read: read,
+    Grep: vi.fn(async () => ({ Matches: [{ Path: "b.txt", Line: 1, Text: "in b.txt" }], Truncated: false })),
+  });
+  Object.assign(backend.chat, { Files: vi.fn(async () => ["c.txt"]) });
+  const { default: userEvent } = await import("@testing-library/user-event");
+
+  await userEvent.click(screen.getByRole("button", { name: "Files" }));
+  await userEvent.click(await screen.findByRole("button", { name: "a.txt" }));
+  expect(await screen.findByRole("region", { name: "File a.txt" })).toBeTruthy();
+  // Диалог остаётся на месте.
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  await userEvent.type(screen.getByLabelText("Search in files"), "in{Enter}");
+  await userEvent.click(await screen.findByRole("button", { name: /1 in b\.txt/ }));
+  expect(await screen.findByRole("region", { name: "File b.txt" })).toBeTruthy();
+
+  await press("p");
+  await userEvent.type(screen.getByLabelText("Open file by name"), "c{Enter}");
+  expect(await screen.findByRole("region", { name: "File c.txt" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Open file" })).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Close file" }));
+  expect(screen.queryByRole("region", { name: /^File / })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
+});
+
+// desktop-app «Просмотр изменений»: рабочая копия и диалог активной вкладки, диф рядом с диалогом.
+test("changes of the working copy and of the open chat show their diff beside the chat", async () => {
+  const { backend } = await withTabs();
+  const fd = (Path: string) => ({ Path, Added: 1, Removed: 0, Binary: false, Large: false, Patch: `diff --git a/${Path} b/${Path}\n@@ -0,0 +1 @@\n+x\n` });
+  Object.assign(backend.chat, {
+    WorkingChanges: vi.fn(async () => ({ Files: [fd("a.go"), fd("mine.go")], Omitted: 0, Unavailable: "" })),
+    SessionChanges: vi.fn(async () => ({ Files: [fd("a.go")], Omitted: 0, Unavailable: "" })),
+  });
+  Object.assign(backend.files, {
+    Read: vi.fn(async (_root: string, path: string) => ({ Path: path, Size: 2, Binary: false, Truncated: false, Text: "x\n", Version: "1" })),
+  });
+  const { default: userEvent } = await import("@testing-library/user-event");
+
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  await userEvent.click(await screen.findByRole("button", { name: /mine\.go/ }));
+  expect(await screen.findByRole("region", { name: "Diff of mine.go" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: "This chat" }));
+  await waitFor(() => expect(backend.chat.SessionChanges).toHaveBeenCalledWith("s1"));
+  // mine.go диалог не менял — его диф закрылся.
+  await waitFor(() => expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull());
+  await userEvent.click(await screen.findByRole("button", { name: /a\.go/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Open file" }));
+  expect(await screen.findByRole("region", { name: "File a.go" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
+});
+
+// desktop-app «Прогоны»: прогон и сводка журнала открываются рядом с диалогом.
+test("runs and the journal summary open beside the chat", async () => {
+  const { backend } = await withTabs();
+  Object.assign(backend.runs, {
+    List: vi.fn(async () => [{ ID: "t1", Task: "fix it", Status: "READY_FOR_REVIEW", EntryMode: "", Slider: "cheap", StartedAt: "", WallSeconds: 1, PaidCalls: 0, MaxPaidCalls: 1, Candidates: 0, WinnerIndex: 0, Error: "", Broken: "" }]),
+    Load: vi.fn(async () => ({ ID: "t1", Task: "fix it", Plan: null, Candidates: [], Report: { task_id: "t1", status: "READY_FOR_REVIEW", slider: "cheap", candidates: [], paid_calls: 0, max_paid_calls: 1, local_in_tokens: 0, local_out_tokens: 0, wall_sec: 1, gate_cmd: "", gate_mode: "", gate_timeout_sec: 0, run_dir: "" } })),
+    Summary: vi.fn(async () => ({ Cells: [], MinN: 5, Columns: ["class"], Rows: [["bugfix"]] })),
+  });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(screen.getByRole("button", { name: "Runs" }));
+  await userEvent.click(await screen.findByRole("button", { name: /fix it/ }));
+  expect(await screen.findByRole("region", { name: "Run t1" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Journal summary" }));
+  expect(await screen.findByRole("table", { name: "Journal summary" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Run t1" })).toBeNull();
+});
+
+// chat-swarm «Итог прогона»: диф победителя открывается из карточки в ленте.
+test("the winner's diff opens beside the chat from the run card", async () => {
+  const run = {
+    ID: 4, SessionID: "s1", Card: 0, Task: "fix it", Reason: "", Slider: "cheap", Base: "abc", Dirty: [], State: "finished",
+    TaskID: "t1", Status: "READY_FOR_REVIEW", RunDir: "", Error: "", PaidCalls: 1, Noted: true, CreatedAt: "", QueuedAt: "", StartedAt: "", EndedAt: "",
+  };
+  const patch = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+won\n";
+  const cand = { index: 1, lens: "minimal", gate_passed: true, timed_out: false, duration: 1e9 };
+  const runs = {
+    Load: vi.fn(async () => ({
+      ID: "t1", Task: "fix it", Plan: null,
+      Candidates: [{ Label: "c1", Result: cand, Patch: patch, GateLog: "", GateLogCut: false, Problem: "" }],
+      Report: { task_id: "t1", status: "READY_FOR_REVIEW", slider: "cheap", winner_index: 1, candidates: [cand], paid_calls: 1, max_paid_calls: 1, local_in_tokens: 0, local_out_tokens: 0, wall_sec: 1, gate_cmd: "", gate_mode: "", gate_timeout_sec: 0, run_dir: "" },
+    })),
+  };
+  await withTabs({}, { Swarm: { Slider: "cheap", Ceilings: null, Unavailable: "", Runs: [run], Progress: null } }, runs);
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(await screen.findByRole("button", { name: "Show winner diff" }));
+  const c = await screen.findByRole("region", { name: "Candidate c1" });
+  expect(c.textContent).toContain("+won");
+  expect(screen.getByRole("region", { name: "Run t1" })).toBeTruthy();
+});
+
+// add-gui 5.8: экран настроек открывается из шапки для активного проекта и
+// сменяет экран окружения.
+test("the settings screen opens from the header for the active project", async () => {
+  const { backend } = await withTabs();
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+  expect(backend.settings.Load).toHaveBeenCalledWith("/p");
+  expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-pressed")).toBe("false");
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+});
+
+// add-gui 5.9: размер шрифта из ui_state и смена темы из настроек — без перезапуска.
+test("the font size is applied and a theme change applies at once", async () => {
+  const { backend } = await withTabs({ font_size: 17, theme: "light" });
+  await waitFor(() => expect(document.documentElement.style.fontSize).toBe("17px"));
+  await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
+  const { savePref } = await import("./prefs");
+  const { act } = await import("@testing-library/react");
+  await act(() => savePref(backend, "theme", "dark"));
+  expect(document.documentElement.dataset.theme).toBe("dark");
 });

@@ -24,3 +24,14 @@ func TestAgentProgressNotPrinted(t *testing.T) {
 		t.Fatalf("строка шага: %q", buf.String())
 	}
 }
+
+// Ревью этапа 5, дельта cli-run «Живой прогресс»: платный вызов — строка с итогом
+// платных вызовов задачи.
+func TestPaidCallProgressLine(t *testing.T) {
+	var buf bytes.Buffer
+	print := printEventProgressTo(&buf)
+	print(run.Event{Time: time.Date(2026, 12, 12, 21, 5, 7, 0, time.Local), Kind: run.EventPaidCall, PaidCalls: 2})
+	if buf.String() != "[21:05:07] paid calls: 2\n" {
+		t.Fatalf("строка: %q", buf.String())
+	}
+}

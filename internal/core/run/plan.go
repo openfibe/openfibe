@@ -155,7 +155,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			IgnoreRepoSettings: spec.IgnoreRepoSettings,
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
-		used++
+		em.spend(&used)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
 		}

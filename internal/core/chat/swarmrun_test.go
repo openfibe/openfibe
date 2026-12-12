@@ -14,7 +14,9 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // add-gui 3.3: прогон роя в фоне, очередь, остановка, итог (design §8, §8.1).
@@ -377,13 +379,16 @@ func TestChatSwarmJudgeAndFailure(t *testing.T) {
 		t.Error("повтор выбора у прогона с победителем")
 	}
 
-	g.set(func(context.Context, run.DoSpec) (*run.RunReport, error) {
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		// Отчёта нет: число платных вызовов карточка берёт из событий paid_call.
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 1})
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 2})
 		return nil, errors.New("planner did not produce a valid plan: plan did not pass the validator after 2 paid calls")
 	})
 	r2 := swmPropose(e, id, "второй")
 	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
 	failed := swmWaitRun(e, id, r2.ID, history.RunFailed)
-	if !strings.Contains(failed.Error, "after 2 paid calls") || failed.Status != "" {
+	if !strings.Contains(failed.Error, "after 2 paid calls") || failed.Status != "" || failed.PaidCalls != 2 {
 		t.Errorf("отказ до отчёта: %+v", failed)
 	}
 }
@@ -524,3 +529,72 @@ func TestChatSwarmCardRunBackToProposed(t *testing.T) {
 		t.Error("отказ без карточки начал ход")
 	}
 }
+
+// add-gui 5.9, спека app-settings «Разрешения и рой»: прогон роя из диалога идёт в
+// песочнице, если она включена в настройках приложения; без настройки — на машине.
+func TestChatSwarmSandboxSetting(t *testing.T) {
+	g := &swmEngine{do: swmReady}
+	app := &config.AppSettings{}
+	var built []string
+	e := chtNew(t, chtNewStand(t, chtSteps()), func(o *chat.Options) {
+		o.Swarm = g
+		o.App = func() (config.AppSettings, error) {
+			if app == nil {
+				return config.AppSettings{}, errors.New("load app settings app.yaml: bad")
+			}
+			return *app, nil
+		}
+		o.Sandbox = func(cfg *config.Config) (sandbox.Env, error) {
+			built = append(built, cfg.Sandbox.Image)
+			if cfg.Sandbox.Image == "" {
+				return nil, errors.New("sandbox: container image is not set (sandbox.image)")
+			}
+			return swmSandbox{}, nil
+		}
+	})
+	e.load = func(repo string) (*config.Config, error) {
+		cfg, err := e.config(repo)
+		cfg.Sandbox.Image = "golang:1.27"
+		return cfg, err
+	}
+	e.restart()
+	swmGit(e)
+	id := e.create()
+	run1 := swmPropose(e, id, "без песочницы")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run1.ID))
+	swmWaitRun(e, id, run1.ID, history.RunFinished)
+	app.SwarmSandbox = true
+	run2 := swmPropose(e, id, "в песочнице")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run2.ID))
+	swmWaitRun(e, id, run2.ID, history.RunFinished)
+	calls := g.calls()
+	if len(calls) != 2 || calls[0].Sandbox != nil || calls[1].Sandbox == nil || strings.Join(built, ",") != "golang:1.27" {
+		t.Fatalf("песочница: %+v, собрана для %v", calls, built)
+	}
+	// Песочницу не собрать — прогон не начинается и называет причину.
+	e.load = nil
+	e.restart()
+	run3 := swmPropose(e, id, "без образа")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run3.ID))
+	got := swmWaitRun(e, id, run3.ID, history.RunFailed)
+	if !strings.Contains(got.Error, "sandbox.image") || len(g.calls()) != 2 {
+		t.Errorf("без образа: %+v", got)
+	}
+	// Битый app.yaml: включена ли песочница, неизвестно — прогон не начинается.
+	app = nil
+	run4 := swmPropose(e, id, "битые настройки")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run4.ID))
+	got = swmWaitRun(e, id, run4.ID, history.RunFailed)
+	if !strings.Contains(got.Error, "app.yaml") || len(g.calls()) != 2 {
+		t.Errorf("битые настройки: %+v", got)
+	}
+}
+
+// swmSandbox — поддельная песочница.
+type swmSandbox struct{}
+
+func (swmSandbox) Run(context.Context, string, string, ...string) (proc.Result, error) {
+	return proc.Result{}, nil
+}
+func (swmSandbox) Check(context.Context) error { return nil }
+func (swmSandbox) Info() sandbox.Info          { return sandbox.Info{Runtime: "docker", Image: "fake"} }

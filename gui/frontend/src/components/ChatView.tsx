@@ -10,14 +10,17 @@ import { Composer } from "./Composer";
 import { Feed } from "./Feed";
 import { RevertBar, RevertDialog } from "./RevertDialog";
 import type { OpenFile } from "./Markdown";
+import type { OpenRun } from "../swarm/SwarmCard";
 
 export function ChatView({
   view,
   onOpenFile,
+  onOpenRun,
   onFork,
 }: {
   view: SessionView;
   onOpenFile?: OpenFile;
+  onOpenRun?: OpenRun;
   onFork?: (id: string) => void;
 }) {
   const backend = useBackend();
@@ -67,7 +70,7 @@ export function ChatView({
     <section aria-label="Chat" className="chat">
       <ChatActionsContext.Provider value={actions}>
         <MessageActionsContext.Provider value={messageActions}>
-          <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
+          <Feed items={items} notices={view.notices} view={view} onOpenFile={onOpenFile} onOpenRun={onOpenRun} />
         </MessageActionsContext.Provider>
       </ChatActionsContext.Provider>
       {forkError && (

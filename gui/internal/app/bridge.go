@@ -105,6 +105,16 @@ func (a *ChatAPI) ActionDiffs(ctx context.Context, id string) ([]chat.ActionDiff
 	return a.svc.ActionDiffs(ctx, id)
 }
 
+// WorkingChanges — незакоммиченные изменения проекта.
+func (a *ChatAPI) WorkingChanges(ctx context.Context, repo string) (chat.Changes, error) {
+	return a.svc.WorkingChanges(ctx, repo)
+}
+
+// SessionChanges — изменения рабочей копии, сделанные диалогом.
+func (a *ChatAPI) SessionChanges(ctx context.Context, id string) (chat.Changes, error) {
+	return a.svc.SessionChanges(ctx, id)
+}
+
 func (a *ChatAPI) AgentTranscript(ctx context.Context, id string, agent int64) (json.RawMessage, error) {
 	return a.svc.AgentTranscript(ctx, id, agent)
 }

@@ -117,6 +117,12 @@ func GlobalDir() (string, error) {
 // Load загружает profiles.yaml из globalDir, затем переопределяет ключи из repoDir/.fibe/profiles.yaml.
 // Отсутствие одного или обоих файлов не считается ошибкой — возвращается пустая конфигурация.
 func Load(globalDir, repoDir string) (*Config, error) {
+	return load(globalDir, repoDir, nil)
+}
+
+// load — Load, где содержимое слоя с путём из override берётся оттуда, а не с
+// диска: так запись проверяет новый файл до того, как его записать.
+func load(globalDir, repoDir string, override map[string][]byte) (*Config, error) {
 	merged := &Config{
 		Profiles: make(map[string]Profile),
 	}
@@ -137,24 +143,17 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		repoPath = filepath.Join(repoDir, ".fibe", "profiles.yaml")
 	}
 	for _, p := range paths {
-		layer, err := readLayer(p)
+		layer, err := readLayer(p, override)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return nil, fmt.Errorf("load config %s: %w", p, err)
 		}
-		if p == repoPath && len(layer.Skills.AllowShell) > 0 {
-			return nil, fmt.Errorf("load config %s: skills.allow_shell can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
-		}
-		// Пустой раздел sandbox: {} — не ошибка: в нём нет ни одного заданного поля.
-		if p == repoPath && layer.Sandbox != (SandboxConfig{}) {
-			return nil, fmt.Errorf("load config %s: sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
-		}
-		// Режим решает, какие модели получат код и сколько платных вызовов
-		// потратить: чужой репозиторий не должен решать это за пользователя.
-		if p == repoPath && !layer.Modes.empty() {
-			return nil, fmt.Errorf("load config %s: modes can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
+		if p == repoPath {
+			if err := checkRepoLayer(layer); err != nil {
+				return nil, fmt.Errorf("load config %s: %w", p, err)
+			}
 		}
 		// Слой репозитория запоминается для проверки доверия (design sandbox-repo-trust §1).
 		if p == repoPath {
@@ -184,6 +183,23 @@ func Load(globalDir, repoDir string) (*Config, error) {
 	return merged, nil
 }
 
+// checkRepoLayer — правила слоя репозитория: он приходит вместе с чужим кодом.
+func checkRepoLayer(layer *Config) error {
+	if len(layer.Skills.AllowShell) > 0 {
+		return errors.New("skills.allow_shell can be set only in the shared config (~/.config/fibe/profiles.yaml)")
+	}
+	// Пустой раздел sandbox: {} — не ошибка: в нём нет ни одного заданного поля.
+	if layer.Sandbox != (SandboxConfig{}) {
+		return errors.New("sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)")
+	}
+	// Режим решает, какие модели получат код и сколько платных вызовов
+	// потратить: чужой репозиторий не должен решать это за пользователя.
+	if !layer.Modes.empty() {
+		return errors.New("modes can be set only in the shared config (~/.config/fibe/profiles.yaml)")
+	}
+	return nil
+}
+
 // repoExecFields перечисляет program и base_url непустых профилей слоя как
 // profiles.<имя>.<поле>, по возрастанию.
 func repoExecFields(layer *Config) []string {
@@ -200,10 +216,13 @@ func repoExecFields(layer *Config) []string {
 	return fields
 }
 
-func readLayer(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+func readLayer(path string, override map[string][]byte) (*Config, error) {
+	data, ok := override[path]
+	if !ok {
+		var err error
+		if data, err = os.ReadFile(path); err != nil {
+			return nil, err
+		}
 	}
 	// Ключи modes — до разбора в структуру: ошибка называет режим и поле.
 	if err := checkModeKeys(data); err != nil {

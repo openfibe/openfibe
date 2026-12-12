@@ -4,12 +4,25 @@ import { useBackend } from "./api/backend";
 import type { app } from "./api/models";
 import { TabsModel } from "./chat/tabs";
 import { EnvScreen } from "./components/EnvScreen";
+import { SettingsScreen } from "./settings/SettingsScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
 import { AGENTS_PANEL, AgentsPanel, workingAgents } from "./components/AgentsPanel";
 import { applyTheme, parseTheme, THEME } from "./theme";
+import { FONT_SIZE, parseFontSize, usePref } from "./prefs";
+import { FileTree } from "./files/FileTree";
+import { QuickOpen, SearchPanel } from "./files/Search";
+import { Viewer, type OpenAt } from "./files/Viewer";
+import { ChangesPanel } from "./changes/ChangesPanel";
+import { DiffPane } from "./changes/DiffPane";
+import type { chat } from "./api/models";
+import { RunsPanel } from "./runs/RunsPanel";
+import { RunView } from "./runs/RunView";
+import { JournalView } from "./runs/JournalView";
+
+type Pane = { kind: "file"; at: OpenAt } | { kind: "diff"; file: chat.FileDiff } | { kind: "run"; id: string; show?: string; nonce: number } | { kind: "journal" };
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -25,10 +38,24 @@ export function App() {
   const model = useMemo(() => new TabsModel(backend), [backend]);
   const tabs = useSyncExternalStore(model.subscribe, model.snapshot);
   const [ws, setWs] = useState<Workspace | null>(null);
-  const [showEnv, setShowEnv] = useState(false);
+  // Центр окна: диалог, экран окружения или настройки.
+  const [screenKind, setScreen] = useState<"chat" | "env" | "settings">("chat");
+  const showEnv = screenKind === "env";
+  const showSettings = screenKind === "settings";
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
+  const [side, setSide] = useState<"history" | "files" | "search" | "changes" | "runs">("history");
+  // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
+  const [pane, setPane] = useState<Pane | null>(null);
+  const [quick, setQuick] = useState(false);
+  const nonce = useRef(0);
+  const openFile = (path: string, line?: number) => setPane({ kind: "file", at: { path, line, nonce: ++nonce.current } });
+  // Диф, ставший не нужным (null), закрывается, только если он и показан.
+  const openDiff = (f: chat.FileDiff | null) => setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
+  const closePane = () => setPane(null);
+  // Прогон открывается заново на каждый щелчок: show выбирает кандидата снова.
+  const openRun = (id: string, show?: string) => setPane({ kind: "run", id, show, nonce: ++nonce.current });
 
   useEffect(() => {
     void backend.app
@@ -55,22 +82,13 @@ export function App() {
     };
   }, [backend]);
 
+  // Тема и размер шрифта — из ui_state; экран настроек меняет их сразу (prefs.ts).
+  const theme = usePref(THEME, parseTheme);
+  useEffect(() => applyTheme(theme), [theme]);
+  const fontSize = usePref(FONT_SIZE, parseFontSize);
   useEffect(() => {
-    let off = applyTheme("system");
-    let live = true;
-    backend.app.UIState(THEME).then(
-      (raw) => {
-        if (!live) return;
-        off();
-        off = applyTheme(parseTheme(raw));
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      off();
-    };
-  }, [backend]);
+    document.documentElement.style.fontSize = `${fontSize}px`;
+  }, [fontSize]);
 
   const save = (next: Workspace) => {
     setWs(next);
@@ -98,6 +116,13 @@ export function App() {
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
+
+  // Файл и диф другого проекта не остаются открытыми.
+  const activeRoot = ws?.active ?? "";
+  useEffect(() => {
+    setPane(null);
+    setQuick(false);
+  }, [activeRoot]);
 
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
@@ -143,6 +168,9 @@ export function App() {
       case "waiting":
         focusWaiting();
         break;
+      case "quickOpen":
+        if (project) setQuick(true);
+        break;
     }
   };
 
@@ -157,8 +185,11 @@ export function App() {
           }
           onSelect={(root) => save({ ...ws, active: root })}
         />
-        <button type="button" aria-pressed={showEnv} onClick={() => setShowEnv(!showEnv)}>
+        <button type="button" aria-pressed={showEnv} onClick={() => setScreen(showEnv ? "chat" : "env")}>
           Environment
+        </button>
+        <button type="button" aria-pressed={showSettings} onClick={() => setScreen(showSettings ? "chat" : "settings")}>
+          Settings
         </button>
         <button
           type="button"
@@ -184,25 +215,65 @@ export function App() {
       <div className="body">
         {project && (
           <aside className="sidebar">
-            <HistoryPanel
-              repo={project.Root}
-              version={historyVersion + tabs.tabs.length}
-              onOpen={(id) => model.open(id)}
-              onDeleted={(id) => model.forget(id)}
-            />
+            <nav className="side-tabs">
+              {(["history", "files", "search", "changes", "runs"] as const).map((v) => (
+                <button key={v} type="button" aria-pressed={side === v} onClick={() => setSide(v)}>
+                  {{ history: "History", files: "Files", search: "Search", changes: "Changes", runs: "Runs" }[v]}
+                </button>
+              ))}
+            </nav>
+            {side === "history" && (
+              <HistoryPanel
+                repo={project.Root}
+                version={historyVersion + tabs.tabs.length}
+                onOpen={(id) => model.open(id)}
+                onDeleted={(id) => model.forget(id)}
+              />
+            )}
+            {side === "files" && <FileTree key={project.Root} repo={project.Root} onOpen={(p) => openFile(p)} />}
+            {side === "search" && <SearchPanel key={project.Root} repo={project.Root} onOpen={openFile} />}
+            {side === "changes" && (
+              <ChangesPanel
+                key={project.Root}
+                repo={project.Root}
+                chat={activeTab?.view?.session.Repo === project.Root ? activeTab.id : null}
+                selected={pane?.kind === "diff" ? pane.file.Path : null}
+                onSelect={openDiff}
+              />
+            )}
+            {side === "runs" && (
+              <RunsPanel
+                key={project.Root}
+                repo={project.Root}
+                selected={pane?.kind === "run" ? pane.id : null}
+                onOpen={(id) => openRun(id)}
+                onJournal={() => setPane({ kind: "journal" })}
+              />
+            )}
           </aside>
         )}
         <div className="center">
-          {showEnv || !project ? (
+          {showSettings ? (
+            <SettingsScreen repo={project?.Root ?? ""} />
+          ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} />
+            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} onOpenRun={openRun} />
           ) : (
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
-        {agentsOpen && !showEnv && project && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
+        {project && screenKind === "chat" && (pane || (agentsOpen && activeTab?.view)) && (
+          <div className="right">
+            {pane?.kind === "file" && <Viewer repo={project.Root} at={pane.at} onClose={closePane} onOpenFile={openFile} />}
+            {pane?.kind === "diff" && <DiffPane file={pane.file} onOpenFile={openFile} onClose={closePane} />}
+            {pane?.kind === "run" && <RunView key={pane.nonce} repo={project.Root} id={pane.id} show={pane.show} onClose={closePane} />}
+            {pane?.kind === "journal" && <JournalView repo={project.Root} onClose={closePane} />}
+            {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
+          </div>
+        )}
       </div>
+      {quick && project && <QuickOpen repo={project.Root} onOpen={(p) => openFile(p)} onClose={() => setQuick(false)} />}
     </main>
   );
 }

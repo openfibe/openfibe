@@ -1,3 +1,5 @@
 node_modules/
 dist/*
 !dist/.gitkeep
+e2e/dist/
+e2e/out/

@@ -3,13 +3,27 @@
 import { Component, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MessageActionsContext } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
+import type { SessionView } from "../chat/session";
+import { SwarmCard, type OpenRun } from "../swarm/SwarmCard";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ToolCall } from "./ToolCall";
 
 // NEAR_BOTTOM — насколько выше конца ещё считается «внизу», пикселей.
 const NEAR_BOTTOM = 40;
 
-export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; notices?: string[]; onOpenFile?: OpenFile }) {
+export function Feed({
+  items,
+  notices = [],
+  view,
+  onOpenFile,
+  onOpenRun,
+}: {
+  items: FeedItem[];
+  notices?: string[];
+  view?: SessionView; // для карточек прогонов роя
+  onOpenFile?: OpenFile;
+  onOpenRun?: OpenRun;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [behind, setBehind] = useState(false);
@@ -42,7 +56,7 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
       <div className="feed" ref={box} onScroll={onScroll} role="log" aria-label="Chat feed">
         {items.map((it) => (
           <ItemBoundary key={it.key}>
-            <Item it={it} onOpenFile={onOpenFile} />
+            <Item it={it} view={view} onOpenFile={onOpenFile} onOpenRun={onOpenRun} />
           </ItemBoundary>
         ))}
         {notices.map((n, i) => (
@@ -76,7 +90,7 @@ function MessageTools({ message }: { message: number }) {
 }
 
 // Item — отдельный компонент, чтобы ошибку в разборе элемента ловила его граница.
-function Item({ it, onOpenFile }: { it: FeedItem; onOpenFile?: OpenFile }) {
+function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: SessionView; onOpenFile?: OpenFile; onOpenRun?: OpenRun }) {
   switch (it.kind) {
     case "user":
       return (
@@ -102,6 +116,8 @@ function Item({ it, onOpenFile }: { it: FeedItem; onOpenFile?: OpenFile }) {
       return <ToolCall item={it} onOpenFile={onOpenFile} />;
     case "card":
       return <p className="notice">Waiting for your decision ({it.card.Kind}).</p>;
+    case "run":
+      return view ? <SwarmCard run={it.run} view={view} onOpenRun={onOpenRun} /> : null;
   }
 }
 

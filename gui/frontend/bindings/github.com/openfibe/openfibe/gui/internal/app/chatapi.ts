@@ -128,6 +128,13 @@ export function Send(id: string, text: string): $CancellablePromise<void> {
     return $Call.ByID(3373837951, id, text);
 }
 
+/**
+ * SessionChanges — изменения рабочей копии, сделанные диалогом.
+ */
+export function SessionChanges(id: string): $CancellablePromise<chat$0.Changes> {
+    return $Call.ByID(2624838576, id);
+}
+
 export function SetDraft(id: string, draft: string): $CancellablePromise<void> {
     return $Call.ByID(158029310, id, draft);
 }
@@ -169,4 +176,11 @@ export function Unqueue(id: string, queued: number): $CancellablePromise<void> {
 
 export function Unrevert(id: string, overwrite: string[] | null): $CancellablePromise<chat$0.RevertResult> {
     return $Call.ByID(667528652, id, overwrite);
+}
+
+/**
+ * WorkingChanges — незакоммиченные изменения проекта.
+ */
+export function WorkingChanges(repo: string): $CancellablePromise<chat$0.Changes> {
+    return $Call.ByID(3800703481, repo);
 }

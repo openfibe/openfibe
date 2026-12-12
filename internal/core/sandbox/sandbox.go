@@ -545,3 +545,26 @@ func (c *Container) Check(ctx context.Context) error {
 	}
 	return fmt.Errorf("sandbox: image %s is unavailable (%s); run %s pull %s", c.image, detail, c.runtime, c.image)
 }
+
+// ForUser — контейнер для текущего пользователя по разделу sandbox конфига: кэш
+// сборки <cacheDir>/fibe/sandbox/gocache с правами 0700, кэш модулей — go env
+// GOMODCACHE (сбой — без кэша модулей). cacheDir "" — os.UserCacheDir. Так
+// песочницу собирают и fibe --sandbox, и приложение.
+func ForUser(runtime, image, cacheDir string) (*Container, error) {
+	if cacheDir == "" {
+		dir, err := os.UserCacheDir()
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: user cache directory: %w", err)
+		}
+		cacheDir = dir
+	}
+	buildCache := filepath.Join(cacheDir, "fibe", "sandbox", "gocache")
+	if err := os.MkdirAll(buildCache, 0o700); err != nil {
+		return nil, fmt.Errorf("sandbox: create build cache directory %s: %w", buildCache, err)
+	}
+	opts := Options{Runtime: runtime, Image: image, BuildCache: buildCache, UID: os.Getuid(), GID: os.Getgid()}
+	if out, err := proc.Run(context.Background(), "", nil, nil, proc.DefaultGracePeriod, "go", "env", "GOMODCACHE"); err == nil {
+		opts.ModCache = strings.TrimSpace(string(out.Stdout))
+	}
+	return NewContainer(opts)
+}

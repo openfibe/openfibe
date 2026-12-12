@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -545,4 +546,36 @@ func classRank(c string) int {
 		}
 	}
 	return len(Classes) + 1
+}
+
+// ReportColumns — заголовки таблицы сводки fibe report; окно показывает ту же таблицу.
+var ReportColumns = []string{"class", "workflow", "model", "executor", "N", "ready", "unjudged", "NEEDS_HUMAN", "awaits select", "interrupted", "rejected", "repair", "escalation", "avg paid", "avg time", "data"}
+
+// ReportRow — ячейка строкой таблицы fibe report: числа отформатированы здесь,
+// чтобы CLI и окно показывали их одинаково (округление Go, а не браузера).
+func ReportRow(c Cell) []string {
+	class := c.Class
+	if class == "" {
+		class = "class not set"
+	}
+	model := c.LocalModel
+	if model == "" {
+		model = "—"
+	}
+	data := ""
+	if !c.Reliable {
+		data = "not enough data"
+	}
+	return []string{
+		class, c.Workflow, model, c.Executor, strconv.Itoa(c.N),
+		strconv.Itoa(c.Statuses["READY_FOR_REVIEW"]), strconv.Itoa(c.Statuses["READY_FOR_REVIEW_UNJUDGED"]),
+		strconv.Itoa(c.Statuses["NEEDS_HUMAN"]), strconv.Itoa(c.Statuses["JUDGE_UNAVAILABLE"]), strconv.Itoa(c.Statuses["INTERRUPTED"]),
+		share(c.JudgeRejectedGreen, c.N), share(c.Repairs, c.N), share(c.Escalations, c.N),
+		fmt.Sprintf("%.1f", c.AvgPaidCalls), fmt.Sprintf("%.1f s", c.AvgWallSec), data,
+	}
+}
+
+// share — счётчик с долей в процентах, округлённой до целого ("k (p%)").
+func share(k, n int) string {
+	return fmt.Sprintf("%d (%.0f%%)", k, 100*float64(k)/float64(n))
 }

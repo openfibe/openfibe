@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // SwarmEngine — fibe do и fibe select для прогонов диалога (run.Engine с журналом);
@@ -118,9 +119,10 @@ func (s *Service) execRun(queued history.Run) {
 
 	s.mu.Lock()
 	s.job = nil
+	paid := job.progress.paid()
 	s.mu.Unlock()
 	d.mu.Lock()
-	r, saveErr := s.endRun(ctx, d, r.ID, rep, err, context.Cause(runCtx))
+	r, saveErr := s.endRun(ctx, d, r.ID, rep, paid, err, context.Cause(runCtx))
 	d.mu.Unlock()
 	if saveErr != nil || errors.Is(context.Cause(runCtx), ErrClosed) {
 		// Итог не записан или приложение закрывается: оркестратор узнает его со
@@ -150,6 +152,20 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		return fail(fmt.Errorf("load config: %w", err))
 	}
 	reselect := r.TaskID != ""
+	// Песочница — до начала прогона: не собрать её — прогон не начинается.
+	var sbx sandbox.Env
+	app, err := s.app()
+	if err != nil && !reselect {
+		return fail(err) // включена ли песочница, неизвестно
+	}
+	if !reselect && app.SwarmSandbox {
+		if s.opts.Sandbox == nil {
+			return fail(errors.New("the swarm sandbox is not available in this build"))
+		}
+		if sbx, err = s.opts.Sandbox(cfg); err != nil {
+			return fail(err)
+		}
+	}
 	if !reselect {
 		head, dirty, err := projectBase(ctx, x.Repo)
 		if err != nil {
@@ -170,7 +186,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		return r, run.DoSpec{}, &run.SelectSpec{RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
 	}
 	spec := run.DoSpec{PlanSpec: run.PlanSpec{TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
-		Slider: run.Slider(r.Slider), Config: cfg}}
+		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
 	if s.opts.SwarmHistory != nil {
 		spec.History = s.opts.SwarmHistory(x.Repo, cfg)
 	}
@@ -216,14 +232,27 @@ func (s *Service) progress(id string) *RunProgress {
 	return &p
 }
 
-// endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта.
-func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, runErr, cause error) (history.Run, error) {
+// paid — платные вызовы по последнему событию paid_call; 0 — событий не было.
+func (p *RunProgress) paid() int {
+	for i := len(p.Steps) - 1; i >= 0; i-- {
+		if p.Steps[i].Kind == run.EventPaidCall {
+			return p.Steps[i].PaidCalls
+		}
+	}
+	return 0
+}
+
+// endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта;
+// без отчёта платные вызовы — paid, из событий прогона.
+func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, paid int, runErr, cause error) (history.Run, error) {
 	r, err := s.opts.Store.GetRun(ctx, d.id, id)
 	if err != nil {
 		return r, err
 	}
 	r.EndedAt, r.Error = time.Now().UTC(), ""
-	if rep != nil {
+	if rep == nil {
+		r.PaidCalls = paid
+	} else {
 		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
 		if rep.RunDir != "" {
 			r.RunDir = rep.RunDir

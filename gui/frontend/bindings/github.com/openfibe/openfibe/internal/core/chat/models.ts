@@ -100,6 +100,23 @@ export interface ApplyResult {
 }
 
 /**
+ * Changes — изменения для экрана «Изменения» (спека «Просмотр изменений»), по путям.
+ */
+export interface Changes {
+    "Files": FileDiff[] | null;
+
+    /**
+     * файлы сверх MaxChangeFiles
+     */
+    "Omitted": number;
+
+    /**
+     * Unavailable — почему изменений не показать: не репозиторий, снимки убраны.
+     */
+    "Unavailable": string;
+}
+
+/**
  * ContextUse — заполнение контекста модели; 0 — неизвестно.
  */
 export interface ContextUse {
@@ -144,6 +161,11 @@ export interface FileDiff {
      * диф этого файла в формате git
      */
     "Patch": string;
+
+    /**
+     * Large — диф больше MaxPatch: в Patch только заголовки, строки посчитаны.
+     */
+    "Large": boolean;
 }
 
 /**
@@ -158,6 +180,14 @@ export interface ModelChoice {
      * "" — можно выбрать; иначе причина
      */
     "Unavailable": string;
+}
+
+/**
+ * ProjectData — данные приложения о проекте: число диалогов и размер его снимков.
+ */
+export interface ProjectData {
+    "Chats": number;
+    "SnapshotBytes": number;
 }
 
 /**

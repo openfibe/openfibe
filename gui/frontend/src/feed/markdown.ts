@@ -27,7 +27,7 @@ md.renderer.rules.image = (tokens, idx) => {
 };
 
 // decodePath — путь ссылки без percent-кодировки; битую кодировку оставляет как есть.
-function decodePath(path: string): string {
+export function decodePath(path: string): string {
   try {
     return decodeURI(path);
   } catch {

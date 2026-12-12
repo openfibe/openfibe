@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": ["vite/client", "vitest/globals", "node"]
   },
-  "include": ["src", "bindings", "vite.config.ts"]
+  "include": ["src", "bindings", "vite.config.ts", "e2e"]
 }

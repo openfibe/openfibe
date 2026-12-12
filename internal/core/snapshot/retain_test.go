@@ -112,3 +112,41 @@ func TestExisting(t *testing.T) {
 		t.Errorf("Existing создал каталог: %v", err)
 	}
 }
+
+// add-gui 5.9, сценарий «Удаление данных проекта»: размер теневого репозитория и его удаление.
+func TestSizeAndRemove(t *testing.T) {
+	ctx := context.Background()
+	dir := snpProject(t)
+	root := filepath.Join(t.TempDir(), "snapshots")
+	r, err := snapshot.Open(ctx, root, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snpWrite(t, dir, "a.go", "первое", 0o644)
+	if _, err := r.Take(ctx, "refs/fibe/k/1", nil); err != nil {
+		t.Fatal(err)
+	}
+	var want int64
+	dirs, _ := filepath.Glob(filepath.Join(root, "*.git"))
+	_ = filepath.Walk(dirs[0], func(_ string, info os.FileInfo, err error) error {
+		if err == nil && info.Mode().IsRegular() {
+			want += info.Size()
+		}
+		return nil
+	})
+	if n, err := r.Size(); err != nil || n <= 0 || n != want {
+		t.Fatalf("размер: %d (ждали %d) %v", n, want, err)
+	}
+	if err := r.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := snapshot.Existing(root, dir); ok || err != nil {
+		t.Fatalf("после удаления: %v %v", ok, err)
+	}
+	if n, err := r.Size(); err != nil || n != 0 {
+		t.Errorf("размер удалённого: %d %v", n, err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("проект: %v", err)
+	}
+}

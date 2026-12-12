@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,42 @@ func (r *Repo) Prune(ctx context.Context) error {
 	defer r.mu.Unlock()
 	if err := r.bare(ctx, nil, "gc", "--prune=now", "--quiet"); err != nil {
 		return fmt.Errorf("prune snapshots: %w", err)
+	}
+	return nil
+}
+
+// Size — байты файлов теневого репозитория; нет репозитория — 0.
+func (r *Repo) Size() (int64, error) {
+	var n int64
+	err := filepath.WalkDir(r.gitDir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			n += info.Size()
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("measure snapshots: %w", err)
+	}
+	return n, nil
+}
+
+// Remove удаляет теневой репозиторий целиком; проект не трогает. Под мьютексом
+// Repo, как Prune: снимок в процессе не пишет в удаляемый каталог.
+func (r *Repo) Remove() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := os.RemoveAll(r.gitDir); err != nil {
+		return fmt.Errorf("remove snapshots: %w", err)
 	}
 	return nil
 }

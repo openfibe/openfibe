@@ -170,6 +170,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.seedPaid(report.PlanPaidCalls + report.PaidCalls)
 
 	em.start(StageJudge)
 	verdict, err := selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
@@ -182,7 +183,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		Timeout:            spec.AgentTimeout,
 		IgnoreRepoSettings: report.Sandbox != nil,
 	})
-	report.PaidCalls++
+	em.spend(&report.PaidCalls)
 	// Прерывание до ответа судьи не меняет состояние прогона (D-012): статус остаётся
 	// JUDGE_UNAVAILABLE, начатый платный вызов учтён, повторный fibe select возможен.
 	if err != nil && ctx.Err() != nil {

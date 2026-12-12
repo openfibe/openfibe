@@ -481,7 +481,7 @@ func (r *turnRun) unlockCopy() {
 func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools.Decision, error) {
 	d := r.d
 	d.mu.Lock()
-	if d.always[req.Command] {
+	if d.always[req.Command] || r.s.allowed(req.Command) {
 		d.mu.Unlock()
 		return tools.Decision{Allow: true}, nil
 	}
@@ -504,6 +504,13 @@ func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools
 	case <-ctx.Done():
 		return tools.Decision{}, ctx.Err()
 	}
+}
+
+// allowed — команда есть в списке настроек приложения (точный текст без крайних пробелов).
+func (s *Service) allowed(cmd string) bool {
+	cmd = strings.TrimSpace(cmd)
+	app, _ := s.app() // битые настройки — команд без вопроса нет
+	return slices.ContainsFunc(app.AllowedCommands, func(c string) bool { return strings.TrimSpace(c) == cmd })
 }
 
 // card записывает и показывает карточку; d.mu взят.

@@ -18,7 +18,7 @@ test("a file edit shows its diff with added and removed counts", () => {
     {
       kind: "tool", key: "k", id: "e1", name: "edit_file", input: { path: "a.go", old_string: "a0", new_string: "a1\nadded" },
       result: { text: "ok", isError: false },
-      diff: { Action: 1, Message: 1, ToolID: "e1", Tool: "edit_file", Unavailable: "", Files: [{ Path: "a.go", Added: 2, Removed: 1, Binary: false, Patch: patch }] },
+      diff: { Action: 1, Message: 1, ToolID: "e1", Tool: "edit_file", Unavailable: "", Files: [{ Path: "a.go", Added: 2, Removed: 1, Binary: false, Large: false, Patch: patch }] },
     },
   ];
   withBackend(<Feed items={items} />);
