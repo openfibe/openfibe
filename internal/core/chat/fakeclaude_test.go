@@ -34,6 +34,10 @@ type fakeStep struct {
 	Hang  bool       `json:"hang,omitempty"`  // ждать, пока не снимут
 	Exit  int        `json:"exit,omitempty"`  // выйти без итога с этим кодом
 	Error string     `json:"error,omitempty"` // итог с ошибкой
+	// Early — вызовы приходят раньше конца ответа, после них — ещё текст Tail
+	// того же ответа API (так ответ записывается по частям).
+	Early bool   `json:"early,omitempty"`
+	Tail  string `json:"tail,omitempty"`
 }
 
 type fakeCall struct {
@@ -165,9 +169,17 @@ func fakeClaude(dir string) int {
 			i++
 		}
 		// Как у claude: ответ целиком — до конца потока и до вызовов.
-		emit(`{"type":"assistant","message":{"id":%q,"model":"claude-fake","role":"assistant","content":[%s],"usage":{"input_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":1}},"session_id":%q}`, id, strings.Join(blocks, ","), session)
-		emit(`{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}}`)
-		emit(`{"type":"stream_event","event":{"type":"message_stop"}}`)
+		assistant := func(blocks []string) {
+			emit(`{"type":"assistant","message":{"id":%q,"model":"claude-fake","role":"assistant","content":[%s],"usage":{"input_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":1}},"session_id":%q}`, id, strings.Join(blocks, ","), session)
+		}
+		assistant(blocks)
+		end := func() {
+			emit(`{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}}`)
+			emit(`{"type":"stream_event","event":{"type":"message_stop"}}`)
+		}
+		if !st.Early {
+			end()
+		}
 		var results []string
 		for _, c := range st.Calls {
 			text, isErr, err := mcp.call(c)
@@ -176,6 +188,10 @@ func fakeClaude(dir string) int {
 			}
 			write(fakeLog{Call: c.ID, Result: text, IsError: isErr})
 			results = append(results, fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q}],"is_error":%t}`, c.ID, text, isErr))
+		}
+		if st.Early {
+			assistant([]string{fmt.Sprintf(`{"type":"text","text":%q}`, st.Tail)})
+			end()
 		}
 		if len(results) > 0 {
 			emit(`{"type":"user","message":{"role":"user","content":[%s]},"session_id":%q}`, strings.Join(results, ","), session)

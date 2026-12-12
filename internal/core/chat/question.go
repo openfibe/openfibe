@@ -195,15 +195,16 @@ func (s *Service) lockQuestion(ctx context.Context, id string, card int64) (*dia
 
 // Answer отвечает на карточку вопроса и продолжает ход.
 func (s *Service) Answer(ctx context.Context, id string, card int64, answers []Answer) error {
-	model, err := s.model(ctx, id)
-	if err != nil {
-		return fmt.Errorf("answer question: %w", err)
-	}
+	model, mErr := s.model(ctx, id)
 	d, c, err := s.lockQuestion(ctx, id, card)
 	if err != nil {
 		return err
 	}
 	defer d.mu.Unlock()
+	if mErr != nil && !d.waitsFor(c.ToolUseID) {
+		// Ход после ответа продолжить нечем; вызов claude, ждущий ответа, — может.
+		return fmt.Errorf("answer question: %w", mErr)
+	}
 	out, err := checkAnswers(c.Questions, answers)
 	if err != nil {
 		return err

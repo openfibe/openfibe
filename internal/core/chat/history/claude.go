@@ -9,20 +9,22 @@ import (
 
 // ClaudeLink — сессия claude, которая ведёт диалог (add-gui 6.3). Synced — последнее
 // сообщение диалога, которое эта сессия знает; Model и Prompt — профиль и отпечаток
-// системного промпта, с которыми она начата: другие значат новую сессию.
+// системного промпта, с которыми она начата: другие значат новую сессию. Reverts —
+// последний откат, убравший сообщения до её начала: пересказ их уже не содержал.
 type ClaudeLink struct {
 	SessionID string
 	ClaudeID  string
 	Model     string
 	Prompt    string
 	Synced    int64
+	Reverts   int64
 }
 
 // ClaudeLink возвращает связь диалога id; false — её нет.
 func (s *Store) ClaudeLink(ctx context.Context, id string) (ClaudeLink, bool, error) {
 	l := ClaudeLink{SessionID: id}
-	err := s.db.QueryRowContext(ctx, "SELECT claude_id, model, prompt, synced FROM claude_links WHERE session_id = ?", id).
-		Scan(&l.ClaudeID, &l.Model, &l.Prompt, &l.Synced)
+	err := s.db.QueryRowContext(ctx, "SELECT claude_id, model, prompt, synced, reverts FROM claude_links WHERE session_id = ?", id).
+		Scan(&l.ClaudeID, &l.Model, &l.Prompt, &l.Synced, &l.Reverts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ClaudeLink{}, false, nil
 	}
@@ -34,10 +36,10 @@ func (s *Store) ClaudeLink(ctx context.Context, id string) (ClaudeLink, bool, er
 
 // SetClaudeLink записывает связь диалога, заменяя прежнюю.
 func (s *Store) SetClaudeLink(ctx context.Context, l ClaudeLink) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO claude_links (session_id, claude_id, model, prompt, synced, updated_at) VALUES (?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO claude_links (session_id, claude_id, model, prompt, synced, reverts, updated_at) VALUES (?,?,?,?,?,?,?)
 		ON CONFLICT(session_id) DO UPDATE SET claude_id = excluded.claude_id, model = excluded.model, prompt = excluded.prompt,
-		synced = excluded.synced, updated_at = excluded.updated_at`,
-		l.SessionID, l.ClaudeID, l.Model, l.Prompt, l.Synced, formatTime(s.stamp()))
+		synced = excluded.synced, reverts = excluded.reverts, updated_at = excluded.updated_at`,
+		l.SessionID, l.ClaudeID, l.Model, l.Prompt, l.Synced, l.Reverts, formatTime(s.stamp()))
 	if err != nil {
 		return fmt.Errorf("write claude session of chat %s: %w", l.SessionID, err)
 	}

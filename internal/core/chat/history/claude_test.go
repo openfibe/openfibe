@@ -18,7 +18,7 @@ func TestClaudeLink(t *testing.T) {
 	if _, ok, err := s.ClaudeLink(ctx, x.ID); err != nil || ok {
 		t.Fatalf("link of a new chat: %v, %v", ok, err)
 	}
-	l := history.ClaudeLink{SessionID: x.ID, ClaudeID: "c-1", Model: "claude-sonnet", Prompt: "h1", Synced: 4}
+	l := history.ClaudeLink{SessionID: x.ID, ClaudeID: "c-1", Model: "claude-sonnet", Prompt: "h1", Synced: 4, Reverts: 2}
 	if err := s.SetClaudeLink(ctx, l); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestClaudeLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok, err := s.ClaudeLink(ctx, x.ID)
-	if err != nil || !ok || got.ClaudeID != "c-2" || got.Synced != 9 || got.Model != "claude-sonnet" || got.Prompt != "h1" {
+	if err != nil || !ok || got.ClaudeID != "c-2" || got.Synced != 9 || got.Model != "claude-sonnet" || got.Prompt != "h1" || got.Reverts != 2 {
 		t.Fatalf("link %+v, %v, %v", got, ok, err)
 	}
 	if err := s.DropClaudeLink(ctx, x.ID); err != nil {

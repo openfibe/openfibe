@@ -48,6 +48,8 @@ func clNew(t *testing.T, script fakeScript, options func(*chat.Options)) *clEnv 
 			"local":  {Kind: config.KindLocalStand, BaseURL: st.url, Model: "qwen-test"},
 			"opus":   {Kind: config.KindClaudeSub, Model: "opus", Lane: config.LanePaid},
 			"sonnet": {Kind: config.KindClaudeSub, Model: "sonnet", Lane: config.LanePaid},
+			// Стенд не отвечает: модель недоступна.
+			"down": {Kind: config.KindLocalStand, BaseURL: "http://127.0.0.1:1"},
 		}}, nil
 	}
 	e.restart()
@@ -167,6 +169,7 @@ func TestClaudeRevertStartsNewSession(t *testing.T) {
 		{step("", call("w1", "write_file", `{"path":"a.txt","content":"beta"}`)), step("One.")},
 		{step("Two.")},
 		{step("Three.")},
+		{step("Four.")},
 	}}, nil)
 	c.write("a.txt", "alpha")
 	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
@@ -188,6 +191,12 @@ func TestClaudeRevertStartsNewSession(t *testing.T) {
 	}
 	chtContains(t, "пересказ", runs[2].Stdin, "This conversation started before this session", "first", "One.", "beta", "third")
 	rvdAbsent(t, "пересказ", runs[2].Stdin, "second", "Two.")
+	// Откат был до начала новой сессии: она его не знала и продолжается.
+	rvtTurn(c.chtEnv, c.id, 4, "fourth", 0)
+	runs = c.runs()
+	if got, _ := argOf(runs[3].Args, "--resume"); got != third || runs[3].Stdin != "fourth" {
+		t.Fatalf("четвёртый запуск: %q, %q", runs[3].Args, runs[3].Stdin)
+	}
 }
 
 // Другая модель — новая сессия с пересказом.
@@ -228,6 +237,33 @@ func TestClaudeQuestionAnsweredInCall(t *testing.T) {
 }
 
 // Отказ отвечать кончает ход и сессию.
+// Ответ на карточку, которую ждёт вызов claude, не требует исправной текущей
+// модели: ход продолжает сам вызов.
+func TestClaudeCardsWithModelDown(t *testing.T) {
+	ctx := context.Background()
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("q1", "ask_user", clQuestion)), step("", call("s1", "start_swarm", swmCall)), step("Done.")},
+	}}, func(o *chat.Options) { o.Swarm = &swmEngine{} })
+	swmGit(c.chtEnv)
+	c.send(c.id, "pick")
+	p := c.card(c.id, 1)
+	c.must(c.svc.SetModel(ctx, c.id, "down"))
+	c.must(c.svc.Answer(ctx, c.id, p.ID, []chat.Answer{{Text: "blue"}}))
+	sw := c.card(c.id, 2)
+	var card chat.SwarmCard
+	c.must(json.Unmarshal(sw.Payload, &card))
+	c.must(c.svc.RejectSwarm(ctx, c.id, card.Run, "later"))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	if r, ok := c.result("s1"); !ok || !r.IsError || !strings.Contains(r.Result, "declined the swarm run: later") {
+		t.Errorf("отказ от роя для claude: %+v", r)
+	}
+	if n := len(c.runs()); n != 1 {
+		t.Errorf("запусков %d", n)
+	}
+}
+
 func TestClaudeQuestionDeclined(t *testing.T) {
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("q1", "ask_user", clQuestion)), step("never")},
@@ -331,13 +367,62 @@ func TestClaudeFailures(t *testing.T) {
 		"error": {[]fakeStep{{Error: "boom"}}, []string{"claude: boom"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := clNew(t, fakeScript{Runs: [][]fakeStep{tc.run}}, nil)
+			// Сбой после записанной правки: сессия могла её не узнать, следующий ход — новая.
+			write := step("", call("w1", "write_file", `{"path":"a.txt","content":"beta"}`))
+			c := clNew(t, fakeScript{Runs: [][]fakeStep{append([]fakeStep{write}, tc.run...), {step("ok")}}}, nil)
+			c.write("a.txt", "alpha")
 			got := rvtTurn(c.chtEnv, c.id, 1, "go", 0)
 			if got.State != history.TurnFailed {
 				t.Fatalf("ход: %+v", got)
 			}
 			chtContains(t, "причина", got.Reason, tc.want...)
+			rvtTurn(c.chtEnv, c.id, 2, "again", 0)
+			runs := c.runs()
+			if slices.Contains(runs[1].Args, "--resume") {
+				t.Fatalf("после сбоя сессия продолжена: %q", runs[1].Args)
+			}
+			chtContains(t, "пересказ", runs[1].Stdin, "go", "a.txt", "again")
 		})
+	}
+}
+
+// Приложение упало посреди хода: связь с сессией осталась, но ход не кончился
+// успешно — следующий ход начинает новую сессию.
+func TestClaudeInterruptedTurnStartsNewSession(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}}}, nil)
+	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
+	ctx := context.Background()
+	link, ok, err := c.store.ClaudeLink(ctx, c.id)
+	if err != nil || !ok {
+		t.Fatalf("связь: %v, %v", ok, err)
+	}
+	// Как после падения: ход 2 записал сообщение и остался «идущим», Recover его прервал.
+	_, err = c.store.StartTurn(ctx, c.id, "opus", true)
+	c.must(err)
+	m, err := c.store.AppendMessage(ctx, history.Message{SessionID: c.id, Turn: 2, Role: "user", Content: json.RawMessage(`"crashed"`)})
+	c.must(err)
+	link.Synced = m.ID
+	c.must(c.store.SetClaudeLink(ctx, link))
+	c.restart()
+	rvtTurn(c.chtEnv, c.id, 3, "third", 0)
+	if runs := c.runs(); slices.Contains(runs[1].Args, "--resume") {
+		t.Fatalf("после прерванного хода сессия продолжена: %q", runs[1].Args)
+	}
+}
+
+// Ответ API записан по частям (вызов пришёл раньше конца ответа): вход и шаг
+// у него посчитаны один раз.
+func TestClaudeSplitReplyCountedOnce(t *testing.T) {
+	early := fakeStep{Early: true, Tail: "after", Calls: []fakeCall{call("r1", "read_file", `{"path":"a.txt"}`)}}
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{early, step("done")}}}, nil)
+	c.write("a.txt", "alpha")
+	if got := rvtTurn(c.chtEnv, c.id, 1, "go", 0); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	chtContains(t, "история", c.transcript(c.id), "after", "done")
+	want := []chat.ModelUsage{{Model: "opus", Paid: true, Turns: 1, InputTokens: 2 * 123, OutputTokens: 2 * 9}}
+	if got := c.open(c.id).Usage.Models; !reflect.DeepEqual(got, want) {
+		t.Fatalf("учёт:\n got %+v\nwant %+v", got, want)
 	}
 }
 

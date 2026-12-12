@@ -288,8 +288,9 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 		return err
 	}
 	defer d.mu.Unlock()
-	if open && mErr != nil {
+	if open && mErr != nil && !d.waitsFor(c.ToolUseID) {
 		// Ход после подтверждения продолжить нечем: прогон ждёт, пока модель не починят.
+		// Вызов claude, ждущий ответа, продолжает ход сам — модель ему не нужна.
 		return fmt.Errorf("confirm swarm run: %w", mErr)
 	}
 	x, err := s.opts.Store.Session(ctx, id)
@@ -339,7 +340,7 @@ func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comme
 	if run.Error != "" {
 		text += ": " + run.Error
 	}
-	if mErr != nil {
+	if mErr != nil && !d.waitsFor(c.ToolUseID) {
 		// Модель недоступна: ход кончается отказом, оркестратор увидит его в истории.
 		if err := s.resolve(d, run.Card, map[string]any{"confirmed": false, "comment": run.Error}); err != nil {
 			return err

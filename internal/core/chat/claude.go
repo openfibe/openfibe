@@ -85,10 +85,18 @@ type claudeRun struct {
 	recorded map[string]int64 // tool_use в истории → его сообщение
 	answered map[string]bool  // вызовы с записанным результатом
 	usage    native.StreamUsage
-	model    string // имя модели у claude, для окна из итога
+	flushed  claudeFlushed // последний записанный ответ API
+	model    string        // имя модели у claude, для окна из итога
 	steps    int
 	limit    bool
 	result   *claudeResult
+}
+
+// claudeFlushed — записанная часть ответа API: вызов MCP, пришедший раньше конца
+// ответа, записывает его по частям, а вход и шаг у ответа один.
+type claudeFlushed struct {
+	id  string
+	out int
 }
 
 type claudeMessage struct {
@@ -243,40 +251,43 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	return r.claudeEnd(turnCtx, runCtx, resume, runErr)
 }
 
-// claudeEnd — состояние хода по итогу запуска.
+// claudeEnd — состояние хода по итогу запуска. Всё, кроме успеха, снимает связь
+// с сессией claude: она могла оборваться посреди вызова и не узнать записанного
+// после него — следующий ход начнёт новую.
 func (r *turnRun) claudeEnd(turnCtx, runCtx context.Context, resume bool, runErr error) (history.TurnState, string, error) {
+	state, reason, err := r.claudeOutcome(turnCtx, runCtx, resume, runErr)
+	if state != history.TurnDone {
+		err = errors.Join(err, r.s.opts.Store.DropClaudeLink(context.Background(), r.d.id))
+	}
+	return state, reason, err
+}
+
+func (r *turnRun) claudeOutcome(turnCtx, runCtx context.Context, resume bool, runErr error) (history.TurnState, string, error) {
 	cl := r.cl
-	ctx := context.Background()
 	cl.mu.Lock()
 	started, result, limit, failed := cl.started, cl.result, cl.limit, cl.err
 	cl.mu.Unlock()
 	if failed == nil {
 		failed = r.abort
 	}
-	if turnCtx.Err() != nil {
-		// Остановка: сессия claude могла оборваться посреди вызова — следующий ход начнёт новую.
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	switch {
+	case turnCtx.Err() != nil:
 		return history.TurnStopped, errors.Join(errStopped, r.keepPartial()).Error(), nil
-	}
-	if cause := context.Cause(runCtx); errors.Is(cause, errDeclined) {
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	case errors.Is(context.Cause(runCtx), errDeclined):
 		return history.TurnStopped, declinedText, nil
-	}
-	if failed != nil {
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	case failed != nil:
 		return history.TurnFailed, failed.Error(), nil
-	}
-	if limit {
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	case limit:
 		return history.TurnLimit, fmt.Sprintf("step limit reached (%d model replies)", r.s.opts.MaxSteps), nil
-	}
-	if !started && resume {
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	case !started && resume:
 		return "", "", errNoClaudeSession
 	}
 	// Вызов карточки claude бросил (срок вышел): ход ждёт ответа, продолжит новая сессия.
-	if open, err := r.s.opts.Store.OpenPending(ctx, r.d.id); err == nil && len(open) > 0 {
-		_ = r.s.opts.Store.DropClaudeLink(ctx, r.d.id)
+	open, err := r.s.opts.Store.OpenPending(context.Background(), r.d.id)
+	if err != nil {
+		return "", "", err
+	}
+	if len(open) > 0 {
 		return "", "", nil
 	}
 	if result == nil {
@@ -287,8 +298,7 @@ func (r *turnRun) claudeEnd(turnCtx, runCtx context.Context, resume bool, runErr
 		return history.TurnFailed, "claude stopped without a result: " + msg, nil
 	}
 	if result.isError {
-		text := firstNonEmpty(result.text, result.subtype)
-		return history.TurnFailed, "claude: " + text, nil
+		return history.TurnFailed, "claude: " + firstNonEmpty(result.text, result.subtype), nil
 	}
 	return history.TurnDone, "", nil
 }
@@ -308,16 +318,23 @@ func tail(b []byte, n int) []byte {
 }
 
 // claudePlan решает, продолжить ли сессию claude, и собирает первое сообщение.
-// Продолжается сессия того же профиля и промпта, если после известного ей места
-// в диалоге только новые сообщения человека и ничего из известного не откатили.
-// Иначе — новая сессия: прежние ходы пересказаны текстом (§6).
+// Продолжается сессия того же профиля и промпта, если ход с последним известным
+// ей сообщением кончился успешно, после него в диалоге только новые сообщения
+// человека и ничего из известного ей не откатили. Иначе — новая сессия: прежние
+// ходы пересказаны текстом (§6).
 func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool) (prompt string, link history.ClaudeLink, resume bool, err error) {
 	ctx := context.Background()
 	link, ok, err := r.s.opts.Store.ClaudeLink(ctx, r.d.id)
 	if err != nil {
 		return "", link, false, err
 	}
-	if ok && !fresh && link.Model == r.model.name && link.Prompt == fp && link.Synced > 0 && !revertedUpTo(all, link.Synced) {
+	ok = ok && !fresh && link.Model == r.model.name && link.Prompt == fp && link.Synced > 0 && !revertedSince(all, link)
+	if ok {
+		if ok, err = r.syncedDone(ctx, all, link.Synced); err != nil {
+			return "", link, false, err
+		}
+	}
+	if ok {
 		var texts []string
 		plain := true
 		for _, m := range msgs {
@@ -335,6 +352,9 @@ func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool)
 		}
 	}
 	link = history.ClaudeLink{SessionID: r.d.id, Model: r.model.name, Prompt: fp}
+	for _, m := range all { // убранное до начала сессии ей неизвестно — его откаты не в счёт
+		link.Reverts = max(link.Reverts, m.RevertedBy)
+	}
 	// Хвост — новые сообщения человека этого хода; всё до него — пересказ.
 	cut := len(msgs)
 	for cut > 0 {
@@ -368,9 +388,32 @@ func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool)
 	return text, link, false, nil
 }
 
-// revertedUpTo — откат убрал какое-то из сообщений до id включительно.
-func revertedUpTo(all []history.Message, id int64) bool {
-	return slices.ContainsFunc(all, func(m history.Message) bool { return m.ID <= id && m.RevertedBy != 0 })
+// revertedSince — откат после начала сессии link убрал какое-то из известных ей
+// сообщений. Номера откатов растут, так что более ранние — не больше link.Reverts.
+func revertedSince(all []history.Message, link history.ClaudeLink) bool {
+	return slices.ContainsFunc(all, func(m history.Message) bool {
+		return m.ID <= link.Synced && m.RevertedBy > link.Reverts
+	})
+}
+
+// syncedDone — ход с последним известным сессии сообщением кончился успешно.
+// Сбой, остановка, предел шагов или падение приложения могли оборвать сессию
+// claude посреди вызова, и она не знает записанного после него.
+func (r *turnRun) syncedDone(ctx context.Context, all []history.Message, synced int64) (bool, error) {
+	i := slices.IndexFunc(all, func(m history.Message) bool { return m.ID == synced })
+	if i < 0 {
+		return false, nil
+	}
+	turns, err := r.s.opts.Store.Turns(ctx, r.d.id)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range turns {
+		if t.Number == all[i].Turn {
+			return t.State == history.TurnDone, nil
+		}
+	}
+	return false, nil
 }
 
 // hasResult — в сообщении есть результат инструмента.
@@ -592,6 +635,17 @@ func (r *turnRun) claudeFlush() error {
 	m := history.Message{Role: "assistant", Content: mustJSON(p.blocks), Model: r.model.name,
 		InputTokens:  p.usage.InputTokens + p.usage.CacheCreationInputTokens,
 		CachedTokens: p.usage.CacheReadInputTokens, OutputTokens: p.usage.OutputTokens}
+	cl.mu.Lock()
+	part := p.id != "" && p.id == cl.flushed.id
+	if part {
+		// Продолжение уже записанного ответа: вход и шаг посчитаны с первой частью.
+		m.InputTokens, m.CachedTokens = 0, 0
+		m.OutputTokens = max(m.OutputTokens-cl.flushed.out, 0)
+		cl.flushed.out += m.OutputTokens
+	} else {
+		cl.flushed = claudeFlushed{id: p.id, out: m.OutputTokens}
+	}
+	cl.mu.Unlock()
 	m, err := r.append(m)
 	if err != nil {
 		return err
@@ -600,19 +654,31 @@ func (r *turnRun) claudeFlush() error {
 	for _, c := range callsOf(m.Content) {
 		cl.recorded[c.ID] = m.ID
 	}
-	cl.steps++
+	if !part {
+		cl.steps++
+	}
 	limit := r.s.opts.MaxSteps > 0 && cl.steps >= r.s.opts.MaxSteps && len(callsOf(m.Content)) > 0
 	cl.cond.Broadcast()
 	cl.mu.Unlock()
 	if err := r.claudeSynced(m.ID); err != nil {
 		return err
 	}
+	if part {
+		return r.claudeLimit(limit)
+	}
 	u := contextUse([]history.Message{m}, nil, r.model.name, r.model.window)
 	msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
-	if err == nil {
-		r.account(live(msgs), u)
+	if err != nil {
+		return err
 	}
+	r.account(live(msgs), u)
 	r.emitContext(u)
+	return r.claudeLimit(limit)
+}
+
+// claudeLimit снимает claude, если ответов модели набралось до предела.
+func (r *turnRun) claudeLimit(limit bool) error {
+	cl := r.cl
 	if limit {
 		cl.mu.Lock()
 		cl.limit = true

@@ -297,6 +297,7 @@ CREATE TABLE claude_links (
 	model TEXT NOT NULL,
 	prompt TEXT NOT NULL,
 	synced INTEGER NOT NULL,
+	reverts INTEGER NOT NULL DEFAULT 0,
 	updated_at TEXT NOT NULL
 );
 ALTER TABLE turns ADD COLUMN model TEXT NOT NULL DEFAULT '';
