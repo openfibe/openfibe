@@ -74,6 +74,7 @@ type State struct {
 	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
 	// и applying, applying ещё и повторить.
 	Revert *history.Revert
+	Swarm  SwarmState
 	Seq    uint64
 }
 
@@ -97,6 +98,8 @@ const (
 	EventNotice EventKind = "notice"
 	// EventRevert — откат или его отмена: сообщения и файлы могли измениться.
 	EventRevert EventKind = "revert"
+	// EventRun — прогон роя предложен или изменился.
+	EventRun EventKind = "run"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -117,6 +120,7 @@ type Event struct {
 	Notice     string
 	Agent      *AgentState
 	Revert     *history.Revert
+	Run        *history.Run
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -278,7 +282,18 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	if err != nil {
 		return history.Session{}, fmt.Errorf("create chat: %w", err)
 	}
-	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: cfg.DefaultLocal, Mode: ModeBuild})
+	// Переключатель — как у последнего изменённого диалога проекта.
+	slider := config.ModeBalanced
+	if last, err := s.opts.Store.Sessions(ctx, key, ""); err != nil {
+		return history.Session{}, fmt.Errorf("create chat: %w", err)
+	} else if len(last) > 0 && validSlider(last[0].Slider) == nil {
+		slider = last[0].Slider
+	}
+	model := cfg.DefaultLocal
+	if m, err := cfg.Mode(slider); err == nil && m.Orchestrator != "" {
+		model = m.Orchestrator
+	}
+	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: ModeBuild, Slider: slider})
 }
 
 // List возвращает диалоги проекта от недавних к давним; repo "" — всех проектов.
@@ -327,6 +342,9 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	} else if ok {
 		st.Revert = &last
 	}
+	if st.Swarm, err = s.swarmState(ctx, st.Session); err != nil {
+		return State{}, err
+	}
 	return st, nil
 }
 
@@ -343,6 +361,11 @@ func (s *Service) SetModel(ctx context.Context, id, model string) error {
 	if err := s.update(ctx, id, func(x *history.Session) { x.Model = model }); err != nil {
 		return err
 	}
+	return s.modelChanged(ctx, id)
+}
+
+// modelChanged рассылает окно и состояние оркестратора новой модели.
+func (s *Service) modelChanged(ctx context.Context, id string) error {
 	// У другой модели и окно, и учёт свои.
 	st, err := s.Open(ctx, id)
 	if err != nil {
@@ -368,9 +391,34 @@ func (s *Service) SetMode(ctx context.Context, id, mode string) error {
 	return s.update(ctx, id, func(x *history.Session) { x.Mode = mode })
 }
 
-// SetSlider записывает положение переключателя роя.
+// SetSlider записывает положение переключателя роя; оркестратор режима, если
+// он задан, становится моделью диалога со следующего хода.
 func (s *Service) SetSlider(ctx context.Context, id, slider string) error {
-	return s.update(ctx, id, func(x *history.Session) { x.Slider = slider })
+	if err := validSlider(slider); err != nil {
+		return fmt.Errorf("set swarm slider: %w", err)
+	}
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	cfg, err := s.opts.Config(x.Repo)
+	if err != nil {
+		return fmt.Errorf("set swarm slider: %w", err)
+	}
+	m, err := cfg.Mode(slider)
+	if err != nil {
+		return fmt.Errorf("set swarm slider: %w", err)
+	}
+	model := m.Orchestrator
+	if err := s.update(ctx, id, func(x *history.Session) {
+		x.Slider = slider
+		if model != "" {
+			x.Model = model
+		}
+	}); err != nil || model == "" || model == x.Model {
+		return err
+	}
+	return s.modelChanged(ctx, id)
 }
 
 // SetDraft записывает ненабранное до конца сообщение.

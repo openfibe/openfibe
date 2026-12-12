@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 3 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions
+const SchemaVersion = 4 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -250,6 +250,30 @@ CREATE TABLE reverts (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX idx_reverts_session ON reverts(session_id);
+`, `
+CREATE TABLE runs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	card INTEGER NOT NULL,
+	task TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	slider TEXT NOT NULL,
+	base TEXT NOT NULL,
+	dirty TEXT NOT NULL,
+	state TEXT NOT NULL,
+	task_id TEXT NOT NULL,
+	status TEXT NOT NULL,
+	run_dir TEXT NOT NULL,
+	error TEXT NOT NULL,
+	paid_calls INTEGER NOT NULL,
+	noted INTEGER NOT NULL,
+	created_at TEXT NOT NULL,
+	queued_at TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL
+);
+CREATE INDEX idx_runs_session ON runs(session_id);
+CREATE INDEX idx_runs_state ON runs(state);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -621,7 +645,7 @@ func finish(ctx context.Context, tx *sql.Tx, sessionID string, number int, state
 
 // Recover вызывается один раз при запуске: ходы, оборванные вместе с приложением,
 // становятся прерванными. Ход с открытым вопросом или карточкой роя ждёт человека
-// и остаётся идущим.
+// и остаётся идущим. Прогон роя сам не продолжается (recoverRuns).
 func (s *Store) Recover(ctx context.Context) (int, error) {
 	count := 0
 	err := s.tx(ctx, "recover chat turns", func(tx *sql.Tx) error {
@@ -651,8 +675,10 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 		}
 		count = len(broken)
 		// Агент не переживает приложение, даже если его ход ждёт человека.
-		_, err = tx.ExecContext(ctx, "UPDATE agents SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at)
-		return err
+		if _, err := tx.ExecContext(ctx, "UPDATE agents SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at); err != nil {
+			return err
+		}
+		return recoverRuns(ctx, tx, at)
 	})
 	if err != nil {
 		return 0, err

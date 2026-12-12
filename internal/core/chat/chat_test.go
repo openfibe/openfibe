@@ -766,13 +766,13 @@ func TestChatSettersAndDelete(t *testing.T) {
 	id := e.create()
 	e.must(e.svc.SetTitle(ctx, id, "имя"))
 	e.must(e.svc.SetDraft(ctx, id, "черновик"))
-	e.must(e.svc.SetSlider(ctx, id, "power"))
+	e.must(e.svc.SetSlider(ctx, id, "quality"))
 	e.must(e.svc.SetModel(ctx, id, "other"))
 	if err := e.svc.SetTitle(ctx, id, " "); err == nil {
 		t.Error("пустое название принято")
 	}
 	ev := e.wait(id, 4, "событие настройки", func(ev chat.Event) bool { return ev.Kind == chat.EventSession })
-	if s := ev.Session; s.Title != "имя" || s.Draft != "черновик" || s.Slider != "power" || s.Model != "other" || s.Mode != chat.ModeBuild {
+	if s := ev.Session; s.Title != "имя" || s.Draft != "черновик" || s.Slider != "quality" || s.Model != "other" || s.Mode != chat.ModeBuild {
 		t.Errorf("настройки: %+v", s)
 	}
 	if list, err := e.svc.List(ctx, e.root, "ИМ"); err != nil || len(list) != 1 || list[0].ID != id {

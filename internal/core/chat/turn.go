@@ -46,6 +46,7 @@ type turnModel struct {
 	skills  []executor.SkillRef
 	rules   string // AGENTS.md
 	scout   scout  // кому поручать поиск
+	swarm   string // почему рой не предложить; "" — start_swarm объявлен
 }
 
 // turnRun — один запуск цикла хода.
@@ -105,6 +106,10 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
 	}
 	m.scout = scoutOf(cfg)
+	m.swarm = "start_swarm is not available in Plan mode: the user has to switch the chat to Build"
+	if m.mode != ModePlan {
+		m.swarm = swarmUnavailable(ctx, x.Repo)
+	}
 	m.window = s.window(ctx, p)
 	return m, nil
 }
@@ -308,6 +313,9 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		specs = append(specs, exploreSpec)
 	}
 	specs = append(specs, askUserSpec)
+	if r.model.swarm == "" {
+		specs = append(specs, startSwarmSpec)
+	}
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
@@ -410,6 +418,11 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 	switch c.Name {
 	case "ask_user":
 		if err := r.question(c); err != nil {
+			return tools.Result{Content: err.Error(), IsError: true}, false
+		}
+		return tools.Result{}, true
+	case "start_swarm":
+		if err := r.startSwarm(c); err != nil {
 			return tools.Result{Content: err.Error(), IsError: true}, false
 		}
 		return tools.Result{}, true

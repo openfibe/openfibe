@@ -474,6 +474,41 @@ func (s *Service) Unrevert(ctx, id string, overwrite []string) (RevertResult, er
 
 **Применение:** `git diff --binary <base>..fibe/<id>`, проверка `git apply --check`, затем `git apply` без `--index`, под мьютексом рабочей копии и со снимками, как любое действие.
 
+### 8.1. Прогоны роя в `chat` (задачи 3.2–3.4)
+
+**Карточка — как вопрос.** `start_swarm {task, reason}` есть только в `Build` и только при отслеживаемом `go.mod` проекта; в `Plan` вызов отклоняется с причиной. Годный вызов записывает прогон в состоянии `proposed` и карточку `swarm` с его номером, цикл кончается, ход остаётся `running` — как у `ask_user`, поэтому карточка переживает перезапуск (`Recover` её уже не трогает). `ConfirmSwarm` пишет `tool_result` «прогон N подтверждён и стоит в очереди, итог придёт отдельным сообщением» и продолжает ход; `RejectSwarm` — `tool_result` с ошибкой и пояснением и тоже продолжает. Ждать сам прогон внутри хода нельзя: он идёт десятки минут.
+
+**Кнопка** (`ProposeSwarm`) пишет прогон `proposed` без карточки и без хода модели. Дальше путь общий.
+
+```go
+// history, шаг схемы 4
+CREATE TABLE runs (id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions ON DELETE CASCADE,
+	card INTEGER NOT NULL DEFAULT 0, task, reason, slider, base TEXT, dirty TEXT /* JSON */, state TEXT,
+	task_id, status, run_dir, error TEXT, paid_calls INTEGER, noted INTEGER, created_at, started_at, ended_at TEXT)
+type RunState string // proposed, rejected, queued, running, finished, failed, interrupted
+type Run struct { ID int64; SessionID string; Card int64; Task, Reason, Slider, Base string; Dirty []string
+	State RunState; TaskID, Status, RunDir, Error string; PaidCalls int; Noted bool; CreatedAt, StartedAt, EndedAt time.Time }
+func (s *Store) AddRun(ctx, Run) (Run, error)
+func (s *Store) Runs(ctx, sessionID string) ([]Run, error)
+func (s *Store) UpdateRun(ctx, Run) error
+// Recover: queued → proposed (подтверждение заново), running → interrupted
+
+// chat
+type SwarmCard struct { ToolUseID string; Run int64 }
+type SwarmState struct { Slider string; Ceilings map[string]int; Unavailable string; Runs []history.Run }
+State.Swarm SwarmState
+func (s *Service) ProposeSwarm(ctx, id, task string) (history.Run, error)
+func (s *Service) EditSwarm(ctx, id string, run int64, task, slider string) error
+func (s *Service) ConfirmSwarm(ctx, id string, run int64) error // HEAD ≠ base → ErrBaseMoved, base обновлён, ждёт снова
+func (s *Service) RejectSwarm(ctx, id string, run int64, comment string) error
+```
+
+**Переключатель.** `SetSlider` принимает `cheap`, `balanced`, `quality`; если режиму задан `orchestrator`, меняет и модель диалога — действует со следующего хода, как `SetModel`. Новый диалог берёт положение последнего изменённого диалога проекта, первый — `balanced`. `Ceilings` — потолок `fibe do` каждого режима (`Mode.MaxPaidCalls`). Прогон получает положение диалога в момент предложения; карточка его меняет, идущий прогон — нет.
+
+**Перед подтверждением** прогон знает `base` (`HEAD` проекта) и `dirty` — отслеживаемые изменённые и неотслеживаемые файлы (`git status --porcelain`): рой начнёт с коммита без них. `Unavailable` непуст, когда `go.mod` проекта не отслеживается: кнопка и инструмент отказывают с этой причиной. Исполнитель роя до подтверждения не вызывается.
+
+**Сделано (3.2).** `history` схема 4 — таблица `runs` и `queued_at` (порядок очереди); `UpdateRun` пишет карточку, только пока её нет: прогон записывается раньше карточки. `turnModel.swarm` — причина, по которой `start_swarm` не объявлен. Событие `EventRun` несёт прогон при каждом изменении; `State.Swarm` собирает `Open`.
+
 ### 9. Режимы и настройки
 
 ```yaml
