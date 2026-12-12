@@ -22,6 +22,7 @@ export type ChatEventKind =
   | "queue"
   | "deleted"
   | "context"
+  | "usage"
   | "compaction"
   | "agent"
   | "notice"
@@ -45,6 +46,7 @@ export interface ChatEvent {
   Queue?: chat.Queued[] | null;
   Context?: chat.ContextUse | null;
   Compaction?: history.Compaction | null;
+  Usage?: chat.Usage | null;
   Notice?: string;
   Agent?: chat.AgentState | null;
   Revert?: history.Revert | null;

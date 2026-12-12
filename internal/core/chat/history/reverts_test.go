@@ -217,7 +217,7 @@ func TestSchemaTwoGetsReverts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE claude_links; DROP TABLE ui_state; DROP TABLE runs; DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; ALTER TABLE compactions DROP COLUMN reverted_by; PRAGMA user_version = 2"); err != nil {
+	if _, err := db.Exec("DROP TABLE claude_links; ALTER TABLE turns DROP COLUMN model; ALTER TABLE turns DROP COLUMN paid; ALTER TABLE compactions DROP COLUMN model; ALTER TABLE compactions DROP COLUMN paid; ALTER TABLE compactions DROP COLUMN manual; ALTER TABLE compactions DROP COLUMN input_tokens; ALTER TABLE compactions DROP COLUMN output_tokens; DROP TABLE ui_state; DROP TABLE runs; DROP TABLE actions; DROP TABLE reverts; ALTER TABLE messages DROP COLUMN reverted_by; ALTER TABLE compactions DROP COLUMN reverted_by; PRAGMA user_version = 2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

@@ -888,3 +888,32 @@ func (w *lineWriter) close() {
 	}
 	w.buf = nil
 }
+
+// claudeSummary — сводка диалога моделью claude без инструментов (сжатие, 6.4).
+func (r *turnRun) claudeSummary(text string) (string, native.StreamUsage, error) {
+	model := r.model.profile.Model
+	if model == "" {
+		model = "sonnet"
+	}
+	var out bytes.Buffer
+	env := append(os.Environ(), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	res, err := proc.RunStream(r.ctx, r.model.repo, env, []byte(text), proc.DefaultGracePeriod, &out,
+		r.s.claudeBinary(r.model.profile), "-p", "--model", model, "--tools", "", "--strict-mcp-config",
+		"--setting-sources", "", "--system-prompt", summaryPrompt, "--output-format", "json")
+	var got struct {
+		IsError bool               `json:"is_error"`
+		Result  string             `json:"result"`
+		Usage   native.StreamUsage `json:"usage"`
+	}
+	if jErr := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &got); jErr != nil {
+		msg := strings.TrimSpace(string(tail(res.Stderr, 2000)))
+		if err != nil {
+			return "", native.StreamUsage{}, fmt.Errorf("claude: %w: %s", err, msg)
+		}
+		return "", native.StreamUsage{}, fmt.Errorf("claude returned no result: %s", msg)
+	}
+	if got.IsError {
+		return "", got.Usage, fmt.Errorf("claude: %s", got.Result)
+	}
+	return got.Result, got.Usage, nil
+}

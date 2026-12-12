@@ -63,7 +63,8 @@ type turnRun struct {
 	copy  chan struct{}
 	held  bool  // замок рабочей копии взят этим циклом
 	abort error // ход нельзя продолжать: снимок после действия не записан
-	cl    *claudeRun // запуск claude; nil — ход ведёт локальная модель
+	cl     *claudeRun // запуск claude; nil — ход ведёт локальная модель
+	manual bool       // сжатие по кнопке (Compact), а не внутри хода
 }
 
 // model читает диалог и его профиль модели.
@@ -142,7 +143,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		msgs = slices.Clone(msgs)
 		msgs[0] = withText(msgs[0], results)
 	}
-	turn, err := s.opts.Store.StartTurn(ctx, d.id)
+	turn, err := s.opts.Store.StartTurn(ctx, d.id, model.name, model.profile.Lane == config.LanePaid)
 	if err != nil {
 		return err
 	}
@@ -153,6 +154,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	s.emit(d, Event{Kind: EventTurn, Turn: &turn})
+	s.emitUsage(d)
 	if len(d.queue) > 0 {
 		d.queue = nil
 		s.emit(d, Event{Kind: EventQueue})
@@ -252,6 +254,9 @@ func (s *Service) append(d *dialog, m history.Message) (history.Message, error) 
 		d.partial = nil
 	}
 	s.emit(d, Event{Kind: EventMessage, Message: &m})
+	if m.Role == "assistant" {
+		s.emitUsage(d)
+	}
 	return m, nil
 }
 

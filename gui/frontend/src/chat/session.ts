@@ -12,6 +12,7 @@ export interface SessionView {
   context: chat.ContextUse;
   compactions: history.Compaction[];
   agents: chat.AgentState[];
+  usage: chat.Usage;
   revert: history.Revert | null;
   swarm: chat.SwarmState;
   notices: string[];
@@ -32,6 +33,7 @@ export function fromState(st: chat.State): SessionView {
     context: st.Context,
     compactions: st.Compactions ?? [],
     agents: st.Agents ?? [],
+    usage: { PaidTurns: st.Usage?.PaidTurns ?? 0, Models: st.Usage?.Models ?? [] },
     revert: st.Revert,
     swarm: st.Swarm,
     notices: [],
@@ -130,6 +132,9 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       break;
     case "context":
       if (ev.Context) next.context = ev.Context;
+      break;
+    case "usage":
+      if (ev.Usage) next.usage = { PaidTurns: ev.Usage.PaidTurns, Models: ev.Usage.Models ?? [] };
       break;
     case "agent":
       if (ev.Agent) {

@@ -106,6 +106,16 @@ func fakeClaude(dir string) int {
 			return 1
 		}
 	}
+	if flag("--output-format") == "json" {
+		// Сводка для сжатия: без MCP, один итог JSON; текст — первый шаг запуска.
+		write(fakeLog{Args: args, Stdin: string(stdin)})
+		text := ""
+		if run < len(script.Runs) && len(script.Runs[run]) > 0 {
+			text = script.Runs[run][0].Text
+		}
+		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"result":%q,"usage":{"input_tokens":40,"cache_read_input_tokens":8,"cache_creation_input_tokens":2,"output_tokens":6}}`+"\n", text)
+		return 0
+	}
 	mcp, err := fakeConnect(flag("--mcp-config"))
 	if err != nil {
 		write(fakeLog{Args: args, Stdin: string(stdin)})

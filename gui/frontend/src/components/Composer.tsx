@@ -115,6 +115,8 @@ function ContextMeter({ view, running, onError }: { view: SessionView; running: 
   const u = view.context;
   const info = contextInfo(u);
   const compactions = view.compactions.filter((c) => !c.RevertedBy).length;
+  const paid = view.agents[0]?.Paid ?? false;
+  const models = view.usage.Models ?? [];
   return (
     <div className="context">
       <button type="button" aria-expanded={open} aria-label={info.known ? `Context: ${info.label}` : info.label} onClick={() => setOpen(!open)}>
@@ -138,10 +140,29 @@ function ContextMeter({ view, running, onError }: { view: SessionView; running: 
             <dd>{u?.Threshold > 0 ? formatTokens(u.Threshold) : "unknown"}</dd>
             <dt>Compactions</dt>
             <dd>{compactions}</dd>
+            <dt>Paid turns</dt>
+            <dd>{view.usage.PaidTurns}</dd>
           </dl>
+          {models.length > 0 && (
+            <ul className="usage" aria-label="Tokens by model">
+              {models.map((m) => (
+                <li key={m.Model}>
+                  {m.Model}
+                  {m.Paid && (
+                    <>
+                      {" "}
+                      <span className="paid">paid</span>
+                    </>
+                  )}
+                  : {formatTokens(m.InputTokens)} in / {formatTokens(m.OutputTokens)} out
+                </li>
+              ))}
+            </ul>
+          )}
           <button type="button" disabled={running || u?.Compacting} onClick={() => backend.chat.Compact(view.session.ID).catch(onError)}>
             Compact now
           </button>
+          {paid && <p className="context-note">Compacting with a paid model counts as a paid turn.</p>}
         </div>
       )}
     </div>

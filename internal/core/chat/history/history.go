@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 6 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links
+const SchemaVersion = 6 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -75,6 +75,8 @@ type Turn struct {
 	Reason    string
 	StartedAt time.Time
 	EndedAt   time.Time
+	Model     string // профиль, с которым ход начался; "" — до схемы 6
+	Paid      bool   // профиль платный
 }
 
 // Message — сообщение; Content — строка или массив блоков, как у модели.
@@ -121,6 +123,13 @@ type Compaction struct {
 	CreatedAt time.Time
 	// RevertedBy — откат диалога к сообщению не позже UpTo: сжатие содержит убранное.
 	RevertedBy int64
+	// Model, Paid — кто сделал сводку; "" — сводки не было или до схемы 6.
+	Model string
+	Paid  bool
+	// Manual — сжатие по кнопке, а не внутри хода: платное считается ходом.
+	Manual       bool
+	InputTokens  int // вход сводки вместе с кэшем
+	OutputTokens int
 }
 
 // Store — открытое хранилище; методы можно звать из разных горутин.
@@ -290,6 +299,13 @@ CREATE TABLE claude_links (
 	synced INTEGER NOT NULL,
 	updated_at TEXT NOT NULL
 );
+ALTER TABLE turns ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE turns ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compactions ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE compactions ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compactions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compactions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -481,8 +497,8 @@ func (s *Store) ForkSession(ctx context.Context, from string, before int64, in S
 			return err
 		}
 		const kept = "FROM messages WHERE session_id = ? AND id < ? AND reverted_by = 0"
-		if _, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at)
-			SELECT ?, number, state, reason, started_at, ended_at FROM turns
+		if _, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at, model, paid)
+			SELECT ?, number, state, reason, started_at, ended_at, model, paid FROM turns
 			WHERE session_id = ? AND number IN (SELECT turn `+kept+`)`, in.ID, from, from, before); err != nil {
 			return err
 		}
@@ -612,8 +628,8 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 }
 
 // StartTurn начинает следующий ход диалога.
-func (s *Store) StartTurn(ctx context.Context, sessionID string) (Turn, error) {
-	t := Turn{SessionID: sessionID, State: TurnRunning, StartedAt: s.stamp()}
+func (s *Store) StartTurn(ctx context.Context, sessionID, model string, paid bool) (Turn, error) {
+	t := Turn{SessionID: sessionID, State: TurnRunning, StartedAt: s.stamp(), Model: model, Paid: paid}
 	err := s.tx(ctx, "start chat turn", func(tx *sql.Tx) error {
 		if err := touch(ctx, tx, sessionID, t.StartedAt); err != nil {
 			return err
@@ -626,8 +642,8 @@ func (s *Store) StartTurn(ctx context.Context, sessionID string) (Turn, error) {
 		if running > 0 {
 			return ErrTurnRunning
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at)
-			VALUES (?,?,?,'',?,'')`, sessionID, t.Number, t.State, formatTime(t.StartedAt))
+		_, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at, model, paid)
+			VALUES (?,?,?,'',?,'',?,?)`, sessionID, t.Number, t.State, formatTime(t.StartedAt), model, paid)
 		return err
 	})
 	if err != nil {
@@ -710,7 +726,7 @@ func (s *Store) Turns(ctx context.Context, sessionID string) ([]Turn, error) {
 	return collect(ctx, s.db, "read chat turns", func(scan func(...any) error) (Turn, error) {
 		var t Turn
 		var started, ended string
-		err := scan(&t.SessionID, &t.Number, &t.State, &t.Reason, &started, &ended)
+		err := scan(&t.SessionID, &t.Number, &t.State, &t.Reason, &started, &ended, &t.Model, &t.Paid)
 		if err != nil {
 			return Turn{}, err
 		}
@@ -719,7 +735,7 @@ func (s *Store) Turns(ctx context.Context, sessionID string) ([]Turn, error) {
 		}
 		t.EndedAt, err = parseTime(ended)
 		return t, err
-	}, `SELECT session_id, number, state, reason, started_at, ended_at FROM turns
+	}, `SELECT session_id, number, state, reason, started_at, ended_at, model, paid FROM turns
 		WHERE session_id = ? ORDER BY number`, sessionID)
 }
 
@@ -892,8 +908,8 @@ func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, er
 		if err := exists(ctx, tx, "SELECT 1 FROM messages WHERE id = ? AND session_id = ?", c.UpTo, c.SessionID); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, "INSERT INTO compactions (session_id, up_to, content, created_at) VALUES (?,?,?,?)",
-			c.SessionID, c.UpTo, string(c.Content), formatTime(c.CreatedAt))
+		res, err := tx.ExecContext(ctx, `INSERT INTO compactions (session_id, up_to, content, created_at, model, paid, manual, input_tokens, output_tokens)
+			VALUES (?,?,?,?,?,?,?,?,?)`, c.SessionID, c.UpTo, string(c.Content), formatTime(c.CreatedAt), c.Model, c.Paid, c.Manual, c.InputTokens, c.OutputTokens)
 		if err != nil {
 			return err
 		}
@@ -909,7 +925,7 @@ func (s *Store) AddCompaction(ctx context.Context, c Compaction) (Compaction, er
 func scanCompaction(scan func(...any) error) (Compaction, error) {
 	var c Compaction
 	var content, created string
-	err := scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created, &c.RevertedBy)
+	err := scan(&c.ID, &c.SessionID, &c.UpTo, &content, &created, &c.RevertedBy, &c.Model, &c.Paid, &c.Manual, &c.InputTokens, &c.OutputTokens)
 	if err != nil {
 		return Compaction{}, err
 	}
@@ -918,7 +934,8 @@ func scanCompaction(scan func(...any) error) (Compaction, error) {
 	return c, err
 }
 
-const selectCompactions = `SELECT id, session_id, up_to, content, created_at, reverted_by FROM compactions WHERE session_id = ? `
+const selectCompactions = `SELECT id, session_id, up_to, content, created_at, reverted_by, model, paid, manual, input_tokens, output_tokens
+	FROM compactions WHERE session_id = ? `
 
 // LastCompaction возвращает последнее сжатие диалога; false — сжатий не было.
 func (s *Store) LastCompaction(ctx context.Context, sessionID string) (Compaction, bool, error) {

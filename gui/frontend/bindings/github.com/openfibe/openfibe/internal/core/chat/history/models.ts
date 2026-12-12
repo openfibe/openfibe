@@ -19,6 +19,23 @@ export interface Compaction {
      * RevertedBy — откат диалога к сообщению не позже UpTo: сжатие содержит убранное.
      */
     "RevertedBy": number;
+
+    /**
+     * Model, Paid — кто сделал сводку; "" — сводки не было или до схемы 6.
+     */
+    "Model": string;
+    "Paid": boolean;
+
+    /**
+     * Manual — сжатие по кнопке, а не внутри хода: платное считается ходом.
+     */
+    "Manual": boolean;
+
+    /**
+     * вход сводки вместе с кэшем
+     */
+    "InputTokens": number;
+    "OutputTokens": number;
 }
 
 /**
@@ -271,6 +288,16 @@ export interface Turn {
     "Reason": string;
     "StartedAt": string;
     "EndedAt": string;
+
+    /**
+     * профиль, с которым ход начался; "" — до схемы 6
+     */
+    "Model": string;
+
+    /**
+     * профиль платный
+     */
+    "Paid": boolean;
 }
 
 /**

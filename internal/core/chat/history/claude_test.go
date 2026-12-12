@@ -3,6 +3,7 @@ package history_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -78,7 +79,7 @@ func TestClaudeLinkMigratesFromV5(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE claude_links; PRAGMA user_version = 5"); err != nil {
+	if _, err := db.Exec("DROP TABLE claude_links; ALTER TABLE turns DROP COLUMN model; ALTER TABLE turns DROP COLUMN paid; ALTER TABLE compactions DROP COLUMN model; ALTER TABLE compactions DROP COLUMN paid; ALTER TABLE compactions DROP COLUMN manual; ALTER TABLE compactions DROP COLUMN input_tokens; ALTER TABLE compactions DROP COLUMN output_tokens; PRAGMA user_version = 5"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -87,5 +88,40 @@ func TestClaudeLinkMigratesFromV5(t *testing.T) {
 	s = hstOpen(t, path)
 	if err := s.SetClaudeLink(context.Background(), history.ClaudeLink{SessionID: x.ID, ClaudeID: "c"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Ход помнит профиль и платность, сжатие — кто его сделал и сколько стоило (6.4).
+func TestTurnAndCompactionAccounting(t *testing.T) {
+	ctx := context.Background()
+	s := hstOpen(t, filepath.Join(t.TempDir(), "sessions.db"))
+	x := hstSession(t, s, history.Session{Title: "paid"})
+	turn, err := s.StartTurn(ctx, x.ID, "opus", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hstSay(t, s, x.ID, turn.Number, "user", `"hi"`)
+	_, err = s.AddCompaction(ctx, history.Compaction{SessionID: x.ID, UpTo: m.ID, Content: json.RawMessage(`[]`),
+		Model: "opus", Paid: true, Manual: true, InputTokens: 120, OutputTokens: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := s.Turns(ctx, x.ID)
+	if err != nil || len(turns) != 1 || turns[0].Model != "opus" || !turns[0].Paid {
+		t.Fatalf("ходы: %+v, %v", turns, err)
+	}
+	all, err := s.Compactions(ctx, x.ID)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("сжатия: %+v, %v", all, err)
+	}
+	if got := all[0]; got.Model != "opus" || !got.Paid || !got.Manual || got.InputTokens != 120 || got.OutputTokens != 30 {
+		t.Errorf("сжатие: %+v", got)
+	}
+	f, err := s.ForkSession(ctx, x.ID, 1<<40, history.Session{Repo: x.Repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turns, err := s.Turns(ctx, f.ID); err != nil || len(turns) != 1 || turns[0].Model != "opus" || !turns[0].Paid {
+		t.Errorf("ходы ответвления: %+v, %v", turns, err)
 	}
 }

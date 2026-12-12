@@ -64,7 +64,7 @@ func hstSession(t *testing.T, s *history.Store, in history.Session) history.Sess
 
 func hstTurn(t *testing.T, s *history.Store, id string) int {
 	t.Helper()
-	turn, err := s.StartTurn(context.Background(), id)
+	turn, err := s.StartTurn(context.Background(), id, "", false)
 	if err != nil {
 		t.Fatalf("StartTurn: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestHistoryNotFound(t *testing.T) {
 	a := hstSession(t, s, history.Session{})
 	text := json.RawMessage(`"x"`)
 	_, errGet := s.Session(ctx, "no")
-	_, errTurn := s.StartTurn(ctx, "no")
+	_, errTurn := s.StartTurn(ctx, "no", "", false)
 	_, errMsg := s.AppendMessage(ctx, history.Message{SessionID: "no", Turn: 1, Role: "user", Content: text})
 	_, errMsgTurn := s.AppendMessage(ctx, history.Message{SessionID: a.ID, Turn: 7, Role: "user", Content: text})
 	_, errPend := s.AddPending(ctx, history.Pending{SessionID: a.ID, Turn: 7, Kind: history.PendingQuestion, Payload: text})
@@ -502,7 +502,7 @@ func TestHistoryTurnRules(t *testing.T) {
 	a := hstSession(t, s, history.Session{})
 	b := hstSession(t, s, history.Session{})
 	n := hstTurn(t, s, a.ID)
-	if _, err := s.StartTurn(ctx, a.ID); !errors.Is(err, history.ErrTurnRunning) {
+	if _, err := s.StartTurn(ctx, a.ID, "", false); !errors.Is(err, history.ErrTurnRunning) {
 		t.Fatalf("второй ход: %v", err)
 	}
 	if hstTurn(t, s, b.ID) != 1 {

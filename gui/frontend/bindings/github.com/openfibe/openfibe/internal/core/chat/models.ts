@@ -183,6 +183,25 @@ export interface ModelChoice {
 }
 
 /**
+ * ModelUsage — расход одной модели диалога: оркестратора, сводок и субагентов.
+ */
+export interface ModelUsage {
+    "Model": string;
+    "Paid": boolean;
+
+    /**
+     * ходы и сжатия по кнопке
+     */
+    "Turns": number;
+
+    /**
+     * вход вместе с кэшем
+     */
+    "InputTokens": number;
+    "OutputTokens": number;
+}
+
+/**
  * ProjectData — данные приложения о проекте: число диалогов и размер его снимков.
  */
 export interface ProjectData {
@@ -297,6 +316,11 @@ export interface State {
     "Agents": AgentState[] | null;
 
     /**
+     * платные ходы и токены по моделям
+     */
+    "Usage": Usage;
+
+    /**
      * Revert — последний откат диалога; nil — откатов не было. Отменить можно done
      * и applying, applying ещё и повторить.
      */
@@ -326,4 +350,17 @@ export interface SwarmState {
      * Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
      */
     "Progress": RunProgress | null;
+}
+
+/**
+ * Usage — расход диалога (add-gui 6.4): ходы платных моделей и токены каждой модели.
+ * Токены убранных откатом сообщений в счёте: они уже потрачены.
+ */
+export interface Usage {
+    "PaidTurns": number;
+
+    /**
+     * в порядке первого появления
+     */
+    "Models": ModelUsage[] | null;
 }

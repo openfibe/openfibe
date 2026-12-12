@@ -237,6 +237,31 @@ test("far from the threshold there is no warning, and compaction waits for the t
   expect((screen.getByRole("button", { name: "Compact now" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+// Сценарий «Счёт платных ходов»: подробности контекста — платные ходы и токены каждой модели.
+test("context details show paid turns and tokens by model", async () => {
+  show(view({
+    Agents: [{ ID: 0, Model: "opus", Paid: true } as never],
+    Usage: { PaidTurns: 2, Models: [
+      { Model: "local", Paid: false, Turns: 3, InputTokens: 51000, OutputTokens: 2100 },
+      { Model: "opus", Paid: true, Turns: 2, InputTokens: 246, OutputTokens: 18 },
+    ] },
+  }));
+  await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));
+  const details = screen.getByRole("dialog", { name: "Context details" });
+  expect(details.textContent).toContain("Paid turns2");
+  const rows = within(screen.getByRole("list", { name: "Tokens by model" })).getAllByRole("listitem").map((li) => li.textContent);
+  expect(rows).toEqual(["local: 51,000 in / 2,100 out", "opus paid: 246 in / 18 out"]);
+  expect(details.textContent).toContain("Compacting with a paid model counts as a paid turn.");
+});
+
+test("a free model has no paid note under Compact now", async () => {
+  show(view());
+  await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));
+  expect(screen.getByRole("dialog", { name: "Context details" }).textContent).toContain("Paid turns0");
+  expect(screen.queryByText(/counts as a paid turn/)).toBeNull();
+  expect(screen.queryByRole("list", { name: "Tokens by model" })).toBeNull();
+});
+
 test("an unknown context is not shown as zero", () => {
   show(view());
   expect(screen.getByRole("button", { name: "Context: unknown" })).toBeTruthy();

@@ -3,8 +3,10 @@ package chat_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -366,4 +368,48 @@ func TestClaudeMissing(t *testing.T) {
 			t.Errorf("модель %+v", m)
 		}
 	}
+}
+
+// Сценарий «Счёт платных ходов»: три хода локальной модели, два хода Claude и
+// сжатие Claude по кнопке — три платных хода и токены каждой модели отдельно.
+func TestClaudeUsage(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}, {step("SUMMARY of the chat")}, {step("Three.")}}}, nil)
+	ctx := context.Background()
+	c.must(c.svc.SetModel(ctx, c.id, "local"))
+	for i := 1; i <= 3; i++ {
+		rvtTurn(c.chtEnv, c.id, i, fmt.Sprintf("local %d", i), 0)
+	}
+	c.must(c.svc.SetModel(ctx, c.id, "opus"))
+	rvtTurn(c.chtEnv, c.id, 4, "claude 1", 0)
+	rvtTurn(c.chtEnv, c.id, 5, "claude 2", 0)
+	want := chat.Usage{PaidTurns: 2, Models: []chat.ModelUsage{
+		{Model: "local", Turns: 3, InputTokens: 3 * 17, OutputTokens: 3 * 7},
+		{Model: "opus", Paid: true, Turns: 2, InputTokens: 2 * 123, OutputTokens: 2 * 9},
+	}}
+	if got := c.open(c.id).Usage; !reflect.DeepEqual(got, want) {
+		t.Fatalf("учёт:\n got %+v\nwant %+v", got, want)
+	}
+	c.wait(c.id, 1, "событие учёта", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventUsage && ev.Usage.PaidTurns == 2
+	})
+
+	c.must(c.svc.Compact(ctx, c.id))
+	runs := c.runs()
+	if f, _ := argOf(runs[2].Args, "--output-format"); f != "json" || slices.Contains(runs[2].Args, "--mcp-config") {
+		t.Fatalf("сводка: %q", runs[2].Args)
+	}
+	want.PaidTurns = 3
+	want.Models[1].Turns = 3
+	want.Models[1].InputTokens += 50
+	want.Models[1].OutputTokens += 6
+	if got := c.open(c.id).Usage; !reflect.DeepEqual(got, want) {
+		t.Fatalf("учёт после сжатия:\n got %+v\nwant %+v", got, want)
+	}
+	// Следующий ход — новая сессия с пересказом от сводки.
+	rvtTurn(c.chtEnv, c.id, 6, "claude 3", 0)
+	runs = c.runs()
+	if slices.Contains(runs[3].Args, "--resume") {
+		t.Errorf("после сжатия сессия продолжена: %q", runs[3].Args)
+	}
+	chtContains(t, "пересказ", runs[3].Stdin, "SUMMARY of the chat", "claude 3")
 }
