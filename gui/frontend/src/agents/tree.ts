@@ -130,13 +130,15 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
       const next = stages[i + 1]?.Time ?? finished?.Time ?? "";
       const running = !next && r.State === "running";
       if (s.Stage === "swarm") {
-        for (const c of steps.filter((x) => x.Kind === "candidate_start")) {
+        // Номер кандидата — с 1, как c1, c2 в отчёте; порядок — по номеру, не по старту.
+        const starts = steps.filter((x) => x.Kind === "candidate_start").sort((a, b) => a.Index - b.Index);
+        for (const c of starts) {
           const done = steps.find((x) => x.Kind === "candidate_done" && x.Index === c.Index);
           const res = done?.Candidate;
           const prog = last("candidate", c.Index);
           rows.push({
             key: `run:${r.ID}:candidate:${c.Index}`,
-            label: `Candidate ${c.Index + 1}`,
+            label: `Candidate ${c.Index}`,
             title: c.Lens || "",
             lens: c.Lens || "",
             state: res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",

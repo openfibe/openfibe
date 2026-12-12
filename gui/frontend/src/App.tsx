@@ -20,7 +20,7 @@ import { RunsPanel } from "./runs/RunsPanel";
 import { RunView } from "./runs/RunView";
 import { JournalView } from "./runs/JournalView";
 
-type Pane = { kind: "file"; at: OpenAt } | { kind: "diff"; file: chat.FileDiff } | { kind: "run"; id: string } | { kind: "journal" };
+type Pane = { kind: "file"; at: OpenAt } | { kind: "diff"; file: chat.FileDiff } | { kind: "run"; id: string; show?: string; nonce: number } | { kind: "journal" };
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -49,6 +49,8 @@ export function App() {
   // Диф, ставший не нужным (null), закрывается, только если он и показан.
   const openDiff = (f: chat.FileDiff | null) => setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
   const closePane = () => setPane(null);
+  // Прогон открывается заново на каждый щелчок: show выбирает кандидата снова.
+  const openRun = (id: string, show?: string) => setPane({ kind: "run", id, show, nonce: ++nonce.current });
 
   useEffect(() => {
     void backend.app
@@ -245,7 +247,7 @@ export function App() {
                 key={project.Root}
                 repo={project.Root}
                 selected={pane?.kind === "run" ? pane.id : null}
-                onOpen={(id) => setPane({ kind: "run", id })}
+                onOpen={(id) => openRun(id)}
                 onJournal={() => setPane({ kind: "journal" })}
               />
             )}
@@ -255,7 +257,7 @@ export function App() {
           {showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} />
+            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} onOpenRun={openRun} />
           ) : (
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
@@ -264,7 +266,7 @@ export function App() {
           <div className="right">
             {pane?.kind === "file" && <Viewer repo={project.Root} at={pane.at} onClose={closePane} onOpenFile={openFile} />}
             {pane?.kind === "diff" && <DiffPane file={pane.file} onOpenFile={openFile} onClose={closePane} />}
-            {pane?.kind === "run" && <RunView repo={project.Root} id={pane.id} onClose={closePane} />}
+            {pane?.kind === "run" && <RunView key={pane.nonce} repo={project.Root} id={pane.id} show={pane.show} onClose={closePane} />}
             {pane?.kind === "journal" && <JournalView repo={project.Root} onClose={closePane} />}
             {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
           </div>

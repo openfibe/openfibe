@@ -65,6 +65,8 @@ test("the price switch moves at once and shows the ceilings", async () => {
   expect(group.textContent).toContain("Cheap ≤1 paid");
   expect(group.textContent).toContain("Balanced ≤5 paid");
   expect(group.textContent).toContain("Power ≤8 paid");
+  expect(within(group).getByText("Cheap").closest("label")?.title).toBe("At most 1 paid call per swarm run");
+  expect(within(group).getByText("Power").closest("label")?.title).toBe("At most 8 paid calls per swarm run");
   await userEvent.click(within(group).getByRole("radio", { name: /Cheap/ }));
   expect((within(group).getByRole("radio", { name: /Cheap/ }) as HTMLInputElement).checked).toBe(true);
   expect(set).toHaveBeenCalledWith("s", "cheap");
@@ -261,4 +263,28 @@ test("an untouched draft is not written again", () => {
   const { b, unmount } = show(view({}, { Draft: "kept" }));
   unmount();
   expect(b.chat.SetDraft).not.toHaveBeenCalled();
+});
+
+// add-gui 5.6, chat-swarm «Запуск роя с подтверждением»: кнопка пользователя.
+test("the swarm button proposes the typed task and clears the field; without a swarm it says why", async () => {
+  const { b, rerender } = show(view());
+  const swarm = () => screen.getByRole("button", { name: "Hand to swarm" }) as HTMLButtonElement;
+  expect(swarm().disabled).toBe(true);
+  await userEvent.type(box(), "fix the parser");
+  await act(async () => fireEvent.click(swarm()));
+  expect(b.chat.ProposeSwarm).toHaveBeenCalledWith("s", "fix the parser");
+  expect(b.chat.Send).not.toHaveBeenCalled();
+  await waitFor(() => expect(box().value).toBe(""));
+  rerender(view({ Swarm: { Slider: "balanced", Ceilings: CEILINGS, Unavailable: "the project has no tracked go.mod", Runs: [], Progress: null } }));
+  await userEvent.type(box(), "x");
+  expect(swarm().disabled).toBe(true);
+  expect(swarm().title).toBe("the project has no tracked go.mod");
+});
+
+test("a refused swarm proposal keeps the text with the reason", async () => {
+  show(view(), backend({ ProposeSwarm: vi.fn().mockRejectedValue(new Error("propose swarm run: the project HEAD is unborn")) }));
+  await userEvent.type(box(), "fix it");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Hand to swarm" })));
+  expect((await screen.findByRole("alert")).textContent).toContain("unborn");
+  expect(box().value).toBe("fix it");
 });

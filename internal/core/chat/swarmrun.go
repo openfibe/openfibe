@@ -118,9 +118,10 @@ func (s *Service) execRun(queued history.Run) {
 
 	s.mu.Lock()
 	s.job = nil
+	paid := job.progress.paid()
 	s.mu.Unlock()
 	d.mu.Lock()
-	r, saveErr := s.endRun(ctx, d, r.ID, rep, err, context.Cause(runCtx))
+	r, saveErr := s.endRun(ctx, d, r.ID, rep, paid, err, context.Cause(runCtx))
 	d.mu.Unlock()
 	if saveErr != nil || errors.Is(context.Cause(runCtx), ErrClosed) {
 		// Итог не записан или приложение закрывается: оркестратор узнает его со
@@ -216,14 +217,27 @@ func (s *Service) progress(id string) *RunProgress {
 	return &p
 }
 
-// endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта.
-func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, runErr, cause error) (history.Run, error) {
+// paid — платные вызовы по последнему событию paid_call; 0 — событий не было.
+func (p *RunProgress) paid() int {
+	for i := len(p.Steps) - 1; i >= 0; i-- {
+		if p.Steps[i].Kind == run.EventPaidCall {
+			return p.Steps[i].PaidCalls
+		}
+	}
+	return 0
+}
+
+// endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта;
+// без отчёта платные вызовы — paid, из событий прогона.
+func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, paid int, runErr, cause error) (history.Run, error) {
 	r, err := s.opts.Store.GetRun(ctx, d.id, id)
 	if err != nil {
 		return r, err
 	}
 	r.EndedAt, r.Error = time.Now().UTC(), ""
-	if rep != nil {
+	if rep == nil {
+		r.PaidCalls = paid
+	} else {
 		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
 		if rep.RunDir != "" {
 			r.RunDir = rep.RunDir

@@ -106,12 +106,12 @@ test("a transcript in an unknown format is shown as it is", async () => {
 
 // desktop-app «Рой в панели» и «Подробности кандидата».
 test("candidates of a running swarm: lens, recent actions, then the gate result", async () => {
-  let v = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0), candStart(1, "contract", 0), candStart(2, "boundary", 0)], [
-    progress("candidate", 0, { Tool: "read_file", Target: "a.go", ContextUsed: 1000, Window: 10000 }),
-    progress("candidate", 1, { Tool: "edit_file", Target: "b.go", ContextUsed: 2000, Window: 10000 }),
-    progress("candidate", 2, { Tool: "terminal", Target: "go test", ContextUsed: 3000, Window: 10000 }),
+  let v = runView("running", [stage("swarm", 0), candStart(1, "surgical", 0), candStart(2, "contract", 0), candStart(3, "boundary", 0)], [
+    progress("candidate", 1, { Tool: "read_file", Target: "a.go", ContextUsed: 1000, Window: 10000 }),
+    progress("candidate", 2, { Tool: "edit_file", Target: "b.go", ContextUsed: 2000, Window: 10000 }),
+    progress("candidate", 3, { Tool: "terminal", Target: "go test", ContextUsed: 3000, Window: 10000 }),
   ]);
-  v = { ...v, recent: { "candidate:0": ["read_file x.go", "read_file a.go"] } };
+  v = { ...v, recent: { "candidate:1": ["read_file x.go", "read_file a.go"] } };
   const { rerender } = show(v);
   const run = screen.getByRole("list", { name: "Agents of swarm run 4" });
   const rows = within(run).getAllByRole("listitem");
@@ -124,7 +124,7 @@ test("candidates of a running swarm: lens, recent actions, then the gate result"
   expect(details.textContent).toContain("Lens: surgical");
   expect(within(details).getByRole("list", { name: "Last actions" }).textContent).toBe("read_file x.goread_file a.go");
   expect(details.textContent).not.toContain("gate log");
-  const done = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0), candDone(0, 40, { gate_passed: false, dq: "DQ_TEST_TAMPERED" })], []);
+  const done = runView("running", [stage("swarm", 0), candStart(1, "surgical", 0), candDone(1, 40, { gate_passed: false, dq: "DQ_TEST_TAMPERED" })], []);
   rerender(
     <BackendContext.Provider value={fakeBackend()}>
       <AgentsPanel view={done} />

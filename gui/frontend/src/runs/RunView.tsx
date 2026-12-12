@@ -8,7 +8,8 @@ import { DiffView } from "../components/DiffView";
 import { splitPatch } from "../feed/patch";
 import { duration, gate } from "./format";
 
-export function RunView({ repo, id, onClose }: { repo: string; id: string; onClose: () => void }) {
+// show — метка кандидата, чей диф открыть сразу (диф победителя из карточки прогона).
+export function RunView({ repo, id, show, onClose }: { repo: string; id: string; show?: string; onClose: () => void }) {
   const backend = useBackend();
   const [d, setD] = useState<runs.Detail | null>(null);
   const [error, setError] = useState("");
@@ -32,10 +33,10 @@ export function RunView({ repo, id, onClose }: { repo: string; id: string; onClo
 
   useEffect(() => {
     setD(null);
-    setShown(null);
+    setShown(show ?? null);
     setCompare([]);
     return load();
-  }, [load]);
+  }, [load, show]);
 
   const rep = d?.Report;
   const cands = d?.Candidates ?? [];

@@ -99,6 +99,8 @@ func formatEvent(ev run.Event) string {
 	case run.EventAgentProgress:
 		// Ход агента — для приложения: в терминале он утопил бы строки шагов.
 		return ""
+	case run.EventPaidCall:
+		return fmt.Sprintf("[%s] paid calls: %d", ts, ev.PaidCalls)
 	case run.EventTaskDone:
 		line := fmt.Sprintf("[%s] task finished: %s", ts, ev.Status)
 		if ev.Reason != "" {

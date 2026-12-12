@@ -258,3 +258,11 @@ test("a late answer for the previous run does not replace the current one", asyn
   await act(async () => resolveOld(detail({ ID: "old", Task: "old task" })));
   expect(screen.queryByText("old task")).toBeNull();
 });
+
+// add-gui 5.6: диф победителя открывается из карточки прогона.
+test("a run opened for one candidate shows that candidate's diff", async () => {
+  withBackend({ Load: vi.fn(async () => detail()) }, <RunView repo="/p" id="t1" show="c2" onClose={() => {}} />);
+  const c = await screen.findByRole("region", { name: "Candidate c2" });
+  expect(within(c).getByText("+only c2")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "c2" }).getAttribute("aria-pressed")).toBe("true");
+});

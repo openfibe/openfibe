@@ -24,7 +24,8 @@ export type FeedItem =
       card?: history.Pending; // открытая карточка этого вызова
       streaming?: boolean;
     }
-  | { kind: "card"; key: string; card: history.Pending };
+  | { kind: "card"; key: string; card: history.Pending }
+  | { kind: "run"; key: string; run: history.Run };
 
 interface Block {
   type: string;
@@ -69,7 +70,18 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     if (id) cards.set(id, p);
   }
   const out: FeedItem[] = [];
-  for (const m of shown) out.push(...messageItems(m, results, diffs));
+  // Прогоны роя — по времени создания между сообщениями: карточка встаёт после
+  // сообщения, предложившего прогон, и до ответа на него. Без времени — в конце.
+  const runs = (v.swarm.Runs ?? [])
+    .map((run) => ({ run, at: when(run.CreatedAt) }))
+    .sort((a, b) => a.at - b.at || a.run.ID - b.run.ID);
+  let next = 0;
+  for (const m of shown) {
+    const at = when(m.CreatedAt);
+    for (; next < runs.length && runs[next].at < at; next++) out.push(runItem(runs[next].run));
+    out.push(...messageItems(m, results, diffs));
+  }
+  for (; next < runs.length; next++) out.push(runItem(runs[next].run));
   const placed = new Set<number>();
   for (const it of out) {
     if (it.kind === "tool" && cards.has(it.id)) {
@@ -84,8 +96,17 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
   }
   // Карточка без своего вызова в ленте (например, карточка прогона с кнопки).
-  for (const p of v.pending) if (!placed.has(p.ID)) out.push({ kind: "card", key: `card-${p.ID}`, card: p });
+  // Карточка запуска роя — сама карточка прогона.
+  for (const p of v.pending) if (!placed.has(p.ID) && p.Kind !== "swarm") out.push({ kind: "card", key: `card-${p.ID}`, card: p });
   return out;
+}
+
+const runItem = (run: history.Run): FeedItem => ({ kind: "run", key: `run-${run.ID}`, run });
+
+// when — время в мс; неизвестное (пустое, нулевое время Go) — бесконечность.
+function when(t: string): number {
+  const ms = t && !t.startsWith("0001-") ? Date.parse(t) : NaN;
+  return Number.isNaN(ms) ? Infinity : ms;
 }
 
 function messageItems(m: history.Message, results: Map<string, ToolResult>, diffs: Map<string, chat.ActionDiff>): FeedItem[] {

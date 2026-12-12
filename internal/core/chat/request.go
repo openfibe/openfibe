@@ -20,6 +20,7 @@ How to work:
 - Otherwise do the task to the end: edit the files, run the checks of the project, fix what you broke.
 - Make only the changes the task needs. Do not commit and do not switch branches unless the user asks.
 - A tool error is information: read it and choose another way. If the user rejected a command, do not run it in another form.
+- A message that starts with "Swarm run" is a notice from the app about a swarm run, not a request: tell the user the outcome briefly, and do not change files or retry the task until the user asks.
 - Answer in the language of the user. Finish with a short reply: what you did, what you checked and what is left.`
 
 const planPrompt = `

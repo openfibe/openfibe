@@ -33,10 +33,10 @@ test("open projects come back after a restart", async () => {
 });
 
 // Окно с двумя вкладками проекта /p: s1 работает, s2 нет.
-async function withTabs(over: Record<string, unknown> = {}) {
+async function withTabs(over: Record<string, unknown> = {}, first: Record<string, unknown> = {}, runs: Record<string, unknown> = {}) {
   const { tstState, tstTurn, tstSession } = await import("./test/state");
   const states: Record<string, unknown> = {
-    s1: tstState("s1", { Session: { ...tstSession("s1", "first", "/p") }, Turns: [tstTurn(1, "running")] }),
+    s1: tstState("s1", { Session: { ...tstSession("s1", "first", "/p") }, Turns: [tstTurn(1, "running")], ...first }),
     s2: tstState("s2", { Session: { ...tstSession("s2", "second", "/p") } }),
     s3: tstState("s3", { Session: { ...tstSession("s3", "third", "/p") } }),
   };
@@ -53,6 +53,7 @@ async function withTabs(over: Record<string, unknown> = {}) {
       ActionDiffs: vi.fn().mockResolvedValue([]),
       Models: vi.fn().mockResolvedValue([]),
     },
+    runs,
   });
   render(
     <BackendContext.Provider value={backend}>
@@ -142,7 +143,7 @@ test("a hidden agents panel shows how many agents work and remembers its state",
     } as never),
   );
   act(() => backend.emit({ SessionID: "s1", Seq: 2, Kind: "run_progress", RunID: 4, RunEvent: stage("swarm", 0) } as never));
-  act(() => backend.emit({ SessionID: "s1", Seq: 3, Kind: "run_progress", RunID: 4, RunEvent: candStart(0, "surgical", 0) } as never));
+  act(() => backend.emit({ SessionID: "s1", Seq: 3, Kind: "run_progress", RunID: 4, RunEvent: candStart(1, "surgical", 0) } as never));
   expect(screen.queryByRole("complementary", { name: "Agents" })).toBeNull();
   // Работает один кандидат: оркестратора в снимке теста нет.
   const button = await screen.findByRole("button", { name: "Agents (1 working)" });
@@ -232,4 +233,27 @@ test("runs and the journal summary open beside the chat", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Journal summary" }));
   expect(await screen.findByRole("table", { name: "Journal summary" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Run t1" })).toBeNull();
+});
+
+// chat-swarm «Итог прогона»: диф победителя открывается из карточки в ленте.
+test("the winner's diff opens beside the chat from the run card", async () => {
+  const run = {
+    ID: 4, SessionID: "s1", Card: 0, Task: "fix it", Reason: "", Slider: "cheap", Base: "abc", Dirty: [], State: "finished",
+    TaskID: "t1", Status: "READY_FOR_REVIEW", RunDir: "", Error: "", PaidCalls: 1, Noted: true, CreatedAt: "", QueuedAt: "", StartedAt: "", EndedAt: "",
+  };
+  const patch = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+won\n";
+  const cand = { index: 1, lens: "minimal", gate_passed: true, timed_out: false, duration: 1e9 };
+  const runs = {
+    Load: vi.fn(async () => ({
+      ID: "t1", Task: "fix it", Plan: null,
+      Candidates: [{ Label: "c1", Result: cand, Patch: patch, GateLog: "", GateLogCut: false, Problem: "" }],
+      Report: { task_id: "t1", status: "READY_FOR_REVIEW", slider: "cheap", winner_index: 1, candidates: [cand], paid_calls: 1, max_paid_calls: 1, local_in_tokens: 0, local_out_tokens: 0, wall_sec: 1, gate_cmd: "", gate_mode: "", gate_timeout_sec: 0, run_dir: "" },
+    })),
+  };
+  await withTabs({}, { Swarm: { Slider: "cheap", Ceilings: null, Unavailable: "", Runs: [run], Progress: null } }, runs);
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(await screen.findByRole("button", { name: "Show winner diff" }));
+  const c = await screen.findByRole("region", { name: "Candidate c1" });
+  expect(c.textContent).toContain("+won");
+  expect(screen.getByRole("region", { name: "Run t1" })).toBeTruthy();
 });

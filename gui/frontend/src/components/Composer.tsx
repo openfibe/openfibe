@@ -6,16 +6,11 @@ import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
 import { lastTurn } from "../chat/tabs";
 import { contextInfo, formatTokens } from "../chat/contextUse";
+import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 
 // DRAFT_DELAY — пауза набора, после которой черновик уходит в ядро.
 export const DRAFT_DELAY = 400;
-
-const SLIDERS: { value: string; label: string }[] = [
-  { value: "cheap", label: "Cheap" },
-  { value: "balanced", label: "Balanced" },
-  { value: "quality", label: "Power" },
-];
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -92,7 +87,7 @@ export function Composer({ view }: { view: SessionView }) {
           {SLIDERS.map((s) => {
             const cap = view.swarm.Ceilings?.[s.value];
             return (
-              <label key={s.value} title={cap === undefined ? undefined : `At most ${cap} paid calls per swarm run`}>
+              <label key={s.value} title={cap === undefined ? undefined : `At most ${paidCalls(cap)} per swarm run`}>
                 <input type="radio" name={`slider-${id}`} checked={slider === s.value} onChange={() => pickSlider(s.value)} />
                 {s.label}
                 {cap !== undefined && <span className="cap"> ≤{cap} paid</span>}
@@ -103,7 +98,7 @@ export function Composer({ view }: { view: SessionView }) {
         <ContextMeter view={view} running={running} onError={fail} />
       </div>
       <Queue view={view} onError={fail} />
-      <Input key={id} view={view} running={running} onError={fail} onSent={() => setError("")} />
+      <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} onError={fail} onSent={() => setError("")} />
       {error && (
         <p role="alert" className="error">
           {error}
@@ -174,11 +169,13 @@ type Choice = { value: string; label: string; detail?: string };
 function Input({
   view,
   running,
+  swarm,
   onError,
   onSent,
 }: {
   view: SessionView;
   running: boolean;
+  swarm: string; // почему рой не запустить; "" — можно
   onError: (e: unknown) => void;
   onSent: () => void;
 }) {
@@ -266,12 +263,15 @@ function Input({
   });
 
   const [sending, setSending] = useState(false);
-  const send = async () => {
+  // send отправляет текст сообщением или, по кнопке роя, предлагает его рою:
+  // карточка прогона ждёт подтверждения.
+  const send = async (toSwarm = false) => {
     const value = text;
     if (!value.trim() || sending) return;
     setSending(true);
     try {
-      await backend.chat.Send(id, value);
+      if (toSwarm) await backend.chat.ProposeSwarm(id, value);
+      else await backend.chat.Send(id, value);
       setText("");
       setCaret(0);
       save("");
@@ -355,6 +355,9 @@ function Input({
       <div className="input-actions">
         <button type="button" disabled={!text.trim() || sending} onClick={() => void send()}>
           {running ? "Queue" : "Send"}
+        </button>
+        <button type="button" disabled={!text.trim() || sending || !!swarm} title={swarm || "Propose this task to the swarm; it starts after you confirm"} onClick={() => void send(true)}>
+          Hand to swarm
         </button>
         {running && (
           <button type="button" onClick={() => backend.chat.Stop(id).catch(onError)}>

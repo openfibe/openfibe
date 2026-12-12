@@ -19,6 +19,9 @@ const (
 	// EventAgentProgress — ход агента прогона: ответ модели или начало
 	// инструмента (add-gui, spec cli-run «Событие хода агента прогона»).
 	EventAgentProgress EventKind = "agent_progress"
+	// EventPaidCall — начат платный вызов; PaidCalls — итог задачи вместе с
+	// планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
+	EventPaidCall EventKind = "paid_call"
 )
 
 // AgentRole — роль агента прогона в событии agent_progress.
@@ -63,6 +66,8 @@ type Event struct {
 	// (у test_author — номер попытки). Содержимого файлов и вывода команд нет.
 	Role     AgentRole
 	Progress *executor.AgentProgress
+	// PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
+	PaidCalls int
 }
 
 // emitter — последовательный эмиттер событий: мьютекс гарантирует, что вызовы
@@ -71,6 +76,7 @@ type emitter struct {
 	mu     sync.Mutex
 	fn     func(Event)
 	taskID string
+	paid   int // платные вызовы задачи, вместе с потраченными до этого эмиттера
 }
 
 func newEmitter(fn func(Event), taskID string) *emitter {
@@ -86,6 +92,24 @@ func (em *emitter) emit(ev Event) {
 	ev.Time = time.Now()
 	ev.TaskID = em.taskID
 	em.fn(ev)
+}
+
+// seedPaid задаёт вызовы, потраченные до эмиттера: планировщиком fibe do или прогоном до fibe select.
+func (em *emitter) seedPaid(n int) {
+	em.mu.Lock()
+	em.paid = n
+	em.mu.Unlock()
+}
+
+// spend учитывает начатый платный вызов в счётчике n (отчёта или планировщика)
+// и отмечает его событием с итогом задачи: счёт и событие не расходятся.
+func (em *emitter) spend(n *int) {
+	*n++
+	em.mu.Lock()
+	em.paid++
+	total := em.paid
+	em.mu.Unlock()
+	em.emit(Event{Kind: EventPaidCall, PaidCalls: total})
 }
 
 func (em *emitter) start(stage Stage) {

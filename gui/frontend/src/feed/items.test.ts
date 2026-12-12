@@ -51,3 +51,30 @@ test("an edit without snapshots still shows its diff from the input", () => {
   expect(editDiff({ path: "a.go" })).toBeNull();
   expect(editDiff({ path: "a.go", old_string: "x\ny", new_string: "" })).toMatchObject({ Added: 0, Removed: 2 });
 });
+
+// add-gui 5.6: карточка прогона стоит в ленте по времени создания прогона.
+test("swarm runs sit in the feed by their creation time; the swarm card waits on the run card", () => {
+  const run = (id: number, at: string) => ({ ID: id, State: "proposed", CreatedAt: at }) as unknown as history.Run;
+  const v = fromState(
+    tstState("s", {
+      Messages: [
+        tstMessage(1, "user", "fix it", { CreatedAt: "2026-12-12T10:00:00Z" }),
+        blocksMsg(2, "assistant", [{ type: "tool_use", id: "s1", name: "start_swarm", input: { task: "fix" } }], { CreatedAt: "2026-12-12T10:00:01Z" }),
+        tstMessage(3, "assistant", "the run is queued", { CreatedAt: "2026-12-12T10:00:05.5Z" }),
+        tstMessage(4, "user", "later", { CreatedAt: "2026-12-12T10:01:00Z" }),
+      ],
+      Pending: [
+        { ID: 7, Kind: "swarm", Payload: { tool_use_id: "s1", run: 1 } } as unknown as history.Pending,
+        { ID: 8, Kind: "swarm", Payload: { run: 3 } } as unknown as history.Pending,
+      ],
+      Swarm: {
+        Slider: "balanced", Ceilings: null, Unavailable: "", Progress: null,
+        Runs: [run(3, "0001-01-01T00:00:00Z"), run(2, "2026-12-12T10:00:30.25Z"), run(1, "2026-12-12T10:00:01.000001Z")],
+      },
+    }),
+  );
+  const items = feedItems(v);
+  expect(items.map((i) => i.key)).toEqual(["1-0", "2-0", "run-1", "3-0", "run-2", "4-0", "run-3"]);
+  const r = items.find((i) => i.key === "run-2");
+  expect(r?.kind === "run" && r.run.ID).toBe(2);
+});

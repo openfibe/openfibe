@@ -377,13 +377,16 @@ func TestChatSwarmJudgeAndFailure(t *testing.T) {
 		t.Error("повтор выбора у прогона с победителем")
 	}
 
-	g.set(func(context.Context, run.DoSpec) (*run.RunReport, error) {
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		// Отчёта нет: число платных вызовов карточка берёт из событий paid_call.
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 1})
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 2})
 		return nil, errors.New("planner did not produce a valid plan: plan did not pass the validator after 2 paid calls")
 	})
 	r2 := swmPropose(e, id, "второй")
 	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
 	failed := swmWaitRun(e, id, r2.ID, history.RunFailed)
-	if !strings.Contains(failed.Error, "after 2 paid calls") || failed.Status != "" {
+	if !strings.Contains(failed.Error, "after 2 paid calls") || failed.Status != "" || failed.PaidCalls != 2 {
 		t.Errorf("отказ до отчёта: %+v", failed)
 	}
 }

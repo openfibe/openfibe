@@ -89,6 +89,11 @@ export interface Event {
      */
     "Role": AgentRole;
     "Progress": executor$0.AgentProgress | null;
+
+    /**
+     * PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
+     */
+    "PaidCalls": number;
 }
 
 /**
@@ -110,6 +115,12 @@ export enum EventKind {
      * инструмента (add-gui, spec cli-run «Событие хода агента прогона»).
      */
     EventAgentProgress = "agent_progress",
+
+    /**
+     * EventPaidCall — начат платный вызов; PaidCalls — итог задачи вместе с
+     * планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
+     */
+    EventPaidCall = "paid_call",
 };
 
 /**

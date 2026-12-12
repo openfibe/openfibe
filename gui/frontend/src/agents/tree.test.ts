@@ -8,11 +8,11 @@ import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
 test("three candidates make three rows with lens, action and context", () => {
   const v = runView(
     "running",
-    [stage("plan", 0), stage("swarm", 30), candStart(0, "surgical", 31), candStart(1, "contract", 31), candStart(2, "boundary", 32)],
+    [stage("plan", 0), stage("swarm", 30), candStart(1, "surgical", 31), candStart(2, "contract", 31), candStart(3, "boundary", 32)],
     [
-      progress("candidate", 0, { Tool: "read_file", Target: "a.go", ContextUsed: 50000, Window: 200000, Condensations: 1 }),
-      progress("candidate", 1, { Tool: "edit_file", Target: "b.go", ContextUsed: 12000, Window: 200000 }),
-      progress("candidate", 2, { Tool: "terminal", Target: "go test ./...", ContextUsed: 0, Window: 200000 }),
+      progress("candidate", 1, { Tool: "read_file", Target: "a.go", ContextUsed: 50000, Window: 200000, Condensations: 1 }),
+      progress("candidate", 2, { Tool: "edit_file", Target: "b.go", ContextUsed: 12000, Window: 200000 }),
+      progress("candidate", 3, { Tool: "terminal", Target: "go test ./...", ContextUsed: 0, Window: 200000 }),
     ],
   );
   const [node] = runNodes(v);
@@ -30,8 +30,8 @@ test("three candidates make three rows with lens, action and context", () => {
 
 // «Агент без данных о контексте»: судья без agent_progress.
 test("a judge without progress shows state and time, context and tokens unknown", () => {
-  const steps = [stage("swarm", 0), candStart(0, "surgical", 0), candDone(0, 50, { input_tokens: 900, output_tokens: 80, model: "opus", lane: "paid" }), stage("judge", 60)];
-  const live = runNodes(runView("running", steps, [progress("candidate", 0, { Tool: "read_file", Target: "a.go" })]))[0];
+  const steps = [stage("swarm", 0), candStart(1, "surgical", 0), candDone(1, 50, { input_tokens: 900, output_tokens: 80, model: "opus", lane: "paid" }), stage("judge", 60)];
+  const live = runNodes(runView("running", steps, [progress("candidate", 1, { Tool: "read_file", Target: "a.go" })]))[0];
   const judge = live.rows.find((r) => r.label === "Judge")!;
   expect(judge).toMatchObject({ state: "running", started: at(60), ended: "", tokens: null, model: "" });
   expect(judge.context.known).toBe(false);
@@ -42,7 +42,7 @@ test("a judge without progress shows state and time, context and tokens unknown"
 });
 
 test("a stopped run leaves its last stage stopped and an unfinished candidate stopped", () => {
-  const node = runNodes(runView("interrupted", [stage("swarm", 0), candStart(0, "surgical", 0), stage("probes", 10)], []))[0];
+  const node = runNodes(runView("interrupted", [stage("swarm", 0), candStart(1, "surgical", 0), stage("probes", 10)], []))[0];
   expect(node.rows.map((r) => [r.label, r.state])).toEqual([
     ["Candidate 1", "stopped"],
     ["Probe author", "stopped"],
@@ -100,17 +100,27 @@ test("durations read as seconds, minutes and hours", () => {
 });
 
 test("the window remembers the last actions of a run agent", () => {
-  let v = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0)], []);
-  const ev = (seq: number, tool: string, target: string) => ({ SessionID: "s", Seq: seq, Kind: "run_progress", RunID: 4, RunEvent: progress("candidate", 0, { Tool: tool, Target: target }) });
+  let v = runView("running", [stage("swarm", 0), candStart(1, "surgical", 0)], []);
+  const ev = (seq: number, tool: string, target: string) => ({ SessionID: "s", Seq: seq, Kind: "run_progress", RunID: 4, RunEvent: progress("candidate", 1, { Tool: tool, Target: target }) });
   const acts = [["read_file", "a.go"], ["read_file", "a.go"], ["edit_file", "a.go"], ["terminal", "go test"], ["read_file", "b.go"], ["read_file", "c.go"], ["read_file", "d.go"]];
   acts.forEach(([t, g], i) => {
     v = applyEvent(v, ev(i + 1, t, g) as never).view;
   });
-  expect(v.recent["candidate:0"]).toEqual(["edit_file a.go", "terminal go test", "read_file b.go", "read_file c.go", "read_file d.go"]);
+  expect(v.recent["candidate:1"]).toEqual(["edit_file a.go", "terminal go test", "read_file b.go", "read_file c.go", "read_file d.go"]);
   // Повтор того же действия подряд — одна запись.
-  let w = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0)], []);
+  let w = runView("running", [stage("swarm", 0), candStart(1, "surgical", 0)], []);
   w = applyEvent(w, ev(1, "read_file", "a.go") as never).view;
   w = applyEvent(w, ev(2, "read_file", "a.go") as never).view;
-  expect(w.recent["candidate:0"]).toEqual(["read_file a.go"]);
+  expect(w.recent["candidate:1"]).toEqual(["read_file a.go"]);
   expect(runNodes(v, v.recent)[0].rows[0].recent).toHaveLength(5);
+});
+
+// Номера кандидатов в событиях — с 1, как c1, c2 в отчёте и у fibe run; кандидаты
+// стартуют в любом порядке (живой прогон 5.6: сначала c2, потом c1).
+test("candidates are numbered as in the report and listed by number", () => {
+  const node = runNodes(runView("running", [stage("swarm", 0), candStart(2, "contract", 0), candStart(1, "surgical", 0)], []))[0];
+  expect(node.rows.map((r) => [r.label, r.lens])).toEqual([
+    ["Candidate 1", "surgical"],
+    ["Candidate 2", "contract"],
+  ]);
 });

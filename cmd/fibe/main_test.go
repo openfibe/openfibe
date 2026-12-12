@@ -92,3 +92,11 @@ func TestSelectHint(t *testing.T) {
 		t.Fatalf("для статуса кроме JUDGE_UNAVAILABLE подсказка пуста, получили %q", h)
 	}
 }
+
+// Платный вызов в терминале — строкой с итогом задачи (add-gui 5.6).
+func TestFormatEventPaidCall(t *testing.T) {
+	ev := run.Event{Time: time.Date(2026, 12, 12, 9, 0, 1, 0, time.Local), Kind: run.EventPaidCall, PaidCalls: 3}
+	if s := formatEvent(ev); s != "[09:00:01] paid calls: 3" {
+		t.Fatalf("строка: %q", s)
+	}
+}

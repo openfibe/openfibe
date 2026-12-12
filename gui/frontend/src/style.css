@@ -521,3 +521,37 @@ td.probe.compile_error {
   font-family: ui-monospace, monospace;
   margin-top: 0.6em;
 }
+
+/* Карточка прогона роя в ленте (5.6). */
+.swarm-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.swarm-card h3 {
+  margin: 0 0 6px;
+  font-size: 1em;
+}
+.swarm-task-edit {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+.swarm-card .card-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.swarm-cands {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
