@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
+import { ChatActionsContext, type ChatActions } from "../chat/actions";
 import { feedItems } from "../feed/items";
 import { Feed } from "./Feed";
 import type { OpenFile } from "./Markdown";
@@ -25,9 +26,19 @@ export function ChatView({ view, onOpenFile }: { view: SessionView; onOpenFile?:
     };
   }, [backend, id, count]);
   const items = useMemo(() => feedItems(view, diffs), [view, diffs]);
+  const actions = useMemo<ChatActions>(
+    () => ({
+      answer: (card, answers) => backend.chat.Answer(id, card, answers),
+      decline: (card) => backend.chat.Reject(id, card),
+      decide: (card, d) => backend.chat.Decide(id, card, d),
+    }),
+    [backend, id],
+  );
   return (
     <section aria-label="Chat" className="chat">
-      <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
+      <ChatActionsContext.Provider value={actions}>
+        <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
+      </ChatActionsContext.Provider>
     </section>
   );
 }

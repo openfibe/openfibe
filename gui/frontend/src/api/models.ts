@@ -48,3 +48,33 @@ export interface ChatEvent {
   RunID?: number;
   RunEvent?: run.Event | null;
 }
+
+// Содержимое карточек history.Pending (chat.QuestionCard, CommandCard, SwarmCard
+// с тегами json): генератор их не выводит — в сигнатурах методов их нет.
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface Question {
+  question: string;
+  kind: "single" | "multi" | "text";
+  options?: QuestionOption[];
+}
+
+export interface QuestionPayload {
+  tool_use_id: string;
+  questions: Question[];
+}
+
+export interface CommandPayload {
+  tool_use_id: string;
+  command: string;
+  secrets: string[] | null;
+}
+
+export interface SwarmPayload {
+  tool_use_id: string;
+  run: number;
+}

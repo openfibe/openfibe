@@ -21,8 +21,10 @@ export type FeedItem =
       input: Record<string, unknown>;
       result?: ToolResult;
       diff?: chat.ActionDiff;
+      card?: history.Pending; // открытая карточка этого вызова
       streaming?: boolean;
-    };
+    }
+  | { kind: "card"; key: string; card: history.Pending };
 
 interface Block {
   type: string;
@@ -61,14 +63,28 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
       }
     }
   }
+  const cards = new Map<string, history.Pending>();
+  for (const p of v.pending) {
+    const id = (p.Payload as { tool_use_id?: string } | null)?.tool_use_id;
+    if (id) cards.set(id, p);
+  }
   const out: FeedItem[] = [];
   for (const m of shown) out.push(...messageItems(m, results, diffs));
+  const placed = new Set<number>();
+  for (const it of out) {
+    if (it.kind === "tool" && cards.has(it.id)) {
+      it.card = cards.get(it.id);
+      placed.add(it.card!.ID);
+    }
+  }
   for (const p of v.partial) {
     const key = `partial-${p.Index}-${p.Kind}`;
     if (p.Kind === "text") out.push({ kind: "text", key, text: p.Text, streaming: true });
     else if (p.Kind === "thinking") out.push({ kind: "thinking", key, text: p.Text, streaming: true });
     else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
   }
+  // Карточка без своего вызова в ленте (например, карточка прогона с кнопки).
+  for (const p of v.pending) if (!placed.has(p.ID)) out.push({ kind: "card", key: `card-${p.ID}`, card: p });
   return out;
 }
 

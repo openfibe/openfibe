@@ -62,6 +62,12 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
               );
             case "tool":
               return <ToolCall key={it.key} item={it} onOpenFile={onOpenFile} />;
+            case "card":
+              return (
+                <p key={it.key} className="notice">
+                  Waiting for your decision ({it.card.Kind}).
+                </p>
+              );
           }
         })}
         {notices.map((n, i) => (
