@@ -43,6 +43,7 @@ class FakeCore {
       Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false },
       Compactions: [],
       Agents: [],
+      Usage: { PaidTurns: 0, Models: [] },
       Revert: null,
       Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Progress: null },
       Seq: this.seq,
@@ -189,6 +190,17 @@ test("pending cards come and go by id, the queue is replaced", () => {
   expect(v.pending).toEqual([]);
   v = applyEvent(v, { SessionID: "s1", Seq: 4, Kind: "queue", Queue: null }).view;
   expect(v.queue).toEqual([]);
+});
+
+test("a usage event replaces the dialog usage", () => {
+  const core = new FakeCore();
+  let v = fromState(core.state("s1"));
+  expect(v.usage).toEqual({ PaidTurns: 0, Models: [] });
+  const u = { PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9 }] };
+  const r = applyEvent(v, { SessionID: "s1", Seq: 1, Kind: "usage", Usage: u });
+  expect(r.reload).toBe(false);
+  v = r.view;
+  expect(v.usage).toEqual(u);
 });
 
 test("a tab closed while the snapshot loads stays silent", async () => {

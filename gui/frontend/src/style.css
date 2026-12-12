@@ -1348,6 +1348,18 @@ button.link:hover:not(:disabled) {
 .run-facts dd {
   margin: 0;
 }
+.context-details .usage {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.context-details .usage li + li {
+  margin-top: 2px;
+}
+.context-details > .context-note {
+  margin: 8px 0 0;
+}
 .suggest {
   position: absolute;
   bottom: calc(100% + 6px);

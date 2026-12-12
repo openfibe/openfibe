@@ -13,8 +13,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
-// ClaudeNotYet — почему профиль Claude пока не ведёт диалог (add-gui, этап 6).
-const ClaudeNotYet = "Claude cannot lead a chat yet"
+// ClaudeMissing — почему профиль Claude не ведёт диалог: claude не найден.
+const ClaudeMissing = "claude is not installed or not on PATH"
 
 // ModelChoice — профиль, который можно выбрать моделью диалога.
 type ModelChoice struct {
@@ -45,7 +45,7 @@ func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error
 				c.Unavailable = "the profile has no base_url"
 			}
 		case isClaude(p):
-			c.Claude, c.Unavailable = true, ClaudeNotYet
+			c.Claude, c.Unavailable = true, s.claudeMissing(p)
 		default:
 			continue
 		}

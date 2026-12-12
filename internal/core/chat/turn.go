@@ -63,6 +63,8 @@ type turnRun struct {
 	copy  chan struct{}
 	held  bool  // замок рабочей копии взят этим циклом
 	abort error // ход нельзя продолжать: снимок после действия не записан
+	cl     *claudeRun // запуск claude; nil — ход ведёт локальная модель
+	manual bool       // сжатие по кнопке (Compact), а не внутри хода
 }
 
 // model читает диалог и его профиль модели.
@@ -86,11 +88,18 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if !ok {
 		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
 	}
-	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" {
+	switch {
+	case isClaude(p):
+		// Claude ведёт свой цикл (§6): стенд и его активная модель не нужны.
+		if why := s.claudeMissing(p); why != "" {
+			return turnModel{}, errors.New(why)
+		}
+	case p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "":
 		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url is required", x.Model)
-	}
-	if p, err = s.active(ctx, p); err != nil {
-		return turnModel{}, err
+	default:
+		if p, err = s.active(ctx, p); err != nil {
+			return turnModel{}, err
+		}
 	}
 	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
 	if m.rules, err = repoRules(x.Repo); err != nil {
@@ -134,7 +143,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		msgs = slices.Clone(msgs)
 		msgs[0] = withText(msgs[0], results)
 	}
-	turn, err := s.opts.Store.StartTurn(ctx, d.id)
+	turn, err := s.opts.Store.StartTurn(ctx, d.id, model.name, model.profile.Lane == config.LanePaid)
 	if err != nil {
 		return err
 	}
@@ -145,6 +154,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	s.emit(d, Event{Kind: EventTurn, Turn: &turn})
+	s.emitUsage(d)
 	if len(d.queue) > 0 {
 		d.queue = nil
 		s.emit(d, Event{Kind: EventQueue})
@@ -244,6 +254,9 @@ func (s *Service) append(d *dialog, m history.Message) (history.Message, error) 
 		d.partial = nil
 	}
 	s.emit(d, Event{Kind: EventMessage, Message: &m})
+	if m.Role == "assistant" {
+		s.emitUsage(d)
+	}
 	return m, nil
 }
 
@@ -260,6 +273,9 @@ func (r *turnRun) loop() (history.TurnState, string) {
 	fail := func(err error) (history.TurnState, string) { return history.TurnFailed, err.Error() }
 	if err := r.prepareTools(); err != nil {
 		return fail(err)
+	}
+	if isClaude(r.model.profile) {
+		return r.claudeLoop()
 	}
 	for {
 		msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
@@ -317,17 +333,7 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	if err != nil && r.ctx.Err() == nil {
 		return history.TurnFailed, err.Error()
 	}
-	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
-	if len(r.model.skills) > 0 {
-		specs = append(specs, native.InvokeSkillSpec())
-	}
-	if r.model.scout.name != "" {
-		specs = append(specs, exploreSpec)
-	}
-	specs = append(specs, askUserSpec)
-	if r.model.swarm == "" {
-		specs = append(specs, startSwarmSpec)
-	}
+	specs := r.specs()
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{

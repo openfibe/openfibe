@@ -19,6 +19,7 @@ export function tstState(id: string, over: Partial<chat.State> = {}): chat.State
     Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false },
     Compactions: [],
     Agents: [],
+    Usage: { PaidTurns: 0, Models: [] },
     Revert: null,
     Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Progress: null },
     Seq: 0,

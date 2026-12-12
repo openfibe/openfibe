@@ -312,6 +312,7 @@ func (r *turnRun) exploreOne(sc scout, row history.Agent) (string, error) {
 	}
 	done := agentState(row)
 	s.emit(d, Event{Kind: EventAgent, Agent: &done})
+	s.emitUsage(d)
 	return row.Result, err
 }
 

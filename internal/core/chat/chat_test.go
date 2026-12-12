@@ -242,8 +242,9 @@ func (e *chtEnv) start() {
 	if e.store, err = history.Open(context.Background(), e.db, e.clock); err != nil {
 		e.t.Fatal(err)
 	}
+	// Настоящий claude тесты не запускают: платный вызов. Ходы Claude — с подделкой (claude_test.go).
 	opts := chat.Options{Store: e.store, Config: e.config, Client: native.NewStreamClient(native.StreamOptions{RetryDelays: []time.Duration{}}),
-		SnapshotRoot: filepath.Join(filepath.Dir(e.db), "snapshots")}
+		SnapshotRoot: filepath.Join(filepath.Dir(e.db), "snapshots"), Claude: filepath.Join(filepath.Dir(e.db), "no-claude")}
 	if e.load != nil {
 		opts.Config = e.load
 	}

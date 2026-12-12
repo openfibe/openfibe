@@ -17,13 +17,18 @@ import (
 // Возле поля ввода — профили, годные оркестратором: локальные и Claude, с пометкой платных.
 func TestModelChoices(t *testing.T) {
 	st := chtNewStand(t, chtOK)
-	e := chtNew(t, st, nil)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "claude")
+	e := chtNew(t, st, func(o *chat.Options) { o.Claude = exe })
 	e.load = func(string) (*config.Config, error) {
 		return &config.Config{DefaultLocal: "local", Profiles: map[string]config.Profile{
 			"local":  {Kind: config.KindLocalStand, BaseURL: st.url, Model: "qwen"},
 			"nourl":  {Kind: config.KindLocalStand},
 			"opus":   {Kind: config.KindClaudeSub, Lane: config.LanePaid},
-			"tmpl":   {Kind: config.KindCLITemplate, Program: "/usr/local/bin/claude", Lane: config.LanePaid},
+			"tmpl":   {Kind: config.KindCLITemplate, Program: gone, Lane: config.LanePaid},
 			"codex":  {Kind: config.KindCLITemplate, Program: "codex", Lane: config.LanePaid},
 			"api":    {Kind: config.KindAPI, Lane: config.LanePaid},
 			"payloc": {Kind: config.KindLocalStand, BaseURL: st.url, Lane: config.LanePaid},
@@ -37,9 +42,9 @@ func TestModelChoices(t *testing.T) {
 	want := []chat.ModelChoice{
 		{Name: "local"},
 		{Name: "nourl", Unavailable: "the profile has no base_url"},
-		{Name: "opus", Paid: true, Claude: true, Unavailable: chat.ClaudeNotYet},
+		{Name: "opus", Paid: true, Claude: true},
 		{Name: "payloc", Paid: true},
-		{Name: "tmpl", Paid: true, Claude: true, Unavailable: chat.ClaudeNotYet},
+		{Name: "tmpl", Paid: true, Claude: true, Unavailable: chat.ClaudeMissing},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("модели:\n got %+v\nwant %+v", got, want)

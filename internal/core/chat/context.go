@@ -89,6 +89,9 @@ func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile,
 
 // window возвращает окно модели: из профиля, иначе от сервера (удачный ответ запоминается).
 func (s *Service) window(ctx context.Context, p config.Profile) int {
+	if isClaude(p) {
+		return s.claudeWindow(p)
+	}
 	if p.ContextWindow > 0 {
 		return p.ContextWindow
 	}
@@ -154,6 +157,9 @@ func (s *Service) known(ctx context.Context, id string) (window int, paid bool) 
 	paid = p.Lane == config.LanePaid
 	if !ok || p.ContextWindow > 0 {
 		return p.ContextWindow, paid
+	}
+	if isClaude(p) {
+		return s.claudeWindow(p), paid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,49 +252,71 @@ func (r *turnRun) compact(msgs []history.Message, request []native.Message, summ
 	defer r.emitContext(u)
 
 	out := native.CondenseMessages(request)
+	c := history.Compaction{SessionID: r.d.id, UpTo: msgs[len(msgs)-1].ID, Manual: r.manual}
 	if summarize {
-		short, err := r.summarize(out)
+		short, spent, err := r.summarize(out)
 		if err != nil && !errors.Is(err, ErrNothingToCompact) {
 			return nil, err
 		}
 		if err == nil {
 			out = short
+			// Сводку делала модель: её расход — в учёт (6.4).
+			c.Model, c.Paid = r.model.name, r.model.profile.Lane == config.LanePaid
+			c.InputTokens = spent.InputTokens + spent.CacheCreationInputTokens + spent.CacheReadInputTokens
+			c.OutputTokens = spent.OutputTokens
 		}
 	}
 	if size(out) >= size(request) {
 		return nil, ErrNothingToCompact
 	}
+	c.Content = mustJSON(out)
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
-	c, err := r.s.opts.Store.AddCompaction(context.Background(),
-		history.Compaction{SessionID: r.d.id, UpTo: msgs[len(msgs)-1].ID, Content: mustJSON(out)})
+	c, err := r.s.opts.Store.AddCompaction(context.Background(), c)
 	if err != nil {
 		return nil, err
 	}
 	r.s.emit(r.d, Event{Kind: EventCompaction, Compaction: &c})
+	r.s.emitUsage(r.d)
+	if isClaude(r.model.profile) {
+		// Сжатие нужно, чтобы следующий ход начал сессию с пересказом покороче.
+		if err := r.s.opts.Store.DropClaudeLink(context.Background(), r.d.id); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
 // summarize заменяет всё, кроме хвоста, сводкой той же модели.
-func (r *turnRun) summarize(request []native.Message) ([]native.Message, error) {
+func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.StreamUsage, error) {
+	var spent native.StreamUsage
 	tail := max(len(request)-tailMessages, 0)
 	for tail < len(request) && request[tail].Role != "assistant" {
 		tail++
 	}
 	head := request[:tail]
 	if len(head) < 2 {
-		return nil, ErrNothingToCompact
+		return nil, spent, ErrNothingToCompact
 	}
-	reply, err := r.s.opts.Client.Send(r.ctx, native.StreamRequest{
-		BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxSummaryTokens,
-		System: summaryPrompt, Messages: []native.Message{{Role: "user", Content: textContent(transcript(head))}},
-	}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("summarize the dialogue: %w", err)
+	var summary string
+	if isClaude(r.model.profile) {
+		text, u, err := r.claudeSummary(transcript(head))
+		if err != nil {
+			return nil, spent, fmt.Errorf("summarize the dialogue: %w", err)
+		}
+		summary, spent = strings.TrimSpace(text), u
+	} else {
+		reply, err := r.s.opts.Client.Send(r.ctx, native.StreamRequest{
+			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxSummaryTokens,
+			System: summaryPrompt, Messages: []native.Message{{Role: "user", Content: textContent(transcript(head))}},
+		}, nil)
+		if err != nil {
+			return nil, spent, fmt.Errorf("summarize the dialogue: %w", err)
+		}
+		summary, spent = strings.TrimSpace(strings.Join(textsOf(reply.Content), "\n")), reply.Usage
 	}
-	summary := strings.TrimSpace(strings.Join(textsOf(reply.Content), "\n"))
 	if summary == "" {
-		return nil, errors.New("summarize the dialogue: the model returned no text")
+		return nil, spent, errors.New("summarize the dialogue: the model returned no text")
 	}
 	blocks := []map[string]string{{"type": "text", "text": summaryMark + summary}}
 	if !slices.ContainsFunc(request[tail:], func(m native.Message) bool { return len(userTexts(m)) > 0 }) {
@@ -302,7 +330,7 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, error) 
 			}
 		}
 	}
-	return append([]native.Message{{Role: "user", Content: mustJSON(blocks)}}, request[tail:]...), nil
+	return append([]native.Message{{Role: "user", Content: mustJSON(blocks)}}, request[tail:]...), spent, nil
 }
 
 // userTexts — тексты пользователя в сообщении; сводка прежнего сжатия не в счёт.
@@ -385,7 +413,7 @@ func (s *Service) Compact(ctx context.Context, id string) error {
 	d.cancel, d.done, d.compacting, d.hold = cancel, done, true, true
 	d.mu.Unlock()
 
-	err = (&turnRun{s: s, d: d, ctx: runCtx, model: model}).compactAll()
+	err = (&turnRun{s: s, d: d, ctx: runCtx, model: model, manual: true}).compactAll()
 	if runCtx.Err() != nil {
 		err = context.Cause(runCtx)
 	}

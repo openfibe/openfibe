@@ -12,6 +12,7 @@ export type {
     FailedPath,
     FileDiff,
     ModelChoice,
+    ModelUsage,
     ProjectData,
     Queued,
     RevertPreview,
@@ -19,5 +20,6 @@ export type {
     RunProgress,
     SkillChoice,
     State,
-    SwarmState
+    SwarmState,
+    Usage
 } from "./models.js";

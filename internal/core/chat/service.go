@@ -61,6 +61,8 @@ type Options struct {
 	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
 	// в настройках приложения; nil — песочница недоступна.
 	Sandbox func(cfg *config.Config) (sandbox.Env, error)
+	// Claude — программа claude для профилей claude_sub; "" — claude из PATH.
+	Claude string
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -84,6 +86,7 @@ type State struct {
 	// не действуют.
 	Compactions []history.Compaction
 	Agents      []AgentState // первый — оркестратор, дальше субагенты
+	Usage       Usage        // платные ходы и токены по моделям
 	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
 	// и applying, applying ещё и повторить.
 	Revert *history.Revert
@@ -106,6 +109,8 @@ const (
 	EventContext  EventKind = "context"
 	// EventCompaction — история для модели сжата.
 	EventCompaction EventKind = "compaction"
+	// EventUsage — изменился учёт платных ходов и токенов.
+	EventUsage EventKind = "usage"
 	EventAgent      EventKind = "agent"
 	// EventNotice — предупреждение пользователю; в базу не пишется.
 	EventNotice EventKind = "notice"
@@ -132,6 +137,7 @@ type Event struct {
 
 	Context    *ContextUse
 	Compaction *history.Compaction
+	Usage      *Usage
 	Notice     string
 	Agent      *AgentState
 	Revert     *history.Revert
@@ -181,6 +187,7 @@ type dialog struct {
 	main       AgentState   // оркестратор; Context считает Open
 	agents     []AgentState // работающие субагенты
 
+	wait *claudeWait           // вызов claude ждёт ответа на карточку
 	run  *turnRun              // текущий цикл; читает только он сам через Approve
 	sets map[string]*tools.Set // по режимам; трогает только цикл
 }
@@ -375,6 +382,9 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 		return State{}, err
 	}
 	if st.Agents, err = s.agentStates(ctx, d, st, paid); err != nil {
+		return State{}, err
+	}
+	if st.Usage, err = s.usage(ctx, id, st.Turns, st.Messages, st.Compactions); err != nil {
 		return State{}, err
 	}
 	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {

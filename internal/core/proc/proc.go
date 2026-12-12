@@ -32,6 +32,7 @@ type Result struct {
 type output struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
+	tee    io.Writer // вывод идёт сюда по мере появления и не копится
 	closed bool
 	r, w   *os.File
 }
@@ -48,6 +49,9 @@ func (o *output) Write(p []byte) (int, error) {
 	defer o.mu.Unlock()
 	if o.closed {
 		return 0, io.ErrClosedPipe
+	}
+	if o.tee != nil {
+		return o.tee.Write(p)
 	}
 	return o.buf.Write(p)
 }
@@ -76,7 +80,17 @@ func RunNoLinger(ctx context.Context, dir string, env []string, stdin []byte, gr
 	return run(ctx, dir, env, stdin, grace, true, name, args...)
 }
 
+// RunStream — Run, у которого стандартный вывод идёт в out по мере появления
+// (поток claude, add-gui 6.3); Result.Stdout пуст.
+func RunStream(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, out io.Writer, name string, args ...string) (Result, error) {
+	return start(ctx, dir, env, stdin, grace, false, out, name, args...)
+}
+
 func run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, name string, args ...string) (Result, error) {
+	return start(ctx, dir, env, stdin, grace, noLinger, nil, name, args...)
+}
+
+func start(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, out io.Writer, name string, args ...string) (Result, error) {
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
@@ -93,7 +107,7 @@ func run(ctx context.Context, dir string, env []string, stdin []byte, grace time
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	var stdout, stderr output
+	stdout, stderr := output{tee: out}, output{}
 	var err error
 	if stdout.r, stdout.w, err = os.Pipe(); err != nil {
 		return Result{}, fmt.Errorf("create output pipe: %w", err)

@@ -31,6 +31,7 @@ var xlTranslated = []string{
 	"internal/core/files",
 	"internal/core/gate",
 	"internal/core/gitx",
+	"internal/core/mcpserve",
 	"internal/core/native",
 	"internal/core/native/tools",
 	"internal/core/planner",
