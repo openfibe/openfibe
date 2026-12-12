@@ -28,6 +28,7 @@ var xlTranslated = []string{
 	"internal/core/chat/history",
 	"internal/core/config",
 	"internal/core/executor",
+	"internal/core/files",
 	"internal/core/gate",
 	"internal/core/gitx",
 	"internal/core/native",
