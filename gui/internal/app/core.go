@@ -61,8 +61,8 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	}
 	journal := store.New(p.Journal)
 	svc, err := chat.New(ctx, chat.Options{
-		Store:  st,
-		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
+		Store:        st,
+		Config:       func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
 		Client:       native.NewStreamClient(native.StreamOptions{}),
 		SnapshotRoot: p.Snapshots,
 		SkillRoots: func(repo string) []skills.Root {

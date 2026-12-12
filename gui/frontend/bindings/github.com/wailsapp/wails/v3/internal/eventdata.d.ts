@@ -13,6 +13,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "fibe:chat": json$0.RawMessage;
+            "fibe:open-chat": string;
         }
     }
 }

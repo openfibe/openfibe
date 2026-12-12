@@ -13,7 +13,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # Объекты cgo — под ту же версию macOS, что у компоновщика Wails (иначе ld шумит).
 if [ "$(uname)" = Darwin ]; then
 	export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=13.0"
-	export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=13.0"
+	export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries"
 fi
 
 cd "$root/gui/frontend"
@@ -28,6 +28,11 @@ go run "github.com/wailsapp/wails/v3/cmd/wails3@$wails" generate bindings -ts -i
 if ! git diff --quiet -- frontend/bindings || [ -n "$(git ls-files --others --exclude-standard -- frontend/bindings)" ]; then
 	git status --short -- frontend/bindings >&2
 	echo "check-gui: frontend/bindings differ from the Go API: commit the regenerated bindings" >&2
+	exit 1
+fi
+unformatted=$(gofmt -l $(go list -f "{{.Dir}}" ./...))
+if [ -n "$unformatted" ]; then
+	echo "check-gui: run gofmt on: $unformatted" >&2
 	exit 1
 fi
 go vet ./...

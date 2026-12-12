@@ -57,7 +57,7 @@ export function QuestionCard({ card, questions, onAnswer, onDecline }: QuestionC
   };
 
   return (
-    <form className="card question" aria-label="Question" onSubmit={(e) => void submit(e)}>
+    <form className="card question" aria-label="Question" data-waiting onSubmit={(e) => void submit(e)}>
       {questions.map((q, i) => {
         const d = drafts[i];
         const name = `q-${card}-${i}`;

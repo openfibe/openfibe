@@ -105,10 +105,10 @@ func (r EnvReport) Ready() bool {
 
 // EnvDeps — откуда проверка берёт данные.
 type EnvDeps struct {
-	GlobalDir string                        // каталог общего конфига fibe
-	Repo      string                        // проект; "" — только общий конфиг
+	GlobalDir string                       // каталог общего конфига fibe
+	Repo      string                       // проект; "" — только общий конфиг
 	LookPath  func(string) (string, error) // nil — exec.LookPath
-	Timeout   time.Duration                 // ответ модели; 0 — 3 с
+	Timeout   time.Duration                // ответ модели; 0 — 3 с
 }
 
 // CheckEnv проверяет профили, локальную модель, git, go и claude. Гейт и

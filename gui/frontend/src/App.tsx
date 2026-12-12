@@ -1,13 +1,15 @@
 // Окно приложения: проекты, вкладки диалогов, история, экран окружения.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBackend } from "./api/backend";
 import type { app } from "./api/models";
 import { TabsModel } from "./chat/tabs";
 import { EnvScreen } from "./components/EnvScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
-import { TabBar, baseName } from "./components/TabBar";
+import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
+import { applyTheme, parseTheme, THEME } from "./theme";
+import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
 export const WORKSPACE = "workspace";
@@ -32,8 +34,30 @@ export function App() {
       .then((raw) => setWs((raw as Workspace | null) ?? { projects: [], active: "" }))
       .catch(() => setWs({ projects: [], active: "" }));
     void model.restore().catch((err) => setError(String(err)));
-    return () => model.dispose();
+    // Щелчок по системному уведомлению открывает вкладку его диалога.
+    const offOpen = backend.onOpenChat((id) => model.open(id));
+    return () => {
+      offOpen();
+      model.dispose();
+    };
   }, [backend, model]);
+
+  useEffect(() => {
+    let off = applyTheme("system");
+    let live = true;
+    backend.app.UIState(THEME).then(
+      (raw) => {
+        if (!live) return;
+        off();
+        off = applyTheme(parseTheme(raw));
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+      off();
+    };
+  }, [backend]);
 
   const save = (next: Workspace) => {
     setWs(next);
@@ -50,6 +74,18 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabRepo]);
 
+  // Сочетания клавиш: обработчик видит текущие вкладки через ref.
+  const bar = useRef<TabBarHandle>(null);
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    const mac = isMac();
+    const on = (e: KeyboardEvent) => {
+      if (shortcut(e, mac)) keys.current(e);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
 
@@ -60,6 +96,37 @@ export function App() {
       setHistoryVersion((v) => v + 1);
     } catch (err) {
       setError(String(err));
+    }
+  };
+
+  keys.current = (e) => {
+    const s = shortcut(e, isMac());
+    if (!s) return;
+    const ids = tabs.tabs.map((t) => t.id);
+    const at = ids.indexOf(tabs.active);
+    e.preventDefault();
+    switch (s.kind) {
+      case "new":
+        void newChat();
+        break;
+      case "close":
+        if (tabs.active) bar.current?.requestClose(tabs.active);
+        break;
+      case "tab": {
+        const id = s.index < 0 ? ids[ids.length - 1] : ids[s.index];
+        if (id) model.activate(id);
+        break;
+      }
+      case "next":
+      case "prev":
+        if (ids.length > 0) model.activate(ids[(at + (s.kind === "next" ? 1 : ids.length - 1) + ids.length) % ids.length]);
+        break;
+      case "stop":
+        if (tabs.active && model.running(tabs.active)) void backend.chat.Stop(tabs.active).catch((err) => setError(String(err)));
+        break;
+      case "waiting":
+        focusWaiting();
+        break;
     }
   };
 
@@ -79,6 +146,7 @@ export function App() {
         </button>
       </header>
       <TabBar
+        ref={bar}
         tabs={tabs.tabs}
         active={tabs.active}
         running={(id) => model.running(id)}

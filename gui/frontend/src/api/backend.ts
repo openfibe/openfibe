@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 import * as ChatAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/chatapi";
 import * as AppAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/appapi";
 import * as Dialogs from "../../bindings/github.com/openfibe/openfibe/gui/dialogs";
-import { subscribeChat } from "./chat";
+import { subscribeChat, subscribeOpenChat } from "./chat";
 import type { ChatEvent } from "./models";
 
 type Fn<F> = F extends (...args: infer A) => PromiseLike<infer R> ? (...args: A) => Promise<R> : never;
@@ -15,6 +15,7 @@ export interface Backend {
   app: Api<typeof AppAPI>;
   dialogs: Api<typeof Dialogs>;
   subscribe(fn: (ev: ChatEvent) => void): () => void;
+  onOpenChat(fn: (id: string) => void): () => void;
 }
 
 export const wailsBackend: Backend = {
@@ -22,6 +23,7 @@ export const wailsBackend: Backend = {
   app: AppAPI as unknown as Api<typeof AppAPI>,
   dialogs: Dialogs as unknown as Api<typeof Dialogs>,
   subscribe: subscribeChat,
+  onOpenChat: subscribeOpenChat,
 };
 
 export const BackendContext = createContext<Backend>(wailsBackend);

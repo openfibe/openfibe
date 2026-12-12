@@ -20,9 +20,11 @@ test("allow, always allow and deny with a comment reach the core", async () => {
 test("deny carries the comment; the card is answerable from the keyboard", async () => {
   const onDecide = vi.fn().mockResolvedValue(undefined);
   render(<PermissionCard card={4} command={cmd} onDecide={onDecide} />);
-  // Фокус сразу на «Allow»: Enter разрешает; здесь — Tab к полю и отказ.
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
+  // Карточка не забирает фокус: Enter, набранный для поля ввода, не разрешит команду.
+  expect(document.activeElement).toBe(document.body);
   const user = userEvent.setup();
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
   await user.tab();
   await user.tab();
   await user.keyboard("use the Makefile target instead");

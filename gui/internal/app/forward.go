@@ -26,29 +26,15 @@ type Subscriber interface {
 // заменяется событием "error" того же диалога и Seq: окно перечитает диалог.
 // stop отписывается, отправляет уже принятое и ждёт горутину.
 func Forward(sub Subscriber, emit func(json.RawMessage)) (stop func()) {
-	f := &forwarder{done: make(chan struct{})}
-	f.cond = sync.NewCond(&f.mu)
-	cancel := sub.Subscribe(f.push)
-	go f.loop(emit)
+	p := startPipe(emit)
+	cancel := sub.Subscribe(func(ev chat.Event) { p.push(encode(ev)) })
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			cancel()
-			f.mu.Lock()
-			f.closed = true
-			f.cond.Signal()
-			f.mu.Unlock()
-			<-f.done
+			p.close()
 		})
 	}
-}
-
-type forwarder struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []json.RawMessage
-	closed bool
-	done   chan struct{}
 }
 
 // errorEvent — замена события, которое не удалось закодировать.
@@ -59,34 +45,63 @@ type errorEvent struct {
 	Notice    string
 }
 
-func (f *forwarder) push(ev chat.Event) {
+func encode(ev chat.Event) json.RawMessage {
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		raw, _ = json.Marshal(errorEvent{SessionID: ev.SessionID, Seq: ev.Seq, Kind: "error",
 			Notice: fmt.Sprintf("encode %s event: %v", ev.Kind, err)})
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.closed {
-		return
-	}
-	f.queue = append(f.queue, raw)
-	f.cond.Signal()
+	return raw
 }
 
-func (f *forwarder) loop(emit func(json.RawMessage)) {
-	defer close(f.done)
+// pipe — неограниченная очередь с одной горутиной-получателем: push не ждёт
+// получателя, порядок сохраняется, close отдаёт принятое и ждёт горутину.
+type pipe[T any] struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	queue  []T
+	closed bool
+	done   chan struct{}
+}
+
+func startPipe[T any](out func(T)) *pipe[T] {
+	p := &pipe[T]{done: make(chan struct{})}
+	p.cond = sync.NewCond(&p.mu)
+	go p.loop(out)
+	return p
+}
+
+func (p *pipe[T]) push(v T) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.queue = append(p.queue, v)
+	p.cond.Signal()
+}
+
+func (p *pipe[T]) close() {
+	p.mu.Lock()
+	p.closed = true
+	p.cond.Signal()
+	p.mu.Unlock()
+	<-p.done
+}
+
+func (p *pipe[T]) loop(out func(T)) {
+	defer close(p.done)
 	for {
-		f.mu.Lock()
-		for len(f.queue) == 0 && !f.closed {
-			f.cond.Wait()
+		p.mu.Lock()
+		for len(p.queue) == 0 && !p.closed {
+			p.cond.Wait()
 		}
-		batch := f.queue
-		f.queue = nil
-		closed := f.closed
-		f.mu.Unlock()
-		for _, raw := range batch {
-			emit(raw)
+		batch := p.queue
+		p.queue = nil
+		closed := p.closed
+		p.mu.Unlock()
+		for _, v := range batch {
+			out(v)
 		}
 		if closed {
 			return

@@ -1,5 +1,5 @@
 // Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
-import { useState } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
 
 const STATUS_TEXT: Record<TabStatus, string> = {
@@ -22,14 +22,21 @@ export interface TabBarProps {
   onActivate(id: string): void;
   onClose(id: string, stop: boolean): void;
   onNew(): void;
+  ref?: Ref<TabBarHandle>;
 }
 
-export function TabBar({ tabs, active, running, onActivate, onClose, onNew }: TabBarProps) {
+// TabBarHandle — закрытие вкладки с клавиатуры тем же путём, что кнопкой.
+export interface TabBarHandle {
+  requestClose(id: string): void;
+}
+
+export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref }: TabBarProps) {
   const [asking, setAsking] = useState("");
   const close = (id: string) => {
     if (running(id)) setAsking(id);
     else onClose(id, false);
   };
+  useImperativeHandle(ref, () => ({ requestClose: close }));
   const asked = tabs.find((t) => t.id === asking);
   return (
     <div className="tabbar">

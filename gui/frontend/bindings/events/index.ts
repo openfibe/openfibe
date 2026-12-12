@@ -13,3 +13,8 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
  */
 export const FibeChat = "fibe:chat";
 
+/**
+ * Name of the custom event "fibe:open-chat".
+ */
+export const FibeOpenChat = "fibe:open-chat";
+

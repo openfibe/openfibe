@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/openfibe/openfibe/gui/internal/app"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 //go:embed all:frontend/dist
@@ -23,6 +26,7 @@ var assets embed.FS
 func init() {
 	// Тип данных события для генератора привязок и проверки при отправке.
 	application.RegisterEvent[json.RawMessage](app.EventChat)
+	application.RegisterEvent[string](app.EventOpenChat)
 }
 
 func main() {
@@ -52,11 +56,54 @@ func (d *Dialogs) OpenURL(raw string) error {
 	return d.app.Browser.OpenURL(u)
 }
 
+// Notes — системные уведомления. Без бандла приложения (запуск собранного
+// бинарника, go run) macOS их не даёт: тогда они выключены, а окно работает.
+type Notes struct {
+	svc   *notifications.NotificationService
+	ok    atomic.Bool
+	asked sync.Once
+	allow bool
+}
+
+func (n *Notes) ServiceStartup(ctx context.Context, opts application.ServiceOptions) error {
+	if err := n.svc.ServiceStartup(ctx, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "fibe-gui: notifications are off: %v\n", err)
+		return nil
+	}
+	n.ok.Store(true)
+	return nil
+}
+
+func (n *Notes) ServiceShutdown() error {
+	if !n.ok.Load() {
+		return nil
+	}
+	return n.svc.ServiceShutdown()
+}
+
+// send показывает уведомление; разрешение macOS спрашивается при первом.
+func (n *Notes) send(note app.Note) error {
+	if !n.ok.Load() {
+		return nil
+	}
+	var askErr error
+	n.asked.Do(func() { n.allow, askErr = n.svc.RequestNotificationAuthorization() })
+	if askErr != nil {
+		return fmt.Errorf("ask to show notifications: %w", askErr)
+	}
+	if !n.allow {
+		return errors.New("notifications are not allowed in System Settings")
+	}
+	return n.svc.SendNotification(notifications.NotificationOptions{ID: note.Key, Title: note.Title, Body: note.Body,
+		ThreadID: note.Session, Data: map[string]any{"session": note.Session}})
+}
+
 func run() (err error) {
 	chatAPI, attachChat := app.NewChatAPI()
 	appAPI, attachApp := app.NewAppAPI()
 	var window *application.WebviewWindow
 	dialogs := &Dialogs{}
+	notes := &Notes{svc: notifications.New()}
 	// Окно — раньше ядра: второй запуск завершается здесь, показав первое окно,
 	// и sessions.db не открывает.
 	wapp := application.New(application.Options{
@@ -66,6 +113,7 @@ func run() (err error) {
 			application.NewService(chatAPI),
 			application.NewService(appAPI),
 			application.NewService(dialogs),
+			application.NewService(notes),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "dev.openfibe.app",
@@ -103,6 +151,31 @@ func run() (err error) {
 
 	stop := app.Forward(core.Chat, func(raw json.RawMessage) { wapp.Event.Emit(app.EventChat, raw) })
 	defer stop()
+	stopNotes := app.Notify(core.Chat, app.NotifyDeps{
+		Focused: func() bool { return window != nil && window.IsFocused() && !window.IsMinimised() },
+		Enabled: func(ctx context.Context) bool { return app.NotificationsOn(ctx, core.Store) },
+		Title: func(ctx context.Context, id string) string {
+			x, err := core.Store.Session(ctx, id)
+			if err != nil {
+				return ""
+			}
+			return x.Title
+		},
+		Send: notes.send,
+		Log:  func(msg string) { fmt.Fprintf(os.Stderr, "fibe-gui: %s\n", msg) },
+	})
+	defer stopNotes()
+	// Щелчок по уведомлению открывает вкладку его диалога.
+	notes.svc.OnNotificationResponse(func(r notifications.NotificationResult) {
+		id, _ := r.Response.UserInfo["session"].(string)
+		if r.Error != nil || id == "" || window == nil {
+			return
+		}
+		window.Restore()
+		window.Show()
+		window.Focus()
+		wapp.Event.Emit(app.EventOpenChat, id)
+	})
 
 	window = wapp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  "OpenFibe",

@@ -6,6 +6,7 @@ import type { ChatEvent } from "../api/models";
 
 export interface FakeBackend extends Backend {
   emit(ev: ChatEvent): void;
+  openChat(id: string): void;
 }
 
 type Section = Record<string, (...args: never[]) => Promise<unknown>>;
@@ -27,6 +28,7 @@ export function fakeBackend(over: {
   dialogs?: Record<string, unknown>;
 } = {}): FakeBackend {
   const subs = new Set<(ev: ChatEvent) => void>();
+  const opens = new Set<(id: string) => void>();
   return {
     chat: section(over.chat ?? {}) as unknown as Backend["chat"],
     app: section(over.app ?? {}) as unknown as Backend["app"],
@@ -37,6 +39,13 @@ export function fakeBackend(over: {
     },
     emit(ev) {
       subs.forEach((fn) => fn(ev));
+    },
+    onOpenChat(fn) {
+      opens.add(fn);
+      return () => opens.delete(fn);
+    },
+    openChat(id) {
+      opens.forEach((fn) => fn(id));
     },
   };
 }

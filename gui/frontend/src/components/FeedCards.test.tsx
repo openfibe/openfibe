@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
 import { ChatView } from "./ChatView";
+import { focusWaiting } from "../shortcuts";
 import { fromState } from "../chat/session";
 import { fakeBackend } from "../test/fakeBackend";
 import { tstMessage, tstState } from "../test/state";
@@ -27,6 +28,8 @@ test("an open question in the feed answers through the core", async () => {
       <ChatView view={view} />
     </BackendContext.Provider>,
   );
+  expect(focusWaiting()).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole("radio", { name: /yes/ }));
   await userEvent.click(screen.getByRole("radio", { name: /yes/ }));
   await userEvent.click(screen.getByRole("button", { name: "Answer" }));
   expect(answer).toHaveBeenCalledWith("s", 9, [{ Selected: [0], Text: "" }]);
@@ -64,6 +67,9 @@ test("a pending command shows the permission card at its call", async () => {
       <ChatView view={view} />
     </BackendContext.Provider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+  // ⌘J ведёт к карточке: фокус на «Allow», и Enter разрешает.
+  expect(focusWaiting()).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
+  await userEvent.keyboard("{Enter}");
   expect(decide).toHaveBeenCalledWith("s", 3, { allow: true, always: false, comment: "" });
 });

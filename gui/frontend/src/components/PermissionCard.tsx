@@ -24,7 +24,7 @@ export function PermissionCard({ card, command, onDecide }: PermissionCardProps)
   };
   const secrets = command.secrets ?? [];
   return (
-    <div className="card permission" role="group" aria-label="Run this command?">
+    <div className="card permission" role="group" aria-label="Run this command?" data-waiting>
       <p>Run this command?</p>
       <pre>{command.command}</pre>
       {secrets.length > 0 && (
@@ -32,7 +32,7 @@ export function PermissionCard({ card, command, onDecide }: PermissionCardProps)
           The command names secret files: {secrets.join(", ")}. If you allow it, its output goes to the model.
         </p>
       )}
-      <button type="button" autoFocus disabled={busy} onClick={() => void decide({ allow: true, always: false, comment: "" })}>
+      <button type="button" disabled={busy} onClick={() => void decide({ allow: true, always: false, comment: "" })}>
         Allow
       </button>
       <button type="button" disabled={busy} onClick={() => void decide({ allow: true, always: true, comment: "" })}>
