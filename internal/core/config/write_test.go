@@ -407,3 +407,39 @@ func TestSaveThroughSymlink(t *testing.T) {
 		t.Errorf("лишние файлы: %v", ents)
 	}
 }
+
+// Повторное ревью этапа 5: конфиг проекта — ссылка (её может закоммитить чужой
+// репозиторий) или .fibe — ссылка: запись отказывает, файл снаружи не меняется.
+func TestSaveRepoLayerLinkRefused(t *testing.T) {
+	global, _ := wrSetup(t, wrGlobal)
+	const kube = "apiVersion: v1\n"
+	for _, name := range []string{"file", "dir"} {
+		t.Run(name, func(t *testing.T) {
+			// file: ссылка — сам profiles.yaml; dir: ссылка — .fibe, файл в нём обычный.
+			dir := t.TempDir()
+			outside := filepath.Join(dir, "profiles.yaml")
+			if err := os.WriteFile(outside, []byte(kube), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			repo := t.TempDir()
+			if name == "file" {
+				if err := os.MkdirAll(filepath.Join(repo, ".fibe"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, RepoPath(repo)); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(dir, filepath.Join(repo, ".fibe")); err != nil {
+				t.Fatal(err)
+			}
+			cur, _ := ReadFile(RepoPath(repo))
+			_, err := Save(global, repo, true, cur.Version, []Edit{{Key: []string{"gate_cmd"}, Value: "make check"}})
+			if err == nil || !strings.Contains(err.Error(), "is a link") {
+				t.Errorf("запись по ссылке: %v", err)
+			}
+			if got := wrRead(t, outside); got != kube {
+				t.Errorf("файл снаружи изменён:\n%s", got)
+			}
+		})
+	}
+}

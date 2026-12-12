@@ -84,6 +84,9 @@ func Save(globalDir, repoDir string, repo bool, base string, edits []Edit) (File
 		return File{}, errors.New("save config: no repository")
 	case repo:
 		path = RepoPath(repoDir)
+		if err := refuseRepoLink(repoDir); err != nil {
+			return File{}, err
+		}
 	case globalDir == "":
 		return File{}, errors.New("save config: no shared config directory")
 	default:
@@ -93,6 +96,20 @@ func Save(globalDir, repoDir string, repo bool, base string, edits []Edit) (File
 		_, err := load(globalDir, repoDir, map[string][]byte{path: data})
 		return err
 	})
+}
+
+// refuseRepoLink отказывает в записи слоя репозитория, если .fibe или
+// .fibe/profiles.yaml — ссылка: её может закоммитить чужой репозиторий, и правка
+// ушла бы в файл вне проекта (design untrusted-repo-edges §1). По ссылкам пишутся
+// только общий конфиг и app.yaml (dotfiles пользователя).
+func refuseRepoLink(repoDir string) error {
+	for _, p := range []string{filepath.Join(repoDir, ".fibe"), RepoPath(repoDir)} {
+		st, err := os.Lstat(p)
+		if err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("save config: %s is a link; edit the file it points to by hand", p)
+		}
+	}
+	return nil
 }
 
 // SaveYAML применяет правки к YAML-файлу path, если его версия — base; check
