@@ -535,6 +535,8 @@ modes:                     # только общий конфиг, как sandbo
 
 **Сделано (5.8).** `config.Describe(globalDir, repoDir)` описывает экран: оба слоя — файл, ошибка с путём и строкой, заданные ключи, собственные значения слоя. Ещё в описании собранный конфиг, действующие режимы и `Source` — какой файл задаёт каждый ключ. `Config.Uses(name)` называет ключи, где занят профиль, а `config.DeleteProfile` отказывает по ним. Настройки приложения — `config.LoadApp` и `config.SaveApp` (`app.yaml`, та же запись с версией). `chat.Options.Orchestrator` отдаёт новому диалогу модель оркестратора из `app.yaml`. Проверку профиля без платного вызова делают `stand.Client.Check` и `ListModels`. Привязка окна — `gui/internal/app/settingsapi.go`, экран — `gui/frontend/src/settings/`.
 
+**Сделано (5.9).** `config.AppSettings` хранит список команд, срок снимков (`Retention`), режим новых диалогов и песочницу роя. Сервис диалогов читает их через `chat.Options.App`. `chat.Options.Sandbox` собирает песочницу прогона через `sandbox.ForUser`. `Service.ProjectData` и `Service.DeleteProject` дают размер данных проекта и удаляют его диалоги со снимками (`snapshot.Repo.Size`, `Remove`). `skills.Skill.ShellCommands` — команды вставок, которые экран показывает перед разрешением. В окне — `prefs.ts` (настройки `ui_state` с подпиской) и разделы экрана в `gui/frontend/src/settings/`.
+
 ### 10. Окно
 
 Wails 3, React + TypeScript + Vite. React — потому что его лучше всего знают модели, которые будут писать и править этот код. Подсветка — `shiki`, Markdown — `markdown-it` + `DOMPurify`, диаграммы — `mermaid`, `@plantuml/core`, D2 из Go; всё встроено в бинарник и загружается при первом использовании. Лицензии проверяются до подключения (задача 5.3).

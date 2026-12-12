@@ -4,10 +4,13 @@ package config
 // конфига fibe, в app.yaml рядом с общим конфигом. fibe их не читает.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -17,6 +20,27 @@ type AppSettings struct {
 	// Orchestrator — профиль оркестратора новых диалогов; "" — default_local.
 	// Оркестратор режима (modes.<режим>.orchestrator) важнее.
 	Orchestrator string `yaml:"orchestrator,omitempty"`
+	// AllowedCommands — команды, которые оркестратор выполняет без вопроса; сравнение
+	// по точному тексту команды.
+	AllowedCommands []string `yaml:"allowed_commands,omitempty"`
+	// SnapshotDays — сколько дней хранятся снимки диалога; 0 — MinSnapshotDays.
+	SnapshotDays int `yaml:"snapshot_days,omitempty"`
+	// NewChatMode — режим новых диалогов: build (по умолчанию) или plan.
+	NewChatMode string `yaml:"new_chat_mode,omitempty"`
+	// SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
+	SwarmSandbox bool `yaml:"swarm_sandbox,omitempty"`
+}
+
+// MinSnapshotDays — наименьший срок хранения снимков (спека app-settings).
+const MinSnapshotDays = 30
+
+// Retention — срок хранения снимков диалога.
+func (s AppSettings) Retention() time.Duration {
+	days := s.SnapshotDays
+	if days == 0 {
+		days = MinSnapshotDays
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // AppPath — файл настроек приложения в globalDir.
@@ -24,10 +48,30 @@ func AppPath(globalDir string) string { return filepath.Join(globalDir, "app.yam
 
 func parseApp(path string, data []byte) (AppSettings, error) {
 	var s AppSettings
-	if err := yaml.Unmarshal(data, &s); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true) // опечатка в ключе не должна молча стать умолчанием
+	if err := dec.Decode(&s); err != nil && !errors.Is(err, io.EOF) {
+		return AppSettings{}, fmt.Errorf("load app settings %s: %w", path, err)
+	}
+	if err := s.check(); err != nil {
 		return AppSettings{}, fmt.Errorf("load app settings %s: %w", path, err)
 	}
 	return s, nil
+}
+
+func (s AppSettings) check() error {
+	if s.SnapshotDays != 0 && s.SnapshotDays < MinSnapshotDays {
+		return fmt.Errorf("snapshot_days: %d days, must be at least %d", s.SnapshotDays, MinSnapshotDays)
+	}
+	if s.NewChatMode != "" && s.NewChatMode != "build" && s.NewChatMode != "plan" {
+		return fmt.Errorf("new_chat_mode: unknown mode %q (allowed: build, plan)", s.NewChatMode)
+	}
+	for _, c := range s.AllowedCommands {
+		if strings.TrimSpace(c) == "" {
+			return errors.New("allowed_commands: empty command")
+		}
+	}
+	return nil
 }
 
 // LoadApp читает настройки приложения; нет файла — пустые настройки.

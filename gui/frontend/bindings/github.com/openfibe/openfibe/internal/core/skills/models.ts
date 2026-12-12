@@ -16,3 +16,77 @@ export interface Applied {
     "shell_run": number;
     "shell_stubbed": number;
 }
+
+/**
+ * Catalog — итог поиска; срезы никогда не nil (в JSON — []).
+ */
+export interface Catalog {
+    "skills": Skill[] | null;
+    "shadowed": Shadowed[] | null;
+    "problems": Problem[] | null;
+
+    /**
+     * имена без выбираемого глобального скилла
+     */
+    "unknown_allow_shell": string[] | null;
+}
+
+/**
+ * Problem — скилл, который не удалось разобрать: он не выбирается ни явно, ни по триггеру.
+ */
+export interface Problem {
+    /**
+     * имя каталога
+     */
+    "name": string;
+    "dir": string;
+    "error": string;
+}
+
+/**
+ * Shadowed — перекрытый скилл: его имя уже занято выбранным ранее.
+ */
+export interface Shadowed {
+    "name": string;
+    "dir": string;
+
+    /**
+     * каталог выигравшего
+     */
+    "by": string;
+}
+
+/**
+ * Skill — выбираемый скилл.
+ */
+export interface Skill {
+    "name": string;
+    "description"?: string;
+
+    /**
+     * Label корня
+     */
+    "root": string;
+
+    /**
+     * абсолютный каталог скилла
+     */
+    "dir": string;
+    "triggers"?: string[] | null;
+    "paths"?: string[] | null;
+
+    /**
+     * число shell-вставок в теле
+     */
+    "shell_cmds": number;
+
+    /**
+     * ShellCommands — команды shell-вставок вне блоков кода, по порядку.
+     */
+    "shell_commands"?: string[] | null;
+
+    /**
+     * скилл глобального корня, имя есть в skills.allow_shell
+     */
+    "shell_allowed": boolean;
+}

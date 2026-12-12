@@ -179,7 +179,7 @@ func (s *Service) SessionChanges(ctx context.Context, id string) (Changes, error
 		return Changes{}, fmt.Errorf("chat changes: %w", err)
 	}
 	if p.unavailable != "" {
-		return Changes{Unavailable: "the snapshots of this chat were removed after 30 days"}, nil
+		return Changes{Unavailable: s.snapshotsGone()}, nil
 	}
 	if len(p.files) == 0 {
 		return Changes{}, nil

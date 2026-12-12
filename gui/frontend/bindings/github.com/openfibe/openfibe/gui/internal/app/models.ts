@@ -3,10 +3,42 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as chat$0 from "../../../internal/core/chat/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as store$0 from "../../../internal/core/store/models.js";
+
+/**
+ * DataInfo — где лежат данные приложения и сколько занимают.
+ */
+export interface DataInfo {
+    /**
+     * история диалогов
+     */
+    "Sessions": DataPath;
+
+    /**
+     * снимки всех проектов
+     */
+    "Snapshots": DataPath;
+
+    /**
+     * журнал fibe: удаление данных проекта его не трогает
+     */
+    "Journal": DataPath;
+    "Project": chat$0.ProjectData;
+}
+
+/**
+ * DataPath — файл или каталог данных и его размер.
+ */
+export interface DataPath {
+    "Path": string;
+    "Bytes": number;
+}
 
 /**
  * EnvItem — одна проверка экрана окружения.

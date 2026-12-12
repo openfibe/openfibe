@@ -16,6 +16,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as skills$0 from "../../../internal/core/skills/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as stand$0 from "../../../internal/core/stand/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -30,10 +33,31 @@ export function Check(repo: string, name: string): $CancellablePromise<stand$0.C
 }
 
 /**
+ * CheckEditor проверяет, что программа внешнего редактора есть (пусто — системная).
+ */
+export function CheckEditor(editor: string): $CancellablePromise<void> {
+    return $Call.ByID(3717135507, editor);
+}
+
+/**
+ * Data описывает данные приложения; repo "" — без проекта.
+ */
+export function Data(repo: string): $CancellablePromise<$models.DataInfo> {
+    return $Call.ByID(2387380210, repo);
+}
+
+/**
  * DeleteProfile удаляет незанятый профиль из слоя.
  */
 export function DeleteProfile(repo: string, repoLayer: boolean, base: string, name: string): $CancellablePromise<void> {
     return $Call.ByID(486330150, repo, repoLayer, base, name);
+}
+
+/**
+ * DeleteProjectData удаляет диалоги и снимки проекта repo.
+ */
+export function DeleteProjectData(repo: string): $CancellablePromise<void> {
+    return $Call.ByID(1755585702, repo);
 }
 
 /**
@@ -64,4 +88,12 @@ export function SaveApp(base: string, edits: config$0.Edit[] | null): $Cancellab
  */
 export function ServerModels(baseURL: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(4101210587, baseURL);
+}
+
+/**
+ * Skills — скиллы проекта repo с источником, предупреждениями и командами
+ * шелл-вставок; разрешение вставок действует только у глобальных (skills.Discover).
+ */
+export function Skills(repo: string): $CancellablePromise<skills$0.Catalog | null> {
+    return $Call.ByID(3178690000, repo);
 }

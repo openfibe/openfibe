@@ -14,7 +14,9 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // add-gui 3.3: прогон роя в фоне, очередь, остановка, итог (design §8, §8.1).
@@ -527,3 +529,59 @@ func TestChatSwarmCardRunBackToProposed(t *testing.T) {
 		t.Error("отказ без карточки начал ход")
 	}
 }
+
+// add-gui 5.9, спека app-settings «Разрешения и рой»: прогон роя из диалога идёт в
+// песочнице, если она включена в настройках приложения; без настройки — на машине.
+func TestChatSwarmSandboxSetting(t *testing.T) {
+	g := &swmEngine{do: swmReady}
+	app := &config.AppSettings{}
+	var built []string
+	e := chtNew(t, chtNewStand(t, chtSteps()), func(o *chat.Options) {
+		o.Swarm = g
+		o.App = func() config.AppSettings { return *app }
+		o.Sandbox = func(cfg *config.Config) (sandbox.Env, error) {
+			built = append(built, cfg.Sandbox.Image)
+			if cfg.Sandbox.Image == "" {
+				return nil, errors.New("sandbox: container image is not set (sandbox.image)")
+			}
+			return swmSandbox{}, nil
+		}
+	})
+	e.load = func(repo string) (*config.Config, error) {
+		cfg, err := e.config(repo)
+		cfg.Sandbox.Image = "golang:1.27"
+		return cfg, err
+	}
+	e.restart()
+	swmGit(e)
+	id := e.create()
+	run1 := swmPropose(e, id, "без песочницы")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run1.ID))
+	swmWaitRun(e, id, run1.ID, history.RunFinished)
+	app.SwarmSandbox = true
+	run2 := swmPropose(e, id, "в песочнице")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run2.ID))
+	swmWaitRun(e, id, run2.ID, history.RunFinished)
+	calls := g.calls()
+	if len(calls) != 2 || calls[0].Sandbox != nil || calls[1].Sandbox == nil || strings.Join(built, ",") != "golang:1.27" {
+		t.Fatalf("песочница: %+v, собрана для %v", calls, built)
+	}
+	// Песочницу не собрать — прогон не начинается и называет причину.
+	e.load = nil
+	e.restart()
+	run3 := swmPropose(e, id, "без образа")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run3.ID))
+	got := swmWaitRun(e, id, run3.ID, history.RunFailed)
+	if !strings.Contains(got.Error, "sandbox.image") || len(g.calls()) != 2 {
+		t.Errorf("без образа: %+v", got)
+	}
+}
+
+// swmSandbox — поддельная песочница.
+type swmSandbox struct{}
+
+func (swmSandbox) Run(context.Context, string, string, ...string) (proc.Result, error) {
+	return proc.Result{}, nil
+}
+func (swmSandbox) Check(context.Context) error { return nil }
+func (swmSandbox) Info() sandbox.Info          { return sandbox.Info{Runtime: "docker", Image: "fake"} }

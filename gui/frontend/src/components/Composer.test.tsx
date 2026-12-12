@@ -288,3 +288,16 @@ test("a refused swarm proposal keeps the text with the reason", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("unborn");
   expect(box().value).toBe("fix it");
 });
+
+// add-gui 5.9, спека app-settings «Поведение, вид и данные»: клавиша отправки.
+test("with the Cmd/Ctrl+Enter setting, Enter breaks the line and Cmd/Ctrl+Enter sends", async () => {
+  const b = backend();
+  (b.app as unknown as Record<string, unknown>).UIState = vi.fn(async (k: string) => (k === "send_key" ? "mod-enter" : null));
+  show(view(), b);
+  await waitFor(() => expect(b.app.UIState).toHaveBeenCalledWith("send_key"));
+  await userEvent.type(box(), "first{Enter}second");
+  expect(b.chat.Send).not.toHaveBeenCalled();
+  expect(box().value).toBe("first\nsecond");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond");
+});

@@ -46,15 +46,17 @@ func DefaultRoots(home, repoRoot string) []Root {
 
 // Skill — выбираемый скилл.
 type Skill struct {
-	Name         string   `json:"name"`
-	Description  string   `json:"description,omitempty"`
-	Root         string   `json:"root"` // Label корня
-	Dir          string   `json:"dir"`  // абсолютный каталог скилла
-	Triggers     []string `json:"triggers,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
-	ShellCmds    int      `json:"shell_cmds"`    // число shell-вставок в теле
-	ShellAllowed bool     `json:"shell_allowed"` // скилл глобального корня, имя есть в skills.allow_shell
-	Body         string   `json:"-"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Root        string   `json:"root"` // Label корня
+	Dir         string   `json:"dir"`  // абсолютный каталог скилла
+	Triggers    []string `json:"triggers,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	ShellCmds   int      `json:"shell_cmds"` // число shell-вставок в теле
+	// ShellCommands — команды shell-вставок вне блоков кода, по порядку.
+	ShellCommands []string `json:"shell_commands,omitempty"`
+	ShellAllowed  bool     `json:"shell_allowed"` // скилл глобального корня, имя есть в skills.allow_shell
+	Body          string   `json:"-"`
 }
 
 // Shadowed — перекрытый скилл: его имя уже занято выбранным ранее.
@@ -296,18 +298,19 @@ func Parse(dirName string, data []byte) (Skill, error) {
 	}
 	body := strings.TrimLeft(strings.Join(lines[end+1:], "\n"), "\n")
 	// Вставки внутри огороженных блоков кода не считаются (design §5.3).
-	shellCmds := 0
+	var cmds []string
 	replaceShell(body, func(match string) string {
-		shellCmds++
+		cmds = append(cmds, shellRe.FindStringSubmatch(match)[1])
 		return match
 	})
 	return Skill{
-		Name:        name,
-		Description: strings.TrimSpace(fm.Description),
-		Triggers:    triggers,
-		Paths:       fm.Paths,
-		ShellCmds:   shellCmds,
-		Body:        body,
+		Name:          name,
+		Description:   strings.TrimSpace(fm.Description),
+		Triggers:      triggers,
+		Paths:         fm.Paths,
+		ShellCmds:     len(cmds),
+		ShellCommands: cmds,
+		Body:          body,
 	}, nil
 }
 

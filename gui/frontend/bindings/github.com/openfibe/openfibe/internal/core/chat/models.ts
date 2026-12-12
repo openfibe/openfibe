@@ -183,6 +183,14 @@ export interface ModelChoice {
 }
 
 /**
+ * ProjectData — данные приложения о проекте: число диалогов и размер его снимков.
+ */
+export interface ProjectData {
+    "Chats": number;
+    "SnapshotBytes": number;
+}
+
+/**
  * Queued — сообщение, ждущее окончания хода.
  */
 export interface Queued {

@@ -7,6 +7,7 @@ import type { SessionView } from "../chat/session";
 import { lastTurn } from "../chat/tabs";
 import { contextInfo, formatTokens } from "../chat/contextUse";
 import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
+import { SEND_KEY, parseSendKey, usePref } from "../prefs";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 
 // DRAFT_DELAY — пауза набора, после которой черновик уходит в ядро.
@@ -283,6 +284,7 @@ function Input({
     }
   };
 
+  const sendKey = usePref(SEND_KEY, parseSendKey);
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
     if (open) {
@@ -303,7 +305,8 @@ function Input({
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Клавиша отправки из настроек: Enter или Cmd/Ctrl+Enter (тогда Enter — новая строка).
+    if (e.key === "Enter" && !e.shiftKey && (sendKey === "enter" || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       void send();
     }

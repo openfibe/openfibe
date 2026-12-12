@@ -17,7 +17,6 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gate"
-	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -281,36 +280,15 @@ func (m *multiFlag) Set(v string) error {
 }
 
 // sandboxEnvFor строит среду исполнения из раздела sandbox общего конфига
-// для команд с флагом --sandbox (design add-sandbox §11). Пустой sandbox.image —
-// сообщение в stderr и ok == false (вызывающий завершается кодом 1 до любых
-// действий прогона). ModCache — вывод go env GOMODCACHE (сбой — без кэша
-// модулей); кэш сборки — <кэш пользователя>/fibe/sandbox/gocache с правами 0700.
+// для команд с флагом --sandbox (design add-sandbox §11) через sandbox.ForUser.
+// Пустой sandbox.image и любая другая ошибка — сообщение в stderr и ok == false
+// (вызывающий завершается кодом 1 до любых действий прогона).
 func sandboxEnvFor(cmd string, cfg *config.Config, stderr io.Writer) (sandbox.Env, bool) {
 	if cfg == nil || strings.TrimSpace(cfg.Sandbox.Image) == "" {
 		fmt.Fprintf(stderr, "fibe %s: --sandbox: sandbox.image is not set in the shared config\n", cmd)
 		return nil, false
 	}
-	userCache, uErr := os.UserCacheDir()
-	if uErr != nil {
-		fmt.Fprintf(stderr, "fibe %s: --sandbox: user cache directory: %v\n", cmd, uErr)
-		return nil, false
-	}
-	buildCache := filepath.Join(userCache, "fibe", "sandbox", "gocache")
-	if mErr := os.MkdirAll(buildCache, 0o700); mErr != nil {
-		fmt.Fprintf(stderr, "fibe %s: --sandbox: create build cache directory %s: %v\n", cmd, buildCache, mErr)
-		return nil, false
-	}
-	opts := sandbox.Options{
-		Runtime:    cfg.Sandbox.Runtime,
-		Image:      cfg.Sandbox.Image,
-		BuildCache: buildCache,
-		UID:        os.Getuid(),
-		GID:        os.Getgid(),
-	}
-	if out, pErr := proc.Run(context.Background(), "", nil, nil, proc.DefaultGracePeriod, "go", "env", "GOMODCACHE"); pErr == nil {
-		opts.ModCache = strings.TrimSpace(string(out.Stdout))
-	}
-	env, err := sandbox.NewContainer(opts)
+	env, err := sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "fibe %s: --sandbox: %v\n", cmd, err)
 		return nil, false

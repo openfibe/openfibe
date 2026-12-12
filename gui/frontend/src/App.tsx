@@ -11,6 +11,7 @@ import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
 import { AGENTS_PANEL, AgentsPanel, workingAgents } from "./components/AgentsPanel";
 import { applyTheme, parseTheme, THEME } from "./theme";
+import { FONT_SIZE, parseFontSize, usePref } from "./prefs";
 import { FileTree } from "./files/FileTree";
 import { QuickOpen, SearchPanel } from "./files/Search";
 import { Viewer, type OpenAt } from "./files/Viewer";
@@ -81,22 +82,13 @@ export function App() {
     };
   }, [backend]);
 
+  // Тема и размер шрифта — из ui_state; экран настроек меняет их сразу (prefs.ts).
+  const theme = usePref(THEME, parseTheme);
+  useEffect(() => applyTheme(theme), [theme]);
+  const fontSize = usePref(FONT_SIZE, parseFontSize);
   useEffect(() => {
-    let off = applyTheme("system");
-    let live = true;
-    backend.app.UIState(THEME).then(
-      (raw) => {
-        if (!live) return;
-        off();
-        off = applyTheme(parseTheme(raw));
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      off();
-    };
-  }, [backend]);
+    document.documentElement.style.fontSize = `${fontSize}px`;
+  }, [fontSize]);
 
   const save = (next: Workspace) => {
     setWs(next);

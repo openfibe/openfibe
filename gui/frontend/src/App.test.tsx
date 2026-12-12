@@ -275,3 +275,14 @@ test("the settings screen opens from the header for the active project", async (
   expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
   expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
 });
+
+// add-gui 5.9: размер шрифта из ui_state и смена темы из настроек — без перезапуска.
+test("the font size is applied and a theme change applies at once", async () => {
+  const { backend } = await withTabs({ font_size: 17, theme: "light" });
+  await waitFor(() => expect(document.documentElement.style.fontSize).toBe("17px"));
+  await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
+  const { savePref } = await import("./prefs");
+  const { act } = await import("@testing-library/react");
+  await act(() => savePref(backend, "theme", "dark"));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+});

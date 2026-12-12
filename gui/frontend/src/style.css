@@ -618,3 +618,20 @@ button.link {
 .mode-card h4 {
   margin: 0;
 }
+.settings label {
+  display: block;
+  margin: 4px 0;
+}
+.settings .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.settings .confirm-block {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  margin-top: 4px;
+}
+.settings .warning {
+  color: var(--warn);
+}

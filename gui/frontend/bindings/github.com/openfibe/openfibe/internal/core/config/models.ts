@@ -10,6 +10,27 @@ export interface AppSettings {
      * Оркестратор режима (modes.<режим>.orchestrator) важнее.
      */
     "Orchestrator": string;
+
+    /**
+     * AllowedCommands — команды, которые оркестратор выполняет без вопроса; сравнение
+     * по точному тексту команды.
+     */
+    "AllowedCommands": string[] | null;
+
+    /**
+     * SnapshotDays — сколько дней хранятся снимки диалога; 0 — MinSnapshotDays.
+     */
+    "SnapshotDays": number;
+
+    /**
+     * NewChatMode — режим новых диалогов: build (по умолчанию) или plan.
+     */
+    "NewChatMode": string;
+
+    /**
+     * SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
+     */
+    "SwarmSandbox": boolean;
 }
 
 /**

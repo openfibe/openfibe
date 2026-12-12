@@ -11,7 +11,9 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/skills"
+	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -29,6 +31,7 @@ type Core struct {
 	Chat    *chat.Service
 	Store   *history.Store
 	Journal string // путь журнала прогонов
+	Paths   Paths  // пути данных, все заполнены (кроме журнала без дома)
 
 	cleanupDone chan struct{}
 	cleanupErr  error
@@ -56,6 +59,9 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if p.Home == "" {
 		p.Home, _ = os.UserHomeDir()
 	}
+	if p.Snapshots == "" {
+		p.Snapshots, _ = snapshot.DefaultRoot()
+	}
 	st, err := history.Open(ctx, p.Sessions, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open chat history: %w", err)
@@ -64,9 +70,12 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	svc, err := chat.New(ctx, chat.Options{
 		Store:  st,
 		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
-		Orchestrator: func() string {
+		App: func() config.AppSettings {
 			s, _, _ := config.LoadApp(p.GlobalDir) // битый app.yaml — как без настройки
-			return s.Orchestrator
+			return s
+		},
+		Sandbox: func(cfg *config.Config) (sandbox.Env, error) {
+			return sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 		},
 		Client:       native.NewStreamClient(native.StreamOptions{}),
 		SnapshotRoot: p.Snapshots,
@@ -89,7 +98,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
 	}
-	c := &Core{Chat: svc, Store: st, Journal: p.Journal, cleanupDone: make(chan struct{})}
+	c := &Core{Chat: svc, Store: st, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
 	c.stopCleanup = cancel

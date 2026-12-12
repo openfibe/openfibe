@@ -12,6 +12,7 @@ export type {
     FailedPath,
     FileDiff,
     ModelChoice,
+    ProjectData,
     Queued,
     RevertPreview,
     RevertResult,

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Сценарий «Удаление занятого профиля»: отказ называет, где профиль занят, файл не тронут.
@@ -76,5 +77,44 @@ func TestAppSettings(t *testing.T) {
 	// Конфиг fibe app.yaml не читает и не мешает.
 	if _, err := Load(dir, ""); err != nil {
 		t.Errorf("Load: %v", err)
+	}
+}
+
+// add-gui 5.9, спека app-settings «Разрешения и рой», «Поведение, вид и данные»:
+// команды без вопроса, срок снимков не меньше 30 дней, режим новых диалогов.
+func TestAppSettingsFields(t *testing.T) {
+	dir := t.TempDir()
+	f, err := SaveApp(dir, "", []Edit{
+		{Key: []string{"allowed_commands"}, Value: []string{"npm test", "make lint"}},
+		{Key: []string{"snapshot_days"}, Value: 45},
+		{Key: []string{"new_chat_mode"}, Value: "plan"},
+		{Key: []string{"swarm_sandbox"}, Value: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := LoadApp(dir)
+	if err != nil || strings.Join(s.AllowedCommands, "|") != "npm test|make lint" || s.SnapshotDays != 45 || s.NewChatMode != "plan" || !s.SwarmSandbox {
+		t.Fatalf("поля: %+v %v", s, err)
+	}
+	if s.Retention() != 45*24*time.Hour || (AppSettings{}).Retention() != 30*24*time.Hour {
+		t.Errorf("срок: %v %v", s.Retention(), (AppSettings{}).Retention())
+	}
+	for _, bad := range []Edit{
+		{Key: []string{"snapshot_days"}, Value: 29},
+		{Key: []string{"snapshot_days"}, Value: -1},
+		{Key: []string{"new_chat_mode"}, Value: "quality"},
+		{Key: []string{"allowed_commands"}, Value: []string{"npm test", " "}},
+		{Key: []string{"unknown_key"}, Value: 1},
+	} {
+		if _, err := SaveApp(dir, f.Version, []Edit{bad}); err == nil {
+			t.Errorf("записано %v", bad)
+		}
+	}
+	if msg := func() string {
+		_, err := SaveApp(dir, f.Version, []Edit{{Key: []string{"snapshot_days"}, Value: 29}})
+		return err.Error()
+	}(); !strings.Contains(msg, "at least 30") {
+		t.Errorf("текст: %s", msg)
 	}
 }

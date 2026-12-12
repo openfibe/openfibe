@@ -5,7 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app, config } from "../api/models";
+import { BehaviorSection, DataSection } from "./BehaviorSection";
 import { ModesSection } from "./ModesSection";
+import { PermissionsSection, ProjectSection, SwarmSection } from "./PermissionsSection";
+import { SkillsSection } from "./SkillsSection";
 import { ProfilesSection } from "./ProfilesSection";
 
 // Edit — правка ключа конфига (config.Edit).
@@ -77,6 +80,7 @@ export function SettingsScreen({ repo }: { repo: string }) {
   };
   const save = (repoLayer: boolean, base: string, edits: Edit[]) => run(() => backend.settings.Save(repo, repoLayer, base, edits as config.Edit[]));
   const saveGlobal = (edits: Edit[]) => save(false, d.Global.File.Version, edits);
+  const saveApp = (edits: Edit[]) => run(() => backend.settings.SaveApp(s.AppFile.Version, edits as config.Edit[]));
 
   return (
     <section aria-label="Settings" className="settings">
@@ -96,10 +100,17 @@ export function SettingsScreen({ repo }: { repo: string }) {
             run={run}
           />
           <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
+          <PermissionsSection s={s} saveApp={saveApp} />
+          {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
+          <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} saveApp={saveApp} saveGlobal={saveGlobal} />
+          {repo && <ProjectSection key={`project-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
+          <SkillsSection s={s} repo={repo} saveGlobal={saveGlobal} />
         </>
       ) : (
         <p>Fix the file and press Reload.</p>
       )}
+      <BehaviorSection key={`app-${s.AppFile.Version}`} s={s} saveApp={saveApp} />
+      <DataSection repo={repo} />
     </section>
   );
 }

@@ -17,6 +17,8 @@ export {
 };
 
 export type {
+    DataInfo,
+    DataPath,
     EnvItem,
     EnvReport,
     JournalSummary,

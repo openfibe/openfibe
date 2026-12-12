@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // SwarmEngine — fibe do и fibe select для прогонов диалога (run.Engine с журналом);
@@ -151,6 +152,16 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		return fail(fmt.Errorf("load config: %w", err))
 	}
 	reselect := r.TaskID != ""
+	// Песочница — до начала прогона: не собрать её — прогон не начинается.
+	var sbx sandbox.Env
+	if !reselect && s.app().SwarmSandbox {
+		if s.opts.Sandbox == nil {
+			return fail(errors.New("the swarm sandbox is not available in this build"))
+		}
+		if sbx, err = s.opts.Sandbox(cfg); err != nil {
+			return fail(err)
+		}
+	}
 	if !reselect {
 		head, dirty, err := projectBase(ctx, x.Repo)
 		if err != nil {
@@ -171,7 +182,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		return r, run.DoSpec{}, &run.SelectSpec{RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
 	}
 	spec := run.DoSpec{PlanSpec: run.PlanSpec{TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
-		Slider: run.Slider(r.Slider), Config: cfg}}
+		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
 	if s.opts.SwarmHistory != nil {
 		spec.History = s.opts.SwarmHistory(x.Repo, cfg)
 	}

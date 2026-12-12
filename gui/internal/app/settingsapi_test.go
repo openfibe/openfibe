@@ -65,7 +65,7 @@ func setEnv(t *testing.T) (api *SettingsAPI, global, repo string) {
 		t.Fatal(err)
 	}
 	api, attach := NewSettingsAPI()
-	attach(global)
+	attach(global, nil)
 	return api, global, repo
 }
 
@@ -262,7 +262,7 @@ func TestSettingsAppOrchestrator(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = core.Close() })
 	api, attach := NewSettingsAPI()
-	attach(global)
+	attach(global, nil)
 	ctx := context.Background()
 	repo := relGitRepo(t)
 	if x, err := core.Chat.Create(ctx, repo); err != nil || x.Model != "stand" {
@@ -352,12 +352,132 @@ func TestSettingsReachFibeDo(t *testing.T) {
 		t.Fatalf("до настройки ждали только pa: %s", got)
 	}
 	api, attach := NewSettingsAPI()
-	attach(global)
+	attach(global, nil)
 	s := api.Load(repo)
 	if err := api.Save(repo, false, s.Config.Global.File.Version, edits(t, `[{"Key":["modes","quality","paid"],"Value":"pb"}]`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := fibeDo(); strings.Trim(strings.ReplaceAll(got, "pb", ""), ",") != "" {
 		t.Fatalf("после настройки ждали только pb: %s", got)
+	}
+}
+
+// setCore — ядро окна на временных путях с профилем stand.
+func setCore(t *testing.T) (*Core, Paths) {
+	t.Helper()
+	dir := t.TempDir()
+	p := Paths{Sessions: filepath.Join(dir, "sessions.db"), Journal: filepath.Join(dir, "journal.db"),
+		GlobalDir: filepath.Join(dir, "global"), Home: filepath.Join(dir, "home"), Snapshots: filepath.Join(dir, "snapshots")}
+	if err := os.MkdirAll(p.GlobalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stand := "default_local: stand\nprofiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: http://127.0.0.1:1\n    model: m\n"
+	if err := os.WriteFile(config.GlobalPath(p.GlobalDir), []byte(stand), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core, err := Open(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+	return core, p
+}
+
+// add-gui 5.9, спека app-settings «Поведение, вид и данные»: где лежат данные и
+// сколько занимают; удаление данных проекта оставляет журнал и .fibe/runs.
+func TestSettingsData(t *testing.T) {
+	core, p := setCore(t)
+	api, attach := NewSettingsAPI()
+	attach(p.GlobalDir, core)
+	ctx := context.Background()
+	repo := relGitRepo(t)
+	if _, err := core.Chat.Create(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Journal, []byte("journal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Journal+"-wal", []byte("wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Каталог снимков: считаются только файлы.
+	if err := os.MkdirAll(filepath.Join(p.Snapshots, "x.git", "objects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"x.git/HEAD": "abc", "x.git/objects/o": "defg"} {
+		if err := os.WriteFile(filepath.Join(p.Snapshots, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := api.Data(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Sessions.Path != p.Sessions || d.Sessions.Bytes <= 0 || d.Journal.Path != p.Journal || d.Journal.Bytes != 10 || d.Snapshots.Path != p.Snapshots || d.Snapshots.Bytes != 7 || d.Project.Chats != 1 {
+		t.Fatalf("данные: %+v", d)
+	}
+	if err := api.DeleteProjectData(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := api.Data(ctx, repo); err != nil || d.Project.Chats != 0 || d.Journal.Bytes != 10 {
+		t.Fatalf("после удаления: %+v %v", d, err)
+	}
+	// Без проекта данных проекта нет, даже если текущий каталог — проект с диалогами.
+	if _, err := core.Chat.Create(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if d, err := api.Data(ctx, ""); err != nil || d.Project.Chats != 0 {
+		t.Errorf("без проекта: %+v %v", d, err)
+	}
+}
+
+// Спека app-settings «Скилл репозитория»: шелл-вставки разрешаются только
+// глобальному скиллу; экран видит команды вставок.
+func TestSettingsSkills(t *testing.T) {
+	core, p := setCore(t)
+	api, attach := NewSettingsAPI()
+	attach(p.GlobalDir, core)
+	repo := relGitRepo(t)
+	skill := func(dir, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\ndescription: d\n---\nВетка: !`git branch --show-current`\n"
+		if err := os.WriteFile(filepath.Join(dir, name, "SKILL.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skill(filepath.Join(p.Home, ".claude", "skills"), "glob")
+	skill(filepath.Join(repo, ".claude", "skills"), "local")
+	cfg := read(t, config.GlobalPath(p.GlobalDir)) + "skills:\n  allow_shell: [glob, local]\n"
+	if err := os.WriteFile(config.GlobalPath(p.GlobalDir), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := api.Skills(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, s := range c.Skills {
+		got[s.Name+"/"+s.Root] = s.ShellAllowed
+		if len(s.ShellCommands) != 1 || s.ShellCommands[0] != "git branch --show-current" {
+			t.Errorf("команды %s: %q", s.Name, s.ShellCommands)
+		}
+	}
+	if len(got) != 2 || !got["glob/global"] || got["local/claude"] {
+		t.Errorf("скиллы: %v", got)
+	}
+}
+
+// Сценарий «Внешний редактор не найден».
+func TestSettingsCheckEditor(t *testing.T) {
+	api, _ := NewSettingsAPI()
+	if err := api.CheckEditor("sh"); err != nil {
+		t.Errorf("sh: %v", err)
+	}
+	if err := api.CheckEditor("no-such-editor-xyz"); err == nil || !strings.Contains(err.Error(), `"no-such-editor-xyz" not found`) {
+		t.Errorf("нет редактора: %v", err)
 	}
 }

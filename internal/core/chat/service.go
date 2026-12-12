@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -53,9 +54,12 @@ type Options struct {
 	Swarm SwarmEngine
 	// SwarmHistory — история журнала для планировщика прогона, как у fibe do; nil — без неё.
 	SwarmHistory func(repo string, cfg *config.Config) []store.Cell
-	// Orchestrator — профиль оркестратора новых диалогов из настроек приложения;
-	// nil или "" — default_local. Оркестратор режима важнее.
-	Orchestrator func() string
+	// App — настройки приложения (app.yaml): оркестратор и режим новых диалогов,
+	// команды без вопроса, срок снимков. nil — умолчания.
+	App func() config.AppSettings
+	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
+	// в настройках приложения; nil — песочница недоступна.
+	Sandbox func(cfg *config.Config) (sandbox.Env, error)
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -303,19 +307,28 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	} else if len(last) > 0 && validSlider(last[0].Slider) == nil {
 		slider = last[0].Slider
 	}
+	app := s.app()
 	model := cfg.DefaultLocal
-	if s.opts.Orchestrator != nil {
-		// Профиль из настроек мог исчезнуть из конфига: тогда — default_local.
-		if name := s.opts.Orchestrator(); name != "" {
-			if _, ok := cfg.Profiles[name]; ok {
-				model = name
-			}
-		}
+	// Профиль из настроек мог исчезнуть из конфига: тогда — default_local.
+	if _, ok := cfg.Profiles[app.Orchestrator]; ok {
+		model = app.Orchestrator
 	}
 	if m, err := cfg.Mode(slider); err == nil && m.Orchestrator != "" {
 		model = m.Orchestrator
 	}
-	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: ModeBuild, Slider: slider})
+	mode := ModeBuild
+	if app.NewChatMode == ModePlan {
+		mode = ModePlan
+	}
+	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider})
+}
+
+// app — настройки приложения; без опции — умолчания.
+func (s *Service) app() config.AppSettings {
+	if s.opts.App == nil {
+		return config.AppSettings{}
+	}
+	return s.opts.App()
 }
 
 // List возвращает диалоги проекта от недавних к давним; repo "" — всех проектов.

@@ -18,7 +18,6 @@ import (
 var ErrBusy = errors.New("the chat is running a turn: stop it first")
 
 var (
-	errSnapshotsGone    = errors.New("the snapshots of this chat were removed after 30 days: files cannot be reverted")
 	errRevertUnfinished = errors.New("the previous revert is unfinished: retry or undo it first")
 	errNothingToRetry   = errors.New("there is no unfinished revert")
 	errNothingToUndo    = errors.New("there is no revert to undo")
@@ -321,7 +320,7 @@ func (s *Service) planRevert(ctx context.Context, repo *snapshot.Repo, sessionID
 	if ok, err := repo.Has(ctx, p.acts[0].Before); err != nil {
 		return p, err
 	} else if !ok {
-		p.unavailable = errSnapshotsGone.Error()
+		p.unavailable = s.snapshotsGone() + ": files cannot be reverted"
 		return p, nil
 	}
 	steps := make([]snapshot.Step, 0, len(p.acts))
@@ -592,7 +591,7 @@ func (s *Service) revertState(ctx context.Context, x history.Session, last histo
 		return
 	}
 	if ok, hErr := repo.Has(ctx, last.Before); hErr != nil || !ok {
-		err = errors.Join(hErr, errSnapshotsGone)
+		err = errors.Join(hErr, errors.New(s.snapshotsGone()+": files cannot be reverted"))
 		return
 	}
 	if release, err = s.copyLock(ctx, x.Repo); err != nil {

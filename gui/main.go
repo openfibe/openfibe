@@ -172,7 +172,7 @@ func run() (err error) {
 	attachApp(core.Store, path, globalDir)
 	attachFiles(core.Store)
 	attachRuns(core.Journal, globalDir)
-	attachSettings(globalDir)
+	attachSettings(globalDir, core)
 
 	stop := app.Forward(core.Chat, func(raw json.RawMessage) { wapp.Event.Emit(app.EventChat, raw) })
 	defer stop()

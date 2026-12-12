@@ -2,11 +2,18 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
 )
 
@@ -14,6 +21,7 @@ import (
 // репозитория и настройки приложения (add-gui 5.8, спека app-settings).
 type SettingsAPI struct {
 	globalDir string
+	core      *Core // nil — без данных приложения (тесты конфига)
 	stand     *stand.Client
 }
 
@@ -27,10 +35,10 @@ type Settings struct {
 	Uses map[string][]string
 }
 
-// NewSettingsAPI — привязка для окна и функция, задающая каталог конфига fibe.
-func NewSettingsAPI() (*SettingsAPI, func(globalDir string)) {
+// NewSettingsAPI — привязка для окна и функция, задающая каталог конфига fibe и ядро.
+func NewSettingsAPI() (*SettingsAPI, func(globalDir string, core *Core)) {
 	a := &SettingsAPI{stand: stand.NewClient(&http.Client{Timeout: 10 * time.Second})}
-	return a, func(globalDir string) { a.globalDir = globalDir }
+	return a, func(globalDir string, core *Core) { a.globalDir, a.core = globalDir, core }
 }
 
 // Load описывает конфиг для repo ("" — без проекта). Ошибки — в полях, не отказом:
@@ -84,4 +92,92 @@ func (a *SettingsAPI) Check(ctx context.Context, repo, name string) (stand.Check
 		return stand.Check{}, fmt.Errorf("check profile %s: no such profile", name)
 	}
 	return a.stand.Check(ctx, p), nil
+}
+
+// Skills — скиллы проекта repo с источником, предупреждениями и командами
+// шелл-вставок; разрешение вставок действует только у глобальных (skills.Discover).
+func (a *SettingsAPI) Skills(repo string) (*skills.Catalog, error) {
+	cfg, err := config.Load(a.globalDir, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list skills: %w", err)
+	}
+	home := ""
+	if a.core != nil {
+		home = a.core.Paths.Home
+	}
+	c, err := skills.Discover(skills.DefaultRoots(home, repo), cfg.Skills.AllowShell)
+	if err != nil {
+		return nil, fmt.Errorf("list skills: %w", err)
+	}
+	return c, nil
+}
+
+// DataPath — файл или каталог данных и его размер.
+type DataPath struct {
+	Path  string
+	Bytes int64
+}
+
+// DataInfo — где лежат данные приложения и сколько занимают.
+type DataInfo struct {
+	Sessions  DataPath // история диалогов
+	Snapshots DataPath // снимки всех проектов
+	Journal   DataPath // журнал fibe: удаление данных проекта его не трогает
+	Project   chat.ProjectData
+}
+
+// Data описывает данные приложения; repo "" — без проекта.
+func (a *SettingsAPI) Data(ctx context.Context, repo string) (DataInfo, error) {
+	if a.core == nil {
+		return DataInfo{}, errors.New("app data: the core is not open")
+	}
+	p := a.core.Paths
+	d := DataInfo{Sessions: measure(p.Sessions), Snapshots: measure(p.Snapshots), Journal: measure(p.Journal)}
+	if repo != "" {
+		var err error
+		if d.Project, err = a.core.Chat.ProjectData(ctx, repo); err != nil {
+			return DataInfo{}, err
+		}
+	}
+	return d, nil
+}
+
+// DeleteProjectData удаляет диалоги и снимки проекта repo.
+func (a *SettingsAPI) DeleteProjectData(ctx context.Context, repo string) error {
+	if a.core == nil {
+		return errors.New("delete project data: the core is not open")
+	}
+	return a.core.Chat.DeleteProject(ctx, repo)
+}
+
+// CheckEditor проверяет, что программа внешнего редактора есть (пусто — системная).
+func (a *SettingsAPI) CheckEditor(editor string) error {
+	name, _ := EditorCommand(editor, runtime.GOOS, "")
+	if _, err := exec.LookPath(name); err != nil {
+		return fmt.Errorf("editor %q not found", name)
+	}
+	return nil
+}
+
+// measure — путь и размер файла или каталога (с файлами SQLite рядом: -wal, -shm);
+// чего нет — 0.
+func measure(path string) DataPath {
+	d := DataPath{Path: path}
+	if path == "" {
+		return d
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		_ = filepath.WalkDir(p, func(_ string, e fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if e.Type().IsRegular() {
+				if info, err := e.Info(); err == nil {
+					d.Bytes += info.Size()
+				}
+			}
+			return nil
+		})
+	}
+	return d
 }

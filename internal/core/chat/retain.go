@@ -8,11 +8,19 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
+	"github.com/openfibe/openfibe/internal/core/store"
 )
 
-// SnapshotRetention — сколько хранятся снимки диалога после его последнего изменения.
-const SnapshotRetention = 30 * 24 * time.Hour
+// SnapshotRetention — срок хранения снимков диалога после его последнего изменения
+// по умолчанию; настройка приложения может его продлить.
+const SnapshotRetention = config.MinSnapshotDays * 24 * time.Hour
+
+// snapshotsGone — снимков диалога уже нет: срок хранения из настроек.
+func (s *Service) snapshotsGone() string {
+	return fmt.Sprintf("the snapshots of this chat were removed after %d days", int(s.app().Retention()/(24*time.Hour)))
+}
 
 // errPrune — ссылки убраны, а объекты нет: их уберёт следующая уборка.
 var errPrune = errors.New("prune snapshot objects")
@@ -73,14 +81,14 @@ func (s *Service) forget(ctx context.Context, repo string, ids []string, still f
 	return nil
 }
 
-// Cleanup убирает снимки диалогов, не менявшихся SnapshotRetention: диалог остаётся
+// Cleanup убирает снимки диалогов, не менявшихся дольше срока хранения: диалог остаётся
 // читаемым, откат файлов в нём недоступен. Приложение зовёт его при запуске.
 func (s *Service) Cleanup(ctx context.Context) error {
 	all, err := s.opts.Store.Sessions(ctx, "", "")
 	if err != nil {
 		return fmt.Errorf("clean up snapshots: %w", err)
 	}
-	cutoff := time.Now().Add(-SnapshotRetention)
+	cutoff := time.Now().Add(-s.app().Retention())
 	expired := map[string][]string{}
 	var repos []string
 	for _, x := range all {
@@ -106,4 +114,72 @@ func (s *Service) Cleanup(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ProjectData — данные приложения о проекте: число диалогов и размер его снимков.
+type ProjectData struct {
+	Chats         int
+	SnapshotBytes int64
+}
+
+// ProjectData описывает данные приложения о проекте repo.
+func (s *Service) ProjectData(ctx context.Context, repo string) (ProjectData, error) {
+	key, err := store.RepoKey(repo)
+	if err != nil {
+		return ProjectData{}, fmt.Errorf("project data: %w", err)
+	}
+	all, err := s.opts.Store.Sessions(ctx, key, "")
+	if err != nil {
+		return ProjectData{}, fmt.Errorf("project data: %w", err)
+	}
+	out := ProjectData{Chats: len(all)}
+	r, ok, err := s.shadow(ctx, key)
+	if err != nil {
+		return ProjectData{}, fmt.Errorf("project data: %w", err)
+	}
+	if ok {
+		if out.SnapshotBytes, err = r.Size(); err != nil {
+			return ProjectData{}, fmt.Errorf("project data: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// DeleteProject удаляет диалоги проекта repo и его теневой репозиторий снимков.
+// Файлы проекта, .fibe/runs и журнал fibe не трогает (спека app-settings
+// «Удаление данных проекта»).
+func (s *Service) DeleteProject(ctx context.Context, repo string) error {
+	key, err := store.RepoKey(repo)
+	if err != nil {
+		return fmt.Errorf("delete project data: %w", err)
+	}
+	all, err := s.opts.Store.Sessions(ctx, key, "")
+	if err != nil {
+		return fmt.Errorf("delete project data: %w", err)
+	}
+	for _, x := range all {
+		// Снимки уйдут целиком ниже: недоубранные объекты диалога не помеха.
+		if err := s.Delete(ctx, x.ID); err != nil && !errors.Is(err, errPrune) {
+			return fmt.Errorf("delete project data: %w", err)
+		}
+	}
+	release, err := s.copyLock(ctx, key)
+	if err != nil {
+		return fmt.Errorf("delete project data: %w", err)
+	}
+	defer release()
+	r, ok, err := s.shadow(ctx, key)
+	if err != nil {
+		return fmt.Errorf("delete project data: %w", err)
+	}
+	if ok {
+		if err := r.Remove(); err != nil {
+			return fmt.Errorf("delete project data: %w", err)
+		}
+	}
+	// Следующий снимок проекта откроет новый теневой репозиторий.
+	s.mu.Lock()
+	delete(s.snaps, key)
+	s.mu.Unlock()
+	return nil
 }
