@@ -1,0 +1,236 @@
+// Вид диалога во вкладке: снимок Open и события новее его Seq (design §2).
+// Правила склейки потока повторяют ядро (chat/turn.go: delta, append, конец хода).
+import type { ChatEvent, chat, history, native, run } from "../api/models";
+
+export interface SessionView {
+  session: history.Session;
+  turns: history.Turn[];
+  messages: history.Message[];
+  pending: history.Pending[];
+  queue: chat.Queued[];
+  partial: native.StreamEvent[];
+  context: chat.ContextUse;
+  compactions: history.Compaction[];
+  agents: chat.AgentState[];
+  revert: history.Revert | null;
+  swarm: chat.SwarmState;
+  notices: string[];
+  deleted: boolean;
+  seq: number;
+}
+
+export function fromState(st: chat.State): SessionView {
+  return {
+    session: st.Session,
+    turns: st.Turns ?? [],
+    messages: st.Messages ?? [],
+    pending: st.Pending ?? [],
+    queue: st.Queue ?? [],
+    partial: (st.Partial ?? []).map((p) => ({ ...p })),
+    context: st.Context,
+    compactions: st.Compactions ?? [],
+    agents: st.Agents ?? [],
+    revert: st.Revert,
+    swarm: st.Swarm,
+    notices: [],
+    deleted: false,
+    seq: st.Seq,
+  };
+}
+
+// Applied — итог применения события: новый вид, или reload — снимок надо
+// перечитать (пропуск в Seq, событие, которое вид не умеет применить).
+export type Applied = { view: SessionView; reload: false } | { view: SessionView; reload: true };
+
+function upsert<T>(list: T[], item: T, same: (a: T) => boolean): T[] {
+  const i = list.findIndex(same);
+  if (i < 0) return [...list, item];
+  const next = list.slice();
+  next[i] = item;
+  return next;
+}
+
+function mergeDelta(partial: native.StreamEvent[], d: native.StreamEvent): native.StreamEvent[] {
+  if (d.Kind === "retry") return [];
+  const i = partial.findIndex((p) => p.Index === d.Index && p.Kind === d.Kind);
+  if (i < 0) return [...partial, { ...d }];
+  const next = partial.slice();
+  next[i] = { ...next[i], Text: next[i].Text + d.Text };
+  return next;
+}
+
+function upsertRun(swarm: chat.SwarmState, r: history.Run): chat.SwarmState {
+  return { ...swarm, Runs: upsert(swarm.Runs ?? [], r, (x) => x.ID === r.ID) };
+}
+
+function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat.SwarmState {
+  const cur: chat.RunProgress =
+    swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
+  if (ev.Kind === "agent_progress") {
+    const agents = upsert(cur.Agents ?? [], ev, (a) => a.Role === ev.Role && a.Index === ev.Index);
+    return { ...swarm, Progress: { ...cur, Agents: agents } };
+  }
+  return { ...swarm, Progress: { ...cur, Steps: [...(cur.Steps ?? []), ev] } };
+}
+
+// applyEvent применяет событие своего диалога. Уже учтённое (Seq не новее)
+// пропускается без изменений.
+export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
+  if (ev.Seq <= v.seq) return { view: v, reload: false };
+  if (ev.Seq !== v.seq + 1) return { view: v, reload: true };
+  const next: SessionView = { ...v, seq: ev.Seq };
+  switch (ev.Kind) {
+    case "session":
+      if (ev.Session) next.session = ev.Session;
+      break;
+    case "turn":
+      if (ev.Turn) {
+        const t = ev.Turn;
+        next.turns = upsert(v.turns, t, (x) => x.Number === t.Number);
+        if (t.State !== "running") next.partial = [];
+      }
+      break;
+    case "message":
+      if (ev.Message) {
+        const m = ev.Message;
+        next.messages = upsert(v.messages, m, (x) => x.ID === m.ID);
+        if (m.Role === "assistant") next.partial = [];
+      }
+      break;
+    case "delta":
+      if (ev.Delta) next.partial = mergeDelta(v.partial, ev.Delta);
+      break;
+    case "pending":
+      if (ev.Pending) {
+        const p = ev.Pending;
+        next.pending = upsert(v.pending, p, (x) => x.ID === p.ID);
+      }
+      break;
+    case "resolved":
+      next.pending = v.pending.filter((p) => p.ID !== ev.Resolved);
+      break;
+    case "queue":
+      next.queue = ev.Queue ?? [];
+      break;
+    case "context":
+      if (ev.Context) next.context = ev.Context;
+      break;
+    case "agent":
+      if (ev.Agent) {
+        const a = ev.Agent;
+        next.agents = upsert(v.agents, a, (x) => x.ID === a.ID);
+      }
+      break;
+    case "notice":
+      if (ev.Notice) next.notices = [...v.notices, ev.Notice];
+      break;
+    case "run":
+      if (ev.Run) next.swarm = upsertRun(v.swarm, ev.Run);
+      break;
+    case "run_progress":
+      if (ev.RunEvent && ev.RunID) next.swarm = addProgress(v.swarm, ev.RunID, ev.RunEvent);
+      break;
+    case "deleted":
+      next.deleted = true;
+      break;
+    default:
+      // compaction, revert, error: меняют уже показанные сообщения — снимок заново.
+      return { view: next, reload: true };
+  }
+  return { view: next, reload: false };
+}
+
+// streamingText — текст ещё не законченного ответа по блокам text.
+export function streamingText(v: SessionView): string {
+  return v.partial
+    .filter((p) => p.Kind === "text")
+    .sort((a, b) => a.Index - b.Index)
+    .map((p) => p.Text)
+    .join("");
+}
+
+export interface SyncDeps {
+  open(id: string): Promise<chat.State>;
+  subscribe(fn: (ev: ChatEvent) => void): () => void;
+}
+
+// SessionSync держит вид одного диалога: подписывается до Open, копит события,
+// пока снимок не пришёл, затем применяет только новее его Seq. При пропуске
+// номера или событии, которое вид не применяет, перечитывает снимок.
+export class SessionSync {
+  private view: SessionView | null = null;
+  private buffer: ChatEvent[] = [];
+  private loading = false;
+  private stopped = false;
+  private readonly unsubscribe: () => void;
+
+  constructor(
+    private readonly id: string,
+    private readonly deps: SyncDeps,
+    private readonly onChange: (v: SessionView) => void,
+    private readonly onError: (err: unknown) => void = () => {},
+  ) {
+    this.unsubscribe = deps.subscribe((ev) => this.receive(ev));
+    void this.load();
+  }
+
+  current(): SessionView | null {
+    return this.view;
+  }
+
+  close(): void {
+    this.stopped = true;
+    this.unsubscribe();
+  }
+
+  // reload перечитывает снимок; события, пришедшие за это время, применятся после.
+  reload(): Promise<void> {
+    return this.load();
+  }
+
+  private receive(ev: ChatEvent): void {
+    if (this.stopped || ev.SessionID !== this.id) return;
+    if (this.loading || !this.view) {
+      this.buffer.push(ev);
+      return;
+    }
+    this.apply([ev]);
+  }
+
+  private apply(evs: ChatEvent[]): void {
+    let v = this.view!;
+    for (const ev of evs) {
+      const r = applyEvent(v, ev);
+      v = r.view;
+      if (r.reload) {
+        this.view = v;
+        this.onChange(v);
+        void this.load();
+        return;
+      }
+    }
+    this.view = v;
+    this.onChange(v);
+  }
+
+  private async load(): Promise<void> {
+    if (this.loading) return;
+    this.loading = true;
+    let st: chat.State;
+    try {
+      st = await this.deps.open(this.id);
+    } catch (err) {
+      this.loading = false;
+      if (!this.stopped) this.onError(err);
+      return;
+    }
+    this.loading = false;
+    if (this.stopped) return;
+    const keep = this.view?.notices ?? [];
+    this.view = { ...fromState(st), notices: keep };
+    // Уже учтённые снимком события отсеет applyEvent.
+    const pending = this.buffer;
+    this.buffer = [];
+    this.apply(pending);
+  }
+}

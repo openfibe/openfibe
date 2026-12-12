@@ -1,0 +1,128 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/openfibe/openfibe/internal/core/chat"
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/snapshot"
+)
+
+// ChatAPI — методы диалогов для фронтенда (привязка Wails). Правил продукта здесь
+// нет: каждый метод передаёт вызов chat.Service как есть.
+type ChatAPI struct {
+	svc *chat.Service
+}
+
+// NewChatAPI привязывает svc к окну.
+func NewChatAPI(svc *chat.Service) *ChatAPI { return &ChatAPI{svc: svc} }
+
+// Open — снимок диалога с его Seq: окно применяет только события новее.
+func (a *ChatAPI) Open(ctx context.Context, id string) (chat.State, error) {
+	return a.svc.Open(ctx, id)
+}
+
+func (a *ChatAPI) Create(ctx context.Context, repo string) (history.Session, error) {
+	return a.svc.Create(ctx, repo)
+}
+
+func (a *ChatAPI) List(ctx context.Context, repo, query string) ([]history.Session, error) {
+	return a.svc.List(ctx, repo, query)
+}
+
+func (a *ChatAPI) Send(ctx context.Context, id, text string) error { return a.svc.Send(ctx, id, text) }
+
+func (a *ChatAPI) Stop(ctx context.Context, id string) error { return a.svc.Stop(ctx, id) }
+
+func (a *ChatAPI) Unqueue(ctx context.Context, id string, queued int64) error {
+	return a.svc.Unqueue(ctx, id, queued)
+}
+
+func (a *ChatAPI) Answer(ctx context.Context, id string, card int64, answers []chat.Answer) error {
+	return a.svc.Answer(ctx, id, card, answers)
+}
+
+func (a *ChatAPI) Decide(ctx context.Context, id string, card int64, dec chat.Decision) error {
+	return a.svc.Decide(ctx, id, card, dec)
+}
+
+func (a *ChatAPI) Reject(ctx context.Context, id string, card int64) error {
+	return a.svc.Reject(ctx, id, card)
+}
+
+func (a *ChatAPI) SetDraft(ctx context.Context, id, draft string) error {
+	return a.svc.SetDraft(ctx, id, draft)
+}
+
+func (a *ChatAPI) SetMode(ctx context.Context, id, mode string) error {
+	return a.svc.SetMode(ctx, id, mode)
+}
+
+func (a *ChatAPI) SetModel(ctx context.Context, id, model string) error {
+	return a.svc.SetModel(ctx, id, model)
+}
+
+func (a *ChatAPI) SetSlider(ctx context.Context, id, slider string) error {
+	return a.svc.SetSlider(ctx, id, slider)
+}
+
+func (a *ChatAPI) SetTitle(ctx context.Context, id, title string) error {
+	return a.svc.SetTitle(ctx, id, title)
+}
+
+func (a *ChatAPI) Compact(ctx context.Context, id string) error { return a.svc.Compact(ctx, id) }
+
+func (a *ChatAPI) Delete(ctx context.Context, id string) error { return a.svc.Delete(ctx, id) }
+
+func (a *ChatAPI) Fork(ctx context.Context, id string, message int64) (history.Session, error) {
+	return a.svc.Fork(ctx, id, message)
+}
+
+func (a *ChatAPI) AgentTranscript(ctx context.Context, id string, agent int64) (json.RawMessage, error) {
+	return a.svc.AgentTranscript(ctx, id, agent)
+}
+
+func (a *ChatAPI) PreviewRevert(ctx context.Context, id string, message int64) (chat.RevertPreview, error) {
+	return a.svc.PreviewRevert(ctx, id, message)
+}
+
+func (a *ChatAPI) Revert(ctx context.Context, id string, message int64, kind history.RevertKind, shown []snapshot.PathPlan, overwrite []string) (chat.RevertResult, error) {
+	return a.svc.Revert(ctx, id, message, kind, shown, overwrite)
+}
+
+func (a *ChatAPI) RetryRevert(ctx context.Context, id string) (chat.RevertResult, error) {
+	return a.svc.RetryRevert(ctx, id)
+}
+
+func (a *ChatAPI) Unrevert(ctx context.Context, id string, overwrite []string) (chat.RevertResult, error) {
+	return a.svc.Unrevert(ctx, id, overwrite)
+}
+
+func (a *ChatAPI) ProposeSwarm(ctx context.Context, id, task string) (history.Run, error) {
+	return a.svc.ProposeSwarm(ctx, id, task)
+}
+
+func (a *ChatAPI) EditSwarm(ctx context.Context, id string, runID int64, task, slider string) error {
+	return a.svc.EditSwarm(ctx, id, runID, task, slider)
+}
+
+func (a *ChatAPI) ConfirmSwarm(ctx context.Context, id string, runID int64) error {
+	return a.svc.ConfirmSwarm(ctx, id, runID)
+}
+
+func (a *ChatAPI) RejectSwarm(ctx context.Context, id string, runID int64, comment string) error {
+	return a.svc.RejectSwarm(ctx, id, runID, comment)
+}
+
+func (a *ChatAPI) StopSwarm(ctx context.Context, id string, runID int64) error {
+	return a.svc.StopSwarm(ctx, id, runID)
+}
+
+func (a *ChatAPI) ReselectSwarm(ctx context.Context, id string, runID int64) error {
+	return a.svc.ReselectSwarm(ctx, id, runID)
+}
+
+func (a *ChatAPI) ApplySwarm(ctx context.Context, id string, runID int64) (chat.ApplyResult, error) {
+	return a.svc.ApplySwarm(ctx, id, runID)
+}

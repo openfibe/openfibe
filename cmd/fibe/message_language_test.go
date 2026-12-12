@@ -18,9 +18,11 @@ import (
 // и сообщения пользователю, и тексты для модели — без кириллицы, без исключений.
 
 // xlTranslated — каталоги пакетов (от корня репозитория), которые проверяет тест.
-// Здесь все пакеты cmd/ и internal/: каталог с не-тестовыми .go вне списка — сбой теста.
+// Здесь все пакеты cmd/, internal/ и приложения gui/: каталог с не-тестовыми .go вне списка — сбой теста.
 var xlTranslated = []string{
 	"cmd/fibe",
+	"gui",
+	"gui/internal/app",
 	"internal/core/bench",
 	"internal/core/chat",
 	"internal/core/chat/history",
@@ -206,7 +208,7 @@ func xlUncovered(root string, tops, translated []string) ([]string, error) {
 			}
 			name := d.Name()
 			if d.IsDir() {
-				if p != start && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+				if p != start && (name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -241,7 +243,7 @@ func TestMessageLanguage(t *testing.T) {
 	for _, p := range xlCheckTree(root, xlTranslated) {
 		t.Error(p)
 	}
-	missing, err := xlUncovered(root, []string{"cmd", "internal"}, xlTranslated)
+	missing, err := xlUncovered(root, []string{"cmd", "internal", "gui"}, xlTranslated)
 	if err != nil {
 		t.Fatal(err)
 	}
