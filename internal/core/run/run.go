@@ -502,6 +502,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				GateTimeout:  spec.GateTimeout,
 				AgentTimeout: spec.AgentTimeout,
 				Sandbox:      spec.Sandbox,
+				OnProgress:   attemptProgress(em, i+1),
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
@@ -598,6 +599,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		Sandbox:          spec.Sandbox,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
+		OnProgress:       em.progress(RoleCandidate),
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
@@ -739,8 +741,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
 		seedPatch, feedback := buildRepairInput(local, verdict)
 		em.start(StageRepair)
+		repairBase := swarmOpts
+		repairBase.OnProgress = em.progress(RoleRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
-			Base:      swarmOpts,
+			Base:      repairBase,
 			SeedPatch: seedPatch,
 			Feedback:  feedback,
 		})
@@ -806,8 +810,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		} else if report.PaidCalls < spec.MaxPaidCalls {
 			_, feedback := buildRepairInput(candidates, verdict)
 			em.start(StageEscalate)
+			escBase := swarmOpts
+			escBase.OnProgress = em.progress(RoleEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
-				Base:        swarmOpts,
+				Base:        escBase,
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
@@ -1070,6 +1076,16 @@ func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspac
 		Name:       "gate",
 		BaseCommit: head,
 	})
+}
+
+// attemptProgress — ход агента попытки test_author с номером attempt; nil —
+// событий никто не ждёт.
+func attemptProgress(em *emitter, attempt int) func(executor.AgentProgress) {
+	fn := em.progress(RoleTestAuthor)
+	if fn == nil {
+		return nil
+	}
+	return func(p executor.AgentProgress) { fn(attempt, "", p) }
 }
 
 // resolveProfiles возвращает профили режима slider: кандидатов и платный

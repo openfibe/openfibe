@@ -322,6 +322,8 @@ func (s *Service) AgentTranscript(ctx, id string, agent int64) (json.RawMessage,
 
 Агенты прогонов роя добавляются к этому списку в задаче 3.4 из `run.Event`.
 
+**Сделано (3.1).** `run.EventAgentProgress` с полями `Role` (`test_author`, `candidate`, `repair`, `escalate`) и `Progress`; `swarm.BestOfNOptions.OnProgress(index, lens, p)` — у `repair` и эскалации свой обработчик через копию `Base`; `testauthor.Options.OnProgress`. `printEventProgressTo` пустую строку `formatEvent` не печатает.
+
 ### 6. Claude
 
 `claude -p --model <m> --tools "" --mcp-config <файл 0600> --strict-mcp-config --setting-sources "" --allowedTools "mcp__fibe__*" --system-prompt … --output-format stream-json --include-partial-messages --verbose`, продолжение — `--resume <id>`.

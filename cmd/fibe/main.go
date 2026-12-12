@@ -96,6 +96,9 @@ func formatEvent(ev run.Event) string {
 		}
 		line += " " + ev.Candidate.Duration.Round(time.Second).String()
 		return line
+	case run.EventAgentProgress:
+		// Ход агента — для приложения: в терминале он утопил бы строки шагов.
+		return ""
 	case run.EventTaskDone:
 		line := fmt.Sprintf("[%s] task finished: %s", ts, ev.Status)
 		if ev.Reason != "" {
@@ -217,9 +220,14 @@ func writeSelectHint(w io.Writer, rep *run.RunReport, err error) {
 }
 
 // printEventProgress печатает события прогресса в stderr (stdout остаётся чистым для --json).
-func printEventProgress() func(run.Event) {
+func printEventProgress() func(run.Event) { return printEventProgressTo(os.Stderr) }
+
+// printEventProgressTo печатает события в w; пустую строку не печатает.
+func printEventProgressTo(w io.Writer) func(run.Event) {
 	return func(ev run.Event) {
-		fmt.Fprintln(os.Stderr, formatEvent(ev))
+		if line := formatEvent(ev); line != "" {
+			fmt.Fprintln(w, line)
+		}
 	}
 }
 

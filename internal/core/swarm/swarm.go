@@ -145,6 +145,9 @@ type BestOfNOptions struct {
 	OnCandidateStart func(index int, lens Lens)
 	// OnCandidateDone вызывается после runOne без ошибки.
 	OnCandidateDone func(CandidateResult)
+	// OnProgress получает ход агента кандидата (а через Base — repair и
+	// эскалации); nil — не нужен. Вызывается из горутин кандидатов.
+	OnProgress func(index int, lens Lens, p executor.AgentProgress)
 }
 
 // Runner оркестрирует параллельный прогон кандидатов в изолированных рабочих копиях.
@@ -320,6 +323,10 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		prompt += repairFeedbackHeader + feedback[0]
 	}
 
+	var onProgress func(executor.AgentProgress)
+	if opts.OnProgress != nil {
+		onProgress = func(p executor.AgentProgress) { opts.OnProgress(index, lens, p) }
+	}
 	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,
@@ -329,6 +336,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Timeout:      opts.AgentTimeout,
 		Skills:       opts.Skills,
 		Sandbox:      opts.Sandbox,
+		OnProgress:   onProgress,
 	})
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация
