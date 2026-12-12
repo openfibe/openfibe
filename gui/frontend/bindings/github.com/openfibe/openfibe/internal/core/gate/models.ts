@@ -33,3 +33,17 @@ export enum DQReason {
      */
     DQDiffFailed = "DQ_DIFF_FAILED",
 };
+
+/**
+ * Mode задаёт режим проверки гейта.
+ */
+export enum Mode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ModeRedGreen = "red_green",
+    ModeRegression = "regression",
+    ModeNone = "none",
+};

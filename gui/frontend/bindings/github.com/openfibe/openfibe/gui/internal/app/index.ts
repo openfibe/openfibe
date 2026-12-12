@@ -5,16 +5,19 @@ import * as AppAPI from "./appapi.js";
 import * as ChatAPI from "./chatapi.js";
 import * as DiagramAPI from "./diagramapi.js";
 import * as FilesAPI from "./filesapi.js";
+import * as RunsAPI from "./runsapi.js";
 export {
     AppAPI,
     ChatAPI,
     DiagramAPI,
-    FilesAPI
+    FilesAPI,
+    RunsAPI
 };
 
 export type {
     EnvItem,
     EnvReport,
+    JournalSummary,
     PathResult,
     Project
 } from "./models.js";

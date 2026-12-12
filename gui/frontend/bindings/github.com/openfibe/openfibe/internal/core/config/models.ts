@@ -13,3 +13,34 @@ export enum Lane {
     LaneFree = "free",
     LanePaid = "paid",
 };
+
+/**
+ * Mode — действующие параметры режима: заданные в modes и умолчания.
+ */
+export interface Mode {
+    "name": string;
+
+    /**
+     * Local — профиль кандидатов (бесплатная полоса).
+     */
+    "local": string;
+
+    /**
+     * Paid — платный профиль: планировщик, судья, зонды, платный кандидат,
+     * эскалация; у cheap — только планировщик.
+     */
+    "paid"?: string;
+    "candidates": number;
+
+    /**
+     * MaxPaidCalls — потолок платных вызовов fibe do вместе с планировщиком;
+     * у fibe run он на единицу меньше.
+     */
+    "max_paid_calls": number;
+
+    /**
+     * Probes — auto или always у balanced, always у quality, пусто у cheap.
+     */
+    "probes"?: string;
+    "orchestrator"?: string;
+}

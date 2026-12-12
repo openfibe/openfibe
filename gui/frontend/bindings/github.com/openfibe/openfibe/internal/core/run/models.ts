@@ -3,10 +3,31 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as config$0 from "../config/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as executor$0 from "../executor/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as gate$0 from "../gate/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as sandbox$0 from "../sandbox/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as selector$0 from "../selector/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as skills$0 from "../skills/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as stand$0 from "../stand/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as swarm$0 from "../swarm/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as testauthor$0 from "../testauthor/models.js";
 
 /**
  * AgentRole — роль агента прогона в событии agent_progress.
@@ -92,6 +113,165 @@ export enum EventKind {
 };
 
 /**
+ * PaidPick — причина, по которой взят платный кандидат роя (--quality).
+ */
+export enum PaidPick {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * ни один локальный кандидат не прошёл гейт
+     */
+    PaidPickNoGreen = "no_green",
+
+    /**
+     * судья вернул all_incomplete
+     */
+    PaidPickJudgeRejected = "judge_rejected",
+
+    /**
+     * бюджет платных вызовов кончился до судьи
+     */
+    PaidPickNotJudged = "not_judged",
+};
+
+/**
+ * RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
+ */
+export interface RunReport {
+    "task_id": string;
+
+    /**
+     * RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
+     * последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
+     */
+    "run_id"?: string;
+
+    /**
+     * EntryMode — вход продукта: "do" для fibe do; у fibe run поле отсутствует (omitempty).
+     */
+    "entry_mode"?: string;
+
+    /**
+     * PlanPaidCalls — вызовы планировщика до прогона (fibe do); у fibe run поле отсутствует.
+     */
+    "plan_paid_calls"?: number;
+    "started_at"?: string;
+    "task_class"?: string;
+    "status": Status;
+    "branch"?: string;
+    "branch_commits"?: number;
+    "base_sha"?: string;
+    "frozen_sha"?: string;
+    "slider": Slider;
+    "max_paid_calls": number;
+
+    /**
+     * Mode — действующие параметры режима (spec run-modes «Действующие
+     * параметры видны в результатах»); в отчётах до add-gui поля нет.
+     */
+    "mode"?: config$0.Mode | null;
+    "gate_mode": gate$0.Mode;
+    "gate_cmd": string;
+    "gate_timeout_sec": number;
+    "stand"?: stand$0.ProbeResult | null;
+
+    /**
+     * Sandbox — среда исполнения прогона (design add-sandbox §6): без песочницы
+     * поле отсутствует; fibe select переносит его как есть.
+     */
+    "sandbox"?: sandbox$0.Info | null;
+
+    /**
+     * LocalExecutor — исполнитель локального профиля прогона (cli или native);
+     * по нему строка журнала знает исполнителя и без кандидатов (add-journal-executor).
+     */
+    "local_executor"?: string;
+
+    /**
+     * TestAuthor — шаг test_author (заполняется, если он выполнялся).
+     */
+    "test_author"?: TestAuthorReport | null;
+
+    /**
+     * Skills и SkillWarnings — внедрённые скиллы и их предупреждения
+     * (без скиллов поля отсутствуют).
+     */
+    "skills"?: skills$0.Applied[] | null;
+    "skill_warnings"?: string[] | null;
+    "candidates": swarm$0.CandidateResult[] | null;
+    "repair"?: swarm$0.CandidateResult | null;
+
+    /**
+     * RepairError — текст ошибки repair(1) (без ошибки — поле отсутствует).
+     */
+    "repair_error"?: string;
+    "probes"?: selector$0.ProbeMatrix | null;
+    "judge"?: selector$0.JudgeVerdict | null;
+
+    /**
+     * PaidPick — причина, по которой взят платный кандидат роя (без выбора поле отсутствует).
+     */
+    "paid_pick"?: PaidPick;
+    "escalated"?: boolean;
+    "escalation"?: swarm$0.CandidateResult | null;
+
+    /**
+     * EscalationSkipped — причина, по которой escalate(1) не запускался: все
+     * кандидаты отклонены из-за файла под фильтром git (без причины поле
+     * отсутствует, design untrusted-repo-edges §4).
+     */
+    "escalation_skipped"?: string;
+    "author_family"?: string;
+    "advisory_critic"?: string;
+    "winner_index"?: number;
+    "paid_calls": number;
+    "local_in_tokens": number;
+    "local_out_tokens": number;
+    "wall_sec": number;
+    "run_dir": string;
+
+    /**
+     * ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
+     * прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
+     */
+    "artifact_sha256"?: { [_ in string]?: string } | null;
+    "error"?: string;
+
+    /**
+     * JournalError — причина сбоя записи в журнал (в report.json не попадает:
+     * журнал пишется после последнего сохранения отчёта).
+     */
+    "journal_error"?: string;
+
+    /**
+     * JudgeUnavailable — текст отказа судьи при статусе JUDGE_UNAVAILABLE.
+     */
+    "judge_unavailable"?: string;
+
+    /**
+     * ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
+     */
+    "probes_unavailable"?: string;
+}
+
+/**
+ * Slider задаёт позицию ползунка «цена <-> качество».
+ */
+export enum Slider {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    SliderCheap = "cheap",
+    SliderBalanced = "balanced",
+    SliderQuality = "quality",
+};
+
+/**
  * Stage — шаг прогона, о начале которого сообщает stage_start.
  */
 export enum Stage {
@@ -139,3 +319,14 @@ export enum Status {
      */
     StatusInterrupted = "INTERRUPTED",
 };
+
+/**
+ * TestAuthorReport — шаг test_author в отчёте прогона.
+ */
+export interface TestAuthorReport {
+    /**
+     * файлы принятой попытки
+     */
+    "files"?: string[] | null;
+    "attempts": testauthor$0.Attempt[] | null;
+}

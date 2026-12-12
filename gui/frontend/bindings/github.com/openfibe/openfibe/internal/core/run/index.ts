@@ -4,10 +4,14 @@
 export {
     AgentRole,
     EventKind,
+    PaidPick,
+    Slider,
     Stage,
     Status
 } from "./models.js";
 
 export type {
-    Event
+    Event,
+    RunReport,
+    TestAuthorReport
 } from "./models.js";

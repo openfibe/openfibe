@@ -26,8 +26,9 @@ type Paths struct {
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
 type Core struct {
-	Chat  *chat.Service
-	Store *history.Store
+	Chat    *chat.Service
+	Store   *history.Store
+	Journal string // путь журнала прогонов
 
 	cleanupDone chan struct{}
 	cleanupErr  error
@@ -84,7 +85,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
 	}
-	c := &Core{Chat: svc, Store: st, cleanupDone: make(chan struct{})}
+	c := &Core{Chat: svc, Store: st, Journal: p.Journal, cleanupDone: make(chan struct{})}
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
 	c.stopCleanup = cancel

@@ -215,3 +215,21 @@ test("changes of the working copy and of the open chat show their diff beside th
   expect(await screen.findByRole("region", { name: "File a.go" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
 });
+
+// desktop-app «Прогоны»: прогон и сводка журнала открываются рядом с диалогом.
+test("runs and the journal summary open beside the chat", async () => {
+  const { backend } = await withTabs();
+  Object.assign(backend.runs, {
+    List: vi.fn(async () => [{ ID: "t1", Task: "fix it", Status: "READY_FOR_REVIEW", EntryMode: "", Slider: "cheap", StartedAt: "", WallSeconds: 1, PaidCalls: 0, MaxPaidCalls: 1, Candidates: 0, WinnerIndex: 0, Error: "", Broken: "" }]),
+    Load: vi.fn(async () => ({ ID: "t1", Task: "fix it", Plan: null, Candidates: [], Report: { task_id: "t1", status: "READY_FOR_REVIEW", slider: "cheap", candidates: [], paid_calls: 0, max_paid_calls: 1, local_in_tokens: 0, local_out_tokens: 0, wall_sec: 1, gate_cmd: "", gate_mode: "", gate_timeout_sec: 0, run_dir: "" } })),
+    Summary: vi.fn(async () => ({ Cells: [], MinN: 5, Columns: ["class"], Rows: [["bugfix"]] })),
+  });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(screen.getByRole("button", { name: "Runs" }));
+  await userEvent.click(await screen.findByRole("button", { name: /fix it/ }));
+  expect(await screen.findByRole("region", { name: "Run t1" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Journal summary" }));
+  expect(await screen.findByRole("table", { name: "Journal summary" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Run t1" })).toBeNull();
+});

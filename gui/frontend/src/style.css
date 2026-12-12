@@ -431,3 +431,93 @@ code {
 .split .note {
   color: var(--muted);
 }
+/* Прогоны и сводка журнала (add-gui 5.5). */
+.runs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.runs-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+}
+.runs-list button[aria-current="true"] {
+  background: var(--code-bg);
+}
+.run-task {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.run-meta {
+  font-size: 0.85em;
+}
+.badge {
+  font-size: 0.85em;
+  padding: 0 0.3em;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+}
+.badge.error {
+  color: var(--del-fg);
+}
+.run-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.run-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2em 0.8em;
+  margin: 0.5em 0;
+}
+.run-facts dd {
+  margin: 0;
+}
+.run-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 30em;
+  overflow: auto;
+}
+table.grid {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  font-size: 0.9em;
+}
+table.grid th,
+table.grid td {
+  border: 1px solid var(--code-bg);
+  padding: 0.15em 0.4em;
+  text-align: left;
+}
+tr.winner {
+  font-weight: 600;
+}
+td.probe.pass {
+  color: var(--add-fg);
+}
+td.probe.fail,
+td.probe.compile_error {
+  color: var(--del-fg);
+}
+.compare-head,
+.compare-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5em;
+}
+.compare-side {
+  min-width: 0;
+  overflow-x: auto;
+}
+.compare-path {
+  font-family: ui-monospace, monospace;
+  margin-top: 0.6em;
+}

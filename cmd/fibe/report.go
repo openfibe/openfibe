@@ -118,32 +118,10 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "Journal: %s; sufficiency threshold N >= %d\n", path, minN)
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "class\tworkflow\tmodel\texecutor\tN\tready\tunjudged\tNEEDS_HUMAN\tawaits select\tinterrupted\trejected\trepair\tescalation\tavg paid\tavg time\tdata")
+	fmt.Fprintln(w, strings.Join(store.ReportColumns, "\t"))
 	for _, c := range cells {
-		class := c.Class
-		if class == "" {
-			class = "class not set"
-		}
-		model := c.LocalModel
-		if model == "" {
-			model = "—"
-		}
-		data := ""
-		if !c.Reliable {
-			data = "not enough data"
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.1f\t%.1f s\t%s\n",
-			class, c.Workflow, model, c.Executor, c.N,
-			c.Statuses["READY_FOR_REVIEW"], c.Statuses["READY_FOR_REVIEW_UNJUDGED"],
-			c.Statuses["NEEDS_HUMAN"], c.Statuses["JUDGE_UNAVAILABLE"], c.Statuses["INTERRUPTED"],
-			share(c.JudgeRejectedGreen, c.N), share(c.Repairs, c.N), share(c.Escalations, c.N),
-			c.AvgPaidCalls, c.AvgWallSec, data)
+		fmt.Fprintln(w, strings.Join(store.ReportRow(c), "\t"))
 	}
 	_ = w.Flush()
 	return 0
-}
-
-// share печатает счётчик с долей в процентах, округлённой до целого ("k (p%)").
-func share(k, n int) string {
-	return fmt.Sprintf("%d (%.0f%%)", k, 100*float64(k)/float64(n))
 }

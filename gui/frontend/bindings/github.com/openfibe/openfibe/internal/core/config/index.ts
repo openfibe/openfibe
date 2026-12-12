@@ -4,3 +4,7 @@
 export {
     Lane
 } from "./models.js";
+
+export type {
+    Mode
+} from "./models.js";

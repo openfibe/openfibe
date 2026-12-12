@@ -1,6 +1,7 @@
 // Список изменений (desktop-app «Просмотр изменений»): незакоммиченное в рабочей
 // копии или сделанное текущим диалогом. Обновляется, пока окно видно.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePoll } from "../api/usePoll";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import { DiffStat } from "../components/DiffView";
@@ -28,39 +29,25 @@ export function ChangesPanel({
   const backend = useBackend();
   const [mode, setMode] = useState<Source>("working");
   const source: Source = chatId ? mode : "working";
-  const [changes, setChanges] = useState<chat.Changes | null>(null);
-  const [error, setError] = useState("");
-  // Ответ на прежний запрос (другой режим, диалог, проект) отбрасывается.
-  const seq = useRef(0);
+  const fetch = useCallback(
+    () => (source === "chat" && chatId ? backend.chat.SessionChanges(chatId) : backend.chat.WorkingChanges(repo)),
+    [backend, repo, chatId, source],
+  );
+  const { value: changes, error, refresh } = usePoll(fetch, CHANGES_POLL);
   const sel = useRef({ selected, onSelect, shown: null as chat.FileDiff | null });
   sel.current.selected = selected;
   sel.current.onSelect = onSelect;
 
-  const load = useCallback(async () => {
-    const n = ++seq.current;
-    try {
-      const c = source === "chat" && chatId ? await backend.chat.SessionChanges(chatId) : await backend.chat.WorkingChanges(repo);
-      if (n !== seq.current) return;
-      setChanges(c);
-      setError("");
-      const s = sel.current;
-      const f = (c.Files ?? []).find((x) => x.Path === s.selected) ?? null;
-      if (!same(f, s.shown)) {
-        if (s.shown !== null || f === null) s.onSelect(f);
-        s.shown = f;
-      }
-    } catch (err) {
-      if (n === seq.current) setError(String(err));
-    }
-  }, [backend, repo, chatId, source]);
-
+  // Открытый диф идёт за списком: изменился — обновляется, пропал — закрывается.
   useEffect(() => {
-    void load();
-    const id = setInterval(() => {
-      if (document.visibilityState !== "hidden") void load();
-    }, CHANGES_POLL);
-    return () => clearInterval(id);
-  }, [load]);
+    if (!changes) return;
+    const s = sel.current;
+    const f = (changes.Files ?? []).find((x) => x.Path === s.selected) ?? null;
+    if (!same(f, s.shown)) {
+      if (s.shown !== null || f === null) s.onSelect(f);
+      s.shown = f;
+    }
+  }, [changes]);
 
   const pick = (f: chat.FileDiff) => {
     sel.current.shown = f;
@@ -78,7 +65,7 @@ export function ChangesPanel({
             </button>
           ))}
         </span>
-        <button type="button" aria-label="Refresh changes" title="Refresh changes" onClick={() => void load()}>
+        <button type="button" aria-label="Refresh changes" title="Refresh changes" onClick={refresh}>
           ↻
         </button>
       </div>

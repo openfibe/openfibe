@@ -16,6 +16,11 @@ import { Viewer, type OpenAt } from "./files/Viewer";
 import { ChangesPanel } from "./changes/ChangesPanel";
 import { DiffPane } from "./changes/DiffPane";
 import type { chat } from "./api/models";
+import { RunsPanel } from "./runs/RunsPanel";
+import { RunView } from "./runs/RunView";
+import { JournalView } from "./runs/JournalView";
+
+type Pane = { kind: "file"; at: OpenAt } | { kind: "diff"; file: chat.FileDiff } | { kind: "run"; id: string } | { kind: "journal" };
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -35,19 +40,15 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
-  const [side, setSide] = useState<"history" | "files" | "search" | "changes">("history");
-  const [opened, setOpened] = useState<OpenAt | null>(null);
+  const [side, setSide] = useState<"history" | "files" | "search" | "changes" | "runs">("history");
+  // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
+  const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState(false);
   const nonce = useRef(0);
-  const [diff, setDiff] = useState<chat.FileDiff | null>(null);
-  const openFile = (path: string, line?: number) => {
-    setDiff(null);
-    setOpened({ path, line, nonce: ++nonce.current });
-  };
-  const openDiff = (f: chat.FileDiff | null) => {
-    if (f) setOpened(null);
-    setDiff(f);
-  };
+  const openFile = (path: string, line?: number) => setPane({ kind: "file", at: { path, line, nonce: ++nonce.current } });
+  // Диф, ставший не нужным (null), закрывается, только если он и показан.
+  const openDiff = (f: chat.FileDiff | null) => setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
+  const closePane = () => setPane(null);
 
   useEffect(() => {
     void backend.app
@@ -121,8 +122,7 @@ export function App() {
   // Файл и диф другого проекта не остаются открытыми.
   const activeRoot = ws?.active ?? "";
   useEffect(() => {
-    setOpened(null);
-    setDiff(null);
+    setPane(null);
     setQuick(false);
   }, [activeRoot]);
 
@@ -215,9 +215,9 @@ export function App() {
         {project && (
           <aside className="sidebar">
             <nav className="side-tabs">
-              {(["history", "files", "search", "changes"] as const).map((v) => (
+              {(["history", "files", "search", "changes", "runs"] as const).map((v) => (
                 <button key={v} type="button" aria-pressed={side === v} onClick={() => setSide(v)}>
-                  {{ history: "History", files: "Files", search: "Search", changes: "Changes" }[v]}
+                  {{ history: "History", files: "Files", search: "Search", changes: "Changes", runs: "Runs" }[v]}
                 </button>
               ))}
             </nav>
@@ -236,8 +236,17 @@ export function App() {
                 key={project.Root}
                 repo={project.Root}
                 chat={activeTab?.view?.session.Repo === project.Root ? activeTab.id : null}
-                selected={diff?.Path ?? null}
+                selected={pane?.kind === "diff" ? pane.file.Path : null}
                 onSelect={openDiff}
+              />
+            )}
+            {side === "runs" && (
+              <RunsPanel
+                key={project.Root}
+                repo={project.Root}
+                selected={pane?.kind === "run" ? pane.id : null}
+                onOpen={(id) => setPane({ kind: "run", id })}
+                onJournal={() => setPane({ kind: "journal" })}
               />
             )}
           </aside>
@@ -251,10 +260,12 @@ export function App() {
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
-        {project && !showEnv && (opened || diff || (agentsOpen && activeTab?.view)) && (
+        {project && !showEnv && (pane || (agentsOpen && activeTab?.view)) && (
           <div className="right">
-            {opened && <Viewer repo={project.Root} at={opened} onClose={() => setOpened(null)} onOpenFile={openFile} />}
-            {!opened && diff && <DiffPane file={diff} onOpenFile={openFile} onClose={() => setDiff(null)} />}
+            {pane?.kind === "file" && <Viewer repo={project.Root} at={pane.at} onClose={closePane} onOpenFile={openFile} />}
+            {pane?.kind === "diff" && <DiffPane file={pane.file} onOpenFile={openFile} onClose={closePane} />}
+            {pane?.kind === "run" && <RunView repo={project.Root} id={pane.id} onClose={closePane} />}
+            {pane?.kind === "journal" && <JournalView repo={project.Root} onClose={closePane} />}
             {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
           </div>
         )}
