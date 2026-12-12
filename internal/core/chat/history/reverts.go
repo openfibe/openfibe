@@ -17,6 +17,7 @@ type Action struct {
 	Turn      int // 0 — вне хода (откат и его отмена)
 	Message   int64
 	Tool      string
+	ToolID    string // id вызова инструмента в ответе модели; "" — не вызов (откат, применение роя)
 	Before    string
 	After     string // "" — снимок после не снят
 	Head      string // HEAD пользователя перед действием; "" — не репозиторий
@@ -33,8 +34,8 @@ func (s *Store) AddAction(ctx context.Context, a Action) (Action, error) {
 		if err := exists(ctx, tx, sessionExists, a.SessionID); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO actions (session_id, turn, message, tool, before, after, head, created_at)
-			VALUES (?,?,?,?,?,?,?,?)`, a.SessionID, a.Turn, a.Message, a.Tool, a.Before, a.After, a.Head, formatTime(a.CreatedAt))
+		res, err := tx.ExecContext(ctx, `INSERT INTO actions (session_id, turn, message, tool, tool_id, before, after, head, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?)`, a.SessionID, a.Turn, a.Message, a.Tool, a.ToolID, a.Before, a.After, a.Head, formatTime(a.CreatedAt))
 		if err != nil {
 			return err
 		}
@@ -52,13 +53,13 @@ func (s *Store) Actions(ctx context.Context, sessionID string, from int64) ([]Ac
 	return collect(ctx, s.db, "read chat actions", func(scan func(...any) error) (Action, error) {
 		var a Action
 		var created string
-		if err := scan(&a.ID, &a.SessionID, &a.Turn, &a.Message, &a.Tool, &a.Before, &a.After, &a.Head, &created); err != nil {
+		if err := scan(&a.ID, &a.SessionID, &a.Turn, &a.Message, &a.Tool, &a.ToolID, &a.Before, &a.After, &a.Head, &created); err != nil {
 			return Action{}, err
 		}
 		var err error
 		a.CreatedAt, err = parseTime(created)
 		return a, err
-	}, `SELECT id, session_id, turn, message, tool, before, after, head, created_at
+	}, `SELECT id, session_id, turn, message, tool, tool_id, before, after, head, created_at
 		FROM actions WHERE session_id = ? AND message >= ? ORDER BY id`, sessionID, from)
 }
 

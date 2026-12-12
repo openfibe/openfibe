@@ -1,0 +1,199 @@
+// Вкладки диалогов (спека «Вкладки диалогов»): у каждой открытой вкладки своя
+// синхронизация, поэтому состояние фоновой вкладки видно сразу. Порядок и
+// активная вкладка сохраняются в состоянии окна и возвращаются после перезапуска.
+import type { Backend } from "../api/backend";
+import type { history } from "../api/models";
+import { SessionSync, type SessionView } from "./session";
+
+// TABS — ключ состояния окна со вкладками.
+export const TABS = "tabs";
+
+export interface SavedTabs {
+  open: string[];
+  active: string;
+}
+
+export type TabStatus = "idle" | "running" | "waiting" | "unread" | "error";
+
+export interface Tab {
+  id: string;
+  view: SessionView | null;
+  status: TabStatus;
+}
+
+export interface TabsSnapshot {
+  tabs: Tab[];
+  active: string;
+  error: string;
+}
+
+export function lastTurn(v: SessionView): history.Turn | undefined {
+  return v.turns.reduce<history.Turn | undefined>((a, t) => (!a || t.Number > a.Number ? t : a), undefined);
+}
+
+function lastMessage(v: SessionView): number {
+  return v.messages.reduce((m, x) => Math.max(m, x.ID), 0);
+}
+
+// tabStatus — что показать на вкладке: ждёт человека важнее идущего хода,
+// ошибка — последний ход упал, непрочитанное — ответ пришёл, пока вкладка
+// была неактивной.
+export function tabStatus(v: SessionView | null, seen: number | undefined): TabStatus {
+  if (!v) return "idle";
+  if (v.pending.length > 0) return "waiting";
+  const t = lastTurn(v);
+  if (t?.State === "running") return "running";
+  if (t?.State === "failed") return "error";
+  if (seen !== undefined && lastMessage(v) > seen) return "unread";
+  return "idle";
+}
+
+export class TabsModel {
+  private order: string[] = [];
+  private active = "";
+  private syncs = new Map<string, SessionSync>();
+  private views = new Map<string, SessionView | null>();
+  // seen — последнее сообщение, которое видел пользователь; у активной вкладки
+  // двигается само.
+  private seen = new Map<string, number>();
+  private error = "";
+  private listeners = new Set<() => void>();
+  private snap: TabsSnapshot = { tabs: [], active: "", error: "" };
+
+  constructor(private readonly backend: Backend) {}
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  snapshot = (): TabsSnapshot => this.snap;
+
+  // restore открывает вкладки прошлого запуска; удалённые диалоги отпадают.
+  async restore(): Promise<void> {
+    const saved = ((await this.backend.app.UIState(TABS)) as SavedTabs | null) ?? { open: [], active: "" };
+    for (const id of saved.open ?? []) this.attach(id);
+    this.active = this.order.includes(saved.active) ? saved.active : (this.order[0] ?? "");
+    this.changed(false);
+  }
+
+  // open показывает диалог во вкладке (новой — справа) и делает её активной.
+  open(id: string): void {
+    if (!this.syncs.has(id)) this.attach(id);
+    this.activate(id);
+  }
+
+  // create начинает диалог в проекте repo и открывает его.
+  async create(repo: string): Promise<string> {
+    const x = await this.backend.chat.Create(repo);
+    this.open(x.ID);
+    return x.ID;
+  }
+
+  activate(id: string): void {
+    if (!this.syncs.has(id)) return;
+    this.active = id;
+    this.markSeen(id);
+    this.changed(true);
+  }
+
+  // running — в диалоге идёт ход (закрытие вкладки должно спросить).
+  running(id: string): boolean {
+    const v = this.views.get(id);
+    return !!v && lastTurn(v)?.State === "running";
+  }
+
+  // close закрывает вкладку; stop — остановить идущий ход. Диалог не удаляется.
+  async close(id: string, stop = false): Promise<void> {
+    if (stop) await this.backend.chat.Stop(id);
+    this.detach(id);
+    this.changed(true);
+  }
+
+  // move ставит вкладку id на место to.
+  move(id: string, to: number): void {
+    const i = this.order.indexOf(id);
+    if (i < 0) return;
+    this.order.splice(i, 1);
+    this.order.splice(Math.max(0, Math.min(to, this.order.length)), 0, id);
+    this.changed(true);
+  }
+
+  // forget убирает вкладку удалённого диалога.
+  forget(id: string): void {
+    if (!this.syncs.has(id)) return;
+    this.detach(id);
+    this.changed(true);
+  }
+
+  dispose(): void {
+    this.syncs.forEach((s) => s.close());
+    this.syncs.clear();
+  }
+
+  private attach(id: string): void {
+    if (this.syncs.has(id)) return;
+    this.order.push(id);
+    this.views.set(id, null);
+    const sync = new SessionSync(
+      id,
+      { open: (x) => this.backend.chat.Open(x), subscribe: this.backend.subscribe },
+      (v) => this.update(id, v),
+      (err) => this.failed(id, err),
+    );
+    this.syncs.set(id, sync);
+  }
+
+  private detach(id: string): void {
+    this.syncs.get(id)?.close();
+    this.syncs.delete(id);
+    this.views.delete(id);
+    this.seen.delete(id);
+    const i = this.order.indexOf(id);
+    this.order = this.order.filter((x) => x !== id);
+    if (this.active === id) this.active = this.order[Math.min(i, this.order.length - 1)] ?? "";
+    if (this.active) this.markSeen(this.active);
+  }
+
+  private update(id: string, v: SessionView): void {
+    if (v.deleted) {
+      this.forget(id);
+      return;
+    }
+    const first = this.views.get(id) == null;
+    this.views.set(id, v);
+    // Открытое из прошлого запуска прочитано; дальше непрочитанное копится.
+    if (first && !this.seen.has(id)) this.seen.set(id, lastMessage(v));
+    if (id === this.active) this.markSeen(id);
+    this.changed(false);
+  }
+
+  private failed(id: string, err: unknown): void {
+    const text = String(err);
+    // Диалог удалён в другом месте: вкладка отпадает.
+    if (/not found/i.test(text)) {
+      this.forget(id);
+      return;
+    }
+    this.error = text;
+    this.changed(false);
+  }
+
+  private markSeen(id: string): void {
+    const v = this.views.get(id);
+    if (v) this.seen.set(id, lastMessage(v));
+  }
+
+  private changed(save: boolean): void {
+    this.snap = {
+      tabs: this.order.map((id) => {
+        const view = this.views.get(id) ?? null;
+        return { id, view, status: tabStatus(view, this.seen.get(id)) };
+      }),
+      active: this.active,
+      error: this.error,
+    };
+    this.listeners.forEach((fn) => fn());
+    if (save) void this.backend.app.SetUIState(TABS, { open: this.order, active: this.active } satisfies SavedTabs);
+  }
+}

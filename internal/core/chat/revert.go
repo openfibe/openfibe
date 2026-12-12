@@ -131,7 +131,7 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 	if afterErr == nil && after.Tree == before.Tree {
 		return res
 	}
-	a := history.Action{SessionID: r.d.id, Turn: r.turn, Message: r.last, Tool: r.tool, Before: before.Tree, After: after.Tree, Head: head}
+	a := history.Action{SessionID: r.d.id, Turn: r.turn, Message: r.last, Tool: r.tool, ToolID: r.call, Before: before.Tree, After: after.Tree, Head: head}
 	if afterErr != nil {
 		a.After = ""
 	}

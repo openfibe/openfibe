@@ -1,0 +1,116 @@
+import type { history, run } from "../api/models";
+import { applyEvent, fromState } from "../chat/session";
+import { at, candDone, candStart, progress, runView, stage, T0 } from "../test/runs";
+import { tstState } from "../test/state";
+import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
+
+// desktop-app «Рой в панели»: три кандидата — три строки с ракурсом, действием и контекстом.
+test("three candidates make three rows with lens, action and context", () => {
+  const v = runView(
+    "running",
+    [stage("plan", 0), stage("swarm", 30), candStart(0, "surgical", 31), candStart(1, "contract", 31), candStart(2, "boundary", 32)],
+    [
+      progress("candidate", 0, { Tool: "read_file", Target: "a.go", ContextUsed: 50000, Window: 200000, Condensations: 1 }),
+      progress("candidate", 1, { Tool: "edit_file", Target: "b.go", ContextUsed: 12000, Window: 200000 }),
+      progress("candidate", 2, { Tool: "terminal", Target: "go test ./...", ContextUsed: 0, Window: 200000 }),
+    ],
+  );
+  const [node] = runNodes(v);
+  expect(node.stage).toBe("swarm");
+  const cands = node.rows.filter((r) => r.label.startsWith("Candidate"));
+  expect(cands.map((r) => [r.lens, r.action, r.context.label, r.state])).toEqual([
+    ["surgical", "read_file a.go", "50,000 of 200,000 · 25%", "running"],
+    ["contract", "edit_file b.go", "12,000 of 200,000 · 6%", "running"],
+    ["boundary", "terminal go test ./...", "Context: unknown", "running"],
+  ]);
+  expect(cands[0].condensations).toBe(1);
+  expect(node.rows[0]).toMatchObject({ label: "Planner", state: "done", started: at(0), ended: at(30) });
+  expect(working(v, [node])).toBe(3);
+});
+
+// «Агент без данных о контексте»: судья без agent_progress.
+test("a judge without progress shows state and time, context and tokens unknown", () => {
+  const steps = [stage("swarm", 0), candStart(0, "surgical", 0), candDone(0, 50, { input_tokens: 900, output_tokens: 80, model: "opus", lane: "paid" }), stage("judge", 60)];
+  const live = runNodes(runView("running", steps, [progress("candidate", 0, { Tool: "read_file", Target: "a.go" })]))[0];
+  const judge = live.rows.find((r) => r.label === "Judge")!;
+  expect(judge).toMatchObject({ state: "running", started: at(60), ended: "", tokens: null, model: "" });
+  expect(judge.context.known).toBe(false);
+  const cand = live.rows[0];
+  expect(cand).toMatchObject({ state: "done", paid: true, model: "opus", tokens: { input: 900, output: 80 }, gate: "gate passed", action: "" });
+  const over = runNodes(runView("finished", [...steps, { Kind: "task_done", Time: at(90) } as unknown as run.Event], []))[0];
+  expect(over.rows.find((r) => r.label === "Judge")).toMatchObject({ state: "done", ended: at(90) });
+});
+
+test("a stopped run leaves its last stage stopped and an unfinished candidate stopped", () => {
+  const node = runNodes(runView("interrupted", [stage("swarm", 0), candStart(0, "surgical", 0), stage("probes", 10)], []))[0];
+  expect(node.rows.map((r) => [r.label, r.state])).toEqual([
+    ["Candidate 1", "stopped"],
+    ["Probe author", "stopped"],
+  ]);
+});
+
+test("finished runs keep no agents; other runs' progress is not mixed in", () => {
+  const v = runView("running", [stage("plan", 0)], []);
+  v.swarm = { ...v.swarm, Runs: [...(v.swarm.Runs ?? []), { ID: 2, State: "finished" } as unknown as history.Run] };
+  const nodes = runNodes(v);
+  expect(nodes.map((n) => [n.run.ID, n.rows.length])).toEqual([
+    [4, 1],
+    [2, 0],
+  ]);
+});
+
+test("test author and repair show their progress", () => {
+  const node = runNodes(
+    runView("running", [stage("test_author", 0)], [progress("test_author", 1, { Tool: "write_file", Target: "x_test.go", ContextUsed: 3000, Window: 0, InputTokens: 10, OutputTokens: 2 })]),
+  )[0];
+  expect(node.rows[0]).toMatchObject({ label: "Test author", action: "write_file x_test.go", tokens: { input: 10, output: 2 } });
+  expect(node.rows[0].context.label).toBe("3,000 tokens");
+});
+
+test("gate outcome in words", () => {
+  expect(gateText({ gate_passed: false, dq: "DQ_TEST_TAMPERED", timed_out: false })).toBe("disqualified: DQ_TEST_TAMPERED");
+  expect(gateText({ gate_passed: false, timed_out: true })).toBe("timed out");
+  expect(gateText({ gate_passed: false, timed_out: false, gate_interrupted: true })).toBe("gate interrupted");
+  expect(gateText({ gate_passed: false, timed_out: false })).toBe("gate failed");
+});
+
+test("dialog agents: orchestrator first, unknown time named unknown", () => {
+  const v = fromState(
+    tstState("s", {
+      Agents: [
+        { ID: 0, Turn: 1, Role: "orchestrator", Title: "", Model: "local", Paid: false, State: "running", Action: "", Result: "", Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false }, InputTokens: 0, OutputTokens: 0, StartedAt: "0001-01-01T00:00:00Z", EndedAt: "0001-01-01T00:00:00Z" },
+        { ID: 7, Turn: 1, Role: "explore", Title: "find the limiter", Model: "local", Paid: false, State: "limit", Action: "", Result: "", Context: { Used: 10, Window: 100, Threshold: 70, Compacting: false }, InputTokens: 5, OutputTokens: 1, StartedAt: T0, EndedAt: at(5) },
+      ],
+    }),
+  );
+  const rows = dialogAgents(v);
+  expect(rows.map((r) => [r.label, r.state, r.agent])).toEqual([
+    ["Orchestrator", "running", undefined],
+    ["Explorer", "done", 7],
+  ]);
+  expect(duration(rows[0].started, rows[0].ended, Date.now())).toBe("unknown");
+  expect(duration(rows[1].started, rows[1].ended, 0)).toBe("5s");
+});
+
+test("durations read as seconds, minutes and hours", () => {
+  const now = Date.parse(T0);
+  expect(duration(at(-65), "", now)).toBe("1m 05s");
+  expect(duration(at(-3725), "", now)).toBe("1h 02m");
+  expect(duration(at(10), "", now)).toBe("0s");
+});
+
+test("the window remembers the last actions of a run agent", () => {
+  let v = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0)], []);
+  const ev = (seq: number, tool: string, target: string) => ({ SessionID: "s", Seq: seq, Kind: "run_progress", RunID: 4, RunEvent: progress("candidate", 0, { Tool: tool, Target: target }) });
+  const acts = [["read_file", "a.go"], ["read_file", "a.go"], ["edit_file", "a.go"], ["terminal", "go test"], ["read_file", "b.go"], ["read_file", "c.go"], ["read_file", "d.go"]];
+  acts.forEach(([t, g], i) => {
+    v = applyEvent(v, ev(i + 1, t, g) as never).view;
+  });
+  expect(v.recent["candidate:0"]).toEqual(["edit_file a.go", "terminal go test", "read_file b.go", "read_file c.go", "read_file d.go"]);
+  // Повтор того же действия подряд — одна запись.
+  let w = runView("running", [stage("swarm", 0), candStart(0, "surgical", 0)], []);
+  w = applyEvent(w, ev(1, "read_file", "a.go") as never).view;
+  w = applyEvent(w, ev(2, "read_file", "a.go") as never).view;
+  expect(w.recent["candidate:0"]).toEqual(["read_file a.go"]);
+  expect(runNodes(v, v.recent)[0].rows[0].recent).toHaveLength(5);
+});

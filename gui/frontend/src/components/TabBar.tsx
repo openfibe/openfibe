@@ -1,0 +1,99 @@
+// Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
+import { useImperativeHandle, useState, type Ref } from "react";
+import type { Tab, TabStatus } from "../chat/tabs";
+
+const STATUS_TEXT: Record<TabStatus, string> = {
+  idle: "",
+  running: "working",
+  waiting: "waiting for you",
+  unread: "new reply",
+  error: "error",
+};
+
+export function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+export interface TabBarProps {
+  tabs: Tab[];
+  active: string;
+  running(id: string): boolean;
+  onActivate(id: string): void;
+  onClose(id: string, stop: boolean): void;
+  onNew(): void;
+  ref?: Ref<TabBarHandle>;
+}
+
+// TabBarHandle — закрытие вкладки с клавиатуры тем же путём, что кнопкой.
+export interface TabBarHandle {
+  requestClose(id: string): void;
+}
+
+export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref }: TabBarProps) {
+  const [asking, setAsking] = useState("");
+  const close = (id: string) => {
+    if (running(id)) setAsking(id);
+    else onClose(id, false);
+  };
+  useImperativeHandle(ref, () => ({ requestClose: close }));
+  const asked = tabs.find((t) => t.id === asking);
+  return (
+    <div className="tabbar">
+      <div role="tablist" aria-label="Chats">
+        {tabs.map((t) => {
+          const title = t.view?.session.Title || "New chat";
+          const project = t.view ? baseName(t.view.session.Repo) : "";
+          return (
+            <div key={t.id} className={`tab status-${t.status}`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={t.id === active}
+                title={t.view?.session.Repo}
+                onClick={() => onActivate(t.id)}
+              >
+                <span className="tab-title">{title}</span>
+                {project && <span className="tab-project">{project}</span>}
+                {t.status !== "idle" && <span className="tab-status">{STATUS_TEXT[t.status]}</span>}
+              </button>
+              <button type="button" aria-label={`Close ${title}`} onClick={() => close(t.id)}>
+                ×
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" aria-label="New chat" onClick={onNew}>
+        +
+      </button>
+      {asked && (
+        <div role="alertdialog" aria-label="Close a working chat" className="dialog">
+          <p>“{asked.view?.session.Title || "New chat"}” is still working. Stop the turn or keep it running in the background?</p>
+          <button
+            type="button"
+            onClick={() => {
+              setAsking("");
+              onClose(asked.id, true);
+            }}
+          >
+            Stop the turn
+          </button>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              setAsking("");
+              onClose(asked.id, false);
+            }}
+          >
+            Keep it running
+          </button>
+          <button type="button" onClick={() => setAsking("")}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

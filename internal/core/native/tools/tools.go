@@ -427,6 +427,9 @@ func checkInside(root, abs, original string) error {
 
 // --- файлы секретов (дизайн §8) ----------------------------------------------------
 
+// IsSecret — путь ведёт к файлу секрета: read_file его не прочтёт.
+func IsSecret(path string) bool { return isSecret(filepath.Base(path)) }
+
 func isSecret(name string) bool {
 	// Имя сравнивается в нижнем регистре: на macOS ФС нечувствительна
 	// к регистру, .ENV — тот же файл, что .env. Свёртка начинается с ToUpper:

@@ -1,0 +1,111 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/skills"
+)
+
+// ClaudeNotYet — почему профиль Claude пока не ведёт диалог (add-gui, этап 6).
+const ClaudeNotYet = "Claude cannot lead a chat yet"
+
+// ModelChoice — профиль, который можно выбрать моделью диалога.
+type ModelChoice struct {
+	Name        string
+	Paid        bool
+	Claude      bool
+	Unavailable string // "" — можно выбрать; иначе причина
+}
+
+// SkillChoice — скилл для подсказки после «/».
+type SkillChoice struct {
+	Name        string
+	Description string
+}
+
+// Models — локальные профили и профили Claude из конфигурации репозитория, по имени.
+func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error) {
+	cfg, err := s.opts.Config(repo)
+	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	var out []ModelChoice
+	for name, p := range cfg.Profiles {
+		c := ModelChoice{Name: name, Paid: p.Lane == config.LanePaid}
+		switch {
+		case p.Kind == config.KindLocalStand:
+			if strings.TrimSpace(p.BaseURL) == "" {
+				c.Unavailable = "the profile has no base_url"
+			}
+		case isClaude(p):
+			c.Claude, c.Unavailable = true, ClaudeNotYet
+		default:
+			continue
+		}
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b ModelChoice) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// isClaude — профиль запускает claude: подписка или шаблон с программой claude.
+func isClaude(p config.Profile) bool {
+	if p.Kind == config.KindClaudeSub {
+		return true
+	}
+	return p.Kind == config.KindCLITemplate && strings.EqualFold(filepath.Base(p.Program), "claude")
+}
+
+// Skills — скиллы, которые увидит ход диалога в репозитории repo, по имени.
+func (s *Service) Skills(ctx context.Context, repo string) ([]SkillChoice, error) {
+	if s.opts.SkillRoots == nil {
+		return nil, nil
+	}
+	cfg, err := s.opts.Config(repo)
+	if err != nil {
+		return nil, fmt.Errorf("list skills: %w", err)
+	}
+	c, err := skills.Discover(s.opts.SkillRoots(repo), cfg.Skills.AllowShell)
+	if err != nil {
+		return nil, fmt.Errorf("list skills: %w", err)
+	}
+	out := make([]SkillChoice, 0, len(c.Skills))
+	for _, sk := range c.Skills {
+		out = append(out, SkillChoice{Name: sk.Name, Description: sk.Description})
+	}
+	slices.SortFunc(out, func(a, b SkillChoice) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// maxFileChoices — сколько путей отдаётся подсказке: дальше окно ищет медленно.
+const maxFileChoices = 50000
+
+// Files — файлы рабочей копии repo для подсказки после «@»: отслеживаемые и новые,
+// без игнорируемых и файлов секретов, по имени.
+func (s *Service) Files(ctx context.Context, repo string) ([]string, error) {
+	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if res.ExitCode > 0 {
+		return nil, fmt.Errorf("list files: %s", strings.TrimSpace(string(res.Stderr)))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list files: %w", err)
+	}
+	var out []string
+	for name := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		if name == "" || tools.IsSecret(name) {
+			continue
+		}
+		if out = append(out, name); len(out) == maxFileChoices {
+			break
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
