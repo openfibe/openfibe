@@ -68,3 +68,22 @@ func TestActionDiffsUnknownChat(t *testing.T) {
 		t.Fatal("нет ошибки для неизвестного диалога")
 	}
 }
+
+// Путь с пробелом и не-ASCII подписан как есть: без TAB в конце и восьмеричных кодов.
+func TestActionDiffsPathNames(t *testing.T) {
+	e, id := rvtEnv(t, chtCalls(dfsWrite("w1", "a b.go", "x\n"), dfsWrite("w2", "файл.go", "y\n")), chtText("готово"))
+	rvtTurn(e, id, 1, "создай", 0)
+	diffs, err := e.svc.ActionDiffs(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, d := range diffs {
+		for _, f := range d.Files {
+			paths = append(paths, f.Path)
+		}
+	}
+	if strings.Join(paths, "|") != "a b.go|файл.go" {
+		t.Errorf("пути: %q", paths)
+	}
+}

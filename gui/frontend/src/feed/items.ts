@@ -124,8 +124,10 @@ export function commandOutput(r: ToolResult): { code: number | null; output: str
 export function editDiff(input: Record<string, unknown>): chat.FileDiff | null {
   const path = String(input.path ?? "");
   if (typeof input.old_string !== "string" || typeof input.new_string !== "string") return null;
-  const from = input.old_string.split("\n");
-  const to = input.new_string.split("\n");
+  // Пустая строка — ни одной строки, а не одна пустая.
+  const lines = (s: string) => (s === "" ? [] : s.split("\n"));
+  const from = lines(input.old_string);
+  const to = lines(input.new_string);
   const patch = [`--- a/${path}`, `+++ b/${path}`, "@@", ...from.map((l) => "-" + l), ...to.map((l) => "+" + l)].join("\n") + "\n";
   return { Path: path, Added: to.length, Removed: from.length, Binary: false, Patch: patch };
 }

@@ -100,3 +100,25 @@ test("clicking a link never navigates the window", () => {
     expect(ev.defaultPrevented).toBe(true);
   }
 });
+
+// Ошибка отрисовки одного элемента не снимает ленту (ревью этапа 4).
+test("an item that fails to render is replaced by a note, the rest stays", async () => {
+  const markdown = await import("../feed/markdown");
+  const spy = vi.spyOn(markdown, "renderMarkdown").mockImplementation((text: string) => {
+    if (text === "boom") throw new Error("render failed");
+    return `<p>${text}</p>`;
+  });
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(
+    <Feed
+      items={[
+        { kind: "user", key: "u1", message: 1, text: "boom" },
+        { kind: "text", key: "t1", text: "still here", streaming: false } as never,
+      ]}
+    />,
+  );
+  expect(screen.getByText(/This item cannot be shown: render failed/)).toBeTruthy();
+  expect(screen.getByText("still here")).toBeTruthy();
+  spy.mockRestore();
+  err.mockRestore();
+});

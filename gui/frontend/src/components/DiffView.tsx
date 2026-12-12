@@ -11,7 +11,13 @@ export function DiffStat({ file }: { file: chat.FileDiff }) {
 }
 
 export function DiffView({ file }: { file: chat.FileDiff }) {
-  const lines = file.Patch.split("\n").filter((l) => l !== "" && !/^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename )/.test(l));
+  // Заголовки git — только до первого @@: внутри куска «--- » и «+++ » — это содержимое.
+  let inHunk = false;
+  const lines = file.Patch.split("\n").filter((l) => {
+    if (l.startsWith("diff --git")) inHunk = false;
+    else if (l.startsWith("@@")) inHunk = true;
+    return l !== "" && (inHunk || !/^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|rename |Binary files)/.test(l));
+  });
   return (
     <div className="diff">
       <div className="diff-head">

@@ -26,13 +26,22 @@ md.renderer.rules.image = (tokens, idx) => {
   return `<a ${linkAttrs(src)}>${md.utils.escapeHtml(alt)}</a>`;
 };
 
+// decodePath — путь ссылки без percent-кодировки; битую кодировку оставляет как есть.
+function decodePath(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
 function linkAttrs(href: string): string {
   const esc = md.utils.escapeHtml(href);
   if (EXTERNAL.test(href)) return `href="${esc}" data-external="${esc}" title="${esc}"`;
   if (!SCHEME.test(href) && !href.startsWith("#") && href !== "") {
     const [path, frag] = href.split("#");
     const line = /^L(\d+)/.exec(frag ?? "")?.[1] ?? "";
-    return `href="#" data-file="${md.utils.escapeHtml(decodeURI(path))}" data-line="${line}" title="${esc}"`;
+    return `href="#" data-file="${md.utils.escapeHtml(decodePath(path))}" data-line="${line}" title="${esc}"`;
   }
   return `href="#" title="${esc}"`;
 }

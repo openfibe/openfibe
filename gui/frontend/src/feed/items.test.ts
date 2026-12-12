@@ -49,4 +49,5 @@ test("a command result without the exit line keeps its text", () => {
 test("an edit without snapshots still shows its diff from the input", () => {
   expect(editDiff({ path: "a.go", old_string: "x\ny", new_string: "z" })).toMatchObject({ Path: "a.go", Added: 1, Removed: 2 });
   expect(editDiff({ path: "a.go" })).toBeNull();
+  expect(editDiff({ path: "a.go", old_string: "x\ny", new_string: "" })).toMatchObject({ Added: 0, Removed: 2 });
 });

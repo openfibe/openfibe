@@ -15,6 +15,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/run"
 )
 
 // pathMark — метка вокруг PATH в выводе шелла: приветствия профиля её не задевают.
@@ -144,7 +145,7 @@ func loadProfiles(globalDir, repo, path string) (*config.Config, EnvItem) {
 	it := EnvItem{Name: "profiles"}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		it.Detail = "no config at " + path
-		it.Fix = "create it from the example in Settings"
+		it.Fix = "create it from the example with the button below"
 		return nil, it
 	} else if err != nil {
 		it.Detail = fmt.Sprintf("read %s: %v", path, err)
@@ -164,6 +165,11 @@ func checkModel(ctx context.Context, cfg *config.Config, timeout time.Duration) 
 	it := EnvItem{Name: "local model"}
 	if cfg == nil {
 		it.Detail, it.Fix = "no config", "create the config first"
+		return it
+	}
+	// Чужой конфиг не решает, куда идёт запрос: доверие — до сети.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		it.Detail, it.Fix = err.Error(), "move the profile to the shared config"
 		return it
 	}
 	prof, ok := cfg.Profiles[cfg.DefaultLocal]

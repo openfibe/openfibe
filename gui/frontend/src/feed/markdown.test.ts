@@ -63,3 +63,14 @@ test("a path inside link text stays part of that one link", () => {
   expect(div.querySelector("a")!.getAttribute("data-external")).toBe("https://go.dev");
   div.remove();
 });
+
+// Битая percent-кодировка в ссылке не роняет отрисовку (ревью этапа 4).
+test("a link with broken percent encoding still renders", () => {
+  const html = renderMarkdown("see [x](%E0) and [y](dir/a%20b.go#L3)");
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const links = box.querySelectorAll("a");
+  expect(links[0].getAttribute("data-file")).toBe("%E0");
+  expect(links[1].getAttribute("data-file")).toBe("dir/a b.go");
+  expect(links[1].getAttribute("data-line")).toBe("3");
+});

@@ -36,3 +36,8 @@ test("a git diff splits into files with their counts", () => {
   expect(splitPatch(PATCH)[0].Patch.startsWith("diff --git a/a.go b/a.go\n")).toBe(true);
   expect(splitPatch("")).toEqual([]);
 });
+
+test("a path with a space loses the tab git puts after it", () => {
+  const p = 'diff --git a/a b.go b/a b.go\nnew file mode 100644\n--- /dev/null\t\n+++ b/a b.go\t\n@@ -0,0 +1 @@\n+x\n';
+  expect(splitPatch(p).map((f) => f.Path)).toEqual(["a b.go"]);
+});

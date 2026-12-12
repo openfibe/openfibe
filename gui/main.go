@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,12 +23,6 @@ import (
 
 //go:embed all:frontend/dist
 var assets embed.FS
-
-func init() {
-	// Тип данных события для генератора привязок и проверки при отправке.
-	application.RegisterEvent[json.RawMessage](app.EventChat)
-	application.RegisterEvent[string](app.EventOpenChat)
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -98,7 +93,26 @@ func (n *Notes) send(note app.Note) error {
 		ThreadID: note.Session, Data: map[string]any{"session": note.Session}})
 }
 
+// appMenu — меню без «Close» (⌘W / Ctrl+W): закрытие окна завершило бы приложение
+// вместе с идущими ходами, а ⌘W в окне закрывает вкладку и спрашивает об идущем ходе.
+func appMenu() *application.Menu {
+	menu := application.NewMenu()
+	if runtime.GOOS == "darwin" {
+		menu.AddRole(application.AppMenu)
+	}
+	menu.AddRole(application.EditMenu)
+	menu.AddRole(application.ViewMenu)
+	window := menu.AddSubmenu("Window")
+	window.AddRole(application.Minimise)
+	window.AddRole(application.Zoom)
+	return menu
+}
+
 func run() (err error) {
+	// Типы данных событий — для генератора привязок и проверки при отправке;
+	// до application.New, как требует Wails (init в репозитории запрещён, AGENTS.md §1).
+	application.RegisterEvent[json.RawMessage](app.EventChat)
+	application.RegisterEvent[string](app.EventOpenChat)
 	chatAPI, attachChat := app.NewChatAPI()
 	appAPI, attachApp := app.NewAppAPI()
 	var window *application.WebviewWindow
@@ -133,6 +147,7 @@ func run() (err error) {
 		},
 	})
 	dialogs.app = wapp
+	wapp.Menu.SetApplicationMenu(appMenu())
 
 	// Программы пользователя ищутся, как в его терминале (design §10).
 	home, _ := os.UserHomeDir()

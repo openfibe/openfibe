@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -237,5 +238,33 @@ func TestCheckEnvModelNotFound(t *testing.T) {
 	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envProfiles(t, srv.URL), LookPath: envLook(nil)})
 	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "404") {
 		t.Fatalf("local model = %+v", it)
+	}
+}
+
+// Адрес модели из закоммиченного чужого конфига не спрашивается (design: доверие до сети).
+func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
+	st := &envStand{}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	global := envProfiles(t, "http://127.0.0.1:1")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".fibe"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "profiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: " + srv.URL + "\n"
+	if err := os.WriteFile(filepath.Join(repo, ".fibe", "profiles.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-f", ".fibe/profiles.yaml"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: global, Repo: repo, LookPath: envLook(nil)})
+	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "tracked by git") {
+		t.Fatalf("local model = %+v", it)
+	}
+	if len(st.reqs) != 0 {
+		t.Fatalf("requests to the repository's address: %v", st.reqs)
 	}
 }

@@ -96,9 +96,10 @@ func splitPatch(text string) []FileDiff {
 			case strings.HasPrefix(line, "@@"):
 				inHunk = true
 			case !inHunk && strings.HasPrefix(line, "+++ ") && line != "+++ /dev/null":
-				f.Path = strings.TrimPrefix(line, "+++ b/")
+				// Имя с пробелом git заканчивает TAB.
+				f.Path = strings.TrimSuffix(strings.TrimPrefix(line, "+++ b/"), "\t")
 			case !inHunk && strings.HasPrefix(line, "--- ") && f.Path == "" && line != "--- /dev/null":
-				f.Path = strings.TrimPrefix(line, "--- a/")
+				f.Path = strings.TrimSuffix(strings.TrimPrefix(line, "--- a/"), "\t")
 			case !inHunk && strings.HasPrefix(line, "Binary files "):
 				f.Binary = true
 			case inHunk && strings.HasPrefix(line, "+"):

@@ -1,6 +1,6 @@
 // Лента диалога: сообщения, рассуждения, инструменты; прокрутка следует за
 // ответом, только пока пользователь внизу.
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { Component, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MessageActionsContext } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import { Markdown, type OpenFile } from "./Markdown";
@@ -40,38 +40,9 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
   return (
     <div className="feed-wrap">
       <div className="feed" ref={box} onScroll={onScroll} role="log" aria-label="Chat feed">
-        {items.map((it) => {
-          switch (it.kind) {
-            case "user":
-              return (
-                <div key={it.key} className="msg user">
-                  <Markdown text={it.text} onOpenFile={onOpenFile} />
-                  <MessageTools message={it.message} />
-                </div>
-              );
-            case "text":
-              return (
-                <div key={it.key} className={`msg assistant${it.streaming ? " streaming" : ""}`}>
-                  <Markdown text={it.text} onOpenFile={onOpenFile} />
-                </div>
-              );
-            case "thinking":
-              return (
-                <details key={it.key} className="thinking">
-                  <summary>{it.streaming ? "Thinking…" : "Thinking"}</summary>
-                  <pre>{it.text}</pre>
-                </details>
-              );
-            case "tool":
-              return <ToolCall key={it.key} item={it} onOpenFile={onOpenFile} />;
-            case "card":
-              return (
-                <p key={it.key} className="notice">
-                  Waiting for your decision ({it.card.Kind}).
-                </p>
-              );
-          }
-        })}
+        {items.map((it) => (
+          <ItemBoundary key={it.key}>{renderItem(it, onOpenFile)}</ItemBoundary>
+        ))}
         {notices.map((n, i) => (
           <p key={`notice-${i}`} className="notice">
             {n}
@@ -100,4 +71,48 @@ function MessageTools({ message }: { message: number }) {
       </button>
     </div>
   );
+}
+
+function renderItem(it: FeedItem, onOpenFile?: OpenFile) {
+  switch (it.kind) {
+    case "user":
+      return (
+        <div className="msg user">
+          <Markdown text={it.text} onOpenFile={onOpenFile} />
+          <MessageTools message={it.message} />
+        </div>
+      );
+    case "text":
+      return (
+        <div className={`msg assistant${it.streaming ? " streaming" : ""}`}>
+          <Markdown text={it.text} onOpenFile={onOpenFile} />
+        </div>
+      );
+    case "thinking":
+      return (
+        <details className="thinking">
+          <summary>{it.streaming ? "Thinking…" : "Thinking"}</summary>
+          <pre>{it.text}</pre>
+        </details>
+      );
+    case "tool":
+      return <ToolCall item={it} onOpenFile={onOpenFile} />;
+    case "card":
+      return <p className="notice">Waiting for your decision ({it.card.Kind}).</p>;
+  }
+}
+
+// ItemBoundary — ошибка отрисовки одного элемента не снимает ленту и окно:
+// вместо элемента — строка с причиной.
+class ItemBoundary extends Component<{ children: ReactNode }, { error: string }> {
+  state = { error: "" };
+
+  static getDerivedStateFromError(e: unknown) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+
+  render() {
+    if (this.state.error) return <p className="notice error">This item cannot be shown: {this.state.error}</p>;
+    return this.props.children;
+  }
 }

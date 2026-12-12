@@ -477,7 +477,8 @@ func (r *Repo) Patch(ctx context.Context, from, to string, paths []string) (stri
 	if len(paths) == 0 {
 		return "", nil
 	}
-	res, err := r.shadow(ctx, nil, append([]string{"diff-tree", "-r", "-p", "--no-renames", from, to, "--"}, paths...)...)
+	// Имена — как есть, без восьмеричных кодов: диф показывают человеку.
+	res, err := r.shadow(ctx, nil, append([]string{"-c", "core.quotePath=false", "diff-tree", "-r", "-p", "--no-renames", from, to, "--"}, paths...)...)
 	if err != nil {
 		return "", fmt.Errorf("diff snapshots: %w", err)
 	}

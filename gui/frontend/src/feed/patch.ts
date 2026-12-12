@@ -10,8 +10,8 @@ export function splitPatch(text: string): chat.FileDiff[] {
     let inHunk = false;
     for (const line of part.split("\n")) {
       if (line.startsWith("@@")) inHunk = true;
-      else if (!inHunk && line.startsWith("+++ ") && line !== "+++ /dev/null") f.Path = line.replace(/^\+\+\+ b\//, "");
-      else if (!inHunk && line.startsWith("--- ") && f.Path === "" && line !== "--- /dev/null") f.Path = line.replace(/^--- a\//, "");
+      else if (!inHunk && line.startsWith("+++ ") && line !== "+++ /dev/null") f.Path = line.replace(/^\+\+\+ b\//, "").replace(/\t$/, "");
+      else if (!inHunk && line.startsWith("--- ") && f.Path === "" && line !== "--- /dev/null") f.Path = line.replace(/^--- a\//, "").replace(/\t$/, "");
       else if (!inHunk && line.startsWith("Binary files ")) f.Binary = true;
       else if (inHunk && line.startsWith("+")) f.Added++;
       else if (inHunk && line.startsWith("-")) f.Removed++;
