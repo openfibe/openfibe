@@ -11,7 +11,10 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Объекты cgo — под ту же версию macOS, что у компоновщика Wails (иначе ld шумит).
-[ "$(uname)" = Darwin ] && export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+if [ "$(uname)" = Darwin ]; then
+	export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=11.0"
+	export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=11.0"
+fi
 
 cd "$root/gui/frontend"
 npm ci --no-audit --no-fund --loglevel=error
