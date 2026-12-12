@@ -41,13 +41,16 @@ type Options struct {
 
 // Result — содержимое bench.json.
 type Result struct {
-	Executor    string     `json:"executor"`
-	Slider      run.Slider `json:"slider"`
-	N           int        `json:"n"`
-	TasksPath   string     `json:"tasks_path"`
-	SrcRepo     string     `json:"src_repo"`
-	StartedAt   time.Time  `json:"started_at"`
-	Interrupted bool       `json:"interrupted"`
+	Executor string     `json:"executor"`
+	Slider   run.Slider `json:"slider"`
+	N        int        `json:"n"`
+	// Mode — действующие параметры режима (spec run-modes); в файлах до add-gui
+	// поля нет.
+	Mode        *config.Mode `json:"mode,omitempty"`
+	TasksPath   string       `json:"tasks_path"`
+	SrcRepo     string       `json:"src_repo"`
+	StartedAt   time.Time    `json:"started_at"`
+	Interrupted bool         `json:"interrupted"`
 	// StandUnavailable — бенч остановлен: локальный стенд стал недоступен
 	// (прерывание контекста важнее: при Interrupted признак ложен).
 	StandUnavailable bool         `json:"stand_unavailable"`
@@ -87,10 +90,27 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 		}
 		opts.SrcRepo = abs
 	}
+	// Параметры режима — те же, что подставит RunTask: -n сильнее режима,
+	// зонды бенч включает всегда, кроме cheap.
+	slider := opts.Slider
+	if slider == "" {
+		slider = run.SliderBalanced // как в RunTask
+	}
+	mode, err := opts.Config.Mode(string(slider))
+	if err != nil {
+		return nil, fmt.Errorf("fibe bench: %w", err)
+	}
+	if opts.N > 0 {
+		mode.Candidates = opts.N
+	}
+	if slider != run.SliderCheap {
+		mode.Probes = config.ProbesAlways
+	}
 	if err := ensureOutDir(opts.OutDir); err != nil {
 		return nil, err
 	}
 	res := &Result{
+		Mode:      &mode,
 		Executor:  opts.Executor,
 		Slider:    opts.Slider,
 		N:         opts.N,

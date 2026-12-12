@@ -139,7 +139,8 @@ and always runs probes. The paid candidate is an escalation made in advance: it 
 only if it passes the gate and no local candidate is accepted, and no judge reviews it.
 `report.json` then gives the reason in `paid_pick` (`no_green`, `judge_rejected` or
 `not_judged`). `fibe plan` and `fibe do` call the paid planner on every slider setting,
-including `--cheap`.
+including `--cheap`. The numbers above are the defaults; the `modes` section of the
+shared config changes them (see “Configuration”). `-n` and `--probes` still win over it.
 
 **Statuses and exit codes of `fibe run`:** `READY_FOR_REVIEW` and
 `READY_FOR_REVIEW_UNJUDGED` — 0; `NEEDS_HUMAN` and errors — 1; `JUDGE_UNAVAILABLE` — 3
@@ -167,6 +168,18 @@ Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
 `lane` says who pays: `free` or `paid`. Without it, a `local_stand` profile is `free` and any
 other one is `paid`. A profile that runs your `claude` CLI cannot be `free`, and
 `default_local` cannot name a `paid` profile: `fibe` refuses to load such a config.
+
+The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
+paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
+`cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
+`fibe do` ceiling of paid calls together with the planner (`max_paid_calls`, 4–8, not for
+`cheap`; `fibe run` gets one less), `probes` (`auto` or `always`, only for `balanced`) and
+the app's orchestrator (`orchestrator`). Without the section the modes are as before:
+2 / 3 / 3 candidates and `fibe do` ceilings of 1 / 5 / 8 paid calls. The section works only
+in the shared config, and `fibe` refuses a mode whose candidates are paid or of the paid
+profile's family, an unknown profile, a number out of range or a parameter the mode does
+not have. `report.json` and `bench.json` record the parameters in effect, and
+`fibe bench compare` warns when they differ.
 
 Skills in the Agent Skills format (`SKILL.md`) are looked up in `~/.claude/skills`,
 `<repository>/.agents/skills` and `<repository>/.claude/skills`. Candidate lenses and

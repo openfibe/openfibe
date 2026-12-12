@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,47 @@ func TestExamplesLoad(t *testing.T) {
 				t.Errorf("платный профиль: kind = %q, lane = %q", paid.Kind, paid.Lane)
 			}
 		})
+	}
+}
+
+// Закомментированный раздел modes примеров, раскрытый, загружается и даёт
+// прежние числа: пример не расходится с загрузчиком (add-gui 3.0).
+func TestExamplesModesBlock(t *testing.T) {
+	for _, file := range []string{"profiles.cli.yaml", "profiles.native.yaml"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "examples", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		in := false
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == "# modes:" {
+				in = true
+			}
+			if in && !strings.HasPrefix(line, "#") {
+				in = false
+			}
+			if in {
+				line = strings.TrimPrefix(line, "# ")
+			}
+			out = append(out, line)
+		}
+		text := strings.Join(out, "\n")
+		if !strings.Contains(text, "\nmodes:\n") {
+			t.Fatalf("%s: нет раздела modes", file)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "profiles.yaml"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir, "")
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for name, want := range map[string][2]int{ModeCheap: {2, 1}, ModeBalanced: {3, 5}, ModeQuality: {3, 8}} {
+			if m, err := cfg.Mode(name); err != nil || m.Candidates != want[0] || m.MaxPaidCalls != want[1] {
+				t.Errorf("%s %s: %+v %v", file, name, m, err)
+			}
+		}
 	}
 }

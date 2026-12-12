@@ -41,19 +41,6 @@ type PlanSpec struct {
 // ErrPlanFailed — планировщик не дал валидного плана (отказ агента или исчерпаны попытки).
 var ErrPlanFailed = errors.New("planner did not produce a valid plan")
 
-// doCeiling — жёсткий потолок платных вызовов fibe do (дизайн §5.8):
-// cheap — 1, balanced — 5, quality — 8.
-func doCeiling(slider Slider) int {
-	switch slider {
-	case SliderCheap:
-		return 1
-	case SliderQuality:
-		return 8
-	default:
-		return 5
-	}
-}
-
 // normalizePlanSpec приводит PlanSpec к рабочим значениям: ползунок, базовая
 // ссылка и срок агента — как у fibe run; идентификатор задачи — t-<время>.
 func normalizePlanSpec(spec PlanSpec) PlanSpec {
@@ -82,13 +69,17 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	}
 	spec = normalizePlanSpec(spec)
 
-	// Локальный профиль — по ползунку; платный профиль планировщика берётся
+	// Профили — режима ползунка; платный профиль планировщика берётся
 	// при любом ползунке (дизайн §5.8: «Планировщик — Sonnet», и в --cheap).
 	localProf, _, err := resolveProfiles(spec.Config, spec.Slider)
 	if err != nil {
 		return nil, err
 	}
-	_, paidProf, err := resolveProfiles(spec.Config, SliderBalanced)
+	paidProf, err := plannerProfile(spec.Config, spec.Slider)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := spec.Config.Mode(string(spec.Slider))
 	if err != nil {
 		return nil, err
 	}
@@ -138,11 +129,8 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		configGateCmd = spec.Config.GateCmd
 	}
 
-	maxAttempts := 3
-	if spec.Slider == SliderCheap {
-		// Потолок --cheap — 1 вызов: ретраев не бывает (doCeiling).
-		maxAttempts = 1
-	}
+	// Попыток не больше потолка режима: у cheap он 1, ретраев не бывает.
+	maxAttempts := min(3, mode.MaxPaidCalls)
 
 	em.start(StagePlan)
 	used := 0
@@ -274,7 +262,7 @@ const originalRequestHeader = "\n\nOriginal wording of the task:\n"
 
 // DoTask выполняет fibe do: план (построенный или из файла) плюс прогон тем
 // же движком, что fibe run (design §4). Бюджет платных вызовов: потолок
-// doCeiling минус вызовы планировщика; при cheap прогону не достаётся ничего.
+// режима минус вызовы планировщика; при cheap прогону не достаётся ничего.
 func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// Проверка песочницы — первое действие: до скиллов и до планировщика,
 	// чтобы отказ не тратил платные вызовы и не оставлял следов прогона.
@@ -354,33 +342,44 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		taskPrompt += originalRequestHeader + spec.Request
 	}
 
-	runMax := doCeiling(spec.Slider) - planPaid
-	if spec.Slider == SliderCheap {
-		runMax = 0
+	mode, err := spec.Config.Mode(string(spec.Slider))
+	if err != nil {
+		return nil, err
 	}
-	rep, err := e.RunTask(ctx, RunSpec{
-		TaskID:        spec.TaskID,
-		RepoRoot:      spec.RepoRoot,
-		TaskPrompt:    taskPrompt,
-		BaseRef:       spec.BaseRef,
-		GateCmd:       saved.Plan.GateCommand(),
-		GateMode:      gate.Mode(saved.Plan.GateMode),
-		Slider:        spec.Slider,
-		MaxPaidCalls:  runMax,
-		Class:         saved.Plan.Class,
-		EntryMode:     "do",
-		PlanPaidCalls: planPaid,
-		Plan:          saved,
-		AgentTimeout:  spec.AgentTimeout,
-		GateTimeout:   spec.GateTimeout,
-		ForceProbes:   spec.ForceProbes,
-		KeepProbes:    spec.KeepProbes,
-		Skills:        spec.Skills,
-		SkillRoots:    spec.SkillRoots,
-		Config:        spec.Config,
-		Sandbox:       spec.Sandbox,
-		OnEvent:       spec.OnEvent,
-	})
+	runMax := mode.MaxPaidCalls - planPaid
+	var rep *RunReport
+	switch {
+	case spec.Slider == SliderCheap:
+		runMax = 0
+	case runMax <= 0:
+		// RunTask понял бы 0 как «взять умолчание» и дал бы прогону ещё вызовы.
+		err = fmt.Errorf("fibe do: the planner used up the paid call ceiling of the %s mode (%d of %d), the run gets none", spec.Slider, planPaid, mode.MaxPaidCalls)
+	}
+	if err == nil {
+		rep, err = e.RunTask(ctx, RunSpec{
+			TaskID:        spec.TaskID,
+			RepoRoot:      spec.RepoRoot,
+			TaskPrompt:    taskPrompt,
+			BaseRef:       spec.BaseRef,
+			GateCmd:       saved.Plan.GateCommand(),
+			GateMode:      gate.Mode(saved.Plan.GateMode),
+			Slider:        spec.Slider,
+			MaxPaidCalls:  runMax,
+			Class:         saved.Plan.Class,
+			EntryMode:     "do",
+			PlanPaidCalls: planPaid,
+			Plan:          saved,
+			AgentTimeout:  spec.AgentTimeout,
+			GateTimeout:   spec.GateTimeout,
+			ForceProbes:   spec.ForceProbes,
+			KeepProbes:    spec.KeepProbes,
+			Skills:        spec.Skills,
+			SkillRoots:    spec.SkillRoots,
+			Config:        spec.Config,
+			Sandbox:       spec.Sandbox,
+			OnEvent:       spec.OnEvent,
+		})
+	}
 	if rep == nil && err != nil && planPaid > 0 {
 		// Прогон отказал до отчёта, а план уже оплачен: план сохраняется для
 		// fibe do --plan, ошибка называет потраченные на него вызовы.

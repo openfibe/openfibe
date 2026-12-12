@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/run"
 )
 
@@ -44,6 +45,28 @@ type Comparison struct {
 	Current      Summary  `json:"current"`
 	Checks       []Check  `json:"checks"`
 	OK           bool     `json:"ok"`
+	// Warnings — отличия параметров режима эталона и текущего результата:
+	// сравнение идёт, но цифры могут быть несравнимы.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// modeWarnings называет отличия параметров режима; у файла без них — ничего.
+func modeWarnings(base, cur *config.Mode) []string {
+	if base == nil || cur == nil {
+		return nil
+	}
+	var out []string
+	diff := func(name string, b, c any) {
+		if b != c {
+			out = append(out, fmt.Sprintf("mode parameter %s differs: baseline %v, current %v", name, b, c))
+		}
+	}
+	diff("local", base.Local, cur.Local)
+	diff("paid", base.Paid, cur.Paid)
+	diff("candidates", base.Candidates, cur.Candidates)
+	diff("max_paid_calls", base.MaxPaidCalls, cur.MaxPaidCalls)
+	diff("probes", base.Probes, cur.Probes)
+	return out
 }
 
 // CheckSlider проверяет, что эталон прогнан на том же ползунке, что и прогон.
@@ -71,7 +94,7 @@ func Compare(baseline, current *Result) (*Comparison, error) {
 	for _, tr := range current.Tasks {
 		curByID[tr.ID] = tr
 	}
-	c := &Comparison{}
+	c := &Comparison{Warnings: modeWarnings(baseline.Mode, current.Mode)}
 	var baseTasks, curTasks []TaskResult
 	for _, tr := range baseline.Tasks {
 		if cur, ok := curByID[tr.ID]; ok {
