@@ -22,6 +22,7 @@ import { parseTheme, THEME } from "../theme";
 import { delKey, errText, setKey, type Edit } from "./SettingsScreen";
 
 const MIN_DAYS = 30;
+const MAX_DAYS = 36500; // config.MaxSnapshotDays
 const DEFAULT_DAYS = 30;
 
 export function BehaviorSection({ s, saveApp }: { s: app.Settings; saveApp: (edits: Edit[]) => Promise<boolean> }) {
@@ -56,7 +57,7 @@ export function BehaviorSection({ s, saveApp }: { s: app.Settings; saveApp: (edi
       setEditorNote(errText(err));
     }
   };
-  const daysOK = /^[0-9]+$/.test(days.trim()) && Number(days.trim()) >= MIN_DAYS;
+  const daysOK = /^[0-9]+$/.test(days.trim()) && Number(days.trim()) >= MIN_DAYS && Number(days.trim()) <= MAX_DAYS;
   const sizes: number[] = [];
   for (let n = FONT_SIZES[0]; n <= FONT_SIZES[1]; n++) sizes.push(n);
 
@@ -127,7 +128,9 @@ export function BehaviorSection({ s, saveApp }: { s: app.Settings; saveApp: (edi
           Save snapshot period
         </button>
       </div>
-      {!daysOK && <p className="error">At least {MIN_DAYS} days.</p>}
+      {!daysOK && <p className="error">
+          From {MIN_DAYS} to {MAX_DAYS} days.
+        </p>}
       <p className="muted">The app never asks for or stores credentials: Claude models run through your installed claude program.</p>
     </section>
   );

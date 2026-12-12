@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -176,6 +178,14 @@ func TestSettingsDeleteProfile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "default_paid, modes.quality.paid") {
 		t.Fatalf("занятый профиль: %v", err)
 	}
+	// Ревью этапа 5: default_local общего файла перекрыт проектом (gemma), но stand
+	// остаётся занятым — без него общий файл сломался бы для других проектов.
+	if u := api.Load(repo).Uses["stand"]; strings.Join(u, ",") != "default_local" {
+		t.Errorf("занятость stand на экране: %v", u)
+	}
+	if err := api.DeleteProfile(repo, false, base, "stand"); err == nil {
+		t.Error("удалён профиль, занятый общим файлом")
+	}
 	if err := api.DeleteProfile(repo, false, base, "sonnet"); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +250,64 @@ func TestSettingsCheck(t *testing.T) {
 	}
 	if _, err := api.Check(ctx, repo, "stand"); err == nil || !strings.Contains(err.Error(), config.RepoPath(repo)) {
 		t.Fatalf("битый конфиг: %v", err)
+	}
+}
+
+// Ревью этапа 5: наложившиеся сохранения с одной версией — проходит одно,
+// второе получает «изменили снаружи», а не затирает первое.
+func TestSettingsConcurrentSaves(t *testing.T) {
+	api, global, repo := setEnv(t)
+	for round := range 30 {
+		base := api.Load(repo).Config.Global.File.Version
+		var wg sync.WaitGroup
+		var ok atomic.Int32
+		for i := range 8 {
+			wg.Go(func() {
+				e := []config.Edit{{Key: []string{"profiles", "stand", "optimal_jobs"}, Value: round*8 + i + 1}}
+				if api.Save(repo, false, base, e) == nil {
+					ok.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if ok.Load() != 1 {
+			t.Fatalf("круг %d: прошло %d сохранений из 8\n%s", round, ok.Load(), read(t, config.GlobalPath(global)))
+		}
+	}
+}
+
+// Ревью этапа 5: адрес профиля из закоммиченного конфига проекта не спрашивается
+// (решение 68: доверие до сети), как на экране окружения.
+func TestSettingsCheckUntrustedRepo(t *testing.T) {
+	var reqs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqs.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	api, _, repo := setEnv(t)
+	cfg := "profiles:\n  mine:\n    kind: local_stand\n    family: qwen\n    lane: free\n    model: m\n    base_url: " + srv.URL + "\n"
+	if err := os.WriteFile(config.RepoPath(repo), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if c, err := api.Check(context.Background(), repo, "mine"); err != nil || !c.OK {
+		t.Fatalf("незакоммиченный конфиг проекта: %+v %v", c, err)
+	}
+	for _, args := range [][]string{{"add", "-f", ".fibe/profiles.yaml"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
+		git(args...)
+	}
+	before := reqs.Load()
+	if _, err := api.Check(context.Background(), repo, "mine"); err == nil || !strings.Contains(err.Error(), "tracked by git") {
+		t.Fatalf("закоммиченный: %v", err)
+	}
+	if reqs.Load() != before {
+		t.Error("запрос по адресу из чужого конфига")
 	}
 }
 

@@ -108,6 +108,34 @@ func setKeys(data []byte) []string {
 	return out
 }
 
+// Uses — где называют профиль name: собранный конфиг и слой, задающий профиль
+// (DeleteProfile откажет ровно в этих случаях); nil — конфиг не собран.
+func (d Description) Uses(name string) []string {
+	if d.Effective == nil {
+		return nil
+	}
+	layer := d.Global.Values
+	if d.Repo.File.Path != "" && d.Source["profiles."+name] == d.Repo.File.Path {
+		layer = d.Repo.Values
+	}
+	return usedBy(d.Effective, layer, name)
+}
+
+// usedBy — ключи собранного конфига cfg и самого слоя layer (nil — не прочитан),
+// называющие профиль name: имя, перекрытое другим слоем, осталось бы в файле слоя
+// без профиля.
+func usedBy(cfg, layer *Config, name string) []string {
+	uses := cfg.Uses(name)
+	if layer != nil {
+		for _, k := range layer.Uses(name) {
+			if !slices.Contains(uses, k) {
+				uses = append(uses, k)
+			}
+		}
+	}
+	return uses
+}
+
 // Uses — ключи, которые прямо называют профиль name: default_local, default_paid
 // и параметры режимов. Такой профиль удалять нельзя.
 func (c *Config) Uses(name string) []string {

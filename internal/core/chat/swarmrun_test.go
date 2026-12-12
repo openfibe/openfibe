@@ -538,7 +538,12 @@ func TestChatSwarmSandboxSetting(t *testing.T) {
 	var built []string
 	e := chtNew(t, chtNewStand(t, chtSteps()), func(o *chat.Options) {
 		o.Swarm = g
-		o.App = func() config.AppSettings { return *app }
+		o.App = func() (config.AppSettings, error) {
+			if app == nil {
+				return config.AppSettings{}, errors.New("load app settings app.yaml: bad")
+			}
+			return *app, nil
+		}
 		o.Sandbox = func(cfg *config.Config) (sandbox.Env, error) {
 			built = append(built, cfg.Sandbox.Image)
 			if cfg.Sandbox.Image == "" {
@@ -574,6 +579,14 @@ func TestChatSwarmSandboxSetting(t *testing.T) {
 	got := swmWaitRun(e, id, run3.ID, history.RunFailed)
 	if !strings.Contains(got.Error, "sandbox.image") || len(g.calls()) != 2 {
 		t.Errorf("без образа: %+v", got)
+	}
+	// Битый app.yaml: включена ли песочница, неизвестно — прогон не начинается.
+	app = nil
+	run4 := swmPropose(e, id, "битые настройки")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, run4.ID))
+	got = swmWaitRun(e, id, run4.ID, history.RunFailed)
+	if !strings.Contains(got.Error, "app.yaml") || len(g.calls()) != 2 {
+		t.Errorf("битые настройки: %+v", got)
 	}
 }
 

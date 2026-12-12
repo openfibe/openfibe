@@ -154,7 +154,11 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	reselect := r.TaskID != ""
 	// Песочница — до начала прогона: не собрать её — прогон не начинается.
 	var sbx sandbox.Env
-	if !reselect && s.app().SwarmSandbox {
+	app, err := s.app()
+	if err != nil && !reselect {
+		return fail(err) // включена ли песочница, неизвестно
+	}
+	if !reselect && app.SwarmSandbox {
 		if s.opts.Sandbox == nil {
 			return fail(errors.New("the swarm sandbox is not available in this build"))
 		}

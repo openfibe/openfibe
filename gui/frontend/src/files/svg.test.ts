@@ -31,6 +31,19 @@ test("links in a diagram open only through the app", () => {
   }
 });
 
+// Ревью этапа 5: адрес ссылки виден до щелчка — подсказкой <title>, своя подсказка
+// рисунка его не прячет.
+test("a link in a diagram shows its address before the click", () => {
+  const box = parse(
+    '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/real"><title>Docs</title><text>docs</text></a>' +
+      '<a href="#local"><text>here</text></a></svg>',
+  );
+  const [ext, local] = [...box.querySelectorAll("a")];
+  expect([...ext.querySelectorAll("title")].map((t) => t.textContent)).toEqual(["https://example.com/real"]);
+  expect(ext.firstElementChild?.nodeName.toLowerCase()).toBe("title");
+  expect(local.querySelector("title")).toBeNull();
+});
+
 test("a diagram requests nothing from the network", () => {
   const box = parse(
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +

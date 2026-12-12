@@ -28,6 +28,8 @@ const (
 	MaxLog = 1 << 20
 	// maxTask — сколько текста задачи читается.
 	maxTask = 1 << 20
+	// MaxReport — наибольший report.json и plan.json: больше — не отчёт fibe.
+	MaxReport = 8 << 20
 )
 
 // ErrBadID — id не называет каталог прогона проекта.
@@ -131,7 +133,7 @@ func Load(ctx context.Context, root, id string) (Detail, error) {
 		return Detail{}, fmt.Errorf("open run %q: %w", id, err)
 	}
 	d := Detail{ID: id, Report: rep, Task: readCapped(filepath.Join(dir, "task.md"), maxTask)}
-	if raw, err := os.ReadFile(filepath.Join(dir, "plan.json")); err == nil && json.Valid(raw) {
+	if raw, err := readLimited(filepath.Join(dir, "plan.json"), MaxReport); err == nil && json.Valid(raw) {
 		d.Plan = raw
 	}
 	for _, c := range rep.Candidates {
@@ -149,7 +151,7 @@ func Load(ctx context.Context, root, id string) (Detail, error) {
 
 func readReport(dir string) (run.RunReport, error) {
 	var rep run.RunReport
-	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	data, err := readLimited(filepath.Join(dir, "report.json"), MaxReport)
 	if errors.Is(err, os.ErrNotExist) {
 		return rep, errors.New("no report.json: the run is still going or stopped before it saved one")
 	}
@@ -186,8 +188,33 @@ func candidate(dir, label, file string, res swarm.CandidateResult, sums map[stri
 
 var errTooLarge = errors.New("file too large")
 
-func readLimited(path string, limit int) ([]byte, error) {
+// errNotPlain — файл прогона — ссылка, канал или устройство: такой не читается
+// (в чужом репозитории report.json может указывать на /dev/zero или чужой файл).
+var errNotPlain = errors.New("not a regular file")
+
+// openPlain открывает обычный файл, не переходя по ссылке.
+func openPlain(path string) (*os.File, error) {
+	lst, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !lst.Mode().IsRegular() {
+		return nil, errNotPlain
+	}
 	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	// Подменили между Lstat и Open — не тот файл.
+	if st, err := f.Stat(); err != nil || !os.SameFile(lst, st) {
+		f.Close()
+		return nil, errNotPlain
+	}
+	return f, nil
+}
+
+func readLimited(path string, limit int) ([]byte, error) {
+	f, err := openPlain(path)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +231,7 @@ func readLimited(path string, limit int) ([]byte, error) {
 
 // readCapped — начало файла не длиннее limit; нет файла — "".
 func readCapped(path string, limit int) string {
-	f, err := os.Open(path)
+	f, err := openPlain(path)
 	if err != nil {
 		return ""
 	}
@@ -215,7 +242,7 @@ func readCapped(path string, limit int) string {
 
 // readTail — конец файла не длиннее limit, с начала целой строки, если она есть.
 func readTail(path string, limit int) (string, bool) {
-	f, err := os.Open(path)
+	f, err := openPlain(path)
 	if err != nil {
 		return "", false
 	}

@@ -55,8 +55,9 @@ type Options struct {
 	// SwarmHistory — история журнала для планировщика прогона, как у fibe do; nil — без неё.
 	SwarmHistory func(repo string, cfg *config.Config) []store.Cell
 	// App — настройки приложения (app.yaml): оркестратор и режим новых диалогов,
-	// команды без вопроса, срок снимков. nil — умолчания.
-	App func() config.AppSettings
+	// команды без вопроса, срок снимков. nil — умолчания. Ошибка (битый app.yaml):
+	// уборка снимков и рой отказывают, прочее идёт по умолчаниям.
+	App func() (config.AppSettings, error)
 	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
 	// в настройках приложения; nil — песочница недоступна.
 	Sandbox func(cfg *config.Config) (sandbox.Env, error)
@@ -307,7 +308,7 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	} else if len(last) > 0 && validSlider(last[0].Slider) == nil {
 		slider = last[0].Slider
 	}
-	app := s.app()
+	app, _ := s.app() // битые настройки — режим и модель по умолчанию
 	model := cfg.DefaultLocal
 	// Профиль из настроек мог исчезнуть из конфига: тогда — default_local.
 	if _, ok := cfg.Profiles[app.Orchestrator]; ok {
@@ -323,12 +324,16 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider})
 }
 
-// app — настройки приложения; без опции — умолчания.
-func (s *Service) app() config.AppSettings {
+// app — настройки приложения; без опции — умолчания. При ошибке — умолчания и ошибка.
+func (s *Service) app() (config.AppSettings, error) {
 	if s.opts.App == nil {
-		return config.AppSettings{}
+		return config.AppSettings{}, nil
 	}
-	return s.opts.App()
+	a, err := s.opts.App()
+	if err != nil {
+		return config.AppSettings{}, err
+	}
+	return a, nil
 }
 
 // List возвращает диалоги проекта от недавних к давним; repo "" — всех проектов.

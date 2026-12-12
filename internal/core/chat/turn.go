@@ -509,7 +509,8 @@ func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools
 // allowed — команда есть в списке настроек приложения (точный текст без крайних пробелов).
 func (s *Service) allowed(cmd string) bool {
 	cmd = strings.TrimSpace(cmd)
-	return slices.ContainsFunc(s.app().AllowedCommands, func(c string) bool { return strings.TrimSpace(c) == cmd })
+	app, _ := s.app() // битые настройки — команд без вопроса нет
+	return slices.ContainsFunc(app.AllowedCommands, func(c string) bool { return strings.TrimSpace(c) == cmd })
 }
 
 // card записывает и показывает карточку; d.mu взят.

@@ -202,6 +202,30 @@ test("editing a profile writes only the changed fields", async () => {
   expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["profiles", "stand", "context_window"], 262144), del(["profiles", "stand", "optimal_jobs"])]);
 });
 
+// Ревью этапа 5: после отказа «файл изменили снаружи» форма берёт новые значения —
+// повторное сохранение не возвращает чужую правку старым черновиком.
+test("after a refused save the profile form shows the new content", async () => {
+  const changed = settings({
+    effective: { profiles: { ...profiles, stand: { ...profiles.stand, model: "m2" } } },
+    global: { File: { Path: G, Data: null, Version: "gv2" } },
+  });
+  const load = vi.fn().mockResolvedValueOnce(settings()).mockResolvedValue(changed);
+  const save = vi.fn().mockRejectedValueOnce(new Error(`${G}: config file changed on disk, review the new content and try again`)).mockResolvedValue(undefined);
+  show(load, { Save: save });
+  await userEvent.click(within(await screen.findByRole("listitem", { name: "stand" })).getByRole("button", { name: "Edit" }));
+  let form = screen.getByRole("form", { name: "Edit stand" });
+  const ctx = within(form).getByLabelText("Context window");
+  await userEvent.clear(ctx);
+  await userEvent.type(ctx, "262144");
+  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  form = await screen.findByRole("form", { name: "Edit stand" });
+  await waitFor(() => expect((within(form).getByLabelText("Model") as HTMLInputElement).value).toBe("m2"));
+  expect((within(form).getByLabelText("Context window") as HTMLInputElement).value).toBe("600000");
+  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 test("editing with no change writes nothing", async () => {
   const save = vi.fn();
   show(vi.fn().mockResolvedValue(settings()), { Save: save });

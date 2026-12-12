@@ -23,11 +23,38 @@ func TestDeleteProfile(t *testing.T) {
 	if got := wrRead(t, path); got != wrGlobal {
 		t.Fatalf("файл изменён:\n%s", got)
 	}
-	// Занятый в слое репозитория тоже не удалить из общего.
+	// Ревью этапа 5: профиль, который называет сам изменяемый слой, не удалить, даже
+	// если в собранном конфиге его перекрыл репозиторий — файл остался бы с именем
+	// без профиля, и сломались бы другие проекты.
 	repo := t.TempDir()
 	dsWrite(t, RepoPath(repo), "default_paid: claude-opus\n")
-	if _, err := DeleteProfile(global, repo, false, cur.Version, "claude-sonnet"); err != nil {
-		t.Fatalf("свободный в собранном конфиге: %v", err)
+	if _, err := DeleteProfile(global, repo, false, cur.Version, "claude-sonnet"); err == nil || !strings.Contains(err.Error(), "default_paid") {
+		t.Fatalf("занят своим слоем, перекрыт репозиторием: %v", err)
+	}
+	if got := Describe(global, repo).Uses("claude-sonnet"); strings.Join(got, ",") != "default_paid" {
+		t.Errorf("занятость для экрана: %v", got)
+	}
+	if got := Describe(global, "").Uses("stand"); strings.Join(got, ",") != "default_local" {
+		t.Errorf("ключ назван дважды: %v", got)
+	}
+	// Профиль из слоя репозитория: общий файл, где имя перекрыто, его не держит —
+	// после удаления из репозитория останется общий профиль с тем же именем.
+	dsWrite(t, RepoPath(repo), "default_paid: claude-opus\nprofiles:\n  claude-sonnet:\n    kind: claude_sub\n    family: claude\n    lane: paid\n    model: sonnet\n")
+	if got := Describe(global, repo).Uses("claude-sonnet"); len(got) != 0 {
+		t.Errorf("профиль репозитория: %v", got)
+	}
+	dsWrite(t, RepoPath(repo), "default_paid: claude-opus\n")
+	f, err := Save(global, "", false, cur.Version, []Edit{{Key: []string{"default_paid"}, Value: "claude-opus"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Занятый в слое репозитория тоже не удалить из общего.
+	dsWrite(t, RepoPath(repo), "default_paid: claude-sonnet\n")
+	if _, err := DeleteProfile(global, repo, false, f.Version, "claude-sonnet"); err == nil || !strings.Contains(err.Error(), "default_paid") {
+		t.Fatalf("занят репозиторием: %v", err)
+	}
+	if _, err := DeleteProfile(global, "", false, f.Version, "claude-sonnet"); err != nil {
+		t.Fatalf("свободный: %v", err)
 	}
 	if strings.Contains(wrRead(t, path), "claude-sonnet:") {
 		t.Error("профиль не удалён")
@@ -103,6 +130,8 @@ func TestAppSettingsFields(t *testing.T) {
 	for _, bad := range []Edit{
 		{Key: []string{"snapshot_days"}, Value: 29},
 		{Key: []string{"snapshot_days"}, Value: -1},
+		{Key: []string{"snapshot_days"}, Value: MaxSnapshotDays + 1},
+		{Key: []string{"snapshot_days"}, Value: 106752}, // time.Duration переполнилась бы
 		{Key: []string{"new_chat_mode"}, Value: "quality"},
 		{Key: []string{"allowed_commands"}, Value: []string{"npm test", " "}},
 		{Key: []string{"unknown_key"}, Value: 1},
@@ -116,5 +145,11 @@ func TestAppSettingsFields(t *testing.T) {
 		return err.Error()
 	}(); !strings.Contains(msg, "at least 30") {
 		t.Errorf("текст: %s", msg)
+	}
+	if _, err := SaveApp(dir, f.Version, []Edit{{Key: []string{"snapshot_days"}, Value: MaxSnapshotDays + 1}}); err == nil || !strings.Contains(err.Error(), "at most 36500") {
+		t.Errorf("верхняя граница: %v", err)
+	}
+	if (AppSettings{SnapshotDays: MaxSnapshotDays}).Retention() != MaxSnapshotDays*24*time.Hour {
+		t.Error("наибольший срок")
 	}
 }

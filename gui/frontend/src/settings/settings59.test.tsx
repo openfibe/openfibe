@@ -79,6 +79,27 @@ test("the swarm sandbox: switch, runtime, image and probes", async () => {
   expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["keep_probes"], false)]);
 });
 
+// Ревью этапа 5: незаданный keep_probes fibe считает включённым (ShouldKeepProbes).
+test("probes are kept unless the config says otherwise", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  show({ Load: vi.fn().mockResolvedValue(settings()), Save: save });
+  const swarm = await screen.findByRole("region", { name: "Swarm runs" });
+  const keep = within(swarm).getByLabelText("Keep passing probes as a second commit") as HTMLInputElement;
+  expect(keep.checked).toBe(true);
+  await userEvent.click(keep);
+  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["keep_probes"], false)]);
+});
+
+test("probes switched off in the config are shown off", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  show({ Load: vi.fn().mockResolvedValue(settings({ global: { Values: { keep_probes: false } } })), Save: save });
+  const swarm = await screen.findByRole("region", { name: "Swarm runs" });
+  const keep = within(swarm).getByLabelText("Keep passing probes as a second commit") as HTMLInputElement;
+  expect(keep.checked).toBe(false);
+  await userEvent.click(keep);
+  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["keep_probes"], true)]);
+});
+
 test("turning the sandbox on and clearing the image", async () => {
   const saveApp = vi.fn().mockResolvedValue(undefined);
   const save = vi.fn().mockResolvedValue(undefined);
@@ -248,8 +269,16 @@ test("the mode of new chats and the snapshot period go to app settings", async (
   expect(keep.disabled).toBe(true);
   await userEvent.clear(days);
   await userEvent.type(days, "29");
-  expect(within(box).getByText("At least 30 days.")).toBeTruthy();
+  expect(within(box).getByText("From 30 to 36500 days.")).toBeTruthy();
   expect(keep.disabled).toBe(true);
+  await userEvent.clear(days);
+  await userEvent.type(days, "36501");
+  expect(within(box).getByText("From 30 to 36500 days.")).toBeTruthy();
+  expect(keep.disabled).toBe(true);
+  await userEvent.clear(days);
+  await userEvent.type(days, "36500");
+  await userEvent.click(keep);
+  expect(saveApp).toHaveBeenLastCalledWith("", [set(["snapshot_days"], 36500)]);
   await userEvent.clear(days);
   await userEvent.type(days, "30");
   await userEvent.click(keep);
@@ -354,5 +383,5 @@ test("a fractional snapshot period is refused", async () => {
   const days = within(box).getByLabelText("Keep snapshots, days");
   await userEvent.clear(days);
   await userEvent.type(days, "30.5");
-  expect(within(box).getByText("At least 30 days.")).toBeTruthy();
+  expect(within(box).getByText("From 30 to 36500 days.")).toBeTruthy();
 });

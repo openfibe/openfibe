@@ -34,6 +34,10 @@ type AppSettings struct {
 // MinSnapshotDays — наименьший срок хранения снимков (спека app-settings).
 const MinSnapshotDays = 30
 
+// MaxSnapshotDays — наибольший срок (сто лет): дальше time.Duration переполняется,
+// срок становится отрицательным и уборка стёрла бы все снимки.
+const MaxSnapshotDays = 36500
+
 // Retention — срок хранения снимков диалога.
 func (s AppSettings) Retention() time.Duration {
 	days := s.SnapshotDays
@@ -62,6 +66,9 @@ func parseApp(path string, data []byte) (AppSettings, error) {
 func (s AppSettings) check() error {
 	if s.SnapshotDays != 0 && s.SnapshotDays < MinSnapshotDays {
 		return fmt.Errorf("snapshot_days: %d days, must be at least %d", s.SnapshotDays, MinSnapshotDays)
+	}
+	if s.SnapshotDays > MaxSnapshotDays {
+		return fmt.Errorf("snapshot_days: %d days, must be at most %d", s.SnapshotDays, MaxSnapshotDays)
 	}
 	if s.NewChatMode != "" && s.NewChatMode != "build" && s.NewChatMode != "plan" {
 		return fmt.Errorf("new_chat_mode: unknown mode %q (allowed: build, plan)", s.NewChatMode)
@@ -93,19 +100,20 @@ func SaveApp(globalDir, base string, edits []Edit) (File, error) {
 	})
 }
 
-// DeleteProfile удаляет профиль name из слоя (repo — слой репозитория), если
-// собранный конфиг его нигде прямо не называет (Config.Uses).
+// DeleteProfile удаляет профиль name из слоя (repo — слой репозитория), если его
+// прямо не называют (Config.Uses) ни собранный конфиг, ни сам слой: имя, перекрытое
+// репозиторием, в общем файле осталось бы без профиля для других проектов.
 func DeleteProfile(globalDir, repoDir string, repo bool, base, name string) (File, error) {
 	cfg, err := Load(globalDir, repoDir)
 	if err != nil {
 		return File{}, err
 	}
-	if uses := cfg.Uses(name); len(uses) > 0 {
-		return File{}, fmt.Errorf("delete profile %s: it is used by %s; choose another profile there first", name, strings.Join(uses, ", "))
-	}
 	path := GlobalPath(globalDir)
 	if repo {
 		path = RepoPath(repoDir)
+	}
+	if uses := usedBy(cfg, describeLayer(path, repo).Values, name); len(uses) > 0 {
+		return File{}, fmt.Errorf("delete profile %s: it is used by %s; choose another profile there first", name, strings.Join(uses, ", "))
 	}
 	f, err := ReadFile(path)
 	if err != nil {

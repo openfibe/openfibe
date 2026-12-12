@@ -19,7 +19,13 @@ const SnapshotRetention = config.MinSnapshotDays * 24 * time.Hour
 
 // snapshotsGone — снимков диалога уже нет: срок хранения из настроек.
 func (s *Service) snapshotsGone() string {
-	return fmt.Sprintf("the snapshots of this chat were removed after %d days", int(s.app().Retention()/(24*time.Hour)))
+	return fmt.Sprintf("the snapshots of this chat were removed after %d days", s.retentionDays())
+}
+
+// retentionDays — срок хранения в днях для текста; битые настройки — умолчание.
+func (s *Service) retentionDays() int {
+	app, _ := s.app()
+	return int(app.Retention() / (24 * time.Hour))
 }
 
 // errPrune — ссылки убраны, а объекты нет: их уберёт следующая уборка.
@@ -88,7 +94,11 @@ func (s *Service) Cleanup(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("clean up snapshots: %w", err)
 	}
-	cutoff := time.Now().Add(-s.app().Retention())
+	app, err := s.app()
+	if err != nil {
+		return fmt.Errorf("clean up snapshots: %w", err) // срок неизвестен — ничего не убираем
+	}
+	cutoff := time.Now().Add(-app.Retention())
 	expired := map[string][]string{}
 	var repos []string
 	for _, x := range all {

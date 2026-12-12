@@ -103,8 +103,9 @@ export function ProfilesSection({
                   </button>
                 </div>
               )}
+              {/* Ключ — версия слоя: файл перечитан — черновик берёт новые значения. */}
               {form && "name" in form && form.name === name && (
-                <ProfileForm title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
+                <ProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
             </li>
           );

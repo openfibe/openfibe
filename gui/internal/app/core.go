@@ -70,9 +70,9 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	svc, err := chat.New(ctx, chat.Options{
 		Store:  st,
 		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
-		App: func() config.AppSettings {
-			s, _, _ := config.LoadApp(p.GlobalDir) // битый app.yaml — как без настройки
-			return s
+		App: func() (config.AppSettings, error) {
+			s, _, err := config.LoadApp(p.GlobalDir)
+			return s, err
 		},
 		Sandbox: func(cfg *config.Config) (sandbox.Env, error) {
 			return sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")

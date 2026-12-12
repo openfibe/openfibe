@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -349,5 +350,60 @@ func TestSaveTextEdges(t *testing.T) {
 				t.Fatalf("файл:\n%q\nждали:\n%q", got, c.want)
 			}
 		})
+	}
+}
+
+// Ревью этапа 5: правки из окна приходят через JSON, где числа — float64; целые
+// пишутся целыми, а не 1.048576e+06.
+func TestSaveJSONNumbers(t *testing.T) {
+	global, path := wrSetup(t, wrGlobal)
+	cur, _ := ReadFile(path)
+	var edits []Edit
+	src := `[{"Key":["profiles","stand","context_window"],"Value":1048576},
+		{"Key":["profiles","mini"],"Value":{"kind":"local_stand","family":"qwen","base_url":"http://127.0.0.1:8005","context_window":2000000,"timeout_min":20}},
+		{"Key":["modes","balanced","candidates"],"Value":2}]`
+	if err := json.Unmarshal([]byte(src), &edits); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(global, "", false, cur.Version, edits); err != nil {
+		t.Fatal(err)
+	}
+	got := wrRead(t, path)
+	for _, want := range []string{"context_window: 1048576 # окно\n", "    context_window: 2000000\n", "    timeout_min: 20\n", "    candidates: 2\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("нет %q в\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "e+") {
+		t.Errorf("экспонента:\n%s", got)
+	}
+	if v := jsonInts(map[string]any{"x": []any{1.5, 3.0}}); v.(map[string]any)["x"].([]any)[0] != 1.5 || v.(map[string]any)["x"].([]any)[1] != int64(3) {
+		t.Errorf("дробь и целое: %v", v)
+	}
+}
+
+// Ревью этапа 5: конфиг — ссылка (dotfiles); запись идёт в её цель, ссылка остаётся.
+func TestSaveThroughSymlink(t *testing.T) {
+	dots := t.TempDir()
+	target := filepath.Join(dots, "fibe.yaml")
+	if err := os.WriteFile(target, []byte(wrGlobal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	global := t.TempDir()
+	if err := os.Symlink(target, GlobalPath(global)); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := ReadFile(GlobalPath(global))
+	if _, err := Save(global, "", false, cur.Version, []Edit{{Key: []string{"default_paid"}, Value: "claude-opus"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(GlobalPath(global)); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("ссылка заменена файлом: %v %v", st, err)
+	}
+	if got := wrRead(t, target); !strings.Contains(got, "default_paid: claude-opus") {
+		t.Errorf("цель не изменена:\n%s", got)
+	}
+	if ents, _ := os.ReadDir(global); len(ents) != 1 {
+		t.Errorf("лишние файлы: %v", ents)
 	}
 }

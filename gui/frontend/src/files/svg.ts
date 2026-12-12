@@ -38,6 +38,17 @@ purify.addHook("uponSanitizeAttribute", (node, data) => {
   if (/url\(|image-set\(|@import/i.test(value)) data.attrValue = cleanCss(data.attrValue);
 });
 
+// Адрес внешней ссылки виден до щелчка (спека: ссылка называет, куда ведёт):
+// подсказка <title> с адресом вместо своей подсказки рисунка.
+purify.addHook("afterSanitizeAttributes", (node) => {
+  const url = node.nodeName.toLowerCase() === "a" ? (node as Element).getAttribute("data-external") : null;
+  if (!url) return;
+  for (const t of [...node.childNodes]) if (t.nodeName.toLowerCase() === "title") node.removeChild(t);
+  const title = node.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "title");
+  title.textContent = url;
+  node.insertBefore(title, node.firstChild);
+});
+
 // cleanSvg — безопасная разметка SVG для вставки в окно.
 export function cleanSvg(svg: string): string {
   return purify.sanitize(svg, {

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -120,6 +121,10 @@ func SaveYAML(path, base string, edits []Edit, check func(data []byte) error) (F
 // writeAtomic пишет файл через временный рядом и rename; права прежнего файла
 // сохраняются. Перед rename версия сверяется ещё раз.
 func writeAtomic(path string, data []byte, base string) (err error) {
+	// Конфиг-ссылка (dotfiles) остаётся ссылкой: пишем в её цель.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("save config %s: %w", path, err)
@@ -180,6 +185,7 @@ func applyEdit(src []byte, e Edit) ([]byte, error) {
 	if len(e.Key) == 0 {
 		return nil, errors.New("empty key")
 	}
+	e.Value = jsonInts(e.Value)
 	doc, err := parseDoc(src)
 	if err != nil {
 		return nil, err
@@ -391,6 +397,30 @@ func encodeEntry(key string, val *yaml.Node, ind, st int) (string, error) {
 		out.WriteString(pad + l)
 	}
 	return out.String(), nil
+}
+
+// jsonInts — целые float64 (числа из JSON окна) как int64, вглубь карт и списков:
+// yaml.v3 пишет float64 через 'g', и 1048576 стало бы 1.048576e+06.
+func jsonInts(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return int64(x)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = jsonInts(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = jsonInts(e)
+		}
+		return out
+	}
+	return v
 }
 
 // valueNode — узел значения правки; оставшиеся ключи пути вкладываются в него.

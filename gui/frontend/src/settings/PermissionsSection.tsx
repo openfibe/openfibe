@@ -48,6 +48,8 @@ export function PermissionsSection({ s, saveApp }: { s: app.Settings; saveApp: S
 
 export function SwarmSection({ s, saveApp, saveGlobal }: { s: app.Settings; saveApp: Save; saveGlobal: Save }) {
   const g = s.Config.Global.Values;
+  // Не задан — fibe оставляет зонды (config.ShouldKeepProbes).
+  const keepProbes = g?.keep_probes ?? true;
   const image = g?.sandbox?.image ?? "";
   const [draft, setDraft] = useState(image);
   const on = s.App.SwarmSandbox;
@@ -80,7 +82,7 @@ export function SwarmSection({ s, saveApp, saveGlobal }: { s: app.Settings; save
         </button>
       </div>
       <label>
-        <input type="checkbox" checked={!!g?.keep_probes} onChange={() => void saveGlobal([setKey(["keep_probes"], !g?.keep_probes)])} /> Keep passing probes as a
+        <input type="checkbox" checked={keepProbes} onChange={() => void saveGlobal([setKey(["keep_probes"], !keepProbes)])} /> Keep passing probes as a
         second commit
       </label>
     </section>

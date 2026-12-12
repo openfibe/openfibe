@@ -126,7 +126,7 @@ export interface Settings {
     "AppError": string;
 
     /**
-     * Uses — профиль → где собранный конфиг его называет (пусто — нигде).
+     * Uses — профиль → где его называют собранный конфиг и его слой (пусто — нигде).
      */
     "Uses": { [_ in string]?: string[] | null } | null;
 }

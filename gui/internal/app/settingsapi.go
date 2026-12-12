@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
 )
@@ -20,6 +22,9 @@ import (
 // SettingsAPI — экран настроек (привязка Wails): общий конфиг fibe, конфиг
 // репозитория и настройки приложения (add-gui 5.8, спека app-settings).
 type SettingsAPI struct {
+	// mu — записи по очереди: сверка версии и rename двух вызовов окна не
+	// перемешиваются, второй получает config.ErrChanged.
+	mu        sync.Mutex
 	globalDir string
 	core      *Core // nil — без данных приложения (тесты конфига)
 	stand     *stand.Client
@@ -31,7 +36,7 @@ type Settings struct {
 	App      config.AppSettings
 	AppFile  config.File
 	AppError string // app.yaml не разбирается
-	// Uses — профиль → где собранный конфиг его называет (пусто — нигде).
+	// Uses — профиль → где его называют собранный конфиг и его слой (пусто — нигде).
 	Uses map[string][]string
 }
 
@@ -51,7 +56,7 @@ func (a *SettingsAPI) Load(repo string) Settings {
 	}
 	if cfg := s.Config.Effective; cfg != nil {
 		for name := range cfg.Profiles {
-			s.Uses[name] = cfg.Uses(name)
+			s.Uses[name] = s.Config.Uses(name)
 		}
 	}
 	return s
@@ -60,18 +65,24 @@ func (a *SettingsAPI) Load(repo string) Settings {
 // Save правит слой конфига (repoLayer — .fibe/profiles.yaml проекта), если его
 // версия — base. Устаревшая версия — ошибка config.ErrChanged.
 func (a *SettingsAPI) Save(repo string, repoLayer bool, base string, edits []config.Edit) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	_, err := config.Save(a.globalDir, repo, repoLayer, base, edits)
 	return err
 }
 
 // DeleteProfile удаляет незанятый профиль из слоя.
 func (a *SettingsAPI) DeleteProfile(repo string, repoLayer bool, base, name string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	_, err := config.DeleteProfile(a.globalDir, repo, repoLayer, base, name)
 	return err
 }
 
 // SaveApp правит настройки приложения (app.yaml).
 func (a *SettingsAPI) SaveApp(base string, edits []config.Edit) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	_, err := config.SaveApp(a.globalDir, base, edits)
 	return err
 }
@@ -90,6 +101,10 @@ func (a *SettingsAPI) Check(ctx context.Context, repo, name string) (stand.Check
 	p, ok := cfg.Profiles[name]
 	if !ok {
 		return stand.Check{}, fmt.Errorf("check profile %s: no such profile", name)
+	}
+	// Чужой закоммиченный конфиг не решает, куда идёт запрос (решение 68).
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return stand.Check{}, fmt.Errorf("check profile %s: %w", name, err)
 	}
 	return a.stand.Check(ctx, p), nil
 }

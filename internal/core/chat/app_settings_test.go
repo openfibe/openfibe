@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,15 @@ import (
 // читает сервис диалогов.
 
 func appSettings(s *config.AppSettings) func(*chat.Options) {
-	return func(o *chat.Options) { o.App = func() config.AppSettings { return *s } }
+	return func(o *chat.Options) { o.App = func() (config.AppSettings, error) { return *s, nil } }
+}
+
+// brokenApp — app.yaml не читается.
+func brokenApp(o *chat.Options) {
+	o.App = func() (config.AppSettings, error) {
+		// Вместе с ошибкой — не пустые настройки: сервис не должен их брать.
+		return config.AppSettings{NewChatMode: "plan", SnapshotDays: 30}, errors.New("load app settings app.yaml: field x not found")
+	}
 }
 
 // Спека app-settings «Где живут настройки»: модель оркестратора новых диалогов —
@@ -104,6 +113,30 @@ func TestSnapshotRetentionSetting(t *testing.T) {
 	}
 	if pre, err := e.svc.PreviewRevert(context.Background(), old, rvtUser(e, old, 0)); err != nil || !strings.Contains(pre.Unavailable, "after 60 days") {
 		t.Errorf("превью старого: %+v %v", pre, err)
+	}
+}
+
+// Ревью этапа 5: битый app.yaml не сокращает срок до 30 дней — уборка ничего не
+// убирает и называет причину; прочее идёт по умолчаниям.
+func TestCleanupBrokenAppSettings(t *testing.T) {
+	e, _ := rvtEnv(t,
+		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
+	)
+	e.clock = func() time.Time { return time.Now().Add(-400 * 24 * time.Hour) }
+	e.restart()
+	old := e.create()
+	rvtTurn(e, old, 1, "давно", 0)
+	e.clock = nil
+	e.options = brokenApp
+	e.restart()
+	if err := e.svc.Cleanup(context.Background()); err == nil || !strings.Contains(err.Error(), "app.yaml") {
+		t.Errorf("уборка: %v", err)
+	}
+	if refs := rtnRefs(e); !rtnHasPrefix(refs, old) {
+		t.Errorf("снимки убраны: %v", refs)
+	}
+	if x, err := e.svc.Create(context.Background(), e.root); err != nil || x.Mode != chat.ModeBuild {
+		t.Errorf("новый диалог: %+v %v", x, err)
 	}
 }
 

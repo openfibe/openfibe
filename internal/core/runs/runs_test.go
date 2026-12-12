@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -285,5 +286,82 @@ func TestOddFiles(t *testing.T) {
 	}
 	if c := d.Candidates[0]; c.Patch != "" || !strings.Contains(c.Problem, "too large") {
 		t.Errorf("большой патч: problem=%q len=%d", c.Problem, len(c.Patch))
+	}
+}
+
+// Ревью этапа 5: файлы прогона — ссылки (в чужом репозитории report.json может
+// указывать на /dev/zero или чужой файл) не читаются; огромный report.json назван.
+func TestLinkedAndHugeRunFiles(t *testing.T) {
+	f := newFixture(t)
+	f.report(twoCandidates("r", time.Now()), "task", map[int]string{1: patch1, 2: patch2}, map[int]string{1: "log"})
+	out := t.TempDir()
+	outside := func(name, text string) string {
+		p := filepath.Join(out, name)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	link := func(target, name string) {
+		p := filepath.Join(f.dir("r"), name)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(outside("plan.json", `{"secret":1}`), "plan.json")
+	link(outside("task.md", "secret task"), "task.md")
+	link(outside("c1.patch", patch1), "c1.patch")
+	link(outside("c1.gate.log", "secret log"), "c1.gate.log")
+	d, err := runs.Load(context.Background(), f.root, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Plan != nil || d.Task != "" || d.Candidates[0].Patch != "" || d.Candidates[0].Problem == "" || d.Candidates[0].GateLog != "" {
+		t.Errorf("прочитано по ссылке: plan=%q task=%q c1=%+v", d.Plan, d.Task, d.Candidates[0])
+	}
+	if d.Candidates[1].Patch != patch2 {
+		t.Errorf("обычный патч: %q", d.Candidates[1].Patch)
+	}
+	data, err := os.ReadFile(filepath.Join(f.dir("r"), "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link(outside("report.json", string(data)), "report.json")
+	if _, err := runs.Load(context.Background(), f.root, "r"); err == nil {
+		t.Error("отчёт по ссылке прочитан")
+	}
+	if items, err := runs.List(context.Background(), f.root); err != nil || len(items) != 1 || items[0].Broken == "" {
+		t.Errorf("список с отчётом по ссылке: %+v %v", items, err)
+	}
+	// Канал вместо task.md не открывается: открытие ждало бы пишущего вечно.
+	if err := os.Remove(filepath.Join(f.dir("r"), "report.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("r", "report.json", string(data))
+	if err := os.Remove(filepath.Join(f.dir("r"), "task.md")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfifo", filepath.Join(f.dir("r"), "task.md")).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v %s", err, out)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := runs.Load(context.Background(), f.root, "r"); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("прогон с каналом: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("открытие канала зависло")
+	}
+	if err := os.Remove(filepath.Join(f.dir("r"), "report.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("r", "report.json", `{"task_id":"r","pad":"`+strings.Repeat("x", runs.MaxReport)+`"}`)
+	if _, err := runs.Load(context.Background(), f.root, "r"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("огромный отчёт: %v", err)
 	}
 }
