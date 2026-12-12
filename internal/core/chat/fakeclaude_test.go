@@ -38,6 +38,8 @@ type fakeStep struct {
 	// того же ответа API (так ответ записывается по частям).
 	Early bool   `json:"early,omitempty"`
 	Tail  string `json:"tail,omitempty"`
+	// Abandon — вызовы уходят, а процесс умирает, не дождавшись их.
+	Abandon bool `json:"abandon,omitempty"`
 }
 
 type fakeCall struct {
@@ -179,6 +181,14 @@ func fakeClaude(dir string) int {
 		}
 		if !st.Early {
 			end()
+		}
+		if st.Abandon {
+			for _, c := range st.Calls {
+				go mcp.call(c)
+			}
+			time.Sleep(500 * time.Millisecond)
+			fmt.Fprintln(os.Stderr, "fake claude died")
+			return 1
 		}
 		var results []string
 		for _, c := range st.Calls {

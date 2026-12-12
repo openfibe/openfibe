@@ -282,12 +282,14 @@ func (r *turnRun) claudeOutcome(turnCtx, runCtx context.Context, resume bool, ru
 	case !started && resume:
 		return "", "", errNoClaudeSession
 	}
-	// Вызов карточки claude бросил (срок вышел): ход ждёт ответа, продолжит новая сессия.
+	// Вызов вопроса или роя claude бросил (срок вышел): ход ждёт ответа, продолжит
+	// новая сессия. Решение по команде продолжить нечем — ход кончается сбоем,
+	// FinishTurn закрывает карточку.
 	open, err := r.s.opts.Store.OpenPending(context.Background(), r.d.id)
 	if err != nil {
 		return "", "", err
 	}
-	if len(open) > 0 {
+	if slices.ContainsFunc(open, func(p history.Pending) bool { return p.Kind != history.PendingCommand }) {
 		return "", "", nil
 	}
 	if result == nil {
@@ -883,6 +885,7 @@ func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 			cl.mu.Unlock()
 			if pending {
 				if err := r.claudeFlush(); err != nil {
+					cl.fail(err) // история не записана: ход продолжать нельзя
 					return 0, false
 				}
 			}

@@ -328,6 +328,26 @@ func TestClaudeCommandDecision(t *testing.T) {
 	}
 }
 
+// claude умер, пока команда ждала решения: ход кончается сбоем, карточка закрыта.
+func TestClaudeDiedOnCommandCard(t *testing.T) {
+	died := fakeStep{Abandon: true, Calls: []fakeCall{call("c1", "terminal", `{"command":"touch b.txt"}`)}}
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{died}, {step("ok")}}}, nil)
+	c.send(c.id, "make b")
+	if p := c.card(c.id, 1); p.Kind != history.PendingCommand {
+		t.Fatalf("карточка: %+v", p)
+	}
+	got := c.ended(c.id, 1)
+	if got.State != history.TurnFailed || !strings.Contains(got.Reason, "fake claude died") {
+		t.Fatalf("ход: %+v", got)
+	}
+	if st := c.open(c.id); len(st.Pending) != 0 {
+		t.Fatalf("открытые карточки: %+v", st.Pending)
+	}
+	if got := rvtTurn(c.chtEnv, c.id, 2, "again", 0); got.State != history.TurnDone {
+		t.Fatalf("ход 2: %+v", got)
+	}
+}
+
 // Остановка снимает процесс и сохраняет начатый текст.
 func TestClaudeStop(t *testing.T) {
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "Partial answer", Hang: true}}, {step("ok")}}}, nil)
