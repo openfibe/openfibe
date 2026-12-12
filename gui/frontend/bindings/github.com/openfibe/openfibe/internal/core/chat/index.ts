@@ -10,10 +10,12 @@ export type {
     Decision,
     FailedPath,
     FileDiff,
+    ModelChoice,
     Queued,
     RevertPreview,
     RevertResult,
     RunProgress,
+    SkillChoice,
     State,
     SwarmState
 } from "./models.js";

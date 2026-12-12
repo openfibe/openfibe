@@ -67,12 +67,26 @@ export function EditSwarm(id: string, runID: number, task: string, slider: strin
     return $Call.ByID(73558259, id, runID, task, slider);
 }
 
+/**
+ * Files — файлы рабочей копии для подсказки после «@».
+ */
+export function Files(repo: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(4189300736, repo);
+}
+
 export function Fork(id: string, message: number): $CancellablePromise<history$0.Session> {
     return $Call.ByID(3693298737, id, message);
 }
 
 export function List(repo: string, query: string): $CancellablePromise<history$0.Session[] | null> {
     return $Call.ByID(53899953, repo, query);
+}
+
+/**
+ * Models — профили, которые можно выбрать моделью диалога в проекте repo.
+ */
+export function Models(repo: string): $CancellablePromise<chat$0.ModelChoice[] | null> {
+    return $Call.ByID(2942857499, repo);
 }
 
 /**
@@ -132,6 +146,13 @@ export function SetSlider(id: string, slider: string): $CancellablePromise<void>
 
 export function SetTitle(id: string, title: string): $CancellablePromise<void> {
     return $Call.ByID(2734938883, id, title);
+}
+
+/**
+ * Skills — скиллы для подсказки после «/».
+ */
+export function Skills(repo: string): $CancellablePromise<chat$0.SkillChoice[] | null> {
+    return $Call.ByID(1780117455, repo);
 }
 
 export function Stop(id: string): $CancellablePromise<void> {

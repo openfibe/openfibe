@@ -6,3 +6,79 @@
 body {
   margin: 0;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.segmented {
+  display: inline-flex;
+  gap: 6px;
+}
+.paid {
+  margin-left: 4px;
+  font-weight: 600;
+}
+.context {
+  position: relative;
+}
+.meter {
+  position: relative;
+  display: inline-block;
+  width: 60px;
+  height: 6px;
+  margin-right: 6px;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.meter .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: currentColor;
+}
+.meter .mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: orange;
+}
+.context-details {
+  position: absolute;
+  bottom: 100%;
+  z-index: 2;
+  padding: 8px;
+  background: Canvas;
+  border: 1px solid GrayText;
+}
+.input {
+  position: relative;
+}
+.input textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+.suggest {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: Canvas;
+  border: 1px solid GrayText;
+}
+.suggest [aria-selected="true"] {
+  background: Highlight;
+  color: HighlightText;
+}

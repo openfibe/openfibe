@@ -27,7 +27,7 @@ export interface TabsSnapshot {
   error: string;
 }
 
-function lastTurn(v: SessionView): history.Turn | undefined {
+export function lastTurn(v: SessionView): history.Turn | undefined {
   return v.turns.reduce<history.Turn | undefined>((a, t) => (!a || t.Number > a.Number ? t : a), undefined);
 }
 

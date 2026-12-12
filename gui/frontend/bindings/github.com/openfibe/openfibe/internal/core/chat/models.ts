@@ -147,6 +147,20 @@ export interface FileDiff {
 }
 
 /**
+ * ModelChoice — профиль, который можно выбрать моделью диалога.
+ */
+export interface ModelChoice {
+    "Name": string;
+    "Paid": boolean;
+    "Claude": boolean;
+
+    /**
+     * "" — можно выбрать; иначе причина
+     */
+    "Unavailable": string;
+}
+
+/**
  * Queued — сообщение, ждущее окончания хода.
  */
 export interface Queued {
@@ -210,6 +224,14 @@ export interface RunProgress {
      * Agents — последний agent_progress каждого агента (роль и номер).
      */
     "Agents": run$0.Event[] | null;
+}
+
+/**
+ * SkillChoice — скилл для подсказки после «/».
+ */
+export interface SkillChoice {
+    "Name": string;
+    "Description": string;
 }
 
 /**

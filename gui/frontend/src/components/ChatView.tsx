@@ -5,6 +5,7 @@ import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
 import { ChatActionsContext, type ChatActions } from "../chat/actions";
 import { feedItems } from "../feed/items";
+import { Composer } from "./Composer";
 import { Feed } from "./Feed";
 import type { OpenFile } from "./Markdown";
 
@@ -39,6 +40,7 @@ export function ChatView({ view, onOpenFile }: { view: SessionView; onOpenFile?:
       <ChatActionsContext.Provider value={actions}>
         <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
       </ChatActionsContext.Provider>
+      <Composer key={id} view={view} />
     </section>
   );
 }

@@ -85,6 +85,21 @@ func (a *ChatAPI) Fork(ctx context.Context, id string, message int64) (history.S
 	return a.svc.Fork(ctx, id, message)
 }
 
+// Models — профили, которые можно выбрать моделью диалога в проекте repo.
+func (a *ChatAPI) Models(ctx context.Context, repo string) ([]chat.ModelChoice, error) {
+	return a.svc.Models(ctx, repo)
+}
+
+// Skills — скиллы для подсказки после «/».
+func (a *ChatAPI) Skills(ctx context.Context, repo string) ([]chat.SkillChoice, error) {
+	return a.svc.Skills(ctx, repo)
+}
+
+// Files — файлы рабочей копии для подсказки после «@».
+func (a *ChatAPI) Files(ctx context.Context, repo string) ([]string, error) {
+	return a.svc.Files(ctx, repo)
+}
+
 // ActionDiffs — дифы правок диалога для ленты.
 func (a *ChatAPI) ActionDiffs(ctx context.Context, id string) ([]chat.ActionDiff, error) {
 	return a.svc.ActionDiffs(ctx, id)
