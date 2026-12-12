@@ -35,6 +35,8 @@ type SwarmState struct {
 	// Unavailable — почему рой не запустить; "" — можно.
 	Unavailable string
 	Runs        []history.Run
+	// Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
+	Progress *RunProgress
 }
 
 // startSwarmSpec — предложение отдать задачу рою.
@@ -50,7 +52,10 @@ var startSwarmSpec = tools.Spec{
 }
 
 // swarmUnavailable — почему рой не запустить в проекте repo; "" — можно.
-func swarmUnavailable(ctx context.Context, repo string) string {
+func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
+	if s.opts.Swarm == nil {
+		return "the swarm is not set up in this app"
+	}
 	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "--error-unmatch", "--", "go.mod")
 	if err != nil || res.ExitCode != 0 {
 		return "the swarm works only with Go projects: go.mod is not tracked by git in the project"
@@ -114,10 +119,11 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 			st.Ceilings[name] = m.MaxPaidCalls
 		}
 	}
-	st.Unavailable = swarmUnavailable(ctx, x.Repo)
+	st.Unavailable = s.swarmUnavailable(ctx, x.Repo)
 	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
 		return SwarmState{}, err
 	}
+	st.Progress = s.progress(x.ID)
 	return st, nil
 }
 
@@ -126,7 +132,7 @@ func (s *Service) newRun(ctx context.Context, x history.Session, card int64, tas
 	if strings.TrimSpace(task) == "" {
 		return history.Run{}, errors.New("the swarm task is empty")
 	}
-	if why := swarmUnavailable(ctx, x.Repo); why != "" {
+	if why := s.swarmUnavailable(ctx, x.Repo); why != "" {
 		return history.Run{}, errors.New(why)
 	}
 	head, dirty, err := projectBase(ctx, x.Repo)
@@ -277,18 +283,22 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 	if err != nil {
 		return err
 	}
-	head, dirty, err := projectBase(ctx, x.Repo)
-	if err != nil {
-		return err
-	}
-	if head != run.Base {
-		run.Base, run.Dirty = head, dirty
-		return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, run))
+	// У повторного выбора судьи (прогон уже был) база не важна: патчи сохранены.
+	if run.TaskID == "" {
+		head, dirty, err := projectBase(ctx, x.Repo)
+		if err != nil {
+			return err
+		}
+		if head != run.Base {
+			run.Base, run.Dirty = head, dirty
+			return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, run))
+		}
 	}
 	run.State, run.QueuedAt = history.RunQueued, time.Now().UTC()
 	if err := s.saveRun(ctx, d, run); err != nil {
 		return err
 	}
+	defer s.kick()
 	if run.Card == 0 {
 		return nil
 	}

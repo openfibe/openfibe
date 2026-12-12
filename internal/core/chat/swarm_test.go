@@ -62,7 +62,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("s1", "start_swarm", swmCall), chtCall("w1", "write_file", `{"path":"b","content":"2"}`)),
 		chtText("жду итога")))
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	git := swmGit(e)
 	head := git("rev-parse", "HEAD")
 	e.write("a.go", "package x // правка\n")
@@ -121,7 +121,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 	}
 	chtContains(t, "результат инструмента", st.all()[1].last(), "s1", "confirmed swarm run", "quality", head[:12])
 	run := swmRuns(e, id)[0]
-	if run.State != history.RunQueued || run.QueuedAt.IsZero() || run.Task != "добавь лимитер и тесты" || run.Slider != config.ModeQuality {
+	if !swmGone(run.State) || run.QueuedAt.IsZero() || run.Task != "добавь лимитер и тесты" || run.Slider != config.ModeQuality {
 		t.Errorf("подтверждённый прогон: %+v", run)
 	}
 	if err := e.svc.ConfirmSwarm(ctx, id, c.Run); err == nil {
@@ -139,7 +139,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 func TestChatSwarmRejected(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("сделаю сам")))
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	swmGit(e)
 	id := e.create()
 	e.send(id, "сделай лимитер")
@@ -163,7 +163,7 @@ func TestChatSwarmRejected(t *testing.T) {
 func TestChatSwarmPlanMode(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("понял")))
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	swmGit(e)
 	id := e.create()
 	e.must(e.svc.SetMode(ctx, id, chat.ModePlan))
@@ -184,7 +184,7 @@ func TestChatSwarmPlanMode(t *testing.T) {
 func TestChatSwarmNoGoMod(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("понял")))
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	git := swmGit(e)
 	git("rm", "-q", "--cached", "go.mod") // файл есть, но git его не знает
 	git("commit", "-qm", "без go.mod")
@@ -211,7 +211,7 @@ func TestChatSwarmNoGoMod(t *testing.T) {
 func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps())
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	git := swmGit(e)
 	id := e.create()
 	e.must(e.svc.SetSlider(ctx, id, config.ModeCheap))
@@ -236,7 +236,7 @@ func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 		t.Fatalf("после сдвига: %+v", got)
 	}
 	e.must(e.svc.ConfirmSwarm(ctx, id, run.ID))
-	if got := swmRuns(e, id)[0]; got.State != history.RunQueued {
+	if got := swmRuns(e, id)[0]; !swmGone(got.State) {
 		t.Errorf("второе подтверждение: %+v", got)
 	}
 	run2, err := e.svc.ProposeSwarm(ctx, id, "второй")
@@ -252,10 +252,8 @@ func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 	if err := e.svc.ConfirmSwarm(ctx, other, run2.ID); !errors.Is(err, history.ErrNotFound) {
 		t.Errorf("прогон чужого диалога: %v", err)
 	}
-	// Подтверждённый, но не начатый прогон после перезапуска снова ждёт.
-	e.restart()
-	if runs := swmRuns(e, id); runs[0].State != history.RunProposed || runs[1].State != history.RunRejected {
-		t.Errorf("после перезапуска: %+v", runs)
+	if runs := swmRuns(e, id); runs[1].State != history.RunRejected {
+		t.Errorf("отказ кнопкой: %+v", runs)
 	}
 }
 
@@ -263,7 +261,7 @@ func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 func TestChatSwarmCardSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
-	e := chtNew(t, st, nil)
+	e, _ := swmNew(t, st, false)
 	swmGit(e)
 	id := e.create()
 	e.send(id, "сделай лимитер")
@@ -283,7 +281,7 @@ func TestChatSwarmCardSurvivesRestart(t *testing.T) {
 // положение нового диалога.
 func TestChatSwarmSlider(t *testing.T) {
 	ctx := context.Background()
-	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
+	e, _ := swmNew(t, chtNewStand(t, chtSteps()), false)
 	id := e.create()
 	if s := e.open(id).Swarm; s.Slider != config.ModeBalanced || s.Ceilings[config.ModeCheap] != 1 ||
 		s.Ceilings[config.ModeBalanced] != 5 || s.Ceilings[config.ModeQuality] != 8 {

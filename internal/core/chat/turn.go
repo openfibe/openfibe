@@ -108,7 +108,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	m.scout = scoutOf(cfg)
 	m.swarm = "start_swarm is not available in Plan mode: the user has to switch the chat to Build"
 	if m.mode != ModePlan {
-		m.swarm = swarmUnavailable(ctx, x.Repo)
+		m.swarm = s.swarmUnavailable(ctx, x.Repo)
 	}
 	m.window = s.window(ctx, p)
 	return m, nil
@@ -124,6 +124,15 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 	if note != "" {
 		msgs = slices.Clone(msgs)
 		msgs[0] = withText(msgs[0], note)
+	}
+	// Итоги прогонов, которых оркестратор ещё не видел, — к первому сообщению хода.
+	results, due, err := s.swarmNote(ctx, d)
+	if err != nil {
+		return err
+	}
+	if results != "" {
+		msgs = slices.Clone(msgs)
+		msgs[0] = withText(msgs[0], results)
 	}
 	turn, err := s.opts.Store.StartTurn(ctx, d.id)
 	if err != nil {
@@ -144,6 +153,9 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		if _, err := s.append(d, history.Message{Role: "user", Content: content}); err != nil {
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
+	}
+	if err := s.markNoted(ctx, d, due); err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1]), StartedAt: turn.StartedAt}
 	// Первое сообщение даёт диалогу название, а каждое — место в списке.

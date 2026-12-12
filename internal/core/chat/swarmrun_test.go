@@ -1,0 +1,464 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat"
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/run"
+)
+
+// add-gui 3.3: прогон роя в фоне, очередь, остановка, итог (design §8, §8.1).
+
+// swmEngine — поддельный fibe do / fibe select: запоминает вызовы, ведёт себя как do/sel.
+type swmEngine struct {
+	mu      sync.Mutex
+	dos     []run.DoSpec
+	selects []run.SelectSpec
+	do      func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error)
+	sel     func(ctx context.Context, spec run.SelectSpec) (*run.RunReport, error)
+}
+
+func (g *swmEngine) DoTask(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+	g.mu.Lock()
+	g.dos = append(g.dos, spec)
+	do := g.do
+	g.mu.Unlock()
+	spec.OnEvent(run.Event{Kind: run.EventStageStart, Stage: run.StagePlan, TaskID: spec.TaskID})
+	for _, a := range []struct{ index, used int }{{1, 10}, {2, 5}, {1, 20}} {
+		spec.OnEvent(run.Event{Kind: run.EventAgentProgress, Role: run.RoleCandidate, Index: a.index,
+			Progress: &executor.AgentProgress{ContextUsed: a.used}})
+	}
+	if do == nil {
+		return swmHold(ctx, spec)
+	}
+	return do(ctx, spec)
+}
+
+func (g *swmEngine) SelectTask(ctx context.Context, spec run.SelectSpec) (*run.RunReport, error) {
+	g.mu.Lock()
+	g.selects = append(g.selects, spec)
+	sel := g.sel
+	g.mu.Unlock()
+	return sel(ctx, spec)
+}
+
+func (g *swmEngine) calls() []run.DoSpec {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]run.DoSpec(nil), g.dos...)
+}
+
+func (g *swmEngine) set(do func(context.Context, run.DoSpec) (*run.RunReport, error)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.do = do
+}
+
+// swmHold — прогон, который идёт, пока его не прервут.
+func swmHold(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+	<-ctx.Done()
+	spec.OnEvent(run.Event{Kind: run.EventTaskDone, Status: run.StatusInterrupted})
+	return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusInterrupted, PaidCalls: 1,
+		RunDir: filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID)}, nil
+}
+
+// swmReady — прогон, давший ветку.
+func swmReady(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+	return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusReadyForReview, PaidCalls: 2, PlanPaidCalls: 1,
+		Branch: "fibe/" + spec.TaskID, RunDir: filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID)}, nil
+}
+
+// swmGate — прогон, который ждёт release (или прерывания) и кончается как then.
+func swmGate(release <-chan struct{}, then func(context.Context, run.DoSpec) (*run.RunReport, error)) func(context.Context, run.DoSpec) (*run.RunReport, error) {
+	return func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		select {
+		case <-release:
+			return then(ctx, spec)
+		case <-ctx.Done():
+			return swmHold(ctx, spec)
+		}
+	}
+}
+
+// swmNew — диалоговый сервис с поддельным роем; paid — модель диалога платная.
+func swmNew(t *testing.T, st *chtStand, paid bool) (*chtEnv, *swmEngine) {
+	t.Helper()
+	g := &swmEngine{}
+	e := chtNew(t, st, func(o *chat.Options) { o.Swarm = g })
+	if paid {
+		e.load = func(repo string) (*config.Config, error) {
+			cfg, err := e.config(repo)
+			p := cfg.Profiles["local"]
+			p.Lane = config.LanePaid
+			cfg.Profiles["local"] = p
+			return cfg, err
+		}
+		e.restart()
+	}
+	return e, g
+}
+
+// swmGone — прогон ушёл из ожидания: в очереди или уже идёт.
+func swmGone(s history.RunState) bool { return s == history.RunQueued || s == history.RunRunning }
+
+// swmWaitRun ждёт n-го события прогона runID в состоянии state.
+func swmWaitRun(e *chtEnv, id string, runID int64, state history.RunState) history.Run {
+	e.t.Helper()
+	return *e.wait(id, 1, fmt.Sprintf("прогон %d %s", runID, state), func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRun && ev.Run.ID == runID && ev.Run.State == state
+	}).Run
+}
+
+func swmPropose(e *chtEnv, id, task string) history.Run {
+	e.t.Helper()
+	r, err := e.svc.ProposeSwarm(context.Background(), id, task)
+	e.must(err)
+	return r
+}
+
+// Сценарии «Предложение оркестратора» и «Успех»: до подтверждения рой не
+// вызывается; прогон идёт как fibe do, итог приходит бесплатной модели сам.
+func TestChatSwarmRunDelivered(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду итога"), chtText("итог получен")))
+	e, g := swmNew(t, st, false)
+	git := swmGit(e)
+	head := git("rev-parse", "HEAD")
+	release := make(chan struct{})
+	g.set(swmGate(release, swmReady))
+	id := e.create()
+	e.send(id, "сделай лимитер")
+	e.card(id, 1)
+	time.Sleep(100 * time.Millisecond)
+	if n := len(g.calls()); n != 0 {
+		t.Fatalf("рой вызван до подтверждения: %d", n)
+	}
+	r := e.open(id).Swarm.Runs[0]
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	running := swmWaitRun(e, id, r.ID, history.RunRunning)
+	e.wait(id, 1, "событие прогона", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRunProgress && ev.RunID == r.ID && ev.RunEvent.Stage == run.StagePlan
+	})
+	calls := g.calls()
+	if len(calls) != 1 {
+		t.Fatalf("вызовов роя: %d", len(calls))
+	}
+	spec := calls[0]
+	if spec.TaskID != running.TaskID || spec.Request != "добавь лимитер" || spec.BaseRef != head || spec.Slider != run.SliderBalanced ||
+		spec.RepoRoot != e.root || spec.Config == nil || spec.OnEvent == nil {
+		t.Errorf("запуск: %+v", spec)
+	}
+	if running.RunDir != filepath.Join(e.root, ".fibe", "runs", running.TaskID) || running.StartedAt.IsZero() {
+		t.Errorf("идущий прогон: %+v", running)
+	}
+	state := e.open(id).Swarm
+	if p := state.Progress; p == nil || p.Run != r.ID || len(p.Steps) != 1 || len(p.Agents) != 2 ||
+		p.Agents[0].Index != 1 || p.Agents[0].Progress.ContextUsed != 20 || p.Agents[1].Index != 2 || !e.svc.SwarmRunning() {
+		t.Errorf("ход прогона: %+v", state.Progress)
+	}
+	close(release)
+	done := swmWaitRun(e, id, r.ID, history.RunFinished)
+	if done.Status != string(run.StatusReadyForReview) || done.PaidCalls != 3 || done.EndedAt.IsZero() {
+		t.Errorf("итог: %+v", done)
+	}
+	e.ended(id, 2)
+	chtContains(t, "итог модели", st.all()[2].last(), fmt.Sprintf("Swarm run %d finished with status READY_FOR_REVIEW", r.ID),
+		"fibe/"+running.TaskID, "Paid calls: 3", "not applied")
+	if n := strings.Count(st.all()[2].last(), "Swarm run"); n != 1 {
+		t.Errorf("итог в сообщении %d раз", n)
+	}
+	if got := e.open(id); !got.Swarm.Runs[0].Noted || got.Swarm.Progress != nil || e.svc.SwarmRunning() {
+		t.Errorf("после итога: %+v", got.Swarm)
+	}
+}
+
+// Сценарии «Сообщение во время прогона» и «Смена во время прогона»; одна
+// очередь на приложение: второй прогон ждёт первого.
+func TestChatSwarmQueue(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtText("отвечаю")))
+	e, g := swmNew(t, st, true)
+	swmGit(e)
+	release := make(chan struct{})
+	g.set(swmGate(release, swmReady))
+	id := e.create()
+	other := e.create()
+	r1 := swmPropose(e, id, "первый")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r1.ID))
+	swmWaitRun(e, id, r1.ID, history.RunRunning)
+	e.must(e.svc.SetSlider(ctx, other, config.ModeQuality))
+	r2 := swmPropose(e, other, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, other, r2.ID))
+	if p := e.open(other).Swarm.Progress; p != nil {
+		t.Errorf("ход чужого прогона: %+v", p)
+	}
+	// Диалог отвечает, пока рой идёт.
+	e.send(id, "привет")
+	if got := e.ended(id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход во время прогона: %+v", got)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(g.calls()); n != 1 || swmRuns(e, other)[0].State != history.RunQueued {
+		t.Fatalf("второй прогон не ждёт: вызовов %d, %+v", n, swmRuns(e, other))
+	}
+	close(release)
+	swmWaitRun(e, id, r1.ID, history.RunFinished)
+	swmWaitRun(e, other, r2.ID, history.RunFinished)
+	calls := g.calls()
+	if len(calls) != 2 || calls[0].Slider != run.SliderBalanced || calls[1].Slider != run.SliderQuality || calls[1].Request != "второй" {
+		t.Errorf("порядок и положения: %+v", calls)
+	}
+}
+
+// Сценарий «Остановка прогона»: идущий кончается INTERRUPTED, ждущий не начинается.
+func TestChatSwarmStop(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	id := e.create()
+	r1 := swmPropose(e, id, "первый")
+	r2 := swmPropose(e, id, "второй")
+	if err := e.svc.StopSwarm(ctx, id, r1.ID); err == nil {
+		t.Error("остановлен неподтверждённый прогон")
+	}
+	e.must(e.svc.ConfirmSwarm(ctx, id, r1.ID))
+	swmWaitRun(e, id, r1.ID, history.RunRunning)
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	e.must(e.svc.StopSwarm(ctx, id, r2.ID))
+	if got := swmRuns(e, id)[1]; got.State != history.RunInterrupted || got.EndedAt.IsZero() {
+		t.Errorf("остановленный в очереди: %+v", got)
+	}
+	e.must(e.svc.StopSwarm(ctx, id, r1.ID))
+	got := swmWaitRun(e, id, r1.ID, history.RunInterrupted)
+	if got.Status != string(run.StatusInterrupted) || !strings.Contains(got.RunDir, got.TaskID) {
+		t.Errorf("остановленный идущий: %+v", got)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(g.calls()); n != 1 {
+		t.Errorf("остановленный в очереди начался: вызовов %d", n)
+	}
+	if err := e.svc.StopSwarm(ctx, id, r1.ID); err == nil {
+		t.Error("остановлен законченный прогон")
+	}
+}
+
+// Платная модель сама ход не начинает: итог уходит со следующим сообщением, один раз.
+func TestChatSwarmPaidModelWaits(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtText("вижу итог"), chtText("дальше")))
+	e, g := swmNew(t, st, true)
+	swmGit(e)
+	g.set(swmReady)
+	id := e.create()
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunFinished)
+	time.Sleep(200 * time.Millisecond)
+	if n := len(st.all()); n != 0 || len(e.open(id).Turns) != 0 || swmRuns(e, id)[0].Noted {
+		t.Fatalf("платная модель начала ход: запросов %d", n)
+	}
+	waiting := swmPropose(e, id, "ещё не решён")
+	e.send(id, "что там?")
+	e.ended(id, 1)
+	chtContains(t, "итог со следующим сообщением", st.all()[0].last(), "что там?", fmt.Sprintf("Swarm run %d finished", r.ID))
+	if strings.Contains(st.all()[0].last(), fmt.Sprintf("Swarm run %d ", waiting.ID)) {
+		t.Error("в итоги попал неначатый прогон")
+	}
+	if !swmRuns(e, id)[0].Noted {
+		t.Error("итог не отмечен переданным")
+	}
+	e.send(id, "ещё")
+	e.ended(id, 2)
+	if strings.Contains(st.all()[1].last(), "Swarm run") {
+		t.Error("итог передан дважды")
+	}
+}
+
+// Сценарий «Коммит до старта»: HEAD сменился, пока прогон ждал очереди.
+func TestChatSwarmBaseMovedInQueue(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	git := swmGit(e)
+	release := make(chan struct{})
+	g.set(swmGate(release, swmReady))
+	id := e.create()
+	r1 := swmPropose(e, id, "первый")
+	r2 := swmPropose(e, id, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r1.ID))
+	swmWaitRun(e, id, r1.ID, history.RunRunning)
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	e.write("a.go", "package x // сдвиг\n")
+	git("commit", "-qam", "сдвиг")
+	head := git("rev-parse", "HEAD")
+	close(release)
+	got := *e.wait(id, 1, "прогон на новой базе", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRun && ev.Run.ID == r2.ID && ev.Run.State == history.RunProposed && ev.Run.Base == head
+	}).Run
+	if !got.QueuedAt.IsZero() || got.TaskID != "" || got.Base == r2.Base {
+		t.Errorf("прогон после сдвига: %+v", got)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(g.calls()); n != 1 {
+		t.Errorf("прогон начался на старой базе: вызовов %d", n)
+	}
+}
+
+// Сценарии «Закрытие приложения» и «Перезапуск до старта»: идущий прерван,
+// ждущий в очереди снова ждёт подтверждения и сам не начинается.
+func TestChatSwarmClose(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
+	swmGit(e)
+	id := e.create()
+	r1 := swmPropose(e, id, "первый")
+	r2 := swmPropose(e, id, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r1.ID))
+	swmWaitRun(e, id, r1.ID, history.RunRunning)
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	if !e.svc.SwarmRunning() {
+		t.Error("приложение не знает об идущем прогоне")
+	}
+	e.restart()
+	runs := swmRuns(e, id)
+	if runs[0].State != history.RunInterrupted || runs[0].Status != string(run.StatusInterrupted) || runs[0].RunDir == "" || runs[0].Noted {
+		t.Errorf("прерванный закрытием: %+v", runs[0])
+	}
+	if runs[1].State != history.RunProposed {
+		t.Errorf("ждавший очереди: %+v", runs[1])
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(g.calls()); n != 1 || e.svc.SwarmRunning() {
+		t.Errorf("после запуска прогон пошёл сам: вызовов %d", n)
+	}
+}
+
+// Сценарии «Судья недоступен» и «Отказ до отчёта».
+func TestChatSwarmJudgeAndFailure(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	id := e.create()
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusJudgeUnavailable, JudgeUnavailable: "judge: 429", PaidCalls: 4}, nil
+	})
+	g.sel = func(_ context.Context, spec run.SelectSpec) (*run.RunReport, error) {
+		return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusReadyForReview, PaidCalls: 5}, nil
+	}
+	r := swmPropose(e, id, "почини")
+	if err := e.svc.ReselectSwarm(ctx, id, r.ID); err == nil {
+		t.Error("повтор выбора у неначатого прогона")
+	}
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	got := swmWaitRun(e, id, r.ID, history.RunFinished)
+	if got.Status != string(run.StatusJudgeUnavailable) || got.Error != "judge: 429" {
+		t.Fatalf("судья недоступен: %+v", got)
+	}
+	e.must(e.svc.ReselectSwarm(ctx, id, r.ID))
+	e.wait(id, 1, "повтор выбора", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRun && ev.Run.ID == r.ID && ev.Run.State == history.RunFinished && ev.Run.Status == string(run.StatusReadyForReview)
+	})
+	g.mu.Lock()
+	sels := g.selects
+	g.mu.Unlock()
+	if len(sels) != 1 || sels[0].TaskID != got.TaskID || sels[0].RepoRoot != e.root || len(g.calls()) != 1 {
+		t.Errorf("fibe select: %+v", sels)
+	}
+	if err := e.svc.ReselectSwarm(ctx, id, r.ID); err == nil {
+		t.Error("повтор выбора у прогона с победителем")
+	}
+
+	g.set(func(context.Context, run.DoSpec) (*run.RunReport, error) {
+		return nil, errors.New("planner did not produce a valid plan: plan did not pass the validator after 2 paid calls")
+	})
+	r2 := swmPropose(e, id, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	failed := swmWaitRun(e, id, r2.ID, history.RunFailed)
+	if !strings.Contains(failed.Error, "after 2 paid calls") || failed.Status != "" {
+		t.Errorf("отказ до отчёта: %+v", failed)
+	}
+}
+
+// Удаление диалога прерывает его прогон; без роя в приложении запуск недоступен.
+func TestChatSwarmDeleteAndAbsent(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	id := e.create()
+	r := swmPropose(e, id, "первый")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunRunning)
+	e.must(e.svc.Delete(ctx, id))
+	deadline := time.Now().Add(chtWait)
+	for e.svc.SwarmRunning() {
+		if time.Now().After(deadline) {
+			t.Fatal("прогон удалённого диалога идёт")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := len(g.calls()); n != 1 {
+		t.Errorf("вызовов: %d", n)
+	}
+	e.mu.Lock()
+	deleted := false
+	for _, ev := range e.events {
+		if ev.SessionID != id {
+			continue
+		}
+		if ev.Kind == chat.EventDeleted {
+			deleted = true
+		} else if deleted {
+			t.Errorf("событие удалённого диалога: %s", ev.Kind)
+		}
+	}
+	e.mu.Unlock()
+
+	bare := chtNew(t, chtNewStand(t, chtSteps()), nil)
+	swmGit(bare)
+	x := bare.create()
+	if why := bare.open(x).Swarm.Unavailable; !strings.Contains(why, "not set up") {
+		t.Errorf("без роя: %q", why)
+	}
+}
+
+// Повтор выбора, ждавший очереди при закрытии, после запуска подтверждается
+// заново, и сдвиг HEAD ему не мешает: патчи сохранены.
+func TestChatSwarmReselectAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	git := swmGit(e)
+	id := e.create()
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusJudgeUnavailable}, nil
+	})
+	g.sel = func(_ context.Context, spec run.SelectSpec) (*run.RunReport, error) {
+		return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusReadyForReview}, nil
+	}
+	r := swmPropose(e, id, "первый")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunFinished)
+	g.set(nil) // следующий прогон идёт, пока его не прервут
+	r2 := swmPropose(e, id, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	swmWaitRun(e, id, r2.ID, history.RunRunning)
+	e.must(e.svc.ReselectSwarm(ctx, id, r.ID))
+	e.restart()
+	if got := swmRuns(e, id)[0]; got.State != history.RunProposed || got.TaskID == "" {
+		t.Fatalf("повтор после запуска: %+v", got)
+	}
+	e.write("a.go", "package x // сдвиг\n")
+	git("commit", "-qam", "сдвиг")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	e.wait(id, 1, "повтор выбора", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRun && ev.Run.ID == r.ID && ev.Run.Status == string(run.StatusReadyForReview)
+	})
+}

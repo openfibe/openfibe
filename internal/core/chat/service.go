@@ -17,6 +17,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -48,6 +49,10 @@ type Options struct {
 	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
 	Explorer       executor.Executor               // nil — native.New
 	SnapshotRoot   string                          // "" — snapshot.DefaultRoot
+	// Swarm — fibe do и fibe select для прогонов роя; nil — рой в приложении недоступен.
+	Swarm SwarmEngine
+	// SwarmHistory — история журнала для планировщика прогона, как у fibe do; nil — без неё.
+	SwarmHistory func(repo string, cfg *config.Config) []store.Cell
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -100,6 +105,8 @@ const (
 	EventRevert EventKind = "revert"
 	// EventRun — прогон роя предложен или изменился.
 	EventRun EventKind = "run"
+	// EventRunProgress — событие идущего прогона (RunID, RunEvent); в базу не пишется.
+	EventRunProgress EventKind = "run_progress"
 )
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
@@ -121,6 +128,8 @@ type Event struct {
 	Agent      *AgentState
 	Revert     *history.Revert
 	Run        *history.Run
+	RunID      int64
+	RunEvent   *run.Event
 }
 
 // Service ведёт диалоги; методы можно звать из разных горутин.
@@ -140,6 +149,8 @@ type Service struct {
 	snaps   map[string]*snapshot.Repo // теневые репозитории по проектам
 	subs    map[int]func(Event)
 	nextSub int
+	working bool      // идёт разбор очереди прогонов
+	job     *swarmJob // идущий прогон приложения
 }
 
 // dialog — состояние диалога в памяти; поля защищает mu.
@@ -614,6 +625,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
 		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)
 	}
+	s.stopSwarmOf(id)
 	if err := s.opts.Store.DeleteSession(ctx, id); err != nil {
 		return err
 	}

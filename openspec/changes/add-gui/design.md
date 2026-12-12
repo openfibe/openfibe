@@ -509,6 +509,8 @@ func (s *Service) RejectSwarm(ctx, id string, run int64, comment string) error
 
 **Сделано (3.2).** `history` схема 4 — таблица `runs` и `queued_at` (порядок очереди); `UpdateRun` пишет карточку, только пока её нет: прогон записывается раньше карточки. `turnModel.swarm` — причина, по которой `start_swarm` не объявлен. Событие `EventRun` несёт прогон при каждом изменении; `State.Swarm` собирает `Open`.
 
+**Сделано (3.3).** `Options.Swarm SwarmEngine` (`DoTask`, `SelectTask` — `run.Engine` с журналом) и `Options.SwarmHistory`. Очередь — одна горутина на приложение (`kick`, `nextRun` под `s.mu`); прогон перед стартом сверяет `HEAD`, назначает `TaskID` и каталог. События прогона идут в поток диалога как `EventRunProgress`; `StopSwarm`, `ReselectSwarm`, `SwarmRunning`. Непереданные итоги (`noted = false`) `start` приписывает к первому сообщению хода.
+
 ### 9. Режимы и настройки
 
 ```yaml
