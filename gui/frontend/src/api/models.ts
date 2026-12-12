@@ -7,8 +7,10 @@ import type * as run from "../../bindings/github.com/openfibe/openfibe/internal/
 import type * as files from "../../bindings/github.com/openfibe/openfibe/internal/core/files/models";
 import type * as runs from "../../bindings/github.com/openfibe/openfibe/internal/core/runs/models";
 import type * as app from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/models";
+import type * as config from "../../bindings/github.com/openfibe/openfibe/internal/core/config/models";
+import type * as stand from "../../bindings/github.com/openfibe/openfibe/internal/core/stand/models";
 
-export type { app, chat, files, history, native, run, runs };
+export type { app, chat, config, files, history, native, run, runs, stand };
 
 export type ChatEventKind =
   | "session"

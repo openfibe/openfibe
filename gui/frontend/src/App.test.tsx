@@ -257,3 +257,21 @@ test("the winner's diff opens beside the chat from the run card", async () => {
   expect(c.textContent).toContain("+won");
   expect(screen.getByRole("region", { name: "Run t1" })).toBeTruthy();
 });
+
+// add-gui 5.8: экран настроек открывается из шапки для активного проекта и
+// сменяет экран окружения.
+test("the settings screen opens from the header for the active project", async () => {
+  const { backend } = await withTabs();
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+  expect(backend.settings.Load).toHaveBeenCalledWith("/p");
+  expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-pressed")).toBe("false");
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+});

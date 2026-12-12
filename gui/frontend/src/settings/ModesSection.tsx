@@ -1,0 +1,152 @@
+// Режимы (спека app-settings «Режимы»): Cheap, Balanced, Power рядом, параметры
+// раздела modes, платные вызовы режима и сброс к умолчаниям. Те же пределы и
+// правило чужого семейства, что у ядра (config.validateModes), проверяются до записи.
+import { useState } from "react";
+import type { config } from "../api/models";
+import { SLIDERS } from "../swarm/SwarmCard";
+import { delKey, label, names, setKey, type Edit, type Profiles } from "./SettingsScreen";
+
+// Пределы параметров режима — как в internal/core/config/modes.go.
+const CANDIDATES = [1, 3];
+const PAID_CALLS = [4, 8];
+
+// Параметры режима, которые у него есть (modeParams в ядре).
+const PARAMS: Record<string, string[]> = {
+  cheap: ["local", "paid", "candidates", "orchestrator"],
+  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator"],
+  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator"],
+};
+
+export function ModesSection({
+  modes,
+  profiles,
+  set,
+  version,
+  saveGlobal,
+}: {
+  modes: config.Mode[];
+  profiles: Profiles;
+  set: string[];
+  version: string;
+  saveGlobal: (edits: Edit[]) => Promise<boolean>;
+}) {
+  return (
+    <section aria-label="Modes" className="settings-modes">
+      <h3>Modes</h3>
+      <p className="muted">Modes live in the global config only.</p>
+      <div className="modes-row">
+        {SLIDERS.map((sl) => {
+          const m = modes.find((x) => x.name === sl.value);
+          if (!m) return null;
+          // Ключ с версией файла: после записи черновик берёт новые значения.
+          return <ModeCard key={`${sl.value}-${version}`} title={sl.label} mode={m} profiles={profiles} isSet={set.includes(`modes.${sl.value}`)} saveGlobal={saveGlobal} />;
+        })}
+      </div>
+    </section>
+  );
+}
+
+function spends(m: config.Mode): string {
+  if (m.name === "cheap") return "At most 1 paid call: the planner.";
+  return `At most ${m.max_paid_calls} paid calls per task, the planner included; the rest go to the judge, probes, a paid candidate and escalation.`;
+}
+
+type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string };
+
+function ModeCard({
+  title,
+  mode,
+  profiles,
+  isSet,
+  saveGlobal,
+}: {
+  title: string;
+  mode: config.Mode;
+  profiles: Profiles;
+  isSet: boolean;
+  saveGlobal: (edits: Edit[]) => Promise<boolean>;
+}) {
+  const orig: Draft = {
+    local: mode.local,
+    paid: mode.paid ?? "",
+    candidates: String(mode.candidates),
+    max_paid_calls: String(mode.max_paid_calls),
+    probes: mode.probes ?? "",
+    orchestrator: mode.orchestrator ?? "",
+  };
+  const [d, setD] = useState<Draft>(orig);
+  const params = PARAMS[mode.name] ?? [];
+  const put = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
+
+  const problems: string[] = [];
+  const inRange = (v: string, [lo, hi]: number[]) => /^[0-9]+$/.test(v) && Number(v) >= lo && Number(v) <= hi;
+  if (!inRange(d.candidates, CANDIDATES)) problems.push(`Candidates must be from ${CANDIDATES[0]} to ${CANDIDATES[1]}.`);
+  if (params.includes("max_paid_calls") && !inRange(d.max_paid_calls, PAID_CALLS)) problems.push(`Paid calls must be from ${PAID_CALLS[0]} to ${PAID_CALLS[1]}.`);
+  // У cheap платный профиль только планирует: код он не проверяет.
+  const fam = profiles[d.local]?.family;
+  if (mode.name !== "cheap" && fam && fam === profiles[d.paid]?.family) {
+    problems.push(`The candidates (${d.local}) and the paid model (${d.paid}) are both of family ${fam}: the judge must be of another family.`);
+  }
+
+  const edits: Edit[] = params
+    .filter((p) => d[p as keyof Draft] !== orig[p as keyof Draft])
+    .map((p) => {
+      const v = d[p as keyof Draft];
+      const key = ["modes", mode.name, p];
+      if (!v) return delKey(key);
+      return setKey(key, p === "candidates" || p === "max_paid_calls" ? Number(v) : v);
+    });
+
+  const pick = (k: "local" | "paid" | "orchestrator", text: string, options: string[], none?: string) => (
+    <label>
+      {text}{" "}
+      <select value={d[k]} onChange={put(k)}>
+        {none !== undefined && <option value="">{none}</option>}
+        {d[k] && !options.includes(d[k]) && <option value={d[k]}>{d[k]} (missing)</option>}
+        {options.map((n) => (
+          <option key={n} value={n}>
+            {label(profiles, n)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  return (
+    <fieldset aria-label={title} className="mode-card">
+      <h4>{title}</h4>
+      <p className="muted">{spends(mode)}</p>
+      {pick("local", "Candidates model", names(profiles, "free"))}
+      {pick("paid", "Paid model", names(profiles, "paid"))}
+      <label>
+        Candidates <input inputMode="numeric" value={d.candidates} onChange={put("candidates")} />
+      </label>
+      {params.includes("max_paid_calls") && (
+        <label>
+          Paid calls <input inputMode="numeric" value={d.max_paid_calls} onChange={put("max_paid_calls")} />
+        </label>
+      )}
+      {params.includes("probes") && (
+        <label>
+          Probes{" "}
+          <select value={d.probes} onChange={put("probes")}>
+            <option value="auto">When the task needs them</option>
+            <option value="always">Always</option>
+          </select>
+        </label>
+      )}
+      {pick("orchestrator", "Orchestrator", names(profiles), "Not set")}
+      {problems.map((p) => (
+        <p key={p} className="error">
+          {p}
+        </p>
+      ))}
+      <button type="button" aria-label={`Save ${title}`} disabled={edits.length === 0 || problems.length > 0} onClick={() => void saveGlobal(edits)}>
+        Save
+      </button>{" "}
+      <button type="button" aria-label={`Reset ${title}`} disabled={!isSet} onClick={() => void saveGlobal([delKey(["modes", mode.name])])}>
+        Reset to defaults
+      </button>
+    </fieldset>
+  );
+}

@@ -6,12 +6,14 @@ import * as ChatAPI from "./chatapi.js";
 import * as DiagramAPI from "./diagramapi.js";
 import * as FilesAPI from "./filesapi.js";
 import * as RunsAPI from "./runsapi.js";
+import * as SettingsAPI from "./settingsapi.js";
 export {
     AppAPI,
     ChatAPI,
     DiagramAPI,
     FilesAPI,
-    RunsAPI
+    RunsAPI,
+    SettingsAPI
 };
 
 export type {
@@ -19,5 +21,6 @@ export type {
     EnvReport,
     JournalSummary,
     PathResult,
-    Project
+    Project,
+    Settings
 } from "./models.js";

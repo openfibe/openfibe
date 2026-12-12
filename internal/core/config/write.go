@@ -88,6 +88,15 @@ func Save(globalDir, repoDir string, repo bool, base string, edits []Edit) (File
 	default:
 		path = GlobalPath(globalDir)
 	}
+	return SaveYAML(path, base, edits, func(data []byte) error {
+		_, err := load(globalDir, repoDir, map[string][]byte{path: data})
+		return err
+	})
+}
+
+// SaveYAML применяет правки к YAML-файлу path, если его версия — base; check
+// проверяет новое содержимое до записи.
+func SaveYAML(path, base string, edits []Edit, check func(data []byte) error) (File, error) {
 	cur, err := ReadFile(path)
 	if err != nil {
 		return File{}, err
@@ -99,7 +108,7 @@ func Save(globalDir, repoDir string, repo bool, base string, edits []Edit) (File
 	if err != nil {
 		return File{}, fmt.Errorf("edit config %s: %w", path, err)
 	}
-	if _, err := load(globalDir, repoDir, map[string][]byte{path: data}); err != nil {
+	if err := check(data); err != nil {
 		return File{}, err
 	}
 	if err := writeAtomic(path, data, cur.Version); err != nil {
@@ -189,7 +198,7 @@ func applyEdit(src []byte, e Edit) ([]byte, error) {
 			continue
 		}
 		var got any
-		if yaml.Unmarshal(out, &got) == nil && reflect.DeepEqual(normalize(got), want) {
+		if yaml.Unmarshal(out, &got) == nil && reflect.DeepEqual(asRoot(got), want) {
 			return out, nil
 		}
 		// Дерево могло измениться неудачной попыткой: следующей — свежее.
@@ -218,6 +227,15 @@ func parseDoc(src []byte) (*yaml.Node, error) {
 		return nil, errors.New("the config must be a mapping of keys")
 	}
 	return &doc, nil
+}
+
+// asRoot — разобранный документ как корень: файл без ключей (пустой или только
+// комментарии) — пустой mapping, как у applyPlain.
+func asRoot(doc any) any {
+	if doc == nil {
+		return normalize(map[string]any{})
+	}
+	return normalize(doc)
 }
 
 // normalize приводит значение к виду yaml.Unmarshal в any.

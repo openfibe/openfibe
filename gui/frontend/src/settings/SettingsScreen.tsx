@@ -1,0 +1,215 @@
+// Экран настроек (add-gui 5.8, спека app-settings): файлы конфига, модели по
+// умолчанию, профили с проверкой и режимы. Каждая запись идёт в ядро с версией
+// показанного файла; после любой записи экран перечитывает конфиг — так видно и
+// чужое изменение, и отказ ядра.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useBackend } from "../api/backend";
+import type { app, config } from "../api/models";
+import { ModesSection } from "./ModesSection";
+import { ProfilesSection } from "./ProfilesSection";
+
+// Edit — правка ключа конфига (config.Edit).
+export type Edit = { Key: string[]; Value: unknown; Delete: boolean };
+export const setKey = (Key: string[], Value: unknown): Edit => ({ Key, Value, Delete: false });
+export const delKey = (Key: string[]): Edit => ({ Key, Value: null, Delete: true });
+
+// Run выполняет запись и перечитывает экран; false — ядро отказало.
+export type Run = (op: () => Promise<unknown>) => Promise<boolean>;
+
+export const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export type Profiles = Record<string, config.Profile | undefined>;
+
+// names — имена профилей полосы lane (все при lane ""), по алфавиту.
+export function names(profiles: Profiles, lane: "" | "free" | "paid" = ""): string[] {
+  return Object.keys(profiles)
+    .filter((n) => !lane || profiles[n]?.lane === lane)
+    .sort();
+}
+
+// label — имя профиля с пометкой платного.
+export const label = (profiles: Profiles, name: string) => (profiles[name]?.lane === "paid" ? `${name} (paid)` : name);
+
+export function SettingsScreen({ repo }: { repo: string }) {
+  const backend = useBackend();
+  const [s, setS] = useState<app.Settings | null>(null);
+  const [error, setError] = useState("");
+  const seq = useRef(0);
+
+  const reload = useCallback(async () => {
+    const at = ++seq.current;
+    try {
+      const next = await backend.settings.Load(repo);
+      if (at === seq.current) setS(next);
+    } catch (err) {
+      if (at === seq.current) setError(errText(err));
+    }
+  }, [backend, repo]);
+
+  useEffect(() => {
+    setS(null);
+    setError("");
+    void reload();
+  }, [reload]);
+
+  const run: Run = async (op) => {
+    setError("");
+    let ok = true;
+    try {
+      await op();
+    } catch (err) {
+      setError(errText(err));
+      ok = false;
+    }
+    await reload();
+    return ok;
+  };
+
+  if (!s) return <section aria-label="Settings">{error ? <p role="alert">{error}</p> : "Reading the settings…"}</section>;
+  const d = s.Config;
+  const cfg = d.Effective;
+  // Без проекта путь пуст и не совпадёт ни с одним источником: Source не бывает пустым.
+  const repoPath = d.Repo.File.Path;
+  // Слой, где задан ключ: файл репозитория или общий.
+  const layer = (key: string) => {
+    const inRepo = d.Source?.[key] === repoPath;
+    return { repoLayer: inRepo, base: inRepo ? d.Repo.File.Version : d.Global.File.Version };
+  };
+  const save = (repoLayer: boolean, base: string, edits: Edit[]) => run(() => backend.settings.Save(repo, repoLayer, base, edits as config.Edit[]));
+  const saveGlobal = (edits: Edit[]) => save(false, d.Global.File.Version, edits);
+
+  return (
+    <section aria-label="Settings" className="settings">
+      <h2>Settings</h2>
+      {error && <p role="alert">{error}</p>}
+      <Files s={s} repo={repo} onReload={() => void run(async () => {})} />
+      {cfg ? (
+        <>
+          <Defaults s={s} cfg={cfg} repoPath={repoPath} saveGlobal={saveGlobal} run={run} />
+          <ProfilesSection
+            profiles={cfg.profiles ?? {}}
+            source={d.Source ?? {}}
+            uses={s.Uses ?? {}}
+            repo={repo}
+            layer={layer}
+            save={save}
+            run={run}
+          />
+          <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
+        </>
+      ) : (
+        <p>Fix the file and press Reload.</p>
+      )}
+    </section>
+  );
+}
+
+function Files({ s, repo, onReload }: { s: app.Settings; repo: string; onReload: () => void }) {
+  const d = s.Config;
+  const rows: { name: string; layer: config.LayerInfo }[] = [{ name: "Global", layer: d.Global }];
+  if (repo) rows.push({ name: "Project", layer: d.Repo });
+  const layerErrors = rows.map((r) => r.layer.Error);
+  return (
+    <section aria-label="Config files" className="settings-files">
+      <h3>Config files</h3>
+      <dl>
+        {rows.map(({ name, layer }) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              <code>{layer.File.Path}</code>
+              {!layer.Error && !layer.File.Version && <span className="muted"> not created</span>}
+              {layer.Error && <p className="error">{layer.Error}</p>}
+            </dd>
+          </div>
+        ))}
+        <div>
+          <dt>App</dt>
+          <dd>
+            <code>{s.AppFile.Path}</code>
+            {s.AppError && <p className="error">{s.AppError}</p>}
+          </dd>
+        </div>
+      </dl>
+      {d.Error && !layerErrors.includes(d.Error) && <p className="error">{d.Error}</p>}
+      <p className="muted">Models, modes and defaults are written to the global file and apply in fibe too, from the next turn and the next run.</p>
+      <button type="button" onClick={onReload}>
+        Reload
+      </button>
+    </section>
+  );
+}
+
+function Defaults({
+  s,
+  cfg,
+  repoPath,
+  saveGlobal,
+  run,
+}: {
+  s: app.Settings;
+  cfg: config.Config;
+  repoPath: string;
+  saveGlobal: (edits: Edit[]) => Promise<boolean>;
+  run: Run;
+}) {
+  const backend = useBackend();
+  const d = s.Config;
+  const profiles = cfg.profiles ?? {};
+  const global = d.Global.Values;
+  const pick = (key: "default_local" | "default_paid", title: string, lane: "free" | "paid") => {
+    const value = global?.[key] ?? "";
+    const options = names(profiles, lane);
+    const overridden = d.Source?.[key] === repoPath;
+    return (
+      <div className="field">
+        <label>
+          {title}{" "}
+          <select value={value} onChange={(e) => void saveGlobal([setKey([key], e.target.value)])}>
+            {(!value || !options.includes(value)) && <option value={value}>{value ? `${value} (missing)` : "Not set"}</option>}
+            {options.map((n) => (
+              <option key={n} value={n}>
+                {label(profiles, n)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {overridden && (
+          <p className="muted">
+            This project sets {cfg[key]} in {repoPath}; that value applies here.
+          </p>
+        )}
+      </div>
+    );
+  };
+  const orch = s.App.Orchestrator;
+  const all = names(profiles);
+  return (
+    <section aria-label="Default models" className="settings-defaults">
+      <h3>Default models</h3>
+      {pick("default_local", "Default local model", "free")}
+      {pick("default_paid", "Default paid model", "paid")}
+      <div className="field">
+        <label>
+          Orchestrator for new chats{" "}
+          <select
+            value={orch}
+            onChange={(e) => {
+              const v = e.target.value;
+              void run(() => backend.settings.SaveApp(s.AppFile.Version, [v ? setKey(["orchestrator"], v) : delKey(["orchestrator"])] as config.Edit[]));
+            }}
+          >
+            <option value="">Default local model ({cfg.default_local || "none"})</option>
+            {orch && !all.includes(orch) && <option value={orch}>{orch} (missing)</option>}
+            {all.map((n) => (
+              <option key={n} value={n}>
+                {label(profiles, n)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="muted">Written to {s.AppFile.Path}</p>
+      </div>
+    </section>
+  );
+}

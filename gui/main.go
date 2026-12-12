@@ -117,6 +117,7 @@ func run() (err error) {
 	appAPI, attachApp := app.NewAppAPI()
 	filesAPI, attachFiles := app.NewFilesAPI()
 	runsAPI, attachRuns := app.NewRunsAPI()
+	settingsAPI, attachSettings := app.NewSettingsAPI()
 	var window *application.WebviewWindow
 	dialogs := &Dialogs{}
 	notes := &Notes{svc: notifications.New()}
@@ -130,6 +131,7 @@ func run() (err error) {
 			application.NewService(appAPI),
 			application.NewService(filesAPI),
 			application.NewService(runsAPI),
+			application.NewService(settingsAPI),
 			application.NewService(&app.DiagramAPI{}),
 			application.NewService(dialogs),
 			application.NewService(notes),
@@ -170,6 +172,7 @@ func run() (err error) {
 	attachApp(core.Store, path, globalDir)
 	attachFiles(core.Store)
 	attachRuns(core.Journal, globalDir)
+	attachSettings(globalDir)
 
 	stop := app.Forward(core.Chat, func(raw json.RawMessage) { wapp.Event.Emit(app.EventChat, raw) })
 	defer stop()

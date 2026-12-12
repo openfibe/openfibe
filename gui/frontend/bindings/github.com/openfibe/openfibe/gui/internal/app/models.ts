@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as config$0 from "../../../internal/core/config/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as store$0 from "../../../internal/core/store/models.js";
 
 /**
@@ -75,4 +78,23 @@ export interface Project {
      */
     "Root": string;
     "Name": string;
+}
+
+/**
+ * Settings — всё, что показывает экран настроек.
+ */
+export interface Settings {
+    "Config": config$0.Description;
+    "App": config$0.AppSettings;
+    "AppFile": config$0.File;
+
+    /**
+     * app.yaml не разбирается
+     */
+    "AppError": string;
+
+    /**
+     * Uses — профиль → где собранный конфиг его называет (пусто — нигде).
+     */
+    "Uses": { [_ in string]?: string[] | null } | null;
 }

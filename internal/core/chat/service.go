@@ -53,6 +53,9 @@ type Options struct {
 	Swarm SwarmEngine
 	// SwarmHistory — история журнала для планировщика прогона, как у fibe do; nil — без неё.
 	SwarmHistory func(repo string, cfg *config.Config) []store.Cell
+	// Orchestrator — профиль оркестратора новых диалогов из настроек приложения;
+	// nil или "" — default_local. Оркестратор режима важнее.
+	Orchestrator func() string
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -301,6 +304,14 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 		slider = last[0].Slider
 	}
 	model := cfg.DefaultLocal
+	if s.opts.Orchestrator != nil {
+		// Профиль из настроек мог исчезнуть из конфига: тогда — default_local.
+		if name := s.opts.Orchestrator(); name != "" {
+			if _, ok := cfg.Profiles[name]; ok {
+				model = name
+			}
+		}
+	}
 	if m, err := cfg.Mode(slider); err == nil && m.Orchestrator != "" {
 		model = m.Orchestrator
 	}

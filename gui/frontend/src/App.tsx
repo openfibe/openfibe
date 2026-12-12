@@ -4,6 +4,7 @@ import { useBackend } from "./api/backend";
 import type { app } from "./api/models";
 import { TabsModel } from "./chat/tabs";
 import { EnvScreen } from "./components/EnvScreen";
+import { SettingsScreen } from "./settings/SettingsScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
@@ -36,7 +37,10 @@ export function App() {
   const model = useMemo(() => new TabsModel(backend), [backend]);
   const tabs = useSyncExternalStore(model.subscribe, model.snapshot);
   const [ws, setWs] = useState<Workspace | null>(null);
-  const [showEnv, setShowEnv] = useState(false);
+  // Центр окна: диалог, экран окружения или настройки.
+  const [screenKind, setScreen] = useState<"chat" | "env" | "settings">("chat");
+  const showEnv = screenKind === "env";
+  const showSettings = screenKind === "settings";
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
@@ -189,8 +193,11 @@ export function App() {
           }
           onSelect={(root) => save({ ...ws, active: root })}
         />
-        <button type="button" aria-pressed={showEnv} onClick={() => setShowEnv(!showEnv)}>
+        <button type="button" aria-pressed={showEnv} onClick={() => setScreen(showEnv ? "chat" : "env")}>
           Environment
+        </button>
+        <button type="button" aria-pressed={showSettings} onClick={() => setScreen(showSettings ? "chat" : "settings")}>
+          Settings
         </button>
         <button
           type="button"
@@ -254,7 +261,9 @@ export function App() {
           </aside>
         )}
         <div className="center">
-          {showEnv || !project ? (
+          {showSettings ? (
+            <SettingsScreen repo={project?.Root ?? ""} />
+          ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
             <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} onOpenRun={openRun} />
@@ -262,7 +271,7 @@ export function App() {
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
-        {project && !showEnv && (pane || (agentsOpen && activeTab?.view)) && (
+        {project && screenKind === "chat" && (pane || (agentsOpen && activeTab?.view)) && (
           <div className="right">
             {pane?.kind === "file" && <Viewer repo={project.Root} at={pane.at} onClose={closePane} onOpenFile={openFile} />}
             {pane?.kind === "diff" && <DiffPane file={pane.file} onOpenFile={openFile} onClose={closePane} />}
