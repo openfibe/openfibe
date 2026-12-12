@@ -10,7 +10,7 @@ import { Composer } from "./Composer";
 
 const MODELS: chat.ModelChoice[] = [
   { Name: "local", Paid: false, Claude: false, Unavailable: "" },
-  { Name: "opus", Paid: true, Claude: true, Unavailable: "Claude cannot lead a chat yet" },
+  { Name: "opus", Paid: true, Claude: true, Unavailable: "claude is not installed or not on PATH" },
   { Name: "payloc", Paid: true, Claude: false, Unavailable: "" },
 ];
 const CEILINGS = { cheap: 1, balanced: 5, quality: 8 };
@@ -93,7 +93,7 @@ test("the model list marks unavailable models and switches the model", async () 
   const { b } = show(view());
   const opus = (await screen.findByRole("option", { name: /opus/ })) as HTMLOptionElement;
   expect(opus.disabled).toBe(true);
-  expect(opus.textContent).toContain("Claude cannot lead a chat yet");
+  expect(opus.textContent).toContain("claude is not installed or not on PATH");
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Model" }), "payloc");
   expect(b.chat.SetModel).toHaveBeenCalledWith("s", "payloc");
 });

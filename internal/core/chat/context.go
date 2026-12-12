@@ -89,6 +89,9 @@ func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile,
 
 // window возвращает окно модели: из профиля, иначе от сервера (удачный ответ запоминается).
 func (s *Service) window(ctx context.Context, p config.Profile) int {
+	if isClaude(p) {
+		return s.claudeWindow(p)
+	}
 	if p.ContextWindow > 0 {
 		return p.ContextWindow
 	}
@@ -154,6 +157,9 @@ func (s *Service) known(ctx context.Context, id string) (window int, paid bool) 
 	paid = p.Lane == config.LanePaid
 	if !ok || p.ContextWindow > 0 {
 		return p.ContextWindow, paid
+	}
+	if isClaude(p) {
+		return s.claudeWindow(p), paid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

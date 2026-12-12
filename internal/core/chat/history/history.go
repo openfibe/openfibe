@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 5 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions
+const SchemaVersion = 6 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -281,6 +281,15 @@ CREATE TABLE ui_state (
 	updated_at TEXT NOT NULL
 );
 ALTER TABLE actions ADD COLUMN tool_id TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE claude_links (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	claude_id TEXT NOT NULL,
+	model TEXT NOT NULL,
+	prompt TEXT NOT NULL,
+	synced INTEGER NOT NULL,
+	updated_at TEXT NOT NULL
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора

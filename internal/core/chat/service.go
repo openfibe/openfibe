@@ -61,6 +61,8 @@ type Options struct {
 	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
 	// в настройках приложения; nil — песочница недоступна.
 	Sandbox func(cfg *config.Config) (sandbox.Env, error)
+	// Claude — программа claude для профилей claude_sub; "" — claude из PATH.
+	Claude string
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -181,6 +183,7 @@ type dialog struct {
 	main       AgentState   // оркестратор; Context считает Open
 	agents     []AgentState // работающие субагенты
 
+	wait *claudeWait           // вызов claude ждёт ответа на карточку
 	run  *turnRun              // текущий цикл; читает только он сам через Approve
 	sets map[string]*tools.Set // по режимам; трогает только цикл
 }

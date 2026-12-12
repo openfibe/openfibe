@@ -170,16 +170,21 @@ func (s *Service) lockQuestion(ctx context.Context, id string, card int64) (*dia
 	if err != nil {
 		return nil, QuestionCard{}, err
 	}
-	// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.
-	p, err := s.openCard(ctx, d, card, history.PendingQuestion)
-	if err == nil && d.cancel != nil {
-		if err = d.waitLoop(ctx, nil); err == nil {
-			p, err = s.openCard(ctx, d, card, history.PendingQuestion)
-		}
-	}
 	var c QuestionCard
-	if err == nil {
-		err = json.Unmarshal(p.Payload, &c)
+	read := func() error {
+		p, err := s.openCard(ctx, d, card, history.PendingQuestion)
+		if err == nil {
+			err = json.Unmarshal(p.Payload, &c)
+		}
+		return err
+	}
+	// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.
+	// Вызов claude, ждущий ответа, — не цикл, который надо дождаться (§6).
+	err = read()
+	if err == nil && d.cancel != nil && !d.waitsFor(c.ToolUseID) {
+		if err = d.waitLoop(ctx, nil); err == nil {
+			err = read()
+		}
 	}
 	if err != nil {
 		d.mu.Unlock()
@@ -211,10 +216,11 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 	if err != nil {
 		return fmt.Errorf("build answer: %w", err)
 	}
-	if _, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, string(raw), false)}); err != nil {
-		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+	saved, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, string(raw), false)})
+	if err != nil {
+		return errors.Join(err, s.failCard(d, c.ToolUseID, err))
 	}
-	s.launch(d, model)
+	s.proceed(d, c.ToolUseID, claudeAnswer{content: string(raw), msg: saved.ID}, model)
 	return nil
 }
 
@@ -228,6 +234,14 @@ func (s *Service) Reject(ctx context.Context, id string, card int64) error {
 	if err := s.resolve(d, card, nil); err != nil {
 		return err
 	}
-	_, err = s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, declinedText, true)})
-	return errors.Join(err, s.finish(d, history.TurnStopped, declinedText))
+	saved, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, declinedText, true)})
+	if err == nil && d.waitsFor(c.ToolUseID) {
+		// Ход кончит цикл claude, сняв процесс.
+		s.proceed(d, c.ToolUseID, claudeAnswer{content: declinedText, isError: true, msg: saved.ID, stop: true}, turnModel{})
+		return nil
+	}
+	if err != nil {
+		return errors.Join(err, s.failCard(d, c.ToolUseID, err))
+	}
+	return s.finish(d, history.TurnStopped, declinedText)
 }

@@ -1,0 +1,369 @@
+package chat_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat"
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+)
+
+// clEnv — диалог, который ведёт поддельный claude.
+type clEnv struct {
+	*chtEnv
+	dir string
+	id  string
+}
+
+func clNew(t *testing.T, script fakeScript, options func(*chat.Options)) *clEnv {
+	t.Helper()
+	dir := t.TempDir()
+	data, _ := json.Marshal(script)
+	if err := os.WriteFile(filepath.Join(dir, "script.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeEnv, dir)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := chtNewStand(t, chtOK)
+	e := chtNew(t, st, func(o *chat.Options) {
+		o.Claude = exe
+		if options != nil {
+			options(o)
+		}
+	})
+	e.load = func(string) (*config.Config, error) {
+		return &config.Config{DefaultLocal: "local", Profiles: map[string]config.Profile{
+			"local":  {Kind: config.KindLocalStand, BaseURL: st.url, Model: "qwen-test"},
+			"opus":   {Kind: config.KindClaudeSub, Model: "opus", Lane: config.LanePaid},
+			"sonnet": {Kind: config.KindClaudeSub, Model: "sonnet", Lane: config.LanePaid},
+		}}, nil
+	}
+	e.restart()
+	c := &clEnv{chtEnv: e, dir: dir}
+	c.id = e.create()
+	e.must(e.svc.SetModel(context.Background(), c.id, "opus"))
+	return c
+}
+
+// runs — запуски claude по журналу подделки.
+func (c *clEnv) runs() []fakeLog {
+	var out []fakeLog
+	for _, l := range fakeReadLog(filepath.Join(c.dir, "log.jsonl")) {
+		if l.Args != nil {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// result — результат вызова id, который получил claude.
+func (c *clEnv) result(id string) (fakeLog, bool) {
+	for _, l := range fakeReadLog(filepath.Join(c.dir, "log.jsonl")) {
+		if l.Call == id {
+			return l, true
+		}
+	}
+	return fakeLog{}, false
+}
+
+func argOf(args []string, name string) (string, bool) {
+	i := slices.Index(args, name)
+	if i < 0 || i+1 >= len(args) {
+		return "", false
+	}
+	return args[i+1], true
+}
+
+func step(text string, calls ...fakeCall) fakeStep { return fakeStep{Text: text, Calls: calls} }
+
+func call(id, name, input string) fakeCall {
+	return fakeCall{ID: id, Name: name, Input: json.RawMessage(input)}
+}
+
+const clQuestion = `{"questions":[{"question":"Colour?","kind":"text"}]}`
+
+// Сценарий «Ход с Claude»: поток, инструменты через MCP, учёт токенов и окна;
+// следующее сообщение продолжает ту же сессию.
+func TestClaudeTurn(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("Reading.", call("t1", "read_file", `{"path":"a.txt"}`)), step("Done.")},
+		{step("More.")},
+	}}, nil)
+	c.write("a.txt", "alpha")
+	c.send(c.id, "hi")
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	runs := c.runs()
+	if len(runs) != 1 {
+		t.Fatalf("запусков %d", len(runs))
+	}
+	args := runs[0].Args
+	for _, want := range [][2]string{{"--model", "opus"}, {"--tools", ""}, {"--setting-sources", ""}, {"--output-format", "stream-json"}, {"--allowedTools", "mcp__fibe__*"}} {
+		if got, ok := argOf(args, want[0]); !ok || got != want[1] {
+			t.Errorf("%s = %q, %v; нужно %q", want[0], got, ok, want[1])
+		}
+	}
+	session, _ := argOf(args, "--session-id")
+	if session == "" || !slices.Contains(args, "--strict-mcp-config") || slices.Contains(args, "--resume") {
+		t.Errorf("аргументы: %q", args)
+	}
+	if runs[0].Stdin != "hi" {
+		t.Errorf("первое сообщение: %q", runs[0].Stdin)
+	}
+	if !slices.Contains(runs[0].Tools, "read_file") || !slices.Contains(runs[0].Tools, "ask_user") || slices.Contains(runs[0].Tools, "attempt_completion") {
+		t.Errorf("инструменты: %q", runs[0].Tools)
+	}
+	if runs[0].Timeout != "604800000/604800000" {
+		t.Errorf("срок вызова: %s", runs[0].Timeout)
+	}
+	if r, ok := c.result("t1"); !ok || !strings.Contains(r.Result, "alpha") || r.IsError {
+		t.Errorf("результат read_file: %+v", r)
+	}
+	tr := c.transcript(c.id)
+	chtContains(t, "история", tr, `"name":"read_file"`, `"tool_use_id":"t1"`, "alpha", "Done.")
+	rvdAbsent(t, "история", tr, "mcp__fibe__", "caller")
+	var replies []history.Message
+	for _, m := range c.open(c.id).Messages {
+		if m.Role == "assistant" {
+			replies = append(replies, m)
+		}
+	}
+	if len(replies) != 2 || replies[0].InputTokens != 23 || replies[0].CachedTokens != 100 || replies[0].OutputTokens != 9 || replies[0].Model != "opus" {
+		t.Errorf("ответы: %+v", replies)
+	}
+	c.wait(c.id, 1, "часть ответа", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventDelta && ev.Delta.Text == "Read"
+	})
+	if u := c.open(c.id).Context; u.Window != 200000 || u.Used == 0 {
+		t.Errorf("контекст: %+v", u)
+	}
+
+	c.send(c.id, "more")
+	if got := c.ended(c.id, 2); got.State != history.TurnDone {
+		t.Fatalf("ход 2: %+v", got)
+	}
+	runs = c.runs()
+	if got, _ := argOf(runs[1].Args, "--resume"); got != session || runs[1].Stdin != "more" || slices.Contains(runs[1].Args, "--session-id") {
+		t.Errorf("второй запуск: %q, %q", runs[1].Args, runs[1].Stdin)
+	}
+}
+
+// Откат того, что знает сессия, — новая сессия с пересказом оставшегося.
+func TestClaudeRevertStartsNewSession(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("w1", "write_file", `{"path":"a.txt","content":"beta"}`)), step("One.")},
+		{step("Two.")},
+		{step("Three.")},
+	}}, nil)
+	c.write("a.txt", "alpha")
+	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
+	rvtTurn(c.chtEnv, c.id, 2, "second", 0)
+	if c.read("a.txt") != "beta" {
+		t.Fatalf("a.txt %q", c.read("a.txt"))
+	}
+	ctx := context.Background()
+	pre, err := c.svc.PreviewRevert(ctx, c.id, rvtUser(c.chtEnv, c.id, 1))
+	c.must(err)
+	_, err = c.svc.Revert(ctx, c.id, rvtUser(c.chtEnv, c.id, 1), history.RevertAll, pre.Files, nil)
+	c.must(err)
+	rvtTurn(c.chtEnv, c.id, 3, "third", 0)
+	runs := c.runs()
+	first, _ := argOf(runs[0].Args, "--session-id")
+	third, ok := argOf(runs[2].Args, "--session-id")
+	if !ok || third == first || slices.Contains(runs[2].Args, "--resume") {
+		t.Fatalf("третий запуск: %q", runs[2].Args)
+	}
+	chtContains(t, "пересказ", runs[2].Stdin, "This conversation started before this session", "first", "One.", "beta", "third")
+	rvdAbsent(t, "пересказ", runs[2].Stdin, "second", "Two.")
+}
+
+// Другая модель — новая сессия с пересказом.
+func TestClaudeModelChangeStartsNewSession(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}}}, nil)
+	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
+	c.must(c.svc.SetModel(context.Background(), c.id, "sonnet"))
+	rvtTurn(c.chtEnv, c.id, 2, "second", 0)
+	runs := c.runs()
+	if m, _ := argOf(runs[1].Args, "--model"); m != "sonnet" || slices.Contains(runs[1].Args, "--resume") {
+		t.Errorf("второй запуск: %q", runs[1].Args)
+	}
+	chtContains(t, "пересказ", runs[1].Stdin, "first", "One.", "second")
+}
+
+// Сценарий «Вопрос ждёт ответа внутри вызова»: процесс тот же, ответ — результат вызова.
+func TestClaudeQuestionAnsweredInCall(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("q1", "ask_user", clQuestion)), step("Blue it is.")},
+	}}, nil)
+	c.send(c.id, "pick")
+	p := c.card(c.id, 1)
+	time.Sleep(100 * time.Millisecond)
+	if st := c.open(c.id); len(st.Pending) != 1 || st.Turns[0].State != history.TurnRunning {
+		t.Fatalf("ожидание: %+v", st)
+	}
+	c.must(c.svc.Answer(context.Background(), c.id, p.ID, []chat.Answer{{Text: "blue"}}))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	if n := len(c.runs()); n != 1 {
+		t.Errorf("запусков %d", n)
+	}
+	if r, ok := c.result("q1"); !ok || !strings.Contains(r.Result, "blue") {
+		t.Errorf("ответ claude: %+v", r)
+	}
+	chtContains(t, "история", c.transcript(c.id), "blue", "Blue it is.")
+}
+
+// Отказ отвечать кончает ход и сессию.
+func TestClaudeQuestionDeclined(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("q1", "ask_user", clQuestion)), step("never")},
+		{step("ok")},
+	}}, nil)
+	c.send(c.id, "pick")
+	p := c.card(c.id, 1)
+	c.must(c.svc.Reject(context.Background(), c.id, p.ID))
+	if got := c.ended(c.id, 1); got.State != history.TurnStopped || got.Reason != "the user declined to answer" {
+		t.Fatalf("ход: %+v", got)
+	}
+	tr := c.transcript(c.id)
+	chtContains(t, "история", tr, "declined to answer")
+	rvdAbsent(t, "история", tr, "never")
+	rvtTurn(c.chtEnv, c.id, 2, "then you", 0)
+	runs := c.runs()
+	if slices.Contains(runs[1].Args, "--resume") {
+		t.Errorf("после отказа сессия продолжена: %q", runs[1].Args)
+	}
+	chtContains(t, "пересказ", runs[1].Stdin, "declined to answer", "then you")
+}
+
+// Закрытие приложения с открытым вопросом: ответ продолжает ход новой сессией.
+func TestClaudeQuestionAfterRestart(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("q1", "ask_user", clQuestion))},
+		{step("Blue it is.")},
+	}}, nil)
+	c.send(c.id, "pick")
+	p := c.card(c.id, 1)
+	c.restart()
+	c.must(c.svc.Answer(context.Background(), c.id, p.ID, []chat.Answer{{Text: "blue"}}))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	runs := c.runs()
+	if len(runs) != 2 || slices.Contains(runs[1].Args, "--resume") {
+		t.Fatalf("запуски: %+v", runs)
+	}
+	chtContains(t, "пересказ", runs[1].Stdin, "pick", "Colour?", "blue", "Continue the work from this point.")
+}
+
+// Карточка команды ждёт решения внутри вызова.
+func TestClaudeCommandDecision(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("c1", "terminal", `{"command":"touch b.txt"}`)), step("ok")},
+	}}, nil)
+	c.send(c.id, "make b")
+	p := c.card(c.id, 1)
+	if p.Kind != history.PendingCommand {
+		t.Fatalf("карточка: %+v", p)
+	}
+	c.must(c.svc.Decide(context.Background(), c.id, p.ID, chat.Decision{Allow: true}))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	if _, err := os.Stat(c.path("b.txt")); err != nil {
+		t.Errorf("команда не исполнена: %v", err)
+	}
+	if n := len(c.runs()); n != 1 {
+		t.Errorf("запусков %d", n)
+	}
+}
+
+// Остановка снимает процесс и сохраняет начатый текст.
+func TestClaudeStop(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "Partial answer", Hang: true}}, {step("ok")}}}, nil)
+	c.send(c.id, "go")
+	c.wait(c.id, 1, "часть ответа", func(ev chat.Event) bool { return ev.Kind == chat.EventDelta })
+	c.must(c.svc.Stop(context.Background(), c.id))
+	if got := c.ended(c.id, 1); got.State != history.TurnStopped {
+		t.Fatalf("ход: %+v", got)
+	}
+	chtContains(t, "история", c.transcript(c.id), "Partial answer")
+	rvtTurn(c.chtEnv, c.id, 2, "again", 0)
+	if slices.Contains(c.runs()[1].Args, "--resume") {
+		t.Error("после остановки сессия продолжена")
+	}
+}
+
+// Сессия пропала: тот же ход начинает новую.
+func TestClaudeLostSession(t *testing.T) {
+	c := clNew(t, fakeScript{NoResume: true, Runs: [][]fakeStep{{step("One.")}, nil, {step("Two.")}}}, nil)
+	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
+	if got := rvtTurn(c.chtEnv, c.id, 2, "second", 0); got.State != history.TurnDone {
+		t.Fatalf("ход 2: %+v", got)
+	}
+	runs := c.runs()
+	if len(runs) != 3 || !slices.Contains(runs[1].Args, "--resume") || slices.Contains(runs[2].Args, "--resume") {
+		t.Fatalf("запуски: %+v", runs)
+	}
+	chtContains(t, "пересказ", runs[2].Stdin, "first", "One.", "second")
+}
+
+func TestClaudeFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		run  []fakeStep
+		want []string
+	}{
+		"exit":  {[]fakeStep{{Exit: 3}}, []string{"claude stopped without a result", "fake claude exits"}},
+		"error": {[]fakeStep{{Error: "boom"}}, []string{"claude: boom"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := clNew(t, fakeScript{Runs: [][]fakeStep{tc.run}}, nil)
+			got := rvtTurn(c.chtEnv, c.id, 1, "go", 0)
+			if got.State != history.TurnFailed {
+				t.Fatalf("ход: %+v", got)
+			}
+			chtContains(t, "причина", got.Reason, tc.want...)
+		})
+	}
+}
+
+func TestClaudeStepLimit(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{
+		step("", call("t1", "read_file", `{"path":"a.txt"}`)),
+		step("", call("t2", "read_file", `{"path":"a.txt"}`)),
+		step("never"),
+	}}}, func(o *chat.Options) { o.MaxSteps = 2 })
+	c.write("a.txt", "alpha")
+	if got := rvtTurn(c.chtEnv, c.id, 1, "go", 0); got.State != history.TurnLimit {
+		t.Fatalf("ход: %+v", got)
+	}
+	rvdAbsent(t, "история", c.transcript(c.id), "never")
+}
+
+// Сценарий «claude не установлен».
+func TestClaudeMissing(t *testing.T) {
+	c := clNew(t, fakeScript{}, func(o *chat.Options) { o.Claude = filepath.Join(t.TempDir(), "claude") })
+	err := c.svc.Send(context.Background(), c.id, "hi")
+	if err == nil || !strings.Contains(err.Error(), chat.ClaudeMissing) {
+		t.Errorf("отправка: %v", err)
+	}
+	models, err := c.svc.Models(context.Background(), c.root)
+	c.must(err)
+	for _, m := range models {
+		if m.Claude && m.Unavailable != chat.ClaudeMissing {
+			t.Errorf("модель %+v", m)
+		}
+	}
+}

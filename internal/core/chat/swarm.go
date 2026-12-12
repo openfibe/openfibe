@@ -246,7 +246,7 @@ func (s *Service) lockRun(ctx context.Context, id string, runID int64) (d *dialo
 	run, err = s.proposed(ctx, d, runID)
 	if err == nil && run.Card != 0 {
 		open, c, err = s.swarmCard(ctx, d, run.Card)
-		if err == nil && open && d.cancel != nil {
+		if err == nil && open && d.cancel != nil && !d.waitsFor(c.ToolUseID) {
 			// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.
 			if err = d.waitLoop(ctx, nil); err == nil {
 				open, c, err = s.swarmCard(ctx, d, run.Card)
@@ -355,10 +355,11 @@ func (s *Service) answerCard(d *dialog, card int64, toolUseID string, answer any
 	if err := s.resolve(d, card, answer); err != nil {
 		return err
 	}
-	if _, err := s.append(d, history.Message{Role: "user", Content: resultContent(toolUseID, text, isError)}); err != nil {
-		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+	saved, err := s.append(d, history.Message{Role: "user", Content: resultContent(toolUseID, text, isError)})
+	if err != nil {
+		return errors.Join(err, s.failCard(d, toolUseID, err))
 	}
-	s.launch(d, model)
+	s.proceed(d, toolUseID, claudeAnswer{content: text, isError: isError, msg: saved.ID}, model)
 	return nil
 }
 

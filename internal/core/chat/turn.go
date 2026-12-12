@@ -63,6 +63,7 @@ type turnRun struct {
 	copy  chan struct{}
 	held  bool  // замок рабочей копии взят этим циклом
 	abort error // ход нельзя продолжать: снимок после действия не записан
+	cl    *claudeRun // запуск claude; nil — ход ведёт локальная модель
 }
 
 // model читает диалог и его профиль модели.
@@ -86,11 +87,18 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if !ok {
 		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
 	}
-	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" {
+	switch {
+	case isClaude(p):
+		// Claude ведёт свой цикл (§6): стенд и его активная модель не нужны.
+		if why := s.claudeMissing(p); why != "" {
+			return turnModel{}, errors.New(why)
+		}
+	case p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "":
 		return turnModel{}, fmt.Errorf("model profile %q cannot run a chat: a local_stand profile with base_url is required", x.Model)
-	}
-	if p, err = s.active(ctx, p); err != nil {
-		return turnModel{}, err
+	default:
+		if p, err = s.active(ctx, p); err != nil {
+			return turnModel{}, err
+		}
 	}
 	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
 	if m.rules, err = repoRules(x.Repo); err != nil {
@@ -261,6 +269,9 @@ func (r *turnRun) loop() (history.TurnState, string) {
 	if err := r.prepareTools(); err != nil {
 		return fail(err)
 	}
+	if isClaude(r.model.profile) {
+		return r.claudeLoop()
+	}
 	for {
 		msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
 		if err != nil {
@@ -317,17 +328,7 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	if err != nil && r.ctx.Err() == nil {
 		return history.TurnFailed, err.Error()
 	}
-	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
-	if len(r.model.skills) > 0 {
-		specs = append(specs, native.InvokeSkillSpec())
-	}
-	if r.model.scout.name != "" {
-		specs = append(specs, exploreSpec)
-	}
-	specs = append(specs, askUserSpec)
-	if r.model.swarm == "" {
-		specs = append(specs, startSwarmSpec)
-	}
+	specs := r.specs()
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
