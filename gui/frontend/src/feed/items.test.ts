@@ -10,7 +10,7 @@ function blocksMsg(id: number, role: string, content: unknown, extra: Partial<hi
 test("tool calls get their results and diffs; reverted messages are hidden", () => {
   const diff: chat.ActionDiff = {
     Action: 1, Message: 2, ToolID: "e1", Tool: "edit_file",
-    Files: [{ Path: "a.go", Added: 2, Removed: 1, Binary: false, Patch: "" }], Unavailable: "",
+    Files: [{ Path: "a.go", Added: 2, Removed: 1, Binary: false, Large: false, Patch: "" }], Unavailable: "",
   };
   const v = fromState(
     tstState("s", {

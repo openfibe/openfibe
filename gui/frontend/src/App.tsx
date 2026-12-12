@@ -13,6 +13,9 @@ import { applyTheme, parseTheme, THEME } from "./theme";
 import { FileTree } from "./files/FileTree";
 import { QuickOpen, SearchPanel } from "./files/Search";
 import { Viewer, type OpenAt } from "./files/Viewer";
+import { ChangesPanel } from "./changes/ChangesPanel";
+import { DiffPane } from "./changes/DiffPane";
+import type { chat } from "./api/models";
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -32,11 +35,19 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
-  const [side, setSide] = useState<"history" | "files" | "search">("history");
+  const [side, setSide] = useState<"history" | "files" | "search" | "changes">("history");
   const [opened, setOpened] = useState<OpenAt | null>(null);
   const [quick, setQuick] = useState(false);
   const nonce = useRef(0);
-  const openFile = (path: string, line?: number) => setOpened({ path, line, nonce: ++nonce.current });
+  const [diff, setDiff] = useState<chat.FileDiff | null>(null);
+  const openFile = (path: string, line?: number) => {
+    setDiff(null);
+    setOpened({ path, line, nonce: ++nonce.current });
+  };
+  const openDiff = (f: chat.FileDiff | null) => {
+    if (f) setOpened(null);
+    setDiff(f);
+  };
 
   useEffect(() => {
     void backend.app
@@ -107,10 +118,11 @@ export function App() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
-  // Файл другого проекта не остаётся открытым.
+  // Файл и диф другого проекта не остаются открытыми.
   const activeRoot = ws?.active ?? "";
   useEffect(() => {
     setOpened(null);
+    setDiff(null);
     setQuick(false);
   }, [activeRoot]);
 
@@ -203,9 +215,9 @@ export function App() {
         {project && (
           <aside className="sidebar">
             <nav className="side-tabs">
-              {(["history", "files", "search"] as const).map((v) => (
+              {(["history", "files", "search", "changes"] as const).map((v) => (
                 <button key={v} type="button" aria-pressed={side === v} onClick={() => setSide(v)}>
-                  {v === "history" ? "History" : v === "files" ? "Files" : "Search"}
+                  {{ history: "History", files: "Files", search: "Search", changes: "Changes" }[v]}
                 </button>
               ))}
             </nav>
@@ -219,6 +231,15 @@ export function App() {
             )}
             {side === "files" && <FileTree key={project.Root} repo={project.Root} onOpen={(p) => openFile(p)} />}
             {side === "search" && <SearchPanel key={project.Root} repo={project.Root} onOpen={openFile} />}
+            {side === "changes" && (
+              <ChangesPanel
+                key={project.Root}
+                repo={project.Root}
+                chat={activeTab?.view?.session.Repo === project.Root ? activeTab.id : null}
+                selected={diff?.Path ?? null}
+                onSelect={openDiff}
+              />
+            )}
           </aside>
         )}
         <div className="center">
@@ -230,9 +251,10 @@ export function App() {
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
-        {project && !showEnv && (opened || (agentsOpen && activeTab?.view)) && (
+        {project && !showEnv && (opened || diff || (agentsOpen && activeTab?.view)) && (
           <div className="right">
             {opened && <Viewer repo={project.Root} at={opened} onClose={() => setOpened(null)} onOpenFile={openFile} />}
+            {!opened && diff && <DiffPane file={diff} onOpenFile={openFile} onClose={() => setDiff(null)} />}
             {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
           </div>
         )}

@@ -6,6 +6,7 @@ export type {
     AgentState,
     Answer,
     ApplyResult,
+    Changes,
     ContextUse,
     Decision,
     FailedPath,

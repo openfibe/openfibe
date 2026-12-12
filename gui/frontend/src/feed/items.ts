@@ -129,7 +129,7 @@ export function editDiff(input: Record<string, unknown>): chat.FileDiff | null {
   const from = lines(input.old_string);
   const to = lines(input.new_string);
   const patch = [`--- a/${path}`, `+++ b/${path}`, "@@", ...from.map((l) => "-" + l), ...to.map((l) => "+" + l)].join("\n") + "\n";
-  return { Path: path, Added: to.length, Removed: from.length, Binary: false, Patch: patch };
+  return { Path: path, Added: to.length, Removed: from.length, Binary: false, Large: false, Patch: patch };
 }
 
 // toolTarget — над чем работает вызов: путь, команда, шаблон.

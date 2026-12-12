@@ -364,3 +364,70 @@ code {
 .diagram-src {
   white-space: pre-wrap;
 }
+/* Изменения: список и диф рядом (add-gui 5.4). */
+.changes-bar {
+  display: flex;
+  gap: 0.25em;
+  align-items: center;
+}
+.changes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.changes-list button {
+  display: flex;
+  width: 100%;
+  gap: 0.5em;
+  justify-content: space-between;
+  text-align: left;
+}
+.changes-list button[aria-current="true"] {
+  background: var(--code-bg);
+}
+.change-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.split {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+  background: var(--code-bg);
+}
+.split-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.split-row > div {
+  display: flex;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.split .n {
+  flex: none;
+  width: 3.5em;
+  padding-right: 0.5em;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+.split .add {
+  background: var(--add-bg);
+  color: var(--add-fg);
+}
+.split .del {
+  background: var(--del-bg);
+  color: var(--del-fg);
+}
+.split .hunk,
+.split .note {
+  color: var(--muted);
+}

@@ -187,3 +187,31 @@ test("files open beside the chat from the tree, the search and the keyboard", as
   await userEvent.click(screen.getByRole("button", { name: "History" }));
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
 });
+
+// desktop-app «Просмотр изменений»: рабочая копия и диалог активной вкладки, диф рядом с диалогом.
+test("changes of the working copy and of the open chat show their diff beside the chat", async () => {
+  const { backend } = await withTabs();
+  const fd = (Path: string) => ({ Path, Added: 1, Removed: 0, Binary: false, Large: false, Patch: `diff --git a/${Path} b/${Path}\n@@ -0,0 +1 @@\n+x\n` });
+  Object.assign(backend.chat, {
+    WorkingChanges: vi.fn(async () => ({ Files: [fd("a.go"), fd("mine.go")], Omitted: 0, Unavailable: "" })),
+    SessionChanges: vi.fn(async () => ({ Files: [fd("a.go")], Omitted: 0, Unavailable: "" })),
+  });
+  Object.assign(backend.files, {
+    Read: vi.fn(async (_root: string, path: string) => ({ Path: path, Size: 2, Binary: false, Truncated: false, Text: "x\n", Version: "1" })),
+  });
+  const { default: userEvent } = await import("@testing-library/user-event");
+
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  await userEvent.click(await screen.findByRole("button", { name: /mine\.go/ }));
+  expect(await screen.findByRole("region", { name: "Diff of mine.go" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: "This chat" }));
+  await waitFor(() => expect(backend.chat.SessionChanges).toHaveBeenCalledWith("s1"));
+  // mine.go диалог не менял — его диф закрылся.
+  await waitFor(() => expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull());
+  await userEvent.click(await screen.findByRole("button", { name: /a\.go/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Open file" }));
+  expect(await screen.findByRole("region", { name: "File a.go" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
+});
