@@ -50,12 +50,23 @@ export function App() {
   const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState(false);
   const nonce = useRef(0);
-  const openFile = (path: string, line?: number) => setPane({ kind: "file", at: { path, line, nonce: ++nonce.current } });
+  // Всё, что показывается в диалоге или в его правой колонке, возвращает к диалогу.
+  const toChat = () => setScreen("chat");
+  const openFile = (path: string, line?: number) => {
+    toChat();
+    setPane({ kind: "file", at: { path, line, nonce: ++nonce.current } });
+  };
   // Диф, ставший не нужным (null), закрывается, только если он и показан.
-  const openDiff = (f: chat.FileDiff | null) => setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
+  const openDiff = (f: chat.FileDiff | null) => {
+    if (f) toChat();
+    setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
+  };
   const closePane = () => setPane(null);
   // Прогон открывается заново на каждый щелчок: show выбирает кандидата снова.
-  const openRun = (id: string, show?: string) => setPane({ kind: "run", id, show, nonce: ++nonce.current });
+  const openRun = (id: string, show?: string) => {
+    toChat();
+    setPane({ kind: "run", id, show, nonce: ++nonce.current });
+  };
 
   useEffect(() => {
     void backend.app
@@ -64,7 +75,10 @@ export function App() {
       .catch(() => setWs({ projects: [], active: "" }));
     void model.restore().catch((err) => setError(String(err)));
     // Щелчок по системному уведомлению открывает вкладку его диалога.
-    const offOpen = backend.onOpenChat((id) => model.open(id));
+    const offOpen = backend.onOpenChat((id) => {
+      setScreen("chat");
+      model.open(id);
+    });
     return () => {
       offOpen();
       model.dispose();
@@ -131,6 +145,7 @@ export function App() {
     if (!project) return;
     try {
       await model.create(project.Root);
+      toChat();
       setHistoryVersion((v) => v + 1);
     } catch (err) {
       setError(String(err));
@@ -155,12 +170,18 @@ export function App() {
         break;
       case "tab": {
         const id = s.index < 0 ? ids[ids.length - 1] : ids[s.index];
-        if (id) model.activate(id);
+        if (id) {
+          toChat();
+          model.activate(id);
+        }
         break;
       }
       case "next":
       case "prev":
-        if (ids.length > 0) model.activate(ids[(at + (s.kind === "next" ? 1 : ids.length - 1) + ids.length) % ids.length]);
+        if (ids.length > 0) {
+          toChat();
+          model.activate(ids[(at + (s.kind === "next" ? 1 : ids.length - 1) + ids.length) % ids.length]);
+        }
         break;
       case "stop":
         if (tabs.active && model.running(tabs.active)) void backend.chat.Stop(tabs.active).catch((err) => setError(String(err)));
@@ -197,7 +218,7 @@ export function App() {
           active={tabs.active}
           running={(id) => model.running(id)}
           onActivate={(id) => {
-            setScreen("chat");
+            toChat();
             model.activate(id);
           }}
           onClose={(id, stop) => void model.close(id, stop).catch((err) => setError(String(err)))}
@@ -256,7 +277,10 @@ export function App() {
               <HistoryPanel
                 repo={project.Root}
                 version={historyVersion + tabs.tabs.length}
-                onOpen={(id) => model.open(id)}
+                onOpen={(id) => {
+                  toChat();
+                  model.open(id);
+                }}
                 onDeleted={(id) => model.forget(id)}
               />
             )}
@@ -277,7 +301,10 @@ export function App() {
                 repo={project.Root}
                 selected={pane?.kind === "run" ? pane.id : null}
                 onOpen={(id) => openRun(id)}
-                onJournal={() => setPane({ kind: "journal" })}
+                onJournal={() => {
+                  toChat();
+                  setPane({ kind: "journal" });
+                }}
               />
             )}
           </aside>

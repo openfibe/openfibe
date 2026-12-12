@@ -45,3 +45,20 @@ test("an idle tab closes without asking", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Close chat a" }));
   expect(onClose).toHaveBeenCalledWith("a", false);
 });
+
+// Ревью 5.10: не влезающие вкладки прокручиваются; активная прокручивается в вид.
+test("the active tab is scrolled into view when it changes", () => {
+  const seen: string[] = [];
+  const was = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    seen.push(this.textContent ?? "");
+  };
+  try {
+    const props = { tabs, running: () => false, onActivate: () => {}, onClose: () => {}, onNew: () => {} };
+    const { rerender } = render(<TabBar {...props} active="a" />);
+    rerender(<TabBar {...props} active="b" />);
+    expect(seen.at(-1)).toContain("chat b");
+  } finally {
+    HTMLElement.prototype.scrollIntoView = was;
+  }
+});

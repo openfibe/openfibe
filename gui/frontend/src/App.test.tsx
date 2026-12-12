@@ -33,7 +33,7 @@ test("open projects come back after a restart", async () => {
 });
 
 // Окно с двумя вкладками проекта /p: s1 работает, s2 нет.
-async function withTabs(over: Record<string, unknown> = {}, first: Record<string, unknown> = {}, runs: Record<string, unknown> = {}) {
+async function withTabs(over: Record<string, unknown> = {}, first: Record<string, unknown> = {}, runs: Record<string, unknown> = {}, chat: Record<string, unknown> = {}) {
   const { tstState, tstTurn, tstSession } = await import("./test/state");
   const states: Record<string, unknown> = {
     s1: tstState("s1", { Session: { ...tstSession("s1", "first", "/p") }, Turns: [tstTurn(1, "running")], ...first }),
@@ -52,6 +52,7 @@ async function withTabs(over: Record<string, unknown> = {}, first: Record<string
       Create: vi.fn().mockResolvedValue({ ID: "s3" }),
       ActionDiffs: vi.fn().mockResolvedValue([]),
       Models: vi.fn().mockResolvedValue([]),
+      ...chat,
     },
     runs,
   });
@@ -296,6 +297,25 @@ test("back to chats, a tab click and find file in the title bar", async () => {
 
   await userEvent.click(screen.getByRole("button", { name: /^Find file/ }));
   expect(screen.getByRole("dialog", { name: "Open file" })).toBeTruthy();
+});
+
+// Ревью 5.10: переход к вкладке с клавиатуры и открытие из истории тоже возвращают к диалогу.
+test("a keyboard tab switch and a history pick leave the settings and environment screens", async () => {
+  const { tstSession } = await import("./test/state");
+  await withTabs({}, {}, {}, { List: vi.fn().mockResolvedValue([tstSession("s1", "first", "/p")]) });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
+  await press("2");
+  expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
+  expect(screen.getByRole("tab", { name: /second/ }).getAttribute("aria-selected")).toBe("true");
+
+  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
+  const history = screen.getByRole("region", { name: "History" });
+  const { within } = await import("@testing-library/react");
+  await userEvent.click(await within(history).findByRole("button", { name: "first" }));
+  expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
 });
 
 // add-gui 5.9: размер шрифта из ui_state и смена темы из настроек — без перезапуска.

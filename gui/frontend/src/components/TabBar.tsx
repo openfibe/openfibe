@@ -1,5 +1,5 @@
 // Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
-import { useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
 
 const STATUS_TEXT: Record<TabStatus, string> = {
@@ -38,14 +38,19 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
   };
   useImperativeHandle(ref, () => ({ requestClose: close }));
   const asked = tabs.find((t) => t.id === asking);
+  // Активная вкладка, ушедшая за край прокручиваемой полосы, прокручивается в вид.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, tabs.length]);
   return (
     <div className="tabbar">
-      <div role="tablist" aria-label="Chats">
+      <div role="tablist" aria-label="Chats" ref={list}>
         {tabs.map((t) => {
           const title = t.view?.session.Title || "New chat";
           const project = t.view ? baseName(t.view.session.Repo) : "";
           return (
-            <div key={t.id} className={`tab status-${t.status}`}>
+            <div key={t.id} className={`tab status-${t.status}${t.id === active ? " active" : ""}`}>
               <button
                 type="button"
                 role="tab"

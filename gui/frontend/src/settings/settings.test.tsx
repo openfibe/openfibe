@@ -503,3 +503,17 @@ test("the section nav lists the shown sections and scrolls to one", async () => 
   await userEvent.click(within(nav).getByRole("button", { name: "Modes" }));
   expect(scroll).toHaveBeenCalledWith({ block: "start" });
 });
+
+test("without a project the section nav has no project section", async () => {
+  const backend = fakeBackend({ settings: { Load: vi.fn().mockResolvedValue(settings()) } });
+  render(
+    <BackendContext.Provider value={backend}>
+      <SettingsScreen repo="" />
+    </BackendContext.Provider>,
+  );
+  await screen.findByRole("region", { name: "Config files" });
+  const nav = screen.getByRole("navigation", { name: "Settings sections" });
+  await waitFor(() => expect(within(nav).getByRole("button", { name: "Modes" })).toBeTruthy());
+  expect(within(nav).queryByRole("button", { name: "Project" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Project" })).toBeNull();
+});

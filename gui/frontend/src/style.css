@@ -1,5 +1,6 @@
 /* Оформление окна по макету, согласованному владельцем (add-gui 5.10, решение 83).
-   Цвета — только переменные темы; шрифты системные: CSP окна не пускает внешние. */
+   Цвета — только переменные темы; шрифты системные: CSP окна не пускает внешние.
+   Размеры текста — в rem от размера шрифта из настроек; 1rem = 13px макета. */
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
@@ -124,17 +125,17 @@ a:hover {
 }
 h2 {
   margin: 0 0 16px;
-  font-size: 20px;
+  font-size: 1.538rem;
   font-weight: 600;
 }
 h3 {
   margin: 0 0 10px;
-  font-size: 15px;
+  font-size: 1.154rem;
   font-weight: 600;
 }
 h4 {
   margin: 0 0 6px;
-  font-size: 13px;
+  font-size: 1rem;
   font-weight: 600;
 }
 p {
@@ -144,7 +145,7 @@ code,
 pre,
 kbd {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 code {
   padding: 1px 4px;
@@ -259,7 +260,7 @@ details > summary {
 }
 .notice {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .empty {
   color: var(--muted-2);
@@ -289,9 +290,9 @@ button.link:hover:not(:disabled) {
   display: inline-block;
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
-  line-height: 18px;
+  line-height: 1.385rem;
 }
 .paid {
   margin-left: 6px;
@@ -326,7 +327,7 @@ button.link:hover:not(:disabled) {
   border-radius: 4px;
   color: var(--muted);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 0.923rem;
   white-space: nowrap;
 }
 /* Радио в переключателе спрятано, но остаётся в порядке фокуса. */
@@ -337,7 +338,11 @@ button.link:hover:not(:disabled) {
   height: 1px;
   margin: 0;
 }
-.segmented label:has(input:checked),
+/* :has — отдельным правилом: WebKit без него отбросил бы и соседние селекторы. */
+.segmented label:has(input:checked) {
+  background: var(--track);
+  color: var(--fg);
+}
 .segmented button[aria-pressed="true"] {
   background: var(--track);
   color: var(--fg);
@@ -348,7 +353,7 @@ button.link:hover:not(:disabled) {
 .segmented .cap {
   margin-left: 4px;
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 0.846rem;
 }
 
 /* ——— Окно ——— */
@@ -364,6 +369,7 @@ button.link:hover:not(:disabled) {
   flex: none;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   height: 44px;
   padding: 0 12px;
   background: var(--bar);
@@ -416,7 +422,10 @@ button.link:hover:not(:disabled) {
   align-items: center;
 }
 .projects > button {
+  max-width: 160px;
+  overflow: hidden;
   color: var(--muted);
+  text-overflow: ellipsis;
 }
 .projects > button:not([aria-pressed]) {
   border-color: transparent;
@@ -433,7 +442,7 @@ button.link:hover:not(:disabled) {
 }
 .projects [role="alert"] {
   color: var(--danger);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 
 /* Вкладки диалогов. */
@@ -445,18 +454,29 @@ button.link:hover:not(:disabled) {
   gap: 2px;
   min-width: 0;
 }
+/* Не влезающие вкладки прокручиваются вбок; активная прокручивается в вид (TabBar). */
 .tabbar [role="tablist"] {
   display: flex;
+  align-self: stretch;
   align-items: flex-end;
   gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  padding-top: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tabbar [role="tablist"]::-webkit-scrollbar {
+  display: none;
+}
+.tab [role="tab"]:focus-visible {
+  outline-offset: -2px;
 }
 .tab {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 auto;
+  flex: none;
   min-width: 70px;
   max-width: 220px;
   height: 34px;
@@ -464,7 +484,7 @@ button.link:hover:not(:disabled) {
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
 }
-.tab:has([aria-selected="true"]) {
+.tab.active {
   background: var(--bg);
   border-color: var(--border);
   margin-bottom: -1px;
@@ -494,7 +514,7 @@ button.link:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 .tab-project {
-  font-size: 11px;
+  font-size: 0.846rem;
 }
 /* Состояние вкладки — точкой; текст остаётся для чтения с экрана. */
 .tab-status {
@@ -506,8 +526,10 @@ button.link:hover:not(:disabled) {
   overflow: hidden;
   border-radius: 50%;
   background: var(--dot);
-  color: transparent;
-  font-size: 0;
+  /* текст за краем точки: виден чтению с экрана, не глазу */
+  text-indent: 100%;
+  white-space: nowrap;
+  font-size: 0.846rem;
 }
 .status-running .tab-status {
   background: var(--accent);
@@ -528,10 +550,11 @@ button.link:hover:not(:disabled) {
   content: "?";
   position: absolute;
   inset: 0;
+  text-indent: 0;
   display: grid;
   place-items: center;
   color: var(--warn);
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
 }
 @keyframes pulse {
@@ -556,7 +579,7 @@ button.link:hover:not(:disabled) {
   opacity: 0;
 }
 .tab:hover > button:not([role="tab"]),
-.tab:has([aria-selected="true"]) > button:not([role="tab"]),
+.tab.active > button:not([role="tab"]),
 .tab > button:not([role="tab"]):focus-visible {
   opacity: 1;
 }
@@ -568,7 +591,7 @@ button.link:hover:not(:disabled) {
   padding: 0;
   border: 0;
   color: var(--muted);
-  font-size: 18px;
+  font-size: 1.385rem;
 }
 .dialog,
 [role="alertdialog"],
@@ -634,7 +657,7 @@ button.link:hover:not(:disabled) {
   padding: 0 4px;
   border: 0;
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -708,12 +731,12 @@ button.link:hover:not(:disabled) {
   padding: 0 5px;
   border: 0;
   color: var(--muted-2);
-  font-size: 11px;
-  display: none;
+  font-size: 0.846rem;
+  opacity: 0;
 }
 .history li:hover > button,
 .history li:focus-within > button {
-  display: inline-block;
+  opacity: 1;
 }
 .history li form {
   flex: 1;
@@ -732,7 +755,7 @@ button.link:hover:not(:disabled) {
 }
 .file-tree,
 .search-panel {
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .tree-row button {
   display: flex;
@@ -744,7 +767,7 @@ button.link:hover:not(:disabled) {
   border-radius: var(--radius);
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
   text-align: left;
 }
 .tree-row.dir > button::before {
@@ -766,7 +789,7 @@ button.link:hover:not(:disabled) {
   margin-top: 8px;
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .search-hit {
   display: block;
@@ -777,7 +800,7 @@ button.link:hover:not(:disabled) {
   border: 0;
   color: var(--fg-3);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
   text-align: left;
   text-overflow: ellipsis;
 }
@@ -810,7 +833,7 @@ button.link:hover:not(:disabled) {
   justify-content: space-between;
   align-items: center;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .changes-list button[aria-current="true"],
 .runs-list button[aria-current="true"] {
@@ -835,7 +858,7 @@ button.link:hover:not(:disabled) {
 }
 .run-meta {
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 0.846rem;
 }
 
 /* ——— Диалог ——— */
@@ -910,7 +933,7 @@ button.link:hover:not(:disabled) {
   padding: 0 6px;
   border: 0;
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 0.846rem;
 }
 .msg.assistant {
   color: var(--fg-soft);
@@ -940,7 +963,7 @@ button.link:hover:not(:disabled) {
 .markdown h2,
 .markdown h3 {
   margin: 16px 0 8px;
-  font-size: 15px;
+  font-size: 1.154rem;
 }
 .markdown blockquote {
   margin: 0 0 10px;
@@ -950,7 +973,7 @@ button.link:hover:not(:disabled) {
 }
 .thinking {
   margin-top: 12px;
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .thinking pre {
   margin-top: 6px;
@@ -960,7 +983,7 @@ button.link:hover:not(:disabled) {
 /* Вызов инструмента — тихая строка с точкой; подробности раскрываются. */
 .tool {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .tool > details > summary {
   display: flex;
@@ -1035,7 +1058,7 @@ button.link:hover:not(:disabled) {
   display: block;
   margin-bottom: 10px;
   color: var(--warn);
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1048,7 +1071,7 @@ button.link:hover:not(:disabled) {
 }
 .card.question legend {
   margin-bottom: 8px;
-  font-size: 14px;
+  font-size: 1.077rem;
   font-weight: 500;
 }
 .card.question .option {
@@ -1088,7 +1111,7 @@ button.link:hover:not(:disabled) {
 .card .actions .left {
   margin-right: auto;
   color: var(--muted-2);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .card.question button[type="submit"],
 .card.permission > button:first-of-type {
@@ -1108,7 +1131,7 @@ button.link:hover:not(:disabled) {
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .card.question.answered p {
   margin: 0;
@@ -1130,7 +1153,7 @@ button.link:hover:not(:disabled) {
 }
 .swarm-card h3 {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: 1rem;
 }
 .swarm-task-edit {
   width: 100%;
@@ -1161,10 +1184,10 @@ button.link:hover:not(:disabled) {
   margin: 0 auto;
   padding: 6px 32px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .revert-outcome {
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 
 /* Поле ввода: текст сверху, управление снизу. */
@@ -1271,7 +1294,7 @@ button.link:hover:not(:disabled) {
   gap: 8px;
   border: 0;
   color: var(--muted-2);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .meter {
   position: relative;
@@ -1295,7 +1318,7 @@ button.link:hover:not(:disabled) {
   background: var(--warn);
 }
 .context-note {
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .context-details {
   position: absolute;
@@ -1363,7 +1386,7 @@ button.link:hover:not(:disabled) {
   padding: 4px 6px;
   border-radius: var(--radius);
   background: var(--hover);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .queued-text {
   flex: 1;
@@ -1373,7 +1396,7 @@ button.link:hover:not(:disabled) {
 }
 .queue button {
   height: 22px;
-  font-size: 11px;
+  font-size: 0.846rem;
 }
 
 /* ——— Правая колонка ——— */
@@ -1402,14 +1425,14 @@ button.link:hover:not(:disabled) {
   min-width: 0;
   overflow: hidden;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .viewer-count {
   color: var(--muted-2);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .viewer-scroll {
   flex: 1;
@@ -1421,10 +1444,10 @@ button.link:hover:not(:disabled) {
   padding: 12px;
 }
 .viewer-body {
-  --code-line: 19px;
+  --code-line: 1.462rem;
   display: flex;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
   line-height: var(--code-line);
 }
 .viewer-body pre,
@@ -1486,7 +1509,7 @@ button.link:hover:not(:disabled) {
   overflow: auto;
   list-style: none;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 
 /* Отрисованный документ. */
@@ -1500,7 +1523,7 @@ button.link:hover:not(:disabled) {
 table.grid {
   border-collapse: collapse;
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .markdown th,
 .markdown td,
@@ -1542,8 +1565,8 @@ table.grid th {
   border-radius: var(--radius);
   background: var(--bg);
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 19px;
+  font-size: 0.923rem;
+  line-height: 1.462rem;
 }
 .diff-head {
   display: flex;
@@ -1663,7 +1686,7 @@ td.probe.compile_error {
   min-height: 0;
   padding: 12px;
   overflow: auto;
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .right > * + .agents {
   flex: 0 1 40%;
@@ -1674,7 +1697,7 @@ td.probe.compile_error {
   display: block;
   margin-bottom: 8px;
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1745,7 +1768,7 @@ td.probe.compile_error {
 .run-agents > summary {
   margin: 0 0 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.923rem;
   font-weight: 600;
 }
 .agent-details {
@@ -1754,7 +1777,7 @@ td.probe.compile_error {
   border-top: 1px solid var(--border);
 }
 .agent-details h3 {
-  font-size: 13px;
+  font-size: 1rem;
 }
 .transcript pre {
   white-space: pre-wrap;
@@ -1795,9 +1818,9 @@ td.probe.compile_error {
   justify-self: start;
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 0.846rem;
   font-weight: 600;
-  line-height: 18px;
+  line-height: 1.385rem;
 }
 .env li.ok > span {
   background: var(--add-bg);
@@ -1810,7 +1833,7 @@ td.probe.compile_error {
 .env li > div {
   grid-column: 2;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.923rem;
 }
 .env li > .fix {
   color: var(--fg-3);
