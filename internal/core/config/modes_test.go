@@ -210,7 +210,7 @@ func TestModesUnknownToOldVersion(t *testing.T) {
 	global := t.TempDir()
 	path := filepath.Join(global, "profiles.yaml")
 	csbxWrite(t, path, modesProfiles+"modes:\n  balanced:\n    candidates: 2\n")
-	cfg, err := readLayer(path)
+	cfg, err := readLayer(path, nil)
 	if err != nil || cfg.Modes.Balanced == nil {
 		t.Fatalf("readLayer: %v %+v", err, cfg)
 	}

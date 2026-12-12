@@ -117,6 +117,12 @@ func GlobalDir() (string, error) {
 // Load загружает profiles.yaml из globalDir, затем переопределяет ключи из repoDir/.fibe/profiles.yaml.
 // Отсутствие одного или обоих файлов не считается ошибкой — возвращается пустая конфигурация.
 func Load(globalDir, repoDir string) (*Config, error) {
+	return load(globalDir, repoDir, nil)
+}
+
+// load — Load, где содержимое слоя с путём из override берётся оттуда, а не с
+// диска: так запись проверяет новый файл до того, как его записать.
+func load(globalDir, repoDir string, override map[string][]byte) (*Config, error) {
 	merged := &Config{
 		Profiles: make(map[string]Profile),
 	}
@@ -137,7 +143,7 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		repoPath = filepath.Join(repoDir, ".fibe", "profiles.yaml")
 	}
 	for _, p := range paths {
-		layer, err := readLayer(p)
+		layer, err := readLayer(p, override)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -200,10 +206,13 @@ func repoExecFields(layer *Config) []string {
 	return fields
 }
 
-func readLayer(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+func readLayer(path string, override map[string][]byte) (*Config, error) {
+	data, ok := override[path]
+	if !ok {
+		var err error
+		if data, err = os.ReadFile(path); err != nil {
+			return nil, err
+		}
 	}
 	// Ключи modes — до разбора в структуру: ошибка называет режим и поле.
 	if err := checkModeKeys(data); err != nil {
