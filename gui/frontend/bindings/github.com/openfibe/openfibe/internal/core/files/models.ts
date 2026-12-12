@@ -54,6 +54,14 @@ export interface Entry {
 }
 
 /**
+ * ImageData — картинка проекта для документа.
+ */
+export interface ImageData {
+    "Mime": string;
+    "Data": string | null;
+}
+
+/**
  * Kind — вид строки дерева.
  */
 export enum Kind {

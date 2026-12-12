@@ -351,3 +351,25 @@ func TestProjectInsideRepo(t *testing.T) {
 		t.Fatalf("соседний файл копии: %v", err)
 	}
 }
+
+// Картинка проекта для документа: известный тип, не больше предела, не снаружи.
+func TestImage(t *testing.T) {
+	png := "\x89PNG\r\n\x1a\n\x00"
+	root := flsRepo(t, map[string]string{"docs/a.png": png, "b.SVG": "<svg/>", "c.txt": "x", "d.png": strings.Repeat("x", files.MaxImage+1)})
+	img, err := files.Image(root, "docs/a.png")
+	if err != nil || img.Mime != "image/png" || string(img.Data) != png {
+		t.Fatalf("png: %+v, %v", img, err)
+	}
+	if img, err := files.Image(root, "b.SVG"); err != nil || img.Mime != "image/svg+xml" {
+		t.Fatalf("svg: %+v, %v", img, err)
+	}
+	if _, err := files.Image(root, "c.txt"); err == nil || !strings.Contains(err.Error(), "not an image") {
+		t.Fatalf("текст: %v", err)
+	}
+	if _, err := files.Image(root, "d.png"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("большая: %v", err)
+	}
+	if _, err := files.Image(root, "../x.png"); !errors.Is(err, files.ErrOutside) {
+		t.Fatalf("снаружи: %v", err)
+	}
+}

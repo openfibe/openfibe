@@ -248,3 +248,42 @@ test("paths and sizes are shown the short way", () => {
   expect(formatSize(1536)).toBe("1.5 KiB");
   expect(formatSize(5 * 1024 * 1024)).toBe("5.0 MiB");
 });
+
+// Markdown показывается отрисованным, с переключателем на исходный текст.
+test("markdown is rendered with a switch to its source", async () => {
+  const onOpenFile = vi.fn();
+  const backend = fakeBackend();
+  Object.assign(backend.files, {
+    Read: vi.fn(async () => file("# Title\n\n[next](next.md)\n", "1", { Path: "docs/a.md" })),
+    Version: vi.fn(async () => "1"),
+  });
+  render(
+    <BackendContext.Provider value={backend}>
+      <Viewer repo="/p" at={{ path: "docs/a.md", nonce: 1 }} onClose={() => {}} onOpenFile={onOpenFile} />
+    </BackendContext.Provider>,
+  );
+  expect(await screen.findByRole("heading", { name: "Title" })).toBeTruthy();
+  expect(screen.queryByLabelText("Line numbers")).toBeNull();
+  fireEvent.click(screen.getByText("next"));
+  expect(onOpenFile).toHaveBeenCalledWith("docs/next.md", undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  expect(screen.getByLabelText("Line numbers").textContent).toBe("1\n2\n3");
+  expect(screen.queryByRole("heading", { name: "Title" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Rendered" }));
+  expect(screen.getByRole("heading", { name: "Title" })).toBeTruthy();
+});
+
+test("a link to a line of a document opens its source at that line", async () => {
+  const backend = fakeBackend();
+  Object.assign(backend.files, {
+    Read: vi.fn(async () => file("# T\n\nx\n", "1", { Path: "a.md" })),
+    Version: vi.fn(async () => "1"),
+  });
+  render(
+    <BackendContext.Provider value={backend}>
+      <Viewer repo="/p" at={{ path: "a.md", line: 3, nonce: 1 }} onClose={() => {}} />
+    </BackendContext.Provider>,
+  );
+  await waitFor(() => expect(band()).toBe("3"));
+  expect(screen.getByRole("button", { name: "Source" }).getAttribute("aria-pressed")).toBe("true");
+});

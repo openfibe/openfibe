@@ -3,10 +3,12 @@
 
 import * as AppAPI from "./appapi.js";
 import * as ChatAPI from "./chatapi.js";
+import * as DiagramAPI from "./diagramapi.js";
 import * as FilesAPI from "./filesapi.js";
 export {
     AppAPI,
     ChatAPI,
+    DiagramAPI,
     FilesAPI
 };
 

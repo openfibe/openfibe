@@ -330,3 +330,37 @@ code {
   background: Highlight;
   color: HighlightText;
 }
+/* Отрисованный документ. */
+.markdown.doc {
+  padding: 8px 16px;
+  line-height: 1.5;
+}
+.markdown.doc img {
+  max-width: 100%;
+}
+.markdown.doc table {
+  border-collapse: collapse;
+}
+.markdown.doc th,
+.markdown.doc td {
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+}
+.markdown.doc li.task {
+  list-style: none;
+}
+.markdown.doc .shiki {
+  padding: 8px;
+  overflow: auto;
+}
+.diagram {
+  overflow: auto;
+  margin: 8px 0;
+}
+.diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+.diagram-src {
+  white-space: pre-wrap;
+}

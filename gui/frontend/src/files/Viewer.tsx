@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { files } from "../api/models";
 import { isMac, modKey } from "../shortcuts";
+import { MarkdownDoc } from "./MarkdownDoc";
 
 // OpenAt — что открыть: путь и строка; nonce меняется при каждом открытии,
 // чтобы повторная ссылка на ту же строку снова к ней вела.
@@ -46,9 +47,24 @@ async function load(read: () => Promise<files.Content>, path: string): Promise<L
   return { content, html };
 }
 
-export function Viewer({ repo, at, onClose }: { repo: string; at: OpenAt; onClose: () => void }) {
+// isMarkdown — файл показывается отрисованным документом.
+export const isMarkdown = (path: string) => /\.(md|markdown|mdown|mkd)$/i.test(path);
+
+export function Viewer({
+  repo,
+  at,
+  onClose,
+  onOpenFile,
+}: {
+  repo: string;
+  at: OpenAt;
+  onClose: () => void;
+  onOpenFile?: (path: string, line?: number) => void;
+}) {
   const backend = useBackend();
   const rel = toRel(repo, at.path);
+  const [source, setSource] = useState(false);
+  const rendered = isMarkdown(rel) && !source;
   const [doc, setDoc] = useState<Loaded | null>(null);
   const [error, setError] = useState(""); // чтение файла: опрос его сбрасывает
   const [editorError, setEditorError] = useState(""); // внешний редактор: до следующей попытки
@@ -81,8 +97,10 @@ export function Viewer({ repo, at, onClose }: { repo: string; at: OpenAt; onClos
     };
   }, [backend, repo, rel]);
 
+  // Ссылка на строку документа открывает его исходный текст: метка строки — там.
   useEffect(() => {
     setLine(at.line ?? 0);
+    setSource(Boolean(at.line));
   }, [at.nonce, at.line]);
 
   // Опрос версии: изменился — перечитать, сохранив прокрутку.
@@ -175,7 +193,17 @@ export function Viewer({ repo, at, onClose }: { repo: string; at: OpenAt; onClos
         <span className="viewer-path" title={rel}>
           {rel}
         </span>
-        {c && !c.Binary && (
+        {c && !c.Binary && isMarkdown(rel) && (
+          <span className="segmented">
+            <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>
+              Rendered
+            </button>
+            <button type="button" aria-pressed={source} onClick={() => setSource(true)}>
+              Source
+            </button>
+          </span>
+        )}
+        {c && !c.Binary && !rendered && (
           <>
             <input
               ref={findField}
@@ -220,7 +248,8 @@ export function Viewer({ repo, at, onClose }: { repo: string; at: OpenAt; onClos
       )}
       <div className="viewer-scroll" data-testid="viewer-scroll" ref={box} tabIndex={-1}>
         {c?.Binary && <p className="empty">Binary file, {formatSize(c.Size)}</p>}
-        {c && !c.Binary && (
+        {c && !c.Binary && rendered && <MarkdownDoc repo={repo} path={rel} text={c.Text} onOpenFile={onOpenFile} />}
+        {c && !c.Binary && !rendered && (
           <div className="viewer-body">
             <pre className="gutter" aria-label="Line numbers">
               {lines.map((_, i) => i + 1).join("\n")}

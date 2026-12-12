@@ -128,6 +128,7 @@ func run() (err error) {
 			application.NewService(chatAPI),
 			application.NewService(appAPI),
 			application.NewService(filesAPI),
+			application.NewService(&app.DiagramAPI{}),
 			application.NewService(dialogs),
 			application.NewService(notes),
 		},

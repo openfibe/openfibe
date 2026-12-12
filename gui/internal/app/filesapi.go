@@ -44,6 +44,9 @@ func (a *FilesAPI) Grep(ctx context.Context, root, query string, caseSensitive b
 	return files.Grep(ctx, root, query, caseSensitive)
 }
 
+// Image — картинка проекта для отрисованного документа.
+func (a *FilesAPI) Image(root, rel string) (files.ImageData, error) { return files.Image(root, rel) }
+
 // OpenInEditor открывает файл проекта во внешнем редакторе пользователя.
 func (a *FilesAPI) OpenInEditor(ctx context.Context, root, rel string) error {
 	p, err := files.Path(root, rel)

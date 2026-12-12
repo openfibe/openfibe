@@ -353,6 +353,48 @@ func Grep(ctx context.Context, root, query string, caseSensitive bool) (Matches,
 	return out, nil
 }
 
+// MaxImage — предел картинки, которую документ показывает из проекта.
+const MaxImage = 10 << 20
+
+// imageTypes — картинки, которые показывает документ, по расширению.
+var imageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".ico": "image/x-icon", ".avif": "image/avif",
+}
+
+// ImageData — картинка проекта для документа.
+type ImageData struct {
+	Mime string
+	Data []byte
+}
+
+// Image — картинка rel проекта root для отрисованного Markdown.
+func Image(root, rel string) (ImageData, error) {
+	mime, ok := imageTypes[strings.ToLower(filepath.Ext(rel))]
+	if !ok {
+		return ImageData{}, fmt.Errorf("image %s: not an image", rel)
+	}
+	_, _, real, err := resolve(root, rel)
+	if err != nil {
+		return ImageData{}, fmt.Errorf("image %s: %w", rel, err)
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return ImageData{}, fmt.Errorf("image %s: %w", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return ImageData{}, fmt.Errorf("image %s: not a regular file", rel)
+	}
+	if info.Size() > MaxImage {
+		return ImageData{}, fmt.Errorf("image %s: larger than %d MiB", rel, MaxImage>>20)
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return ImageData{}, fmt.Errorf("image %s: %w", rel, err)
+	}
+	return ImageData{Mime: mime, Data: data}, nil
+}
+
 // Path — настоящий путь файла или каталога rel внутри root (для внешнего редактора);
 // путь наружу — ErrOutside.
 func Path(root, rel string) (string, error) {

@@ -6,7 +6,7 @@
 #
 # Фронтенд: типы, vitest, сборка в frontend/dist (её встраивает main.go).
 # Привязки frontend/bindings генерируются заново и обязаны совпасть с
-# закоммиченными. Go: vet, test, сборка приложения. Корень: собирается без cgo,
+# закоммиченными, уведомления о лицензиях — тоже. Go: vet, test, сборка приложения. Корень: собирается без cgo,
 # и Wails в его go.mod не попал.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -33,6 +33,13 @@ fi
 unformatted=$(gofmt -l $(go list -f "{{.Dir}}" ./...))
 if [ -n "$unformatted" ]; then
 	echo "check-gui: run gofmt on: $unformatted" >&2
+	exit 1
+fi
+# Уведомления о лицензиях приложения пересобираются и обязаны совпасть с закоммиченными.
+node "$root/scripts/third-party-notices-gui.mjs"
+if ! git diff --quiet -- THIRD_PARTY_NOTICES.md third_party || [ -n "$(git ls-files --others --exclude-standard -- THIRD_PARTY_NOTICES.md third_party)" ]; then
+	git status --short -- THIRD_PARTY_NOTICES.md third_party >&2
+	echo "check-gui: gui/THIRD_PARTY_NOTICES.md or gui/third_party differ from the dependencies: commit the regenerated notices" >&2
 	exit 1
 fi
 go vet ./...

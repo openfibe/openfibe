@@ -19,6 +19,13 @@ export function Grep(root: string, query: string, caseSensitive: boolean): $Canc
     return $Call.ByID(1937031994, root, query, caseSensitive);
 }
 
+/**
+ * Image — картинка проекта для отрисованного документа.
+ */
+export function Image(root: string, rel: string): $CancellablePromise<files$0.ImageData> {
+    return $Call.ByID(2753446431, root, rel);
+}
+
 export function List(root: string, dir: string, ignored: boolean): $CancellablePromise<files$0.Listing> {
     return $Call.ByID(3322454470, root, dir, ignored);
 }

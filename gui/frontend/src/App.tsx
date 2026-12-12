@@ -232,7 +232,7 @@ export function App() {
         </div>
         {project && !showEnv && (opened || (agentsOpen && activeTab?.view)) && (
           <div className="right">
-            {opened && <Viewer repo={project.Root} at={opened} onClose={() => setOpened(null)} />}
+            {opened && <Viewer repo={project.Root} at={opened} onClose={() => setOpened(null)} onOpenFile={openFile} />}
             {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
           </div>
         )}

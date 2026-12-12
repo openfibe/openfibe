@@ -8,6 +8,7 @@ export {
 export type {
     Content,
     Entry,
+    ImageData,
     Listing,
     Match,
     Matches
