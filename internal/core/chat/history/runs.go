@@ -1,0 +1,191 @@
+package history
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// RunState — состояние прогона роя из диалога (add-gui, design §8.1).
+type RunState string
+
+const (
+	RunProposed    RunState = "proposed"    // ждёт подтверждения
+	RunRejected    RunState = "rejected"    // отклонён, прогона нет
+	RunQueued      RunState = "queued"      // подтверждён, ждёт очереди
+	RunRunning     RunState = "running"     // идёт
+	RunFinished    RunState = "finished"    // есть отчёт; Status — его статус
+	RunFailed      RunState = "failed"      // отказ до отчёта; Error — причина
+	RunInterrupted RunState = "interrupted" // остановлен или оборван вместе с приложением
+)
+
+// Run — прогон роя, предложенный в диалоге.
+type Run struct {
+	ID        int64
+	SessionID string
+	Card      int64 // карточка swarm оркестратора; 0 — предложен кнопкой
+	Task      string
+	Reason    string
+	Slider    string
+	Base      string   // коммит, с которого пойдёт рой
+	Dirty     []string // незакоммиченные файлы на момент предложения
+	State     RunState
+	TaskID    string // идентификатор прогона fibe (.fibe/runs/<TaskID>)
+	Status    string // статус отчёта
+	RunDir    string
+	Error     string
+	PaidCalls int
+	Noted     bool // итог передан оркестратору
+	CreatedAt time.Time
+	QueuedAt  time.Time // подтверждение: порядок очереди
+	StartedAt time.Time
+	EndedAt   time.Time
+}
+
+func validRunState(s RunState) bool {
+	switch s {
+	case RunProposed, RunRejected, RunQueued, RunRunning, RunFinished, RunFailed, RunInterrupted:
+		return true
+	}
+	return false
+}
+
+// AddRun записывает прогон в состоянии proposed.
+func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
+	r.State = RunProposed
+	r.CreatedAt = s.stamp()
+	err := s.tx(ctx, "add swarm run", func(tx *sql.Tx) error {
+		if err := exists(ctx, tx, sessionExists, r.SessionID); err != nil {
+			return err
+		}
+		dirty, err := json.Marshal(nonNil(r.Dirty))
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, task, reason, slider, base, dirty, state,
+			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at)
+			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','')`,
+			r.SessionID, r.Card, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt))
+		if err != nil {
+			return err
+		}
+		r.ID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	return r, nil
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+const runColumns = `id, session_id, card, task, reason, slider, base, dirty, state, task_id, status, run_dir,
+	error, paid_calls, noted, created_at, queued_at, started_at, ended_at`
+
+func scanRun(scan func(...any) error) (Run, error) {
+	var r Run
+	var dirty, created, queued, started, ended string
+	err := scan(&r.ID, &r.SessionID, &r.Card, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
+		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := json.Unmarshal([]byte(dirty), &r.Dirty); err != nil {
+		return Run{}, fmt.Errorf("run %d: dirty files: %w", r.ID, err)
+	}
+	if r.CreatedAt, err = parseTime(created); err != nil {
+		return Run{}, err
+	}
+	if r.QueuedAt, err = parseOptionalTime(queued); err != nil {
+		return Run{}, err
+	}
+	if r.StartedAt, err = parseOptionalTime(started); err != nil {
+		return Run{}, err
+	}
+	r.EndedAt, err = parseOptionalTime(ended)
+	return r, err
+}
+
+func parseOptionalTime(v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	return parseTime(v)
+}
+
+func formatOptionalTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return formatTime(t)
+}
+
+// Runs возвращает прогоны диалога по порядку.
+func (s *Store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
+	return collect(ctx, s.db, "read swarm runs", scanRun,
+		"SELECT "+runColumns+" FROM runs WHERE session_id = ? ORDER BY id", sessionID)
+}
+
+// GetRun возвращает прогон диалога; чужой или несуществующий — ErrNotFound.
+func (s *Store) GetRun(ctx context.Context, sessionID string, id int64) (Run, error) {
+	r, err := scanRun(s.db.QueryRowContext(ctx, "SELECT "+runColumns+" FROM runs WHERE session_id = ? AND id = ?", sessionID, id).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, fmt.Errorf("read swarm run %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Run{}, fmt.Errorf("read swarm run %d: %w", id, err)
+	}
+	return r, nil
+}
+
+// QueuedRuns — подтверждённые прогоны всех диалогов в порядке подтверждения
+// (очередь приложения одна: стенд держит один рой).
+func (s *Store) QueuedRuns(ctx context.Context) ([]Run, error) {
+	return collect(ctx, s.db, "read queued swarm runs", scanRun,
+		"SELECT "+runColumns+" FROM runs WHERE state = 'queued' ORDER BY queued_at, id")
+}
+
+// UpdateRun записывает изменяемые поля прогона: всё, кроме диалога, причины и
+// времени создания; карточку — только первую (прогон пишется раньше неё).
+func (s *Store) UpdateRun(ctx context.Context, r Run) error {
+	if !validRunState(r.State) {
+		return fmt.Errorf("update swarm run %d: unknown state %q", r.ID, r.State)
+	}
+	dirty, err := json.Marshal(nonNil(r.Dirty))
+	if err != nil {
+		return err
+	}
+	return s.tx(ctx, "update swarm run", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
+			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?
+			WHERE id = ? AND session_id = ?`,
+			r.Card, r.Task, r.Slider, r.Base, string(dirty), r.State, r.TaskID, r.Status, r.RunDir, r.Error, r.PaidCalls, r.Noted,
+			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt), r.ID, r.SessionID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, fmt.Errorf("swarm run %d: %w", r.ID, ErrNotFound))
+		}
+		return touch(ctx, tx, r.SessionID, s.stamp())
+	})
+}
+
+// recoverRuns: подтверждённый, но не начатый прогон снова ждёт подтверждения,
+// идущий становится прерванным — после запуска приложения ни один не идёт сам.
+func recoverRuns(ctx context.Context, tx *sql.Tx, at string) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE runs SET state = 'proposed', queued_at = '' WHERE state = 'queued'"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE runs SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at)
+	return err
+}

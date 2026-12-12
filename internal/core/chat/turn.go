@@ -46,6 +46,7 @@ type turnModel struct {
 	skills  []executor.SkillRef
 	rules   string // AGENTS.md
 	scout   scout  // кому поручать поиск
+	swarm   string // почему рой не предложить; "" — start_swarm объявлен
 }
 
 // turnRun — один запуск цикла хода.
@@ -105,6 +106,10 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
 	}
 	m.scout = scoutOf(cfg)
+	m.swarm = "start_swarm is not available in Plan mode: the user has to switch the chat to Build"
+	if m.mode != ModePlan {
+		m.swarm = s.swarmUnavailable(ctx, x.Repo)
+	}
 	m.window = s.window(ctx, p)
 	return m, nil
 }
@@ -119,6 +124,15 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 	if note != "" {
 		msgs = slices.Clone(msgs)
 		msgs[0] = withText(msgs[0], note)
+	}
+	// Итоги прогонов, которых оркестратор ещё не видел, — к первому сообщению хода.
+	results, due, err := s.swarmNote(ctx, d)
+	if err != nil {
+		return err
+	}
+	if results != "" {
+		msgs = slices.Clone(msgs)
+		msgs[0] = withText(msgs[0], results)
 	}
 	turn, err := s.opts.Store.StartTurn(ctx, d.id)
 	if err != nil {
@@ -139,6 +153,9 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		if _, err := s.append(d, history.Message{Role: "user", Content: content}); err != nil {
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
+	}
+	if err := s.markNoted(ctx, d, due); err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1]), StartedAt: turn.StartedAt}
 	// Первое сообщение даёт диалогу название, а каждое — место в списке.
@@ -308,6 +325,9 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		specs = append(specs, exploreSpec)
 	}
 	specs = append(specs, askUserSpec)
+	if r.model.swarm == "" {
+		specs = append(specs, startSwarmSpec)
+	}
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
 		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
@@ -410,6 +430,11 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 	switch c.Name {
 	case "ask_user":
 		if err := r.question(c); err != nil {
+			return tools.Result{Content: err.Error(), IsError: true}, false
+		}
+		return tools.Result{}, true
+	case "start_swarm":
+		if err := r.startSwarm(c); err != nil {
 			return tools.Result{Content: err.Error(), IsError: true}, false
 		}
 		return tools.Result{}, true

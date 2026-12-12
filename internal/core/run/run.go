@@ -101,10 +101,12 @@ type RunSpec struct {
 	Plan *planner.Saved
 	// Skills — имена --skill по порядку; SkillRoots — корни поиска скиллов
 	// (nil — скиллы не ищутся, design add-skills-loader §3).
-	Skills           []string
-	SkillRoots       []skills.Root
-	ForceProbes      bool
-	KeepProbes       *bool
+	Skills      []string
+	SkillRoots  []skills.Root
+	ForceProbes bool
+	KeepProbes  *bool
+	// mode — действующие параметры режима; заполняет RunTask.
+	mode             config.Mode
 	IsolatedSnapshot bool
 	AgentTimeout     time.Duration
 	GateTimeout      time.Duration
@@ -133,16 +135,19 @@ type RunReport struct {
 	// EntryMode — вход продукта: "do" для fibe do; у fibe run поле отсутствует (omitempty).
 	EntryMode string `json:"entry_mode,omitempty"`
 	// PlanPaidCalls — вызовы планировщика до прогона (fibe do); у fibe run поле отсутствует.
-	PlanPaidCalls  int                `json:"plan_paid_calls,omitempty"`
-	StartedAt      time.Time          `json:"started_at,omitempty"`
-	TaskClass      string             `json:"task_class,omitempty"`
-	Status         Status             `json:"status"`
-	Branch         string             `json:"branch,omitempty"`
-	BranchCommits  int                `json:"branch_commits,omitempty"`
-	BaseSHA        string             `json:"base_sha,omitempty"`
-	FrozenSHA      string             `json:"frozen_sha,omitempty"`
-	Slider         Slider             `json:"slider"`
-	MaxPaidCalls   int                `json:"max_paid_calls"`
+	PlanPaidCalls int       `json:"plan_paid_calls,omitempty"`
+	StartedAt     time.Time `json:"started_at,omitempty"`
+	TaskClass     string    `json:"task_class,omitempty"`
+	Status        Status    `json:"status"`
+	Branch        string    `json:"branch,omitempty"`
+	BranchCommits int       `json:"branch_commits,omitempty"`
+	BaseSHA       string    `json:"base_sha,omitempty"`
+	FrozenSHA     string    `json:"frozen_sha,omitempty"`
+	Slider        Slider    `json:"slider"`
+	MaxPaidCalls  int       `json:"max_paid_calls"`
+	// Mode — действующие параметры режима (spec run-modes «Действующие
+	// параметры видны в результатах»); в отчётах до add-gui поля нет.
+	Mode           *config.Mode       `json:"mode,omitempty"`
 	GateMode       gate.Mode          `json:"gate_mode"`
 	GateCmd        string             `json:"gate_cmd"`
 	GateTimeoutSec float64            `json:"gate_timeout_sec"`
@@ -277,23 +282,28 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.GateCmd == "" {
 		spec.GateCmd = "go build ./... && go vet ./... && go test -count=1 ./..."
 	}
+	// Число кандидатов, потолок и зонды — из режима (add-gui, design §9);
+	// флаги -n и --probes сильнее режима.
+	mode, err := spec.Config.Mode(string(spec.Slider))
+	if err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
 	if spec.N <= 0 {
-		if spec.Slider == SliderCheap {
-			spec.N = 2
-		} else {
-			spec.N = 3
-		}
+		spec.N = mode.Candidates
 	}
+	mode.Candidates = spec.N
 	if spec.MaxPaidCalls <= 0 {
-		switch spec.Slider {
-		case SliderCheap:
-			spec.MaxPaidCalls = 0 // платные вызовы запрещены
-		case SliderQuality:
-			spec.MaxPaidCalls = 7
-		default:
-			spec.MaxPaidCalls = 4
-		}
+		// Потолок fibe run — потолок режима без планировщика; у cheap — 0,
+		// платные вызовы запрещены.
+		spec.MaxPaidCalls = mode.RunCeiling()
 	}
+	if mode.Probes == config.ProbesAlways {
+		spec.ForceProbes = true
+	}
+	if spec.ForceProbes && spec.Slider != SliderCheap {
+		mode.Probes = config.ProbesAlways
+	}
+	spec.mode = mode
 	spec.GateTimeout = ResolveGateTimeout(spec.GateTimeout, spec.Config)
 	if spec.AgentTimeout <= 0 {
 		spec.AgentTimeout = 20 * time.Minute
@@ -445,6 +455,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		BaseSHA:        baseSHA,
 		FrozenSHA:      frozenSHA,
 		MaxPaidCalls:   spec.MaxPaidCalls,
+		Mode:           &spec.mode,
 	}
 	if spec.Sandbox != nil {
 		info := spec.Sandbox.Info()
@@ -491,6 +502,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				GateTimeout:  spec.GateTimeout,
 				AgentTimeout: spec.AgentTimeout,
 				Sandbox:      spec.Sandbox,
+				OnProgress:   attemptProgress(em, i+1),
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
@@ -587,6 +599,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		Sandbox:          spec.Sandbox,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
+		OnProgress:       em.progress(RoleCandidate),
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
@@ -728,8 +741,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
 		seedPatch, feedback := buildRepairInput(local, verdict)
 		em.start(StageRepair)
+		repairBase := swarmOpts
+		repairBase.OnProgress = em.progress(RoleRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
-			Base:      swarmOpts,
+			Base:      repairBase,
 			SeedPatch: seedPatch,
 			Feedback:  feedback,
 		})
@@ -795,8 +810,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		} else if report.PaidCalls < spec.MaxPaidCalls {
 			_, feedback := buildRepairInput(candidates, verdict)
 			em.start(StageEscalate)
+			escBase := swarmOpts
+			escBase.OnProgress = em.progress(RoleEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
-				Base:        swarmOpts,
+				Base:        escBase,
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
@@ -946,7 +963,17 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	cfg := opts.Config
 	// claude нужен, только пока локальный профиль не на встроенном исполнителе;
 	// пустой Executor — это cli.
-	native := cfg != nil && cfg.Profiles[cfg.DefaultLocal].Executor == config.ExecutorNative
+	// Локальный профиль — режима, который проверяется: cheap с --cheap,
+	// иначе balanced (spec run-modes «Диагностика cheap»).
+	slider := SliderBalanced
+	if opts.Cheap {
+		slider = SliderCheap
+	}
+	localName := ""
+	if m, err := cfg.Mode(string(slider)); err == nil && cfg != nil {
+		localName = m.Local
+	}
+	native := cfg != nil && cfg.Profiles[localName].Executor == config.ExecutorNative
 	for _, bin := range []string{"git", "go", "claude"} {
 		path, err := exec.LookPath(bin)
 		switch {
@@ -961,8 +988,8 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		}
 	}
 
-	if cfg != nil && cfg.DefaultLocal != "" {
-		if prof, ok := cfg.Profiles[cfg.DefaultLocal]; ok && prof.Kind == config.KindLocalStand {
+	if cfg != nil && localName != "" {
+		if prof, ok := cfg.Profiles[localName]; ok && prof.Kind == config.KindLocalStand {
 			pRes, err := e.prober.Probe(ctx, prof)
 			if err != nil {
 				add("stand", false, err.Error())
@@ -1051,42 +1078,57 @@ func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspac
 	})
 }
 
+// attemptProgress — ход агента попытки test_author с номером attempt; nil —
+// событий никто не ждёт.
+func attemptProgress(em *emitter, attempt int) func(executor.AgentProgress) {
+	fn := em.progress(RoleTestAuthor)
+	if fn == nil {
+		return nil
+	}
+	return func(p executor.AgentProgress) { fn(attempt, "", p) }
+}
+
+// resolveProfiles возвращает профили режима slider: кандидатов и платный
+// (судья, зонды, платный кандидат, эскалация); у cheap платного нет.
 func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf config.Profile, err error) {
 	if cfg == nil || len(cfg.Profiles) == 0 {
 		return config.Profile{}, config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
 	}
-	localName := cfg.DefaultLocal
-	if localName == "" {
-		for name, p := range cfg.Profiles {
-			if p.Lane == config.LaneFree {
-				localName = name
-				break
-			}
-		}
+	m, err := cfg.Mode(string(slider))
+	if err != nil {
+		return config.Profile{}, config.Profile{}, err
 	}
 	var ok bool
-	localProf, ok = cfg.Profiles[localName]
+	localProf, ok = cfg.Profiles[m.Local]
 	if !ok {
-		return config.Profile{}, config.Profile{}, fmt.Errorf("local profile %q not found in the config", localName)
+		return config.Profile{}, config.Profile{}, fmt.Errorf("local profile %q not found in the config", m.Local)
 	}
 
 	if slider == SliderCheap {
 		return localProf, config.Profile{}, nil
 	}
-	paidName := cfg.DefaultPaid
-	if paidName == "" {
-		for name, p := range cfg.Profiles {
-			if p.Lane == config.LanePaid {
-				paidName = name
-				break
-			}
-		}
-	}
-	paidProf, ok = cfg.Profiles[paidName]
+	paidProf, ok = cfg.Profiles[m.Paid]
 	if !ok {
-		return config.Profile{}, config.Profile{}, fmt.Errorf("paid profile %q for the judge not found in the config", paidName)
+		return config.Profile{}, config.Profile{}, fmt.Errorf("paid profile %q for the judge not found in the config", m.Paid)
 	}
 	return localProf, paidProf, nil
+}
+
+// plannerProfile — платный профиль режима slider: планировщик работает в
+// платной полосе при любом ползунке, у cheap — платным профилем режима cheap.
+func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
+	if cfg == nil || len(cfg.Profiles) == 0 {
+		return config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
+	}
+	m, err := cfg.Mode(string(slider))
+	if err != nil {
+		return config.Profile{}, err
+	}
+	p, ok := cfg.Profiles[m.Paid]
+	if !ok {
+		return config.Profile{}, fmt.Errorf("paid profile %q for the planner not found in the config", m.Paid)
+	}
+	return p, nil
 }
 
 // gateFailureHeader и allAttemptsFailedNote — тексты для модели (фидбек дожима).

@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
@@ -15,6 +16,19 @@ const (
 	EventCandidateStart EventKind = "candidate_start"
 	EventCandidateDone  EventKind = "candidate_done"
 	EventTaskDone       EventKind = "task_done"
+	// EventAgentProgress — ход агента прогона: ответ модели или начало
+	// инструмента (add-gui, spec cli-run «Событие хода агента прогона»).
+	EventAgentProgress EventKind = "agent_progress"
+)
+
+// AgentRole — роль агента прогона в событии agent_progress.
+type AgentRole string
+
+const (
+	RoleTestAuthor AgentRole = "test_author"
+	RoleCandidate  AgentRole = "candidate"
+	RoleRepair     AgentRole = "repair"
+	RoleEscalate   AgentRole = "escalate"
 )
 
 // Stage — шаг прогона, о начале которого сообщает stage_start.
@@ -45,6 +59,10 @@ type Event struct {
 	Candidate *swarm.CandidateResult // для candidate_done
 	Status    Status                 // для task_done
 	Reason    string                 // для task_done: причина JUDGE_UNAVAILABLE / ошибки
+	// Role и Progress — для agent_progress; Index — номер кандидата
+	// (у test_author — номер попытки). Содержимого файлов и вывода команд нет.
+	Role     AgentRole
+	Progress *executor.AgentProgress
 }
 
 // emitter — последовательный эмиттер событий: мьютекс гарантирует, что вызовы
@@ -84,4 +102,15 @@ func (em *emitter) candDone(c swarm.CandidateResult) {
 
 func (em *emitter) taskDone(status Status, reason string) {
 	em.emit(Event{Kind: EventTaskDone, Status: status, Reason: reason})
+}
+
+// progress возвращает обработчик хода агента роли role: для роя — по номеру
+// и ракурсу кандидата; nil — событий никто не ждёт.
+func (em *emitter) progress(role AgentRole) func(index int, lens swarm.Lens, p executor.AgentProgress) {
+	if em == nil || em.fn == nil {
+		return nil
+	}
+	return func(index int, lens swarm.Lens, p executor.AgentProgress) {
+		em.emit(Event{Kind: EventAgentProgress, Role: role, Index: index, Lens: lens, Progress: &p})
+	}
 }

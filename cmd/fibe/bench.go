@@ -237,6 +237,7 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 			return 1
 		}
 		res.Comparison = comparison
+		printModeWarnings(stderr, "fibe bench", comparison)
 		if wErr := bench.WriteResult(filepath.Join(out, bench.ResultFile), res); wErr != nil {
 			fmt.Fprintf(stderr, "fibe bench: %v\n", wErr)
 			return 1
@@ -260,6 +261,14 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 		return 4
 	}
 	return 0
+}
+
+// printModeWarnings печатает отличия параметров режима в stderr: stdout
+// остаётся за сводкой и JSON.
+func printModeWarnings(stderr io.Writer, cmd string, c *bench.Comparison) {
+	for _, w := range c.Warnings {
+		fmt.Fprintf(stderr, "%s: warning: %s\n", cmd, w)
+	}
 }
 
 // benchCompare выполняет fibe bench compare <эталон> <текущий> [--json].
@@ -307,6 +316,7 @@ func benchCompare(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fibe bench compare: %v\n", err)
 		return 1
 	}
+	printModeWarnings(stderr, "fibe bench compare", comparison)
 	if *jsonOut {
 		data, mErr := json.MarshalIndent(comparison, "", "  ")
 		if mErr != nil {

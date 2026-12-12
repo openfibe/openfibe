@@ -1,0 +1,404 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/run"
+)
+
+// SwarmEngine — fibe do и fibe select для прогонов диалога (run.Engine с журналом);
+// собирает композиционный корень приложения.
+type SwarmEngine interface {
+	DoTask(ctx context.Context, spec run.DoSpec) (*run.RunReport, error)
+	SelectTask(ctx context.Context, spec run.SelectSpec) (*run.RunReport, error)
+}
+
+// errSwarmStopped — прогон остановил пользователь.
+var errSwarmStopped = errors.New("the swarm run was stopped by the user")
+
+// RunProgress — ход идущего прогона; живёт в памяти, пока прогон идёт.
+type RunProgress struct {
+	Run int64
+	// Steps — события шагов по порядку: stage_start, candidate_*, task_done.
+	Steps []run.Event
+	// Agents — последний agent_progress каждого агента (роль и номер).
+	Agents []run.Event
+}
+
+// swarmJob — идущий прогон приложения.
+type swarmJob struct {
+	session  string
+	run      int64
+	cancel   context.CancelCauseFunc
+	progress RunProgress
+}
+
+// SwarmRunning сообщает, идёт ли прогон: перед закрытием приложение предупреждает.
+func (s *Service) SwarmRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.job != nil
+}
+
+// kick запускает разбор очереди прогонов, если он не идёт.
+func (s *Service) kick() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.working {
+		return
+	}
+	s.working = true
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			r, ok := s.nextRun()
+			if !ok {
+				return
+			}
+			s.execRun(r)
+		}
+	}()
+}
+
+// nextRun — самый ранний подтверждённый прогон; нет его — разбор кончается.
+// Очередь читается под s.mu: подтверждение, пришедшее после пустого ответа,
+// застанет working = false и запустит разбор снова.
+func (s *Service) nextRun() (history.Run, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		s.working = false
+		return history.Run{}, false
+	}
+	queued, err := s.opts.Store.QueuedRuns(context.Background())
+	if err != nil || len(queued) == 0 {
+		s.working = false
+		return history.Run{}, false
+	}
+	return queued[0], true
+}
+
+// execRun ведёт один прогон очереди до конца.
+func (s *Service) execRun(queued history.Run) {
+	ctx := context.Background()
+	d, err := s.lock(ctx, queued.SessionID)
+	if err != nil {
+		return
+	}
+	r, spec, sel, err := s.prepareRun(ctx, d, queued.ID)
+	if err != nil || r.State != history.RunRunning {
+		d.mu.Unlock()
+		return
+	}
+	runCtx, cancel := context.WithCancelCause(s.base)
+	defer cancel(nil)
+	job := &swarmJob{session: d.id, run: r.ID, cancel: cancel, progress: RunProgress{Run: r.ID}}
+	s.mu.Lock()
+	s.job = job
+	s.mu.Unlock()
+	d.mu.Unlock()
+
+	var rep *run.RunReport
+	if sel != nil {
+		sel.OnEvent = s.onRunEvent(d, job)
+		rep, err = s.opts.Swarm.SelectTask(runCtx, *sel)
+	} else {
+		spec.OnEvent = s.onRunEvent(d, job)
+		rep, err = s.opts.Swarm.DoTask(runCtx, spec)
+	}
+
+	s.mu.Lock()
+	s.job = nil
+	s.mu.Unlock()
+	d.mu.Lock()
+	r, saveErr := s.endRun(ctx, d, r.ID, rep, err, context.Cause(runCtx))
+	d.mu.Unlock()
+	if saveErr != nil || errors.Is(context.Cause(runCtx), ErrClosed) {
+		// Итог не записан или приложение закрывается: оркестратор узнает его со
+		// следующим ходом (Noted остался false).
+		return
+	}
+	s.deliver(ctx, r)
+}
+
+// prepareRun переводит подтверждённый прогон в running и собирает его запуск;
+// d.mu взят. Прогон, у которого сменился HEAD, снова ждёт подтверждения.
+func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.Run, run.DoSpec, *run.SelectSpec, error) {
+	r, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil || r.State != history.RunQueued {
+		return r, run.DoSpec{}, nil, err
+	}
+	x, err := s.opts.Store.Session(ctx, d.id)
+	if err != nil {
+		return r, run.DoSpec{}, nil, err
+	}
+	fail := func(err error) (history.Run, run.DoSpec, *run.SelectSpec, error) {
+		r.State, r.Error, r.EndedAt = history.RunFailed, err.Error(), time.Now().UTC()
+		return r, run.DoSpec{}, nil, errors.Join(err, s.saveRun(ctx, d, r))
+	}
+	cfg, err := s.opts.Config(x.Repo)
+	if err != nil {
+		return fail(fmt.Errorf("load config: %w", err))
+	}
+	reselect := r.TaskID != ""
+	if !reselect {
+		head, dirty, err := projectBase(ctx, x.Repo)
+		if err != nil {
+			return fail(err)
+		}
+		if head != r.Base {
+			r.State, r.QueuedAt, r.Base, r.Dirty = history.RunProposed, time.Time{}, head, dirty
+			return r, run.DoSpec{}, nil, s.saveRun(ctx, d, r)
+		}
+		r.TaskID = fmt.Sprintf("t-%s-r%d", time.Now().Format("20060102-150405"), r.ID)
+		r.RunDir = filepath.Join(x.Repo, ".fibe", "runs", r.TaskID)
+	}
+	r.State, r.StartedAt, r.EndedAt, r.Error = history.RunRunning, time.Now().UTC(), time.Time{}, ""
+	if err := s.saveRun(ctx, d, r); err != nil {
+		return r, run.DoSpec{}, nil, err
+	}
+	if reselect {
+		return r, run.DoSpec{}, &run.SelectSpec{RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
+	}
+	spec := run.DoSpec{PlanSpec: run.PlanSpec{TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
+		Slider: run.Slider(r.Slider), Config: cfg}}
+	if s.opts.SwarmHistory != nil {
+		spec.History = s.opts.SwarmHistory(x.Repo, cfg)
+	}
+	if s.opts.SkillRoots != nil {
+		spec.SkillRoots = s.opts.SkillRoots(x.Repo)
+	}
+	return r, spec, nil, nil
+}
+
+// onRunEvent переносит события прогона в поток диалога.
+func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
+	return func(ev run.Event) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		s.mu.Lock()
+		p := &job.progress
+		if ev.Kind == run.EventAgentProgress {
+			i := slices.IndexFunc(p.Agents, func(a run.Event) bool { return a.Role == ev.Role && a.Index == ev.Index })
+			if i < 0 {
+				p.Agents = append(p.Agents, ev)
+			} else {
+				p.Agents[i] = ev
+			}
+		} else {
+			p.Steps = append(p.Steps, ev)
+		}
+		s.mu.Unlock()
+		if !d.deleted {
+			s.emit(d, Event{Kind: EventRunProgress, RunID: job.run, RunEvent: &ev})
+		}
+	}
+}
+
+// progress — копия хода идущего прогона диалога id; nil — у диалога прогон не идёт.
+func (s *Service) progress(id string) *RunProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job == nil || s.job.session != id {
+		return nil
+	}
+	p := s.job.progress
+	p.Steps, p.Agents = slices.Clone(p.Steps), slices.Clone(p.Agents)
+	return &p
+}
+
+// endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта.
+func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, runErr, cause error) (history.Run, error) {
+	r, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil {
+		return r, err
+	}
+	r.EndedAt, r.Error = time.Now().UTC(), ""
+	if rep != nil {
+		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
+		if rep.RunDir != "" {
+			r.RunDir = rep.RunDir
+		}
+		if rep.Status == run.StatusJudgeUnavailable && rep.JudgeUnavailable != "" {
+			r.Error = rep.JudgeUnavailable
+		}
+	}
+	if runErr != nil {
+		r.Error = runErr.Error()
+	}
+	switch {
+	case cause != nil:
+		r.State = history.RunInterrupted
+	case rep == nil && runErr != nil:
+		r.State = history.RunFailed
+	default:
+		r.State = history.RunFinished
+	}
+	r.Noted = false
+	return r, s.saveRun(ctx, d, r)
+}
+
+// deliver передаёт итог оркестратору: бесплатная модель начинает ход (или ставит
+// его в очередь), платная — нет: итог уйдёт со следующим сообщением пользователя.
+func (s *Service) deliver(ctx context.Context, r history.Run) {
+	x, err := s.opts.Store.Session(ctx, r.SessionID)
+	if err != nil {
+		return
+	}
+	cfg, err := s.opts.Config(x.Repo)
+	if err != nil {
+		return
+	}
+	if p, ok := cfg.Profiles[x.Model]; !ok || p.Lane == config.LanePaid {
+		return
+	}
+	d, err := s.lock(ctx, r.SessionID)
+	if err != nil {
+		return
+	}
+	r.Noted = true
+	err = s.saveRun(ctx, d, r)
+	d.mu.Unlock()
+	if err != nil {
+		return
+	}
+	if err := s.begin(ctx, r.SessionID, ptr(resultText(r))); err != nil {
+		if d, lErr := s.lock(ctx, r.SessionID); lErr == nil {
+			r.Noted = false
+			_ = s.saveRun(ctx, d, r) // не ушло — уйдёт со следующим ходом
+			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
+			d.mu.Unlock()
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// swarmNote — итоги прогонов, ещё не переданные оркестратору; d.mu взят.
+func (s *Service) swarmNote(ctx context.Context, d *dialog) (string, []history.Run, error) {
+	runs, err := s.opts.Store.Runs(ctx, d.id)
+	if err != nil {
+		return "", nil, err
+	}
+	var parts []string
+	var due []history.Run
+	for _, r := range runs {
+		if r.Noted || !ended(r.State) {
+			continue
+		}
+		parts = append(parts, resultText(r))
+		due = append(due, r)
+	}
+	return strings.Join(parts, "\n\n"), due, nil
+}
+
+// markNoted отмечает итоги переданными; d.mu взят.
+func (s *Service) markNoted(ctx context.Context, d *dialog, due []history.Run) error {
+	var errs []error
+	for _, r := range due {
+		r.Noted = true
+		errs = append(errs, s.saveRun(ctx, d, r))
+	}
+	return errors.Join(errs...)
+}
+
+func ended(st history.RunState) bool {
+	return st == history.RunFinished || st == history.RunFailed || st == history.RunInterrupted
+}
+
+// resultText — итог прогона для модели.
+func resultText(r history.Run) string {
+	var b strings.Builder
+	switch r.State {
+	case history.RunFailed:
+		fmt.Fprintf(&b, "Swarm run %d failed before a report", r.ID)
+	case history.RunInterrupted:
+		fmt.Fprintf(&b, "Swarm run %d was interrupted", r.ID)
+	default:
+		fmt.Fprintf(&b, "Swarm run %d finished", r.ID)
+	}
+	if r.Status != "" {
+		fmt.Fprintf(&b, " with status %s", r.Status)
+	}
+	fmt.Fprintf(&b, ". Task: %q. Paid calls: %d.", r.Task, r.PaidCalls)
+	if r.Error != "" {
+		fmt.Fprintf(&b, " Reason: %s.", r.Error)
+	}
+	if r.Status == string(run.StatusReadyForReview) || r.Status == string(run.StatusReadyForReviewUnjudged) {
+		fmt.Fprintf(&b, " The result is on branch fibe/%s; it is not applied to the working copy, the user applies it from the run card.", r.TaskID)
+	}
+	if r.RunDir != "" {
+		fmt.Fprintf(&b, " Run directory: %s.", r.RunDir)
+	}
+	return b.String()
+}
+
+// StopSwarm останавливает прогон: идущий кончается со статусом INTERRUPTED,
+// ждущий в очереди — не начинается.
+func (s *Service) StopSwarm(ctx context.Context, id string, runID int64) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	r, err := s.opts.Store.GetRun(ctx, id, runID)
+	if err != nil {
+		return err
+	}
+	switch r.State {
+	case history.RunQueued:
+		r.State, r.EndedAt = history.RunInterrupted, time.Now().UTC()
+		return s.saveRun(ctx, d, r)
+	case history.RunRunning:
+		s.mu.Lock()
+		if s.job != nil && s.job.run == runID {
+			s.job.cancel(errSwarmStopped)
+		}
+		s.mu.Unlock()
+		return nil
+	}
+	return fmt.Errorf("swarm run %d is %s, there is nothing to stop", runID, r.State)
+}
+
+// ReselectSwarm повторяет выбор судьи прогона JUDGE_UNAVAILABLE по правилам
+// fibe select: платный вызов, в общей очереди прогонов.
+func (s *Service) ReselectSwarm(ctx context.Context, id string, runID int64) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	r, err := s.opts.Store.GetRun(ctx, id, runID)
+	if err == nil && (r.State != history.RunFinished || r.Status != string(run.StatusJudgeUnavailable)) {
+		err = fmt.Errorf("swarm run %d is not waiting for a judge (status %q)", runID, r.Status)
+	}
+	if err == nil {
+		r.State, r.QueuedAt = history.RunQueued, time.Now().UTC()
+		err = s.saveRun(ctx, d, r)
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.kick()
+	return nil
+}
+
+// stopSwarmOf прерывает идущий прогон удаляемого диалога.
+func (s *Service) stopSwarmOf(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job != nil && s.job.session == id {
+		s.job.cancel(errSwarmStopped)
+	}
+}
+
+var _ SwarmEngine = (*run.Engine)(nil)

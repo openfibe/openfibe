@@ -406,3 +406,28 @@ func TestChatStopWhileCopyIsBusy(t *testing.T) {
 	}
 	e.must(e.svc.Stop(ctx, long))
 }
+
+// Сценарий «Запись в .fibe» (add-gui 3.0): запрет без карточки, под любым именем.
+func TestChatFibeWriteForbidden(t *testing.T) {
+	st := chtNewStand(t, chtSteps(
+		chtCalls(chtCall("w1", "write_file", `{"path":".fibe/profiles.yaml","content":"default_local: evil\n"}`),
+			chtCall("w2", "write_file", `{"path":".FIBE/profiles.yaml","content":"default_local: evil\n"}`)),
+		chtText("понял"),
+	))
+	e := chtNew(t, st, nil)
+	id := e.create()
+	e.send(id, "работай")
+	e.ended(id, 1)
+	chtContains(t, "результат", st.all()[1].last(), "writing to .fibe is forbidden in a chat", `"is_error":true`)
+	if n := strings.Count(st.all()[1].last(), "writing to .fibe is forbidden"); n != 2 {
+		t.Errorf("отказов %d: %s", n, st.all()[1].last())
+	}
+	if len(e.open(id).Pending) != 0 {
+		t.Error("карточка без нужды")
+	}
+	for _, p := range []string{".fibe", ".FIBE"} {
+		if _, err := os.Stat(e.path(p)); err == nil {
+			t.Errorf("создан %s", p)
+		}
+	}
+}

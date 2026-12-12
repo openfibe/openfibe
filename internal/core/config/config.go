@@ -79,15 +79,17 @@ type SandboxConfig struct {
 
 // Config содержит объединённые профили и базовые настройки запуска.
 type Config struct {
-	DefaultLocal   string             `yaml:"default_local,omitempty" json:"default_local,omitempty"`
-	DefaultPaid    string             `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
-	GateCmd        string             `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
-	GateTimeoutMin int                `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
-	JournalMinN    int                `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
-	KeepProbes     *bool              `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
-	Skills         SkillsConfig       `yaml:"skills,omitempty" json:"skills,omitempty"`
-	Sandbox        SandboxConfig      `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
-	Profiles       map[string]Profile `yaml:"profiles" json:"profiles"`
+	DefaultLocal   string        `yaml:"default_local,omitempty" json:"default_local,omitempty"`
+	DefaultPaid    string        `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
+	GateCmd        string        `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
+	GateTimeoutMin int           `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
+	JournalMinN    int           `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
+	KeepProbes     *bool         `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
+	Skills         SkillsConfig  `yaml:"skills,omitempty" json:"skills,omitempty"`
+	Sandbox        SandboxConfig `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	// Modes — параметры режимов (add-gui, design §9); только в общем конфиге.
+	Modes    Modes              `yaml:"modes,omitempty" json:"modes,omitempty"`
+	Profiles map[string]Profile `yaml:"profiles" json:"profiles"`
 	// RepoDir — каталог, чей .fibe/profiles.yaml прочитан; RepoExec — поля слоя
 	// репозитория, решающие, что запускать и куда отправлять код. Заполняет Load,
 	// в YAML и JSON полей нет (design sandbox-repo-trust §1).
@@ -149,6 +151,11 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		if p == repoPath && layer.Sandbox != (SandboxConfig{}) {
 			return nil, fmt.Errorf("load config %s: sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
 		}
+		// Режим решает, какие модели получат код и сколько платных вызовов
+		// потратить: чужой репозиторий не должен решать это за пользователя.
+		if p == repoPath && !layer.Modes.empty() {
+			return nil, fmt.Errorf("load config %s: modes can be set only in the shared config (~/.config/fibe/profiles.yaml)", p)
+		}
 		// Слой репозитория запоминается для проверки доверия (design sandbox-repo-trust §1).
 		if p == repoPath {
 			merged.RepoDir = repoDir
@@ -170,6 +177,9 @@ func Load(globalDir, repoDir string) (*Config, error) {
 		if prof, ok := merged.Profiles[merged.DefaultLocal]; ok && prof.Lane == LanePaid {
 			return nil, fmt.Errorf("load config: default_local %s is in the paid lane, the local lane must be free", merged.DefaultLocal)
 		}
+	}
+	if err := validateModes(merged); err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 	return merged, nil
 }
@@ -193,6 +203,10 @@ func repoExecFields(layer *Config) []string {
 func readLayer(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		return nil, err
+	}
+	// Ключи modes — до разбора в структуру: ошибка называет режим и поле.
+	if err := checkModeKeys(data); err != nil {
 		return nil, err
 	}
 	var cfg Config
@@ -286,6 +300,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Sandbox.Image != "" {
 		dst.Sandbox.Image = src.Sandbox.Image
+	}
+	if !src.Modes.empty() {
+		dst.Modes = src.Modes
 	}
 	for name, prof := range src.Profiles {
 		prof.Name = name

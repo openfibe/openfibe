@@ -1,0 +1,371 @@
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
+)
+
+// Положения переключателя роя — режимы fibe do (spec chat-swarm).
+var sliders = []string{config.ModeCheap, config.ModeBalanced, config.ModeQuality}
+
+// ErrBaseMoved — HEAD проекта сменился после предложения прогона: база
+// прогона обновлена, и он снова ждёт подтверждения.
+var ErrBaseMoved = errors.New("the project HEAD has changed since the swarm run was proposed; check the new base commit and confirm again")
+
+// SwarmCard — содержимое карточки history.PendingSwarm.
+type SwarmCard struct {
+	ToolUseID string `json:"tool_use_id"`
+	Run       int64  `json:"run"`
+}
+
+// SwarmState — переключатель и прогоны диалога.
+type SwarmState struct {
+	Slider string
+	// Ceilings — потолок платных вызовов прогона в каждом положении (вместе с планировщиком).
+	Ceilings map[string]int
+	// Unavailable — почему рой не запустить; "" — можно.
+	Unavailable string
+	Runs        []history.Run
+	// Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
+	Progress *RunProgress
+}
+
+// startSwarmSpec — предложение отдать задачу рою.
+var startSwarmSpec = tools.Spec{
+	Name: "start_swarm",
+	Description: "Propose to hand a coding task to the swarm: several local candidates solve it in parallel from the last commit, " +
+		"a gate and a judge pick the winner, and the result lands on a branch. Use it for a self-contained task that needs " +
+		"a lot of code and a clear check by tests. The user sees the task and confirms or declines it; the turn waits for the decision. " +
+		"The run itself goes in the background and its result comes in a later message.",
+	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+		`"task":{"type":"string","description":"the task for the swarm, complete and self-contained: the swarm does not see this chat"},` +
+		`"reason":{"type":"string","description":"why the swarm suits this task better than doing it here"}},"required":["task"]}`),
+}
+
+// swarmUnavailable — почему рой не запустить в проекте repo; "" — можно.
+func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
+	if s.opts.Swarm == nil {
+		return "the swarm is not set up in this app"
+	}
+	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "--error-unmatch", "--", "go.mod")
+	if err != nil || res.ExitCode != 0 {
+		return "the swarm works only with Go projects: go.mod is not tracked by git in the project"
+	}
+	return ""
+}
+
+// projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).
+func projectBase(ctx context.Context, repo string) (head string, dirty []string, err error) {
+	res, err := gitx.Run(ctx, repo, nil, nil, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || res.ExitCode != 0 {
+		return "", nil, errors.Join(err, fmt.Errorf("read the project HEAD: %s", strings.TrimSpace(string(res.Stderr))))
+	}
+	head = strings.TrimSpace(string(res.Stdout))
+	res, err = gitx.Run(ctx, repo, nil, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil || res.ExitCode != 0 {
+		return "", nil, errors.Join(err, fmt.Errorf("read uncommitted changes: %s", strings.TrimSpace(string(res.Stderr))))
+	}
+	dirty = []string{}
+	entries := strings.Split(string(res.Stdout), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		dirty = append(dirty, e[3:])
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // за переименованием — прежнее имя
+		}
+	}
+	return head, dirty, nil
+}
+
+// sliderOf — положение переключателя диалога; не заданное — balanced.
+func sliderOf(x history.Session) string {
+	if x.Slider == "" {
+		return config.ModeBalanced
+	}
+	return x.Slider
+}
+
+func validSlider(v string) error {
+	for _, s := range sliders {
+		if v == s {
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown swarm slider %q (allowed: cheap, balanced, quality)", v)
+}
+
+// swarmState собирает переключатель и прогоны диалога x.
+func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState, error) {
+	st := SwarmState{Slider: sliderOf(x), Ceilings: map[string]int{}}
+	// Неверный конфиг не мешает открыть диалог: потолки тогда — умолчания.
+	cfg, err := s.opts.Config(x.Repo)
+	if err != nil {
+		cfg = nil
+	}
+	for _, name := range sliders {
+		if m, err := cfg.Mode(name); err == nil {
+			st.Ceilings[name] = m.MaxPaidCalls
+		}
+	}
+	st.Unavailable = s.swarmUnavailable(ctx, x.Repo)
+	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
+		return SwarmState{}, err
+	}
+	st.Progress = s.progress(x.ID)
+	return st, nil
+}
+
+// newRun записывает предложенный прогон диалога x; card — карточка оркестратора или 0.
+func (s *Service) newRun(ctx context.Context, x history.Session, card int64, task, reason string) (history.Run, error) {
+	if strings.TrimSpace(task) == "" {
+		return history.Run{}, errors.New("the swarm task is empty")
+	}
+	if why := s.swarmUnavailable(ctx, x.Repo); why != "" {
+		return history.Run{}, errors.New(why)
+	}
+	head, dirty, err := projectBase(ctx, x.Repo)
+	if err != nil {
+		return history.Run{}, err
+	}
+	return s.opts.Store.AddRun(ctx, history.Run{SessionID: x.ID, Card: card, Task: task, Reason: reason,
+		Slider: sliderOf(x), Base: head, Dirty: dirty})
+}
+
+// startSwarm — вызов start_swarm: прогон и карточка; ошибка уходит модели.
+func (r *turnRun) startSwarm(c toolCall) error {
+	if r.model.swarm != "" {
+		return errors.New(r.model.swarm)
+	}
+	var in struct {
+		Task   string `json:"task"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(c.Input, &in); err != nil {
+		return fmt.Errorf("invalid start_swarm input: %w", err)
+	}
+	ctx := context.Background()
+	x, err := r.s.opts.Store.Session(ctx, r.d.id)
+	if err != nil {
+		return err
+	}
+	r.d.mu.Lock()
+	defer r.d.mu.Unlock()
+	run, err := r.s.newRun(ctx, x, 0, in.Task, in.Reason)
+	if err != nil {
+		return err
+	}
+	p, err := r.card(history.PendingSwarm, SwarmCard{ToolUseID: c.ID, Run: run.ID})
+	if err != nil {
+		return err
+	}
+	run.Card = p.ID
+	return r.s.saveRun(ctx, r.d, run)
+}
+
+// ProposeSwarm — кнопка пользователя: прогон ждёт подтверждения без хода модели.
+func (s *Service) ProposeSwarm(ctx context.Context, id, task string) (history.Run, error) {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return history.Run{}, err
+	}
+	defer d.mu.Unlock()
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return history.Run{}, err
+	}
+	run, err := s.newRun(ctx, x, 0, task, "")
+	if err != nil {
+		return history.Run{}, fmt.Errorf("propose swarm run: %w", err)
+	}
+	s.emit(d, Event{Kind: EventRun, Run: &run})
+	return run, nil
+}
+
+// proposed возвращает прогон, ждущий подтверждения; d.mu взят.
+func (s *Service) proposed(ctx context.Context, d *dialog, id int64) (history.Run, error) {
+	run, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil {
+		return history.Run{}, err
+	}
+	if run.State != history.RunProposed {
+		return history.Run{}, fmt.Errorf("swarm run %d is %s, not waiting for confirmation", id, run.State)
+	}
+	return run, nil
+}
+
+// EditSwarm меняет задачу и положение переключателя прогона до подтверждения.
+func (s *Service) EditSwarm(ctx context.Context, id string, runID int64, task, slider string) error {
+	if strings.TrimSpace(task) == "" {
+		return errors.New("edit swarm run: the task is empty")
+	}
+	if err := validSlider(slider); err != nil {
+		return fmt.Errorf("edit swarm run: %w", err)
+	}
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	run, err := s.proposed(ctx, d, runID)
+	if err != nil {
+		return err
+	}
+	run.Task, run.Slider = task, slider
+	return s.saveRun(ctx, d, run)
+}
+
+// saveRun записывает прогон и рассылает его; d.mu взят.
+func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error {
+	if err := s.opts.Store.UpdateRun(ctx, run); err != nil {
+		return err
+	}
+	s.emit(d, Event{Kind: EventRun, Run: &run})
+	return nil
+}
+
+// lockRun берёт диалог и прогон, ждущий подтверждения; open — у прогона открыта
+// карточка оркестратора, и цикл, показавший её, вышел. Карточка, закрытая вместе с
+// ходом (остановка) или первым подтверждением (прогон вернулся в proposed), прогон
+// не держит: он ведётся как прогон с кнопки. d.mu взят при успехе.
+func (s *Service) lockRun(ctx context.Context, id string, runID int64) (d *dialog, run history.Run, c SwarmCard, open bool, err error) {
+	if d, err = s.lock(ctx, id); err != nil {
+		return nil, history.Run{}, SwarmCard{}, false, err
+	}
+	run, err = s.proposed(ctx, d, runID)
+	if err == nil && run.Card != 0 {
+		open, c, err = s.swarmCard(ctx, d, run.Card)
+		if err == nil && open && d.cancel != nil {
+			// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.
+			if err = d.waitLoop(ctx, nil); err == nil {
+				open, c, err = s.swarmCard(ctx, d, run.Card)
+			}
+			if err == nil {
+				run, err = s.proposed(ctx, d, runID)
+			}
+		}
+	}
+	if err != nil {
+		d.mu.Unlock()
+		return nil, history.Run{}, SwarmCard{}, false, err
+	}
+	return d, run, c, open, nil
+}
+
+// swarmCard читает открытую карточку роя; закрытая — open = false; d.mu взят.
+func (s *Service) swarmCard(ctx context.Context, d *dialog, card int64) (bool, SwarmCard, error) {
+	p, err := s.openCard(ctx, d, card, history.PendingSwarm)
+	if errors.Is(err, history.ErrNotFound) {
+		return false, SwarmCard{}, nil
+	}
+	if err != nil {
+		return false, SwarmCard{}, err
+	}
+	var c SwarmCard
+	if err := json.Unmarshal(p.Payload, &c); err != nil {
+		return false, SwarmCard{}, fmt.Errorf("read swarm card %d: %w", card, err)
+	}
+	return true, c, nil
+}
+
+// ConfirmSwarm подтверждает прогон: он встаёт в очередь приложения. Если HEAD
+// проекта сменился, прогон получает новую базу и снова ждёт (ErrBaseMoved).
+func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) error {
+	model, mErr := s.model(ctx, id)
+	d, run, c, open, err := s.lockRun(ctx, id, runID)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	if open && mErr != nil {
+		// Ход после подтверждения продолжить нечем: прогон ждёт, пока модель не починят.
+		return fmt.Errorf("confirm swarm run: %w", mErr)
+	}
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	// У повторного выбора судьи (прогон уже был) база не важна: патчи сохранены.
+	if run.TaskID == "" {
+		head, dirty, err := projectBase(ctx, x.Repo)
+		if err != nil {
+			return err
+		}
+		if head != run.Base {
+			run.Base, run.Dirty = head, dirty
+			return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, run))
+		}
+	}
+	run.State, run.QueuedAt = history.RunQueued, time.Now().UTC()
+	if err := s.saveRun(ctx, d, run); err != nil {
+		return err
+	}
+	defer s.kick()
+	if !open {
+		return nil
+	}
+	text := fmt.Sprintf("The user confirmed swarm run %d (slider %s, base commit %s). It is queued and runs in the background; "+
+		"its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base))
+	return s.answerCard(d, run.Card, c.ToolUseID, map[string]bool{"confirmed": true}, text, false, model)
+}
+
+// RejectSwarm отклоняет прогон; оркестратор получает отказ с пояснением.
+func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comment string) error {
+	model, mErr := s.model(ctx, id)
+	d, run, c, open, err := s.lockRun(ctx, id, runID)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	run.State, run.Error = history.RunRejected, strings.TrimSpace(comment)
+	if err := s.saveRun(ctx, d, run); err != nil {
+		return err
+	}
+	if !open {
+		return nil
+	}
+	text := "The user declined the swarm run"
+	if run.Error != "" {
+		text += ": " + run.Error
+	}
+	if mErr != nil {
+		// Модель недоступна: ход кончается отказом, оркестратор увидит его в истории.
+		if err := s.resolve(d, run.Card, map[string]any{"confirmed": false, "comment": run.Error}); err != nil {
+			return err
+		}
+		_, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, text, true)})
+		return errors.Join(err, s.finish(d, history.TurnStopped, text))
+	}
+	return s.answerCard(d, run.Card, c.ToolUseID, map[string]any{"confirmed": false, "comment": run.Error}, text, true, model)
+}
+
+// answerCard закрывает карточку, пишет результат инструмента и продолжает ход; d.mu взят.
+func (s *Service) answerCard(d *dialog, card int64, toolUseID string, answer any, text string, isError bool, model turnModel) error {
+	if err := s.resolve(d, card, answer); err != nil {
+		return err
+	}
+	if _, err := s.append(d, history.Message{Role: "user", Content: resultContent(toolUseID, text, isError)}); err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+	}
+	s.launch(d, model)
+	return nil
+}
+
+// short — начало sha для текста модели.
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}

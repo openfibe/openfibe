@@ -136,7 +136,13 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	// 7. Cross-Family: семейство автора патчей и платный судья из разных семейств.
-	_, paidProf, pErr := resolveProfiles(spec.Config, SliderBalanced)
+	// Судья — платный профиль режима прогона; у отчёта без судьи (cheap) и
+	// без ползунка — как прежде, режима balanced.
+	judgeMode := report.Slider
+	if judgeMode != SliderQuality {
+		judgeMode = SliderBalanced
+	}
+	_, paidProf, pErr := resolveProfiles(spec.Config, judgeMode)
 	if pErr != nil {
 		return nil, pErr
 	}

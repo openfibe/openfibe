@@ -442,6 +442,59 @@ func isSecret(name string) bool {
 	return strings.HasPrefix(name, "id_rsa") || strings.HasPrefix(name, "id_ed25519") || strings.HasPrefix(name, "id_ecdsa")
 }
 
+// --- каталог .fibe (add-gui, задача 3.0) ------------------------------------------
+
+// fibeForbidden запрещает диалогу (набор с человеком) писать в каталог .fibe
+// корня копии: свой неотслеживаемый конфиг там действует, и модель увела бы
+// им следующий ход на чужой сервер; снимки диалога .fibe не хранят, откатить
+// такую запись нельзя. Кандидат роя (без человека) пишет как прежде.
+func (s *Set) fibeForbidden(abs, original string) error {
+	if s.approve == nil || !s.inFibeDir(abs) {
+		return nil
+	}
+	return fmt.Errorf("path %q: writing to .fibe is forbidden in a chat, it holds the fibe config and runs; ask the user to change it", original)
+}
+
+// inFibeDir сообщает, лежит ли разрешённый путь в каталоге .fibe корня копии
+// под любым именем, которое файловая система считает тем же.
+func (s *Set) inFibeDir(abs string) bool {
+	rel, err := filepath.Rel(s.root, abs)
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(rel, string(os.PathSeparator))
+	if foldName(first) == ".fibe" {
+		return true
+	}
+	// Другое имя того же каталога на диске.
+	want, err := os.Lstat(filepath.Join(s.root, ".fibe"))
+	if err != nil {
+		return false
+	}
+	got, err := os.Lstat(filepath.Join(s.root, first))
+	return err == nil && os.SameFile(want, got)
+}
+
+// IsFibeName — имя, которое файловая система macOS сочтёт каталогом .fibe.
+func IsFibeName(name string) bool { return foldName(name) == ".fibe" }
+
+// foldName сводит имя так, как его сравнивают файловые системы macOS: без
+// регистра, лигатура «ﬁ» как «fi», без знаков, которые HFS+ пропускает
+// (тот же перечень, что у git для .git).
+func foldName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '\uFB01':
+			b.WriteString("fi")
+		case r >= 0x200C && r <= 0x200F, r >= 0x202A && r <= 0x202E, r >= 0x206A && r <= 0x206F, r == 0xFEFF:
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.ToLower(strings.ToUpper(b.String()))
+}
+
 // --- read_file (дизайн §9) -----------------------------------------------------------
 
 func (s *Set) readFile(input json.RawMessage) Result {
@@ -521,6 +574,9 @@ func (s *Set) writeFile(ctx context.Context, input json.RawMessage) Result {
 	if s.approve != nil && isSecret(filepath.Base(abs)) {
 		return errRes(fmt.Errorf("file %q is a secret: writing is forbidden", in.Path))
 	}
+	if err := s.fibeForbidden(abs, in.Path); err != nil {
+		return errRes(err)
+	}
 	return s.change(ctx, filepath.ToSlash(s.rel(abs)), func() Result { return s.writeChecked(in, abs) })
 }
 
@@ -562,6 +618,9 @@ func (s *Set) editFile(ctx context.Context, input json.RawMessage) Result {
 	// Секрет не правится: иначе правка служила бы оракулом его содержимого.
 	if isSecret(filepath.Base(abs)) {
 		return errRes(fmt.Errorf("file %q is a secret: editing is forbidden", in.Path))
+	}
+	if err := s.fibeForbidden(abs, in.Path); err != nil {
+		return errRes(err)
 	}
 	return s.change(ctx, filepath.ToSlash(s.rel(abs)), func() Result { return s.editChecked(in, abs) })
 }
@@ -864,6 +923,11 @@ func (s *Set) checkTerminalArgs(words []string) error {
 		abs, err := s.resolve(p, write)
 		if err != nil {
 			return err
+		}
+		if write {
+			if err := s.fibeForbidden(abs, p); err != nil {
+				return err
+			}
 		}
 		// Имя разрешённого пути (у ссылки — имя цели) либо имя самого слова,
 		// у git — часть после последнего «:» (git show HEAD:.env).

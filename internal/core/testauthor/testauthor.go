@@ -38,6 +38,8 @@ type Options struct {
 	// Sandbox — среда исполнения попытки и её гейта (design add-sandbox §6);
 	// nil — машина пользователя.
 	Sandbox sandbox.Env
+	// OnProgress получает ход агента попытки; nil — не нужен.
+	OnProgress func(executor.AgentProgress)
 }
 
 // Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
@@ -145,12 +147,13 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 
 	// 3. Запуск агента.
 	res, err := exec.Run(ctx, executor.ExecRequest{
-		WorkDir: ws.Path,
-		Prompt:  prompt,
-		Profile: opts.Profile,
-		Mode:    executor.ModeTestOnly,
-		Timeout: opts.AgentTimeout,
-		Sandbox: opts.Sandbox,
+		WorkDir:    ws.Path,
+		Prompt:     prompt,
+		Profile:    opts.Profile,
+		Mode:       executor.ModeTestOnly,
+		Timeout:    opts.AgentTimeout,
+		Sandbox:    opts.Sandbox,
+		OnProgress: opts.OnProgress,
 	})
 	a.InputTokens = res.InputTokens
 	a.OutputTokens = res.OutputTokens
