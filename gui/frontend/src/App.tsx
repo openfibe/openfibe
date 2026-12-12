@@ -175,8 +175,9 @@ export function App() {
   };
 
   return (
-    <main className="app">
-      <header>
+    <main className={`app${isMac() ? " mac" : ""}`}>
+      {/* Заголовок окна: проект, вкладки, поиск файла и экраны; пустое место тянет окно. */}
+      <header className="titlebar">
         <ProjectBar
           open={ws.projects}
           active={ws.active}
@@ -185,35 +186,64 @@ export function App() {
           }
           onSelect={(root) => save({ ...ws, active: root })}
         />
-        <button type="button" aria-pressed={showEnv} onClick={() => setScreen(showEnv ? "chat" : "env")}>
-          Environment
-        </button>
-        <button type="button" aria-pressed={showSettings} onClick={() => setScreen(showSettings ? "chat" : "settings")}>
-          Settings
-        </button>
-        <button
-          type="button"
-          aria-pressed={agentsOpen}
-          onClick={() => {
-            setAgentsOpen(!agentsOpen);
-            void backend.app.SetUIState(AGENTS_PANEL, !agentsOpen);
+        {screenKind !== "chat" && (
+          <button type="button" className="back" onClick={() => setScreen("chat")}>
+            ← Back to chats
+          </button>
+        )}
+        <TabBar
+          ref={bar}
+          tabs={tabs.tabs}
+          active={tabs.active}
+          running={(id) => model.running(id)}
+          onActivate={(id) => {
+            setScreen("chat");
+            model.activate(id);
           }}
-        >
-          {agentsHidden > 0 ? `Agents (${agentsHidden} working)` : "Agents"}
-        </button>
+          onClose={(id, stop) => void model.close(id, stop).catch((err) => setError(String(err)))}
+          onNew={() => void newChat()}
+        />
+        <div className="title-actions">
+          <button type="button" className="find" disabled={!project} onClick={() => setQuick(true)}>
+            Find file <kbd>{isMac() ? "⌘P" : "Ctrl+P"}</kbd>
+          </button>
+          <button type="button" aria-pressed={showEnv} onClick={() => setScreen(showEnv ? "chat" : "env")}>
+            Environment
+          </button>
+          <button
+            type="button"
+            aria-pressed={agentsOpen}
+            onClick={() => {
+              setAgentsOpen(!agentsOpen);
+              void backend.app.SetUIState(AGENTS_PANEL, !agentsOpen);
+            }}
+          >
+            {agentsHidden > 0 ? `Agents (${agentsHidden} working)` : "Agents"}
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label="Settings"
+            title="Settings"
+            aria-pressed={showSettings}
+            onClick={() => setScreen(showSettings ? "chat" : "settings")}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M6.8 1.5h2.4l.4 1.9 1.3.6 1.7-1 1.7 1.7-1 1.7.6 1.3 1.9.4v2.4l-1.9.4-.6 1.3 1 1.7-1.7 1.7-1.7-1-1.3.6-.4 1.9H6.8l-.4-1.9-1.3-.6-1.7 1-1.7-1.7 1-1.7-.6-1.3-1.9-.4V6.8l1.9-.4.6-1.3-1-1.7 1.7-1.7 1.7 1 1.3-.6z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.2"
+                strokeLinejoin="round"
+              />
+              <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.2" />
+            </svg>
+          </button>
+        </div>
       </header>
-      <TabBar
-        ref={bar}
-        tabs={tabs.tabs}
-        active={tabs.active}
-        running={(id) => model.running(id)}
-        onActivate={(id) => model.activate(id)}
-        onClose={(id, stop) => void model.close(id, stop).catch((err) => setError(String(err)))}
-        onNew={() => void newChat()}
-      />
       {(error || tabs.error) && <p role="alert">{error || tabs.error}</p>}
       <div className="body">
-        {project && (
+        {project && !showSettings && (
           <aside className="sidebar">
             <nav className="side-tabs">
               {(["history", "files", "search", "changes", "runs"] as const).map((v) => (

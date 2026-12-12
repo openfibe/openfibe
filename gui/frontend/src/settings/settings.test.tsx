@@ -486,3 +486,20 @@ test("after a write the mode shows the values read back", async () => {
   await waitFor(() => expect((within(screen.getByRole("group", { name: "Power" })).getByLabelText("Candidates") as HTMLInputElement).value).toBe("3"));
   expect((within(screen.getByRole("group", { name: "Power" })).getByRole("button", { name: "Save Power" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+// add-gui 5.10: оглавление перечисляет отрисованные разделы и прокручивает к ним.
+test("the section nav lists the shown sections and scrolls to one", async () => {
+  show(vi.fn().mockResolvedValue(settings()));
+  await screen.findByRole("region", { name: "Config files" });
+  const nav = screen.getByRole("navigation", { name: "Settings sections" });
+  await waitFor(() => expect(within(nav).getByRole("button", { name: "Modes" })).toBeTruthy());
+  const names = within(nav)
+    .getAllByRole("button")
+    .map((b) => b.textContent);
+  expect(names).toEqual(["Config files", "Default models", "Models", "Modes", "Permissions", "Swarm runs", "Project", "Skills", "Appearance and behavior", "Data"]);
+  const modes = screen.getByRole("region", { name: "Modes" });
+  const scroll = vi.fn();
+  modes.scrollIntoView = scroll;
+  await userEvent.click(within(nav).getByRole("button", { name: "Modes" }));
+  expect(scroll).toHaveBeenCalledWith({ block: "start" });
+});

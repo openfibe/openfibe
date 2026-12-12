@@ -276,6 +276,28 @@ test("the settings screen opens from the header for the active project", async (
   expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
 });
 
+// add-gui 5.10: из настроек и окружения в диалог возвращает «Back to chats» и
+// щелчок по вкладке; поиск файла открывается кнопкой в заголовке.
+test("back to chats, a tab click and find file in the title bar", async () => {
+  await withTabs();
+  const { default: userEvent } = await import("@testing-library/user-event");
+  expect(screen.queryByRole("button", { name: "← Back to chats" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "← Back to chats" }));
+  expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "← Back to chats" })).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("tab", { name: /second/ }));
+  expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
+  expect(screen.getByRole("tab", { name: /second/ }).getAttribute("aria-selected")).toBe("true");
+
+  await userEvent.click(screen.getByRole("button", { name: /^Find file/ }));
+  expect(screen.getByRole("dialog", { name: "Open file" })).toBeTruthy();
+});
+
 // add-gui 5.9: размер шрифта из ui_state и смена темы из настроек — без перезапуска.
 test("the font size is applied and a theme change applies at once", async () => {
   const { backend } = await withTabs({ font_size: 17, theme: "light" });

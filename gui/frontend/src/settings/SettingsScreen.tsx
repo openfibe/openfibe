@@ -2,7 +2,7 @@
 // умолчанию, профили с проверкой и режимы. Каждая запись идёт в ядро с версией
 // показанного файла; после любой записи экран перечитывает конфиг — так видно и
 // чужое изменение, и отказ ядра.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useBackend } from "../api/backend";
 import type { app, config } from "../api/models";
 import { BehaviorSection, DataSection } from "./BehaviorSection";
@@ -38,6 +38,7 @@ export function SettingsScreen({ repo }: { repo: string }) {
   const [s, setS] = useState<app.Settings | null>(null);
   const [error, setError] = useState("");
   const seq = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(async () => {
     const at = ++seq.current;
@@ -84,34 +85,64 @@ export function SettingsScreen({ repo }: { repo: string }) {
 
   return (
     <section aria-label="Settings" className="settings">
-      <h2>Settings</h2>
-      {error && <p role="alert">{error}</p>}
-      <Files s={s} repo={repo} onReload={() => void run(async () => {})} />
-      {cfg ? (
-        <>
-          <Defaults s={s} cfg={cfg} repoPath={repoPath} saveGlobal={saveGlobal} run={run} />
-          <ProfilesSection
-            profiles={cfg.profiles ?? {}}
-            source={d.Source ?? {}}
-            uses={s.Uses ?? {}}
-            repo={repo}
-            layer={layer}
-            save={save}
-            run={run}
-          />
-          <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
-          <PermissionsSection s={s} saveApp={saveApp} />
-          {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
-          <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} saveApp={saveApp} saveGlobal={saveGlobal} />
-          {repo && <ProjectSection key={`project-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
-          <SkillsSection s={s} repo={repo} saveGlobal={saveGlobal} />
-        </>
-      ) : (
-        <p>Fix the file and press Reload.</p>
-      )}
-      <BehaviorSection key={`app-${s.AppFile.Version}`} s={s} saveApp={saveApp} />
-      <DataSection repo={repo} />
+      <SectionNav root={body} />
+      <div className="settings-body" ref={body}>
+        <h2>Settings</h2>
+        {error && <p role="alert">{error}</p>}
+        <Files s={s} repo={repo} onReload={() => void run(async () => {})} />
+        {cfg ? (
+          <>
+            <Defaults s={s} cfg={cfg} repoPath={repoPath} saveGlobal={saveGlobal} run={run} />
+            <ProfilesSection
+              profiles={cfg.profiles ?? {}}
+              source={d.Source ?? {}}
+              uses={s.Uses ?? {}}
+              repo={repo}
+              layer={layer}
+              save={save}
+              run={run}
+            />
+            <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
+            <PermissionsSection s={s} saveApp={saveApp} />
+            {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
+            <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} saveApp={saveApp} saveGlobal={saveGlobal} />
+            {repo && <ProjectSection key={`project-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
+            <SkillsSection s={s} repo={repo} saveGlobal={saveGlobal} />
+          </>
+        ) : (
+          <p>Fix the file and press Reload.</p>
+        )}
+        <BehaviorSection key={`app-${s.AppFile.Version}`} s={s} saveApp={saveApp} />
+        <DataSection repo={repo} />
+      </div>
     </section>
+  );
+}
+
+// SectionNav — оглавление экрана: щелчок прокручивает к разделу. Список берётся
+// из отрисованных разделов, так что пропавший раздел (нет проекта) не показан.
+function SectionNav({ root }: { root: RefObject<HTMLDivElement | null> }) {
+  const [labels, setLabels] = useState<string[]>([]);
+  useEffect(() => {
+    const found = Array.from(root.current?.querySelectorAll(":scope > section[aria-label]") ?? []).map((el) => el.getAttribute("aria-label") ?? "");
+    setLabels((was) => (was.join("\n") === found.join("\n") ? was : found));
+  });
+  return (
+    <nav aria-label="Settings sections" className="settings-nav">
+      {labels.map((l) => (
+        <button
+          key={l}
+          type="button"
+          onClick={() =>
+            Array.from(root.current?.querySelectorAll(":scope > section[aria-label]") ?? [])
+              .find((el) => el.getAttribute("aria-label") === l)
+              ?.scrollIntoView({ block: "start" })
+          }
+        >
+          {l}
+        </button>
+      ))}
+    </nav>
   );
 }
 
