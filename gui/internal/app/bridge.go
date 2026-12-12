@@ -85,6 +85,11 @@ func (a *ChatAPI) Fork(ctx context.Context, id string, message int64) (history.S
 	return a.svc.Fork(ctx, id, message)
 }
 
+// ActionDiffs — дифы правок диалога для ленты.
+func (a *ChatAPI) ActionDiffs(ctx context.Context, id string) ([]chat.ActionDiff, error) {
+	return a.svc.ActionDiffs(ctx, id)
+}
+
 func (a *ChatAPI) AgentTranscript(ctx context.Context, id string, agent int64) (json.RawMessage, error) {
 	return a.svc.AgentTranscript(ctx, id, agent)
 }

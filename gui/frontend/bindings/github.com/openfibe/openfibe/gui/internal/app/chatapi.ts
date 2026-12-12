@@ -24,6 +24,13 @@ import * as history$0 from "../../../internal/core/chat/history/models.js";
 // @ts-ignore: Unused imports
 import * as snapshot$0 from "../../../internal/core/snapshot/models.js";
 
+/**
+ * ActionDiffs — дифы правок диалога для ленты.
+ */
+export function ActionDiffs(id: string): $CancellablePromise<chat$0.ActionDiff[] | null> {
+    return $Call.ByID(2571117077, id);
+}
+
 export function AgentTranscript(id: string, agent: number): $CancellablePromise<json$0.RawMessage> {
     return $Call.ByID(3107093148, id, agent);
 }

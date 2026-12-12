@@ -15,6 +15,31 @@ import * as run$0 from "../run/models.js";
 import * as snapshot$0 from "../snapshot/models.js";
 
 /**
+ * ActionDiff — изменение рабочей копии одним действием диалога, для ленты
+ * (спека «Лента диалога»): снимки до и после действия.
+ */
+export interface ActionDiff {
+    "Action": number;
+
+    /**
+     * последнее сообщение диалога в момент действия, как у отката
+     */
+    "Message": number;
+
+    /**
+     * id вызова в ответе модели; "" — откат или применение роя
+     */
+    "ToolID": string;
+    "Tool": string;
+    "Files": FileDiff[] | null;
+
+    /**
+     * Unavailable — почему дифа нет: снимки убраны сроком хранения или не сняты.
+     */
+    "Unavailable": string;
+}
+
+/**
  * AgentState — агент диалога для панели; 0 и "" — неизвестно.
  */
 export interface AgentState {
@@ -104,6 +129,21 @@ export interface Decision {
 export interface FailedPath {
     "Path": string;
     "Error": string;
+}
+
+/**
+ * FileDiff — правка одного файла действием.
+ */
+export interface FileDiff {
+    "Path": string;
+    "Added": number;
+    "Removed": number;
+    "Binary": boolean;
+
+    /**
+     * диф этого файла в формате git
+     */
+    "Patch": string;
 }
 
 /**

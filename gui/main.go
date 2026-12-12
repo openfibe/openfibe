@@ -43,6 +43,15 @@ func (d *Dialogs) PickDirectory() (string, error) {
 		SetTitle("Open project").PromptForSingleSelection()
 }
 
+// OpenURL открывает внешнюю ссылку в браузере: только http, https и mailto.
+func (d *Dialogs) OpenURL(raw string) error {
+	u, err := app.ExternalURL(raw)
+	if err != nil {
+		return err
+	}
+	return d.app.Browser.OpenURL(u)
+}
+
 func run() (err error) {
 	chatAPI, attachChat := app.NewChatAPI()
 	appAPI, attachApp := app.NewAppAPI()

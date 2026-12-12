@@ -11,6 +11,13 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
+ * OpenURL открывает внешнюю ссылку в браузере: только http, https и mailto.
+ */
+export function OpenURL(raw: string): $CancellablePromise<void> {
+    return $Call.ByID(3419574684, raw);
+}
+
+/**
  * PickDirectory — выбор каталога проекта; "" — пользователь передумал.
  */
 export function PickDirectory(): $CancellablePromise<string> {

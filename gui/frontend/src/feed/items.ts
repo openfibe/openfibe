@@ -1,0 +1,123 @@
+// Элементы ленты из сообщений диалога (спека «Лента диалога»): текст,
+// рассуждения, вызовы инструментов с их результатом и дифом. Убранные
+// откатом сообщения лента не показывает.
+import type { chat, history } from "../api/models";
+import type { SessionView } from "../chat/session";
+
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+}
+
+export type FeedItem =
+  | { kind: "user"; key: string; message: number; text: string }
+  | { kind: "text"; key: string; text: string; streaming?: boolean }
+  | { kind: "thinking"; key: string; text: string; streaming?: boolean }
+  | {
+      kind: "tool";
+      key: string;
+      id: string;
+      name: string;
+      input: Record<string, unknown>;
+      result?: ToolResult;
+      diff?: chat.ActionDiff;
+      streaming?: boolean;
+    };
+
+interface Block {
+  type: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  tool_use_id?: string;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+function blocks(content: unknown): Block[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? (content as Block[]) : [];
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return blocks(content)
+    .filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
+    .join("\n");
+}
+
+// feedItems строит ленту; diffs — дифы правок по id вызова.
+export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = new Map()): FeedItem[] {
+  const shown = v.messages.filter((m) => !m.RevertedBy);
+  const results = new Map<string, ToolResult>();
+  for (const m of shown) {
+    if (m.Role !== "user") continue;
+    for (const b of blocks(m.Content)) {
+      if (b.type === "tool_result" && b.tool_use_id) {
+        results.set(b.tool_use_id, { text: resultText(b.content), isError: !!b.is_error });
+      }
+    }
+  }
+  const out: FeedItem[] = [];
+  for (const m of shown) out.push(...messageItems(m, results, diffs));
+  for (const p of v.partial) {
+    const key = `partial-${p.Index}-${p.Kind}`;
+    if (p.Kind === "text") out.push({ kind: "text", key, text: p.Text, streaming: true });
+    else if (p.Kind === "thinking") out.push({ kind: "thinking", key, text: p.Text, streaming: true });
+    else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
+  }
+  return out;
+}
+
+function messageItems(m: history.Message, results: Map<string, ToolResult>, diffs: Map<string, chat.ActionDiff>): FeedItem[] {
+  const out: FeedItem[] = [];
+  blocks(m.Content).forEach((b, i) => {
+    const key = `${m.ID}-${i}`;
+    if (m.Role === "user") {
+      if (b.type === "text" && b.text) out.push({ kind: "user", key, message: m.ID, text: b.text });
+      return;
+    }
+    if (b.type === "text" && b.text) out.push({ kind: "text", key, text: b.text });
+    else if (b.type === "thinking") out.push({ kind: "thinking", key, text: b.thinking ?? "" });
+    else if (b.type === "tool_use" && b.id) {
+      out.push({
+        kind: "tool",
+        key,
+        id: b.id,
+        name: b.name ?? "",
+        input: (b.input ?? {}) as Record<string, unknown>,
+        result: results.get(b.id),
+        diff: diffs.get(b.id),
+      });
+    }
+  });
+  return out;
+}
+
+// commandOutput разбирает результат terminal: «exit=N» и вывод.
+export function commandOutput(r: ToolResult): { code: number | null; output: string } {
+  const m = /^exit=(-?\d+)\n?/.exec(r.text);
+  if (!m) return { code: null, output: r.text };
+  return { code: Number(m[1]), output: r.text.slice(m[0].length) };
+}
+
+// editDiff — диф правки по входу edit_file, когда снимков нет.
+export function editDiff(input: Record<string, unknown>): chat.FileDiff | null {
+  const path = String(input.path ?? "");
+  if (typeof input.old_string !== "string" || typeof input.new_string !== "string") return null;
+  const from = input.old_string.split("\n");
+  const to = input.new_string.split("\n");
+  const patch = [`--- a/${path}`, `+++ b/${path}`, "@@", ...from.map((l) => "-" + l), ...to.map((l) => "+" + l)].join("\n") + "\n";
+  return { Path: path, Added: to.length, Removed: from.length, Binary: false, Patch: patch };
+}
+
+// toolTarget — над чем работает вызов: путь, команда, шаблон.
+export function toolTarget(name: string, input: Record<string, unknown>): string {
+  for (const k of ["path", "command", "pattern", "task", "result"]) {
+    if (typeof input[k] === "string") return input[k] as string;
+  }
+  return name === "ask_user" ? "a question" : "";
+}

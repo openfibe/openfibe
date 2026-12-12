@@ -57,7 +57,7 @@ func TestUIStateMigratesFromV4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE ui_state; PRAGMA user_version = 4"); err != nil {
+	if _, err := db.Exec("DROP TABLE ui_state; ALTER TABLE actions DROP COLUMN tool_id; PRAGMA user_version = 4"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
