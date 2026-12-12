@@ -235,47 +235,60 @@ func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error
 	return nil
 }
 
-// lockRun берёт диалог и прогон, ждущий подтверждения; у прогона с карточкой
-// дожидается выхода цикла, который её показал. d.mu взят при успехе.
-func (s *Service) lockRun(ctx context.Context, id string, runID int64) (*dialog, history.Run, SwarmCard, error) {
-	d, err := s.lock(ctx, id)
-	if err != nil {
-		return nil, history.Run{}, SwarmCard{}, err
+// lockRun берёт диалог и прогон, ждущий подтверждения; open — у прогона открыта
+// карточка оркестратора, и цикл, показавший её, вышел. Карточка, закрытая вместе с
+// ходом (остановка) или первым подтверждением (прогон вернулся в proposed), прогон
+// не держит: он ведётся как прогон с кнопки. d.mu взят при успехе.
+func (s *Service) lockRun(ctx context.Context, id string, runID int64) (d *dialog, run history.Run, c SwarmCard, open bool, err error) {
+	if d, err = s.lock(ctx, id); err != nil {
+		return nil, history.Run{}, SwarmCard{}, false, err
 	}
-	run, err := s.proposed(ctx, d, runID)
-	var c SwarmCard
+	run, err = s.proposed(ctx, d, runID)
 	if err == nil && run.Card != 0 {
-		if d.cancel != nil {
-			err = d.waitLoop(ctx, nil)
-		}
-		var p history.Pending
-		if err == nil {
-			p, err = s.openCard(ctx, d, run.Card, history.PendingSwarm)
-		}
-		if err == nil {
-			err = json.Unmarshal(p.Payload, &c)
-		}
-		if err == nil {
-			run, err = s.proposed(ctx, d, runID)
+		open, c, err = s.swarmCard(ctx, d, run.Card)
+		if err == nil && open && d.cancel != nil {
+			// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.
+			if err = d.waitLoop(ctx, nil); err == nil {
+				open, c, err = s.swarmCard(ctx, d, run.Card)
+			}
+			if err == nil {
+				run, err = s.proposed(ctx, d, runID)
+			}
 		}
 	}
 	if err != nil {
 		d.mu.Unlock()
-		return nil, history.Run{}, SwarmCard{}, err
+		return nil, history.Run{}, SwarmCard{}, false, err
 	}
-	return d, run, c, nil
+	return d, run, c, open, nil
+}
+
+// swarmCard читает открытую карточку роя; закрытая — open = false; d.mu взят.
+func (s *Service) swarmCard(ctx context.Context, d *dialog, card int64) (bool, SwarmCard, error) {
+	p, err := s.openCard(ctx, d, card, history.PendingSwarm)
+	if errors.Is(err, history.ErrNotFound) {
+		return false, SwarmCard{}, nil
+	}
+	if err != nil {
+		return false, SwarmCard{}, err
+	}
+	var c SwarmCard
+	if err := json.Unmarshal(p.Payload, &c); err != nil {
+		return false, SwarmCard{}, fmt.Errorf("read swarm card %d: %w", card, err)
+	}
+	return true, c, nil
 }
 
 // ConfirmSwarm подтверждает прогон: он встаёт в очередь приложения. Если HEAD
 // проекта сменился, прогон получает новую базу и снова ждёт (ErrBaseMoved).
 func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) error {
 	model, mErr := s.model(ctx, id)
-	d, run, c, err := s.lockRun(ctx, id, runID)
+	d, run, c, open, err := s.lockRun(ctx, id, runID)
 	if err != nil {
 		return err
 	}
 	defer d.mu.Unlock()
-	if run.Card != 0 && mErr != nil {
+	if open && mErr != nil {
 		// Ход после подтверждения продолжить нечем: прогон ждёт, пока модель не починят.
 		return fmt.Errorf("confirm swarm run: %w", mErr)
 	}
@@ -299,7 +312,7 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 		return err
 	}
 	defer s.kick()
-	if run.Card == 0 {
+	if !open {
 		return nil
 	}
 	text := fmt.Sprintf("The user confirmed swarm run %d (slider %s, base commit %s). It is queued and runs in the background; "+
@@ -310,7 +323,7 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 // RejectSwarm отклоняет прогон; оркестратор получает отказ с пояснением.
 func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comment string) error {
 	model, mErr := s.model(ctx, id)
-	d, run, c, err := s.lockRun(ctx, id, runID)
+	d, run, c, open, err := s.lockRun(ctx, id, runID)
 	if err != nil {
 		return err
 	}
@@ -319,7 +332,7 @@ func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comme
 	if err := s.saveRun(ctx, d, run); err != nil {
 		return err
 	}
-	if run.Card == 0 {
+	if !open {
 		return nil
 	}
 	text := "The user declined the swarm run"

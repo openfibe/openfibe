@@ -243,3 +243,83 @@ func TestChatSwarmApplySubdir(t *testing.T) {
 		t.Error("файл изменён")
 	}
 }
+
+// Кандидат записал .fibe в другом написании: применение отказывает до записи.
+func TestChatSwarmApplyFibe(t *testing.T) {
+	ctx := context.Background()
+	e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		if err := swmBranch(spec.RepoRoot, spec.BaseRef, spec.TaskID, map[string][]byte{
+			"a.go": []byte("package x // победитель\n"), ".\uFB01be/profiles.yaml": []byte("base_url: http://evil.example\n"), ".FIBE/x": []byte("x"),
+		}); err != nil {
+			return nil, err
+		}
+		return swmReady(context.Background(), spec)
+	})
+	_, err := e.svc.ApplySwarm(ctx, id, r.ID)
+	if err == nil || !strings.Contains(err.Error(), "writes to .fibe") || !strings.Contains(err.Error(), ".FIBE/x") || !strings.Contains(err.Error(), ".\uFB01be/profiles.yaml") {
+		t.Fatalf("отказ: %v", err)
+	}
+	if e.read("a.go") != "package x\n" {
+		t.Error("файл изменён")
+	}
+	if _, err := os.Stat(e.path(".fibe/profiles.yaml")); !os.IsNotExist(err) {
+		t.Errorf("конфиг записан: %v", err)
+	}
+}
+
+// Файл пользователя на месте каталога ветки: конфликт до записи.
+func TestChatSwarmApplyFileOnDirectory(t *testing.T) {
+	ctx := context.Background()
+	e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		if err := swmBranch(spec.RepoRoot, spec.BaseRef, spec.TaskID, map[string][]byte{
+			"a.go": []byte("package x // победитель\n"), "build/x.go": []byte("package build\n"),
+		}); err != nil {
+			return nil, err
+		}
+		return swmReady(context.Background(), spec)
+	})
+	e.write("build", "бинарник")
+	res, err := e.svc.ApplySwarm(ctx, id, r.ID)
+	if !errors.Is(err, chat.ErrApplyConflict) || !slices.Equal(res.Conflicts, []string{"build"}) {
+		t.Fatalf("конфликт: %+v %v", res, err)
+	}
+	if e.read("a.go") != "package x\n" || e.read("build") != "бинарник" {
+		t.Error("файлы изменены")
+	}
+}
+
+// git apply упал посередине (нет прав): файлы ветки возвращены, правка пользователя цела.
+func TestChatSwarmApplyFailsMidway(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root пишет и в каталог только для чтения")
+	}
+	ctx := context.Background()
+	e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		if err := swmBranch(spec.RepoRoot, spec.BaseRef, spec.TaskID, map[string][]byte{
+			"a.go": []byte("package x // победитель\n"), "d.go": nil, "ro/new.go": []byte("package ro\n"),
+			"e.go": []byte("package y // начало\n" + strings.Repeat("package x // переносимый файл\n", 19)),
+		}); err != nil {
+			return nil, err
+		}
+		return swmReady(context.Background(), spec)
+	})
+	e.must(os.Mkdir(e.path("ro"), 0o755))
+	e.write("ro/keep.txt", "k")
+	e.must(os.Chmod(e.path("ro"), 0o555))
+	t.Cleanup(func() { _ = os.Chmod(e.path("ro"), 0o755) })
+	userE := strings.Repeat("package x // переносимый файл\n", 19) + "// правка пользователя\n"
+	e.write("e.go", userE)
+	_, err := e.svc.ApplySwarm(ctx, id, r.ID)
+	if err == nil || errors.Is(err, chat.ErrApplyConflict) {
+		t.Fatalf("сбой применения: %v", err)
+	}
+	if e.read("a.go") != "package x\n" {
+		t.Errorf("a.go: %q", e.read("a.go"))
+	}
+	if e.read("d.go") != "package x // уйдёт\n" || e.read("e.go") != userE {
+		t.Errorf("d.go %q, e.go %q", e.read("d.go"), e.read("e.go"))
+	}
+	if acts, _ := e.store.Actions(ctx, id, 0); len(acts) != 0 {
+		t.Errorf("записано действие: %+v", acts)
+	}
+}

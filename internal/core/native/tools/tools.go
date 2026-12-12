@@ -475,6 +475,9 @@ func (s *Set) inFibeDir(abs string) bool {
 	return err == nil && os.SameFile(want, got)
 }
 
+// IsFibeName — имя, которое файловая система macOS сочтёт каталогом .fibe.
+func IsFibeName(name string) bool { return foldName(name) == ".fibe" }
+
 // foldName сводит имя так, как его сравнивают файловые системы macOS: без
 // регистра, лигатура «ﬁ» как «fi», без знаков, которые HFS+ пропускает
 // (тот же перечень, что у git для .git).

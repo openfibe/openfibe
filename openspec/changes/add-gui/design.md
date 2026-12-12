@@ -511,7 +511,7 @@ func (s *Service) RejectSwarm(ctx, id string, run int64, comment string) error
 
 **Сделано (3.3).** `Options.Swarm SwarmEngine` (`DoTask`, `SelectTask` — `run.Engine` с журналом) и `Options.SwarmHistory`. Очередь — одна горутина на приложение (`kick`, `nextRun` под `s.mu`); прогон перед стартом сверяет `HEAD`, назначает `TaskID` и каталог. События прогона идут в поток диалога как `EventRunProgress`; `StopSwarm`, `ReselectSwarm`, `SwarmRunning`. Непереданные итоги (`noted = false`) `start` приписывает к первому сообщению хода.
 
-**Сделано (3.4).** `ApplySwarm(ctx, id, run) (ApplyResult, error)`: только `READY_FOR_REVIEW` и `READY_FOR_REVIEW_UNJUDGED`, под замком рабочей копии, снимки до и после, действие `apply_swarm`. `ErrApplyConflict` и `ApplyResult.Conflicts` — при отказе `git apply --check`.
+**Сделано (3.4).** `ApplySwarm(ctx, id, run) (ApplyResult, error)`: только `READY_FOR_REVIEW` и `READY_FOR_REVIEW_UNJUDGED`, под замком рабочей копии, снимки до и после, действие `apply_swarm`. `ErrApplyConflict` и `ApplyResult.Conflicts` — при отказе `git apply --check` и при файле на месте каталога ветки; сбой самого `git apply` возвращает файлы ветки из снимка «до». Пути, сводящиеся к `.fibe`, — отказ до записи.
 
 ### 9. Режимы и настройки
 

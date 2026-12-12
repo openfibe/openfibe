@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/snapshot"
 )
 
 // ErrApplyConflict — изменения ветки прогона не ложатся на рабочую копию; ни один файл не изменён.
@@ -63,6 +68,17 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return res, fmt.Errorf("apply swarm run %d: %w", runID, err)
 	}
 	res.Files = slices.DeleteFunc(strings.Split(string(names), "\x00"), func(p string) bool { return p == "" })
+	// Кандидат пишет без запрета .fibe: конфиг в другом написании имени увёл бы
+	// следующий ход диалога на чужой сервер (решение 29).
+	var fibe []string
+	for _, p := range res.Files {
+		if first, _, _ := strings.Cut(p, "/"); tools.IsFibeName(first) {
+			fibe = append(fibe, p)
+		}
+	}
+	if len(fibe) > 0 {
+		return res, fmt.Errorf("apply swarm run %d: branch %s writes to .fibe, which a chat never changes: %s", runID, res.Branch, strings.Join(fibe, ", "))
+	}
 
 	release, err := s.copyLock(ctx, x.Repo)
 	if err != nil {
@@ -72,6 +88,12 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if out, err := gitx.Run(ctx, x.Repo, nil, diff, "apply", "--check", "-"); err != nil || out.ExitCode != 0 {
 		res.Conflicts = applyConflicts(string(out.Stderr))
 		return res, fmt.Errorf("%w: branch %s, files: %s", ErrApplyConflict, res.Branch, strings.Join(res.Conflicts, ", "))
+	}
+	// --check не видит файла на месте каталога ветки, а git apply удалил бы
+	// изменяемые файлы раньше, чем споткнулся о него.
+	if blocked := blockedParents(x.Repo, res.Files); len(blocked) > 0 {
+		res.Conflicts = blocked
+		return res, fmt.Errorf("%w: branch %s needs directories where the working copy has files: %s", ErrApplyConflict, res.Branch, strings.Join(blocked, ", "))
 	}
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {
@@ -84,8 +106,10 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	}
 	head := userHead(ctx, x.Repo)
 	if out, err := gitx.Run(ctx, x.Repo, nil, diff, "apply", "-"); err != nil || out.ExitCode != 0 {
-		// git apply без --reject не пишет ничего, если не лёг хоть один файл.
-		return res, errors.Join(err, fmt.Errorf("apply swarm run %d: %s", runID, strings.TrimSpace(string(out.Stderr))))
+		// git apply сначала удаляет изменяемые файлы, потом пишет: сбой посередине
+		// (нет места, нет прав) оставляет копию наполовину. Файлы ветки — как до него.
+		failed := errors.Join(err, fmt.Errorf("apply swarm run %d: %s", runID, strings.TrimSpace(string(out.Stderr))))
+		return res, errors.Join(failed, restoreFiles(context.WithoutCancel(ctx), repo, before.Tree, res.Files))
 	}
 	bg := context.WithoutCancel(ctx)
 	after, err := repo.Take(bg, keep, res.Files)
@@ -102,6 +126,41 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	}
 	s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the changes of %s are applied to the working copy: %s", res.Branch, strings.Join(res.Files, ", "))})
 	return res, nil
+}
+
+// restoreFiles возвращает пути paths к снимку tree.
+func restoreFiles(ctx context.Context, repo *snapshot.Repo, tree string, paths []string) error {
+	entries, err := repo.Entries(ctx, tree, paths)
+	if err != nil {
+		return fmt.Errorf("restore the working copy: %w", err)
+	}
+	writes := make([]snapshot.Write, 0, len(paths))
+	for _, p := range paths {
+		writes = append(writes, snapshot.Write{Path: p, Entry: entries[p]})
+	}
+	var errs []error
+	for _, w := range repo.Apply(ctx, writes) {
+		errs = append(errs, w.Err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("restore the working copy: %w", err)
+	}
+	return nil
+}
+
+// blockedParents — пути ветки, у которых в рабочей копии на месте каталога файл.
+func blockedParents(root string, paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir))); err == nil && !info.IsDir() {
+				out = append(out, dir)
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // gitOut — вывод git; ненулевой код — ошибка с его stderr.

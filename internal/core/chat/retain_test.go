@@ -193,7 +193,7 @@ func TestDeleteWithoutSnapshots(t *testing.T) {
 func TestPreviewWaitsForCopy(t *testing.T) {
 	e, a := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("1"),
-		chtCalls(chtTerminal("t1", "sleep 1 && touch done.txt")), chtText("2"),
+		chtCalls(chtTerminal("t1", "touch started.txt && sleep 1 && touch done.txt")), chtText("2"),
 	)
 	ctx := context.Background()
 	rvtTurn(e, a, 1, "раз", 0)
@@ -201,6 +201,15 @@ func TestPreviewWaitsForCopy(t *testing.T) {
 	e.send(b, "команда")
 	p := e.card(b, 1)
 	e.must(e.svc.Decide(ctx, b, p.ID, chat.Decision{Allow: true}))
+	// После решения цикл берёт замок копии заново: превью — когда команда уже идёт.
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(e.path("started.txt")); err == nil {
+			break
+		}
+		if time.Since(start) > chtWait {
+			t.Fatal("команда не началась")
+		}
+	}
 	if _, err := e.svc.PreviewRevert(ctx, a, rvtUser(e, a, 0)); err != nil {
 		t.Fatal(err)
 	}

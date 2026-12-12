@@ -462,3 +462,65 @@ func TestChatSwarmReselectAfterRestart(t *testing.T) {
 		return ev.Kind == chat.EventRun && ev.Run.ID == r.ID && ev.Run.Status == string(run.StatusReadyForReview)
 	})
 }
+
+// swmCardRun — прогон, предложенный оркестратором (карточка), и его подтверждение.
+func swmCardRun(e *chtEnv, id string) history.Run {
+	e.t.Helper()
+	e.send(id, "сделай лимитер")
+	e.card(id, 1)
+	r := e.open(id).Swarm.Runs
+	return r[len(r)-1]
+}
+
+// Прогон с карточкой оркестратора, вернувшийся к подтверждению, подтверждается
+// и отклоняется без карточки: HEAD сдвинулся в очереди, перезапуск, остановка хода.
+func TestChatSwarmCardRunBackToProposed(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду"),
+		chtCalls(chtCall("s2", "start_swarm", swmCall))))
+	e, g := swmNew(t, st, true)
+	git := swmGit(e)
+	release := make(chan struct{})
+	g.set(swmGate(release, swmReady))
+	id := e.create()
+	busy := swmPropose(e, id, "занимает очередь")
+	e.must(e.svc.ConfirmSwarm(ctx, id, busy.ID))
+	swmWaitRun(e, id, busy.ID, history.RunRunning)
+
+	// HEAD сдвинулся, пока прогон с карточкой ждал очереди.
+	r := swmCardRun(e, id)
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	e.ended(id, 1)
+	e.write("a.go", "package x // сдвиг\n")
+	git("commit", "-qam", "сдвиг")
+	close(release)
+	head := git("rev-parse", "HEAD")
+	e.wait(id, 1, "прогон на новой базе", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRun && ev.Run.ID == r.ID && ev.Run.State == history.RunProposed && ev.Run.Base == head
+	})
+	// Перезапуск: подтверждённый снова ждёт, и подтверждение проходит без карточки.
+	g.set(nil)
+	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunRunning)
+	r2 := swmPropose(e, id, "второй")
+	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
+	e.restart()
+	if got := swmRuns(e, id); got[1].State != history.RunInterrupted || got[2].State != history.RunProposed {
+		t.Fatalf("после перезапуска: %+v", got)
+	}
+	e.must(e.svc.RejectSwarm(ctx, id, r2.ID, "не надо"))
+
+	// Остановка хода с открытой карточкой: прогон остаётся ждать и решается без хода.
+	r3 := swmCardRun(e, id)
+	e.must(e.svc.Stop(ctx, id))
+	e.ended(id, 2)
+	requests := len(st.all())
+	e.must(e.svc.RejectSwarm(ctx, id, r3.ID, "сам"))
+	if got := swmRuns(e, id)[3]; got.State != history.RunRejected {
+		t.Errorf("отказ после остановки: %+v", got)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if len(st.all()) != requests {
+		t.Error("отказ без карточки начал ход")
+	}
+}
