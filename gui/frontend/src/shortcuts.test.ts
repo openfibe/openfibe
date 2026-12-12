@@ -21,6 +21,7 @@ test("every window shortcut", () => {
   expect(m("w")).toEqual({ kind: "close" });
   expect(m(".")).toEqual({ kind: "stop" });
   expect(m("j")).toEqual({ kind: "waiting" });
+  expect(m("p")).toEqual({ kind: "quickOpen" });
   expect(m("1")).toEqual({ kind: "tab", index: 0 });
   expect(m("8")).toEqual({ kind: "tab", index: 7 });
   expect(m("9")).toEqual({ kind: "tab", index: -1 });

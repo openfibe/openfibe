@@ -10,6 +10,9 @@ import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
 import { AGENTS_PANEL, AgentsPanel, workingAgents } from "./components/AgentsPanel";
 import { applyTheme, parseTheme, THEME } from "./theme";
+import { FileTree } from "./files/FileTree";
+import { QuickOpen, SearchPanel } from "./files/Search";
+import { Viewer, type OpenAt } from "./files/Viewer";
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -29,6 +32,11 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
+  const [side, setSide] = useState<"history" | "files" | "search">("history");
+  const [opened, setOpened] = useState<OpenAt | null>(null);
+  const [quick, setQuick] = useState(false);
+  const nonce = useRef(0);
+  const openFile = (path: string, line?: number) => setOpened({ path, line, nonce: ++nonce.current });
 
   useEffect(() => {
     void backend.app
@@ -99,6 +107,13 @@ export function App() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
+  // Файл другого проекта не остаётся открытым.
+  const activeRoot = ws?.active ?? "";
+  useEffect(() => {
+    setOpened(null);
+    setQuick(false);
+  }, [activeRoot]);
+
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
 
@@ -143,6 +158,9 @@ export function App() {
       case "waiting":
         focusWaiting();
         break;
+      case "quickOpen":
+        if (project) setQuick(true);
+        break;
     }
   };
 
@@ -184,25 +202,42 @@ export function App() {
       <div className="body">
         {project && (
           <aside className="sidebar">
-            <HistoryPanel
-              repo={project.Root}
-              version={historyVersion + tabs.tabs.length}
-              onOpen={(id) => model.open(id)}
-              onDeleted={(id) => model.forget(id)}
-            />
+            <nav className="side-tabs">
+              {(["history", "files", "search"] as const).map((v) => (
+                <button key={v} type="button" aria-pressed={side === v} onClick={() => setSide(v)}>
+                  {v === "history" ? "History" : v === "files" ? "Files" : "Search"}
+                </button>
+              ))}
+            </nav>
+            {side === "history" && (
+              <HistoryPanel
+                repo={project.Root}
+                version={historyVersion + tabs.tabs.length}
+                onOpen={(id) => model.open(id)}
+                onDeleted={(id) => model.forget(id)}
+              />
+            )}
+            {side === "files" && <FileTree key={project.Root} repo={project.Root} onOpen={(p) => openFile(p)} />}
+            {side === "search" && <SearchPanel key={project.Root} repo={project.Root} onOpen={openFile} />}
           </aside>
         )}
         <div className="center">
           {showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} />
+            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} />
           ) : (
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
-        {agentsOpen && !showEnv && project && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
+        {project && !showEnv && (opened || (agentsOpen && activeTab?.view)) && (
+          <div className="right">
+            {opened && <Viewer repo={project.Root} at={opened} onClose={() => setOpened(null)} />}
+            {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
+          </div>
+        )}
       </div>
+      {quick && project && <QuickOpen repo={project.Root} onOpen={(p) => openFile(p)} onClose={() => setQuick(false)} />}
     </main>
   );
 }

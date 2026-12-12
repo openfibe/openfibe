@@ -172,3 +172,161 @@ code {
 .transcript pre {
   white-space: pre-wrap;
 }
+/* Боковая панель: история, файлы, поиск. */
+.side-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+.side-tabs [aria-pressed="true"] {
+  font-weight: 600;
+}
+.file-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-tree header,
+.viewer-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tree-row button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tree-row.dir > button::before {
+  content: "▸ ";
+}
+.tree-row.dir > button[aria-expanded="true"]::before {
+  content: "▾ ";
+}
+.tree-row.ignored,
+.tree-row.outside {
+  color: var(--muted);
+}
+.search-hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: ui-monospace, Menlo, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.line-no {
+  color: var(--muted);
+}
+/* Правая колонка: просмотрщик над панелью агентов. */
+.right {
+  display: flex;
+  flex-direction: column;
+  width: 45%;
+  min-width: 320px;
+  border-left: 1px solid var(--border);
+}
+.right .agents {
+  width: auto;
+  border-left: 0;
+  border-top: 1px solid var(--border);
+  max-height: 40%;
+}
+.right .agents:only-child {
+  max-height: none;
+  flex: 1;
+}
+.viewer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.viewer-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.viewer-scroll {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+}
+.viewer-body {
+  --code-line: 18px;
+  display: flex;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  line-height: var(--code-line);
+}
+.viewer-body pre,
+.viewer-body .shiki {
+  margin: 0;
+  padding: 0 8px;
+  font: inherit;
+  line-height: inherit;
+  background: none !important;
+}
+.viewer-body .gutter {
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+  border-right: 1px solid var(--border);
+}
+.viewer-body .code {
+  position: relative;
+  flex: 1;
+}
+.current-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--code-line);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+/* Подсветка: shiki пишет цвета обеих тем, тёмная включается темой окна. */
+:root[data-theme="dark"] .shiki,
+:root[data-theme="dark"] .shiki span {
+  color: var(--shiki-dark) !important;
+}
+.quick-open {
+  position: fixed;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, 90vw);
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 25%);
+  z-index: 10;
+}
+.quick-open input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.quick-open ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow: auto;
+}
+.quick-open [aria-selected="true"] {
+  background: Highlight;
+  color: HighlightText;
+}

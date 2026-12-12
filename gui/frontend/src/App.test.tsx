@@ -153,3 +153,37 @@ test("a hidden agents panel shows how many agents work and remembers its state",
   await userEvent.click(screen.getByRole("button", { name: "Agents" }));
   expect(backend.app.SetUIState).toHaveBeenLastCalledWith("agents_panel", false);
 });
+
+// desktop-app «Просмотрщик файлов»: файл из дерева, из поиска и по ⌘P открывается рядом с диалогом.
+test("files open beside the chat from the tree, the search and the keyboard", async () => {
+  const { backend } = await withTabs();
+  const read = vi.fn(async (_root: string, path: string) => ({ Path: path, Size: 3, Binary: false, Truncated: false, Text: `in ${path}\n`, Version: "1" }));
+  Object.assign(backend.files, {
+    List: vi.fn(async () => ({ Entries: [{ Name: "a.txt", Path: "a.txt", Kind: "file", Ignored: false, Size: 3, Target: "" }], Omitted: 0 })),
+    Read: read,
+    Grep: vi.fn(async () => ({ Matches: [{ Path: "b.txt", Line: 1, Text: "in b.txt" }], Truncated: false })),
+  });
+  Object.assign(backend.chat, { Files: vi.fn(async () => ["c.txt"]) });
+  const { default: userEvent } = await import("@testing-library/user-event");
+
+  await userEvent.click(screen.getByRole("button", { name: "Files" }));
+  await userEvent.click(await screen.findByRole("button", { name: "a.txt" }));
+  expect(await screen.findByRole("region", { name: "File a.txt" })).toBeTruthy();
+  // Диалог остаётся на месте.
+  expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  await userEvent.type(screen.getByLabelText("Search in files"), "in{Enter}");
+  await userEvent.click(await screen.findByRole("button", { name: /1 in b\.txt/ }));
+  expect(await screen.findByRole("region", { name: "File b.txt" })).toBeTruthy();
+
+  await press("p");
+  await userEvent.type(screen.getByLabelText("Open file by name"), "c{Enter}");
+  expect(await screen.findByRole("region", { name: "File c.txt" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Open file" })).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Close file" }));
+  expect(screen.queryByRole("region", { name: /^File / })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
+});

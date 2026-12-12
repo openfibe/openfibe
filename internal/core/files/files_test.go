@@ -167,6 +167,12 @@ func TestLinksOutsideStayClosed(t *testing.T) {
 	if in, err := files.List(ctx, root, "indir", false); err != nil || len(in.Entries) != 2 || in.Entries[0].Path != "indir/rel" || in.Entries[0].Kind != files.KindOutside || in.Entries[1].Path != "indir/x.md" {
 		t.Fatalf("каталог через ссылку: %+v, %v", in, err)
 	}
+	if p, err := files.Path(root, "in.go"); err != nil || filepath.Base(p) != "a.go" {
+		t.Fatalf("путь ссылки внутрь: %s, %v", p, err)
+	}
+	if _, err := files.Path(root, "outfile"); !errors.Is(err, files.ErrOutside) {
+		t.Fatalf("путь ссылки наружу: %v", err)
+	}
 	if _, err := files.List(ctx, root, "outdir", true); !errors.Is(err, files.ErrOutside) {
 		t.Fatalf("список за ссылкой наружу: %v", err)
 	}

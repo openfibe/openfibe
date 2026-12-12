@@ -25,6 +25,7 @@ function section(over: Record<string, unknown>): Section {
 export function fakeBackend(over: {
   chat?: Record<string, unknown>;
   app?: Record<string, unknown>;
+  files?: Record<string, unknown>;
   dialogs?: Record<string, unknown>;
 } = {}): FakeBackend {
   const subs = new Set<(ev: ChatEvent) => void>();
@@ -32,6 +33,7 @@ export function fakeBackend(over: {
   return {
     chat: section(over.chat ?? {}) as unknown as Backend["chat"],
     app: section(over.app ?? {}) as unknown as Backend["app"],
+    files: section(over.files ?? {}) as unknown as Backend["files"],
     dialogs: section(over.dialogs ?? {}) as unknown as Backend["dialogs"],
     subscribe(fn) {
       subs.add(fn);

@@ -353,6 +353,16 @@ func Grep(ctx context.Context, root, query string, caseSensitive bool) (Matches,
 	return out, nil
 }
 
+// Path — настоящий путь файла или каталога rel внутри root (для внешнего редактора);
+// путь наружу — ErrOutside.
+func Path(root, rel string) (string, error) {
+	_, _, real, err := resolve(root, rel)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", rel, err)
+	}
+	return real, nil
+}
+
 // resolve — настоящий путь rel внутри root. Абсолютный путь, «..» наружу и ссылка
 // наружу — ErrOutside; битая ссылка тоже: её цели в проекте нет.
 func resolve(root, rel string) (realRoot, clean, real string, err error) {

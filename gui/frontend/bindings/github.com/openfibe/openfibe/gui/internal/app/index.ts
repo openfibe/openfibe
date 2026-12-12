@@ -3,9 +3,11 @@
 
 import * as AppAPI from "./appapi.js";
 import * as ChatAPI from "./chatapi.js";
+import * as FilesAPI from "./filesapi.js";
 export {
     AppAPI,
-    ChatAPI
+    ChatAPI,
+    FilesAPI
 };
 
 export type {
