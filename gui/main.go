@@ -202,11 +202,18 @@ func run() (err error) {
 		wapp.Event.Emit(app.EventOpenChat, id)
 	})
 
+	// Заголовок окна рисует страница (add-gui 5.10): кнопки окна macOS — поверх
+	// её шапки, перетаскивание — по пустому месту шапки (--wails-draggable).
 	window = wapp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "OpenFibe",
-		Width:  1280,
-		Height: 800,
-		URL:    "/",
+		Title:     "OpenFibe",
+		Width:     1280,
+		Height:    800,
+		MinWidth:  900,
+		MinHeight: 560,
+		URL:       "/",
+		Mac: application.MacWindow{
+			TitleBar: application.MacTitleBarHiddenInset,
+		},
 	})
 	if err := wapp.Run(); err != nil {
 		return fmt.Errorf("run window: %w", err)
