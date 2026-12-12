@@ -3,13 +3,23 @@ import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
-import { ChatActionsContext, type ChatActions } from "../chat/actions";
+import { ChatActionsContext, MessageActionsContext, type ChatActions, type MessageActions } from "../chat/actions";
+import { lastTurn } from "../chat/tabs";
 import { feedItems } from "../feed/items";
 import { Composer } from "./Composer";
 import { Feed } from "./Feed";
+import { RevertBar, RevertDialog } from "./RevertDialog";
 import type { OpenFile } from "./Markdown";
 
-export function ChatView({ view, onOpenFile }: { view: SessionView; onOpenFile?: OpenFile }) {
+export function ChatView({
+  view,
+  onOpenFile,
+  onFork,
+}: {
+  view: SessionView;
+  onOpenFile?: OpenFile;
+  onFork?: (id: string) => void;
+}) {
   const backend = useBackend();
   const id = view.session.ID;
   const [diffs, setDiffs] = useState<Map<string, chat.ActionDiff>>(new Map());
@@ -35,11 +45,38 @@ export function ChatView({ view, onOpenFile }: { view: SessionView; onOpenFile?:
     }),
     [backend, id],
   );
+  // Откат во время хода недоступен до остановки (session-rollback).
+  const locked = lastTurn(view)?.State === "running" ? "Stop the turn to revert" : "";
+  const [revertAt, setRevertAt] = useState<number | null>(null);
+  const [forkError, setForkError] = useState("");
+  const messageActions = useMemo<MessageActions>(
+    () => ({
+      locked,
+      revert: (message) => setRevertAt(message),
+      fork: (message) => {
+        setForkError("");
+        backend.chat.Fork(id, message).then(
+          (x) => onFork?.(x.ID),
+          (e) => setForkError(e instanceof Error ? e.message : String(e)),
+        );
+      },
+    }),
+    [backend, id, locked, onFork],
+  );
   return (
     <section aria-label="Chat" className="chat">
       <ChatActionsContext.Provider value={actions}>
-        <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
+        <MessageActionsContext.Provider value={messageActions}>
+          <Feed items={items} notices={view.notices} onOpenFile={onOpenFile} />
+        </MessageActionsContext.Provider>
       </ChatActionsContext.Provider>
+      {forkError && (
+        <p role="alert" className="error">
+          {forkError}
+        </p>
+      )}
+      {revertAt !== null && <RevertDialog key={revertAt} view={view} message={revertAt} onClose={() => setRevertAt(null)} />}
+      <RevertBar key={id} view={view} locked={locked} />
       <Composer key={id} view={view} />
     </section>
   );

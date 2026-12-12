@@ -17,3 +17,12 @@ export const ChatActionsContext = createContext<ChatActions>({ answer: none, dec
 export function useChatActions(): ChatActions {
   return useContext(ChatActionsContext);
 }
+
+// Действия у своего сообщения в ленте: откат к состоянию перед ним и ответвление.
+export interface MessageActions {
+  revert(message: number): void;
+  fork(message: number): void;
+  locked: string; // почему откат сейчас недоступен; "" — доступен
+}
+
+export const MessageActionsContext = createContext<MessageActions | null>(null);

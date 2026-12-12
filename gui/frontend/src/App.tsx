@@ -102,7 +102,7 @@ export function App() {
           {showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView view={activeTab.view} />
+            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} />
           ) : (
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}

@@ -1,6 +1,7 @@
 // Лента диалога: сообщения, рассуждения, инструменты; прокрутка следует за
 // ответом, только пока пользователь внизу.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { MessageActionsContext } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ToolCall } from "./ToolCall";
@@ -45,6 +46,7 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
               return (
                 <div key={it.key} className="msg user">
                   <Markdown text={it.text} onOpenFile={onOpenFile} />
+                  <MessageTools message={it.message} />
                 </div>
               );
             case "text":
@@ -81,6 +83,21 @@ export function Feed({ items, notices = [], onOpenFile }: { items: FeedItem[]; n
           Jump to latest
         </button>
       )}
+    </div>
+  );
+}
+
+function MessageTools({ message }: { message: number }) {
+  const actions = useContext(MessageActionsContext);
+  if (!actions) return null;
+  return (
+    <div className="msg-tools">
+      <button type="button" disabled={!!actions.locked} title={actions.locked || undefined} onClick={() => actions.revert(message)}>
+        Revert…
+      </button>
+      <button type="button" onClick={() => actions.fork(message)}>
+        Fork
+      </button>
     </div>
   );
 }
