@@ -139,3 +139,36 @@ code {
   background: Highlight;
   color: HighlightText;
 }
+.body {
+  display: flex;
+  min-height: 0;
+}
+.center {
+  flex: 1;
+  min-width: 0;
+}
+.agents {
+  width: 320px;
+  padding: 8px;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+.agent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.agent.state-running .agent-state {
+  color: var(--accent);
+}
+.agent.state-failed .agent-state {
+  color: var(--del-fg);
+}
+.transcript pre {
+  white-space: pre-wrap;
+}

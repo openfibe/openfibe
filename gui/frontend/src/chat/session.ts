@@ -15,6 +15,8 @@ export interface SessionView {
   revert: history.Revert | null;
   swarm: chat.SwarmState;
   notices: string[];
+  // recent — последние действия агентов прогона по «роль:номер»; живут, пока окно открыто.
+  recent: Record<string, string[]>;
   deleted: boolean;
   seq: number;
 }
@@ -33,6 +35,7 @@ export function fromState(st: chat.State): SessionView {
     revert: st.Revert,
     swarm: st.Swarm,
     notices: [],
+    recent: {},
     deleted: false,
     seq: st.Seq,
   };
@@ -71,6 +74,19 @@ function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat
     return { ...swarm, Progress: { ...cur, Agents: agents } };
   }
   return { ...swarm, Progress: { ...cur, Steps: [...(cur.Steps ?? []), ev] } };
+}
+
+// RECENT — сколько последних действий агента прогона помнит окно.
+export const RECENT = 5;
+
+function addRecent(recent: Record<string, string[]>, ev: run.Event): Record<string, string[]> {
+  const p = ev.Progress;
+  if (ev.Kind !== "agent_progress" || !p?.Tool) return recent;
+  const key = `${ev.Role}:${ev.Index}`;
+  const act = p.Target ? `${p.Tool} ${p.Target}` : p.Tool;
+  const list = recent[key] ?? [];
+  if (list.at(-1) === act) return recent;
+  return { ...recent, [key]: [...list, act].slice(-RECENT) };
 }
 
 // applyEvent применяет событие своего диалога. Уже учтённое (Seq не новее)
@@ -128,7 +144,10 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Run) next.swarm = upsertRun(v.swarm, ev.Run);
       break;
     case "run_progress":
-      if (ev.RunEvent && ev.RunID) next.swarm = addProgress(v.swarm, ev.RunID, ev.RunEvent);
+      if (ev.RunEvent && ev.RunID) {
+        next.swarm = addProgress(v.swarm, ev.RunID, ev.RunEvent);
+        next.recent = addRecent(v.recent, ev.RunEvent);
+      }
       break;
     case "deleted":
       next.deleted = true;
@@ -227,7 +246,7 @@ export class SessionSync {
     this.loading = false;
     if (this.stopped) return;
     const keep = this.view?.notices ?? [];
-    this.view = { ...fromState(st), notices: keep };
+    this.view = { ...fromState(st), notices: keep, recent: this.view?.recent ?? {} };
     // Уже учтённые снимком события отсеет applyEvent.
     const pending = this.buffer;
     this.buffer = [];

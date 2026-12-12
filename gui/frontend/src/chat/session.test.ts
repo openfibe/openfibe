@@ -201,3 +201,19 @@ test("a tab closed while the snapshot loads stays silent", async () => {
   expect(views).toEqual([]);
   expect(sync.current()).toBeNull();
 });
+
+test("the last actions of run agents survive a snapshot reload", async () => {
+  const core = new FakeCore();
+  const { sync } = start(core);
+  await flush();
+  core.emit({
+    Kind: "run_progress",
+    RunID: 4,
+    RunEvent: { Kind: "agent_progress", Role: "candidate", Index: 0, Progress: { Tool: "read_file", Target: "a.go" } } as never,
+  });
+  expect(sync.current()!.recent["candidate:0"]).toEqual(["read_file a.go"]);
+  core.emit({ Kind: "error", Notice: "encode message event: bad" });
+  await flush();
+  expect(core.openCalls).toBe(2);
+  expect(sync.current()!.recent["candidate:0"]).toEqual(["read_file a.go"]);
+});

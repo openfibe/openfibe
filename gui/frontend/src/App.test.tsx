@@ -127,3 +127,29 @@ test("the previous tab of the first is the last", async () => {
   await press("]", { shift: true });
   expect(selected()).toContain("first");
 });
+
+// desktop-app «Панель скрыта»: число работающих — на кнопке; видимость сохраняется.
+test("a hidden agents panel shows how many agents work and remembers its state", async () => {
+  const { candStart, stage } = await import("./test/runs");
+  const { backend } = await withTabs({ agents_panel: false });
+  const { act } = await import("@testing-library/react");
+  act(() =>
+    backend.emit({
+      SessionID: "s1",
+      Seq: 1,
+      Kind: "run",
+      Run: { ID: 4, SessionID: "s1", State: "running" },
+    } as never),
+  );
+  act(() => backend.emit({ SessionID: "s1", Seq: 2, Kind: "run_progress", RunID: 4, RunEvent: stage("swarm", 0) } as never));
+  act(() => backend.emit({ SessionID: "s1", Seq: 3, Kind: "run_progress", RunID: 4, RunEvent: candStart(0, "surgical", 0) } as never));
+  expect(screen.queryByRole("complementary", { name: "Agents" })).toBeNull();
+  // Работает один кандидат: оркестратора в снимке теста нет.
+  const button = await screen.findByRole("button", { name: "Agents (1 working)" });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(button);
+  expect(screen.getByRole("complementary", { name: "Agents" })).toBeTruthy();
+  expect(backend.app.SetUIState).toHaveBeenCalledWith("agents_panel", true);
+  await userEvent.click(screen.getByRole("button", { name: "Agents" }));
+  expect(backend.app.SetUIState).toHaveBeenLastCalledWith("agents_panel", false);
+});

@@ -8,6 +8,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
+import { AGENTS_PANEL, AgentsPanel, workingAgents } from "./components/AgentsPanel";
 import { applyTheme, parseTheme, THEME } from "./theme";
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
@@ -27,6 +28,7 @@ export function App() {
   const [showEnv, setShowEnv] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
+  const [agentsOpen, setAgentsOpen] = useState(true);
 
   useEffect(() => {
     void backend.app
@@ -41,6 +43,17 @@ export function App() {
       model.dispose();
     };
   }, [backend, model]);
+
+  useEffect(() => {
+    let live = true;
+    backend.app.UIState(AGENTS_PANEL).then(
+      (raw) => live && setAgentsOpen(raw !== false),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [backend]);
 
   useEffect(() => {
     let off = applyTheme("system");
@@ -99,6 +112,9 @@ export function App() {
     }
   };
 
+  // Число работающих агентов — на кнопке скрытой панели.
+  const agentsHidden = !agentsOpen && activeTab?.view ? workingAgents(activeTab.view) : 0;
+
   keys.current = (e) => {
     const s = shortcut(e, isMac());
     if (!s) return;
@@ -144,6 +160,16 @@ export function App() {
         <button type="button" aria-pressed={showEnv} onClick={() => setShowEnv(!showEnv)}>
           Environment
         </button>
+        <button
+          type="button"
+          aria-pressed={agentsOpen}
+          onClick={() => {
+            setAgentsOpen(!agentsOpen);
+            void backend.app.SetUIState(AGENTS_PANEL, !agentsOpen);
+          }}
+        >
+          {agentsHidden > 0 ? `Agents (${agentsHidden} working)` : "Agents"}
+        </button>
       </header>
       <TabBar
         ref={bar}
@@ -175,6 +201,7 @@ export function App() {
             <p className="empty">Open a chat from the history or start a new one with +.</p>
           )}
         </div>
+        {agentsOpen && !showEnv && project && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
       </div>
     </main>
   );

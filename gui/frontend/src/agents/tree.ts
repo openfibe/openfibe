@@ -1,0 +1,184 @@
+// Дерево панели агентов (desktop-app «Панель агентов»): оркестратор, субагенты и
+// агенты прогонов роя. Чего агент не сообщает, названо неизвестным.
+import type { chat, history, run } from "../api/models";
+import { contextInfo, type ContextInfo } from "../chat/contextUse";
+import type { SessionView } from "../chat/session";
+
+export type RowState = "running" | "waiting" | "done" | "failed" | "stopped" | "idle";
+
+export interface AgentRow {
+  key: string;
+  label: string; // роль словами
+  title: string; // поручение или ракурс
+  state: RowState;
+  model: string; // "" — неизвестна
+  paid: boolean;
+  action: string; // текущее действие; "" — нет
+  context: ContextInfo;
+  condensations: number | null;
+  tokens: { input: number; output: number } | null;
+  started: string;
+  ended: string;
+  agent?: number; // id субагента диалога — для его переписки
+  lens?: string;
+  gate?: string; // итог гейта кандидата
+  recent?: string[];
+}
+
+export interface RunNode {
+  run: history.Run;
+  stage: string;
+  rows: AgentRow[];
+}
+
+const UNKNOWN = contextInfo({ Used: 0, Window: 0, Threshold: 0, Compacting: false });
+
+// known — время задано (нулевое время Go — «0001-01-01…»).
+export function known(t: string | undefined): boolean {
+  return !!t && !t.startsWith("0001-");
+}
+
+export function duration(started: string, ended: string, now: number): string {
+  if (!known(started)) return "unknown";
+  const end = known(ended) ? Date.parse(ended) : now;
+  const s = Math.max(0, Math.round((end - Date.parse(started)) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+function dialogState(s: string): RowState {
+  switch (s) {
+    case "running":
+    case "waiting":
+    case "idle":
+    case "done":
+    case "failed":
+    case "stopped":
+      return s;
+    case "limit":
+      return "done";
+    default:
+      return "stopped"; // interrupted
+  }
+}
+
+export function dialogAgents(view: SessionView): AgentRow[] {
+  return view.agents.map((a: chat.AgentState) => ({
+    key: `agent:${a.ID}`,
+    label: a.ID === 0 ? "Orchestrator" : a.Role === "explore" ? "Explorer" : a.Role,
+    title: a.Title,
+    state: dialogState(a.State),
+    model: a.Model,
+    paid: a.Paid,
+    action: a.Action,
+    context: contextInfo(a.Context),
+    condensations: null,
+    tokens: a.InputTokens || a.OutputTokens ? { input: a.InputTokens, output: a.OutputTokens } : null,
+    started: a.StartedAt,
+    ended: a.EndedAt,
+    agent: a.ID === 0 ? undefined : a.ID,
+  }));
+}
+
+const STAGE_AGENT: Record<string, { label: string; role?: string }> = {
+  plan: { label: "Planner" },
+  test_author: { label: "Test author", role: "test_author" },
+  probes: { label: "Probe author" },
+  judge: { label: "Judge" },
+  repair: { label: "Repair", role: "repair" },
+  escalate: { label: "Escalation", role: "escalate" },
+};
+
+function action(p: run.Event | undefined): string {
+  const pr = p?.Progress;
+  if (!pr?.Tool) return "";
+  return pr.Target ? `${pr.Tool} ${pr.Target}` : pr.Tool;
+}
+
+function progressContext(p: run.Event | undefined): ContextInfo {
+  const pr = p?.Progress;
+  if (!pr) return UNKNOWN;
+  return contextInfo({ Used: pr.ContextUsed, Window: pr.Window, Threshold: 0, Compacting: false });
+}
+
+function progressTokens(p: run.Event | undefined): AgentRow["tokens"] {
+  const pr = p?.Progress;
+  return pr && (pr.InputTokens || pr.OutputTokens) ? { input: pr.InputTokens, output: pr.OutputTokens } : null;
+}
+
+export function gateText(c: { gate_passed: boolean; dq?: string; timed_out: boolean; gate_interrupted?: boolean }): string {
+  if (c.dq) return `disqualified: ${c.dq}`;
+  if (c.timed_out) return "timed out";
+  if (c.gate_interrupted) return "gate interrupted";
+  return c.gate_passed ? "gate passed" : "gate failed";
+}
+
+// runNodes — прогоны диалога; агенты — только у идущего (ядро держит ход прогона в памяти).
+export function runNodes(view: SessionView, recent: Record<string, string[]> = {}): RunNode[] {
+  const p = view.swarm.Progress;
+  return (view.swarm.Runs ?? []).map((r) => {
+    if (!p || p.Run !== r.ID) return { run: r, stage: "", rows: [] };
+    const steps = p.Steps ?? [];
+    const last = (role: string, index?: number) =>
+      (p.Agents ?? []).filter((a) => a.Role === role && (index === undefined || a.Index === index)).at(-1);
+    const finished = steps.find((s) => s.Kind === "task_done");
+    const stages = steps.filter((s) => s.Kind === "stage_start");
+    const rows: AgentRow[] = [];
+    stages.forEach((s, i) => {
+      const next = stages[i + 1]?.Time ?? finished?.Time ?? "";
+      const running = !next && r.State === "running";
+      if (s.Stage === "swarm") {
+        for (const c of steps.filter((x) => x.Kind === "candidate_start")) {
+          const done = steps.find((x) => x.Kind === "candidate_done" && x.Index === c.Index);
+          const res = done?.Candidate;
+          const prog = last("candidate", c.Index);
+          rows.push({
+            key: `run:${r.ID}:candidate:${c.Index}`,
+            label: `Candidate ${c.Index + 1}`,
+            title: c.Lens || "",
+            lens: c.Lens || "",
+            state: res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",
+            model: res?.model ?? "",
+            paid: res?.lane === "paid",
+            action: res ? "" : action(prog),
+            context: progressContext(prog),
+            condensations: prog?.Progress ? prog.Progress.Condensations : null,
+            tokens: res ? { input: res.input_tokens, output: res.output_tokens } : progressTokens(prog),
+            started: c.Time,
+            ended: done?.Time ?? "",
+            gate: res ? gateText(res) : undefined,
+            recent: recent[`candidate:${c.Index}`],
+          });
+        }
+        return;
+      }
+      const agent = STAGE_AGENT[s.Stage];
+      if (!agent) return;
+      const prog = agent.role ? last(agent.role) : undefined;
+      rows.push({
+        key: `run:${r.ID}:${s.Stage}`,
+        label: agent.label,
+        title: "",
+        state: running ? "running" : next || r.State === "finished" ? "done" : "stopped",
+        model: "",
+        paid: false,
+        action: running ? action(prog) : "",
+        context: progressContext(prog),
+        condensations: prog?.Progress ? prog.Progress.Condensations : null,
+        tokens: progressTokens(prog),
+        started: s.Time,
+        ended: next,
+        recent: agent.role ? recent[`${agent.role}:${prog?.Index ?? 0}`] : undefined,
+      });
+    });
+    return { run: r, stage: stages.at(-1)?.Stage ?? "", rows };
+  });
+}
+
+// working — сколько агентов работает: для кнопки скрытой панели.
+export function working(view: SessionView, runs: RunNode[]): number {
+  const own = dialogAgents(view).filter((a) => a.state === "running").length;
+  return own + runs.reduce((n, r) => n + r.rows.filter((a) => a.state === "running").length, 0);
+}
