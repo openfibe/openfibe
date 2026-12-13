@@ -24,10 +24,11 @@ export const errText = (err: unknown) => (err instanceof Error ? err.message : S
 
 export type Profiles = Record<string, config.Profile | undefined>;
 
-// names — имена профилей полосы lane (все при lane ""), по алфавиту.
+// names — имена профилей полосы lane (все при lane ""), по алфавиту. Полоса задаёт
+// роль роя, а профиль API ведёт только диалог (chat-any-model): в роли его нет.
 export function names(profiles: Profiles, lane: "" | "free" | "paid" = ""): string[] {
   return Object.keys(profiles)
-    .filter((n) => !lane || profiles[n]?.lane === lane)
+    .filter((n) => !lane || (profiles[n]?.lane === lane && profiles[n]?.kind !== "api"))
     .sort();
 }
 

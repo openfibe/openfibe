@@ -172,6 +172,40 @@ Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
 other one is `paid`. A profile that runs your `claude` CLI cannot be `free`, and
 `default_local` cannot name a `paid` profile: `fibe` refuses to load such a config.
 
+A `kind: api` profile is a model behind a service API. It only leads a chat in the desktop
+app, and the swarm does not use it:
+- `fibe` refuses a config where `default_local`, `default_paid` or a mode's `local` or
+  `paid` names such a profile;
+- it can be the orchestrator: `modes.<mode>.orchestrator` or the app's setting for new
+  chats;
+- it may be set only in the shared config.
+
+The profile needs `base_url` and `model`. `format` is `anthropic` (Anthropic Messages, the
+default) or `openai` (Chat Completions). `lane` is `paid` unless you set `free` for your own
+server.
+
+```yaml
+profiles:
+  glm:
+    kind: api
+    base_url: https://api.z.ai/api/anthropic
+    model: glm-5
+    family: glm
+  ollama:
+    kind: api
+    format: openai
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3
+    family: qwen
+    lane: free
+```
+
+The API key is not part of the config. The app's settings screen stores it in the macOS
+keychain, or on other systems in `~/.config/fibe/api-keys.yaml` with mode `0600`. The key
+belongs to the service address (scheme, host and port) and is sent only there. The settings
+screen offers ready services: Anthropic, Z.ai, DeepSeek, Moonshot, OpenAI, Google Gemini and
+OpenRouter.
+
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
 `cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
