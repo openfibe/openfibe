@@ -219,7 +219,7 @@ for example, `services/api (go)`, `frontend (node)` and `ml (python)`. Then:
 - `fibe run` takes `--project <dir>` (it also works next to a manifest in the root), and
   without it stops with the list of subprojects.
 
-A subproject's check and setup run in its directory (`cd 'frontend' && npm test`), `--pkgs`
+A subproject's check and setup run in its directory (`cd './frontend' && npm test`), `--pkgs`
 and the planner's packages are relative to it, its `deps` live in it, and the candidates'
 toolchain commands run there. Tests of every subproject stay frozen. Probes run only for a
 Go project in the root. `fibe doctor` and the app's settings list the subprojects.

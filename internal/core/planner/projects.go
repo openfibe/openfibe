@@ -26,8 +26,8 @@ func Offered(ps []toolchain.Toolchain) []toolchain.Toolchain {
 // SchemaForProjects — схема ответа с полем project: перечень каталогов
 // предложенных подпроектов; pkgs — пакеты Go от каталога подпроекта.
 func SchemaForProjects(ps []toolchain.Toolchain) string {
-	var m map[string]any
-	if err := json.Unmarshal([]byte(schemaWith(true)), &m); err != nil {
+	m := schemaMap()
+	if m == nil {
 		return ""
 	}
 	dirs := []string{}
@@ -47,6 +47,30 @@ func SchemaForProjects(ps []toolchain.Toolchain) string {
 	}
 	req, _ := m["required"].([]any)
 	m["required"] = append(req, "project")
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// schemaMap — схема с pkgs как изменяемый объект; nil — сбой разбора.
+func schemaMap() map[string]any {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(schemaWith(true)), &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+// schemaWithPkgs — схема набора go с другим описанием pkgs (единственный подпроект).
+func schemaWithPkgs(desc string) string {
+	m := schemaMap()
+	if m == nil {
+		return ""
+	}
+	props, _ := m["properties"].(map[string]any)
+	props["pkgs"] = map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return ""

@@ -24,4 +24,4 @@
 - [x] 5.1 Тесты: `chat` «Рой в монорепозитории» и «Посторонние падения на базе»; `gui` `SettingsAPI.Load` с подпроектами
 - [x] 5.2 `chat.swarmUnavailable`, `chat.endRun`, `gui` `SettingsAPI.Load`
 - [x] 5.3 README: раздел «Toolchains» — подпроекты, `--project`, `requirements.txt`
-- [ ] 5.4 Гейт проекта (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка на копии монорепозитория (`fibe run --project … --cheap`)
+- [x] 5.4 Гейт проекта (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка на копии монорепозитория (`fibe run --project … --cheap`)

@@ -58,6 +58,9 @@ var JSONSchema = schema()
 // SchemaFor — схема ответа по набору инструментов (swarm-any-language): у go и
 // без набора — JSONSchema, у других наборов поля pkgs нет.
 func SchemaFor(tc *toolchain.Toolchain) string {
+	if isGo(tc) && tc != nil && tc.Dir != "" {
+		return schemaWithPkgs("Go packages relative to the project directory " + tc.Dir + "/, of the form ./path or ./path/...; the project directory itself is \"./\" (empty if gate_cmd is set)")
+	}
 	if isGo(tc) {
 		return JSONSchema
 	}
@@ -200,6 +203,10 @@ func ValidateFor(p Plan, repoDir string, tc *toolchain.Toolchain) []error {
 			break
 		}
 		if err := validatePkg(pkg, projectRoot(repoDir, tc)); err != nil {
+			if tc != nil && tc.Dir != "" {
+				errs = append(errs, fmt.Errorf("pkgs: %q (relative to the project directory %s/) — %w", pkg, tc.Dir, err))
+				continue
+			}
 			errs = append(errs, fmt.Errorf("pkgs: %q — %w", pkg, err))
 		}
 	}
@@ -391,7 +398,11 @@ func BuildPrompt(in PromptInput) string {
 		writeProjectRules(&b, in)
 	} else if isGo(in.Toolchain) {
 		b.WriteString("Gate rules:\n")
-		b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
+		if tc := in.Toolchain; tc != nil && tc.Dir != "" {
+			fmt.Fprintf(&b, "- the project is in %s/: its check runs there; pkgs: the Go packages affected by the task, relative to the project directory %s/, of the form ./path or ./path/...; the package in the project directory is \"./\", never \".\";\n", tc.Dir, tc.Dir)
+		} else {
+			b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
+		}
 		b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
 		if strings.TrimSpace(in.ConfigGateCmd) != "" {
 			b.WriteString("- the repository sets gate_cmd: ")

@@ -75,7 +75,7 @@ func TestDoSubprojectChosenByPlanner(t *testing.T) {
 	if planned != 1 || !strings.Contains(schema, `"project"`) || !strings.Contains(schema, `"svc/a"`) || !strings.Contains(schema, `"svc/b"`) {
 		t.Fatalf("planner calls %d, schema %s", planned, schema)
 	}
-	if want := "cd 'svc/b' && go build ./... && go vet ./calc && go test -count=1 ./calc"; rep.GateCmd != want {
+	if want := "cd './svc/b' && go build ./... && go vet ./calc && go test -count=1 ./calc"; rep.GateCmd != want {
 		t.Fatalf("gate %q, want %q", rep.GateCmd, want)
 	}
 	if rep.Toolchain != "go (manifest svc/b/go.mod)" || rep.Status != StatusReadyForReviewUnjudged {
@@ -112,7 +112,7 @@ func TestDoSavedSubprojectPlan(t *testing.T) {
 	if err != nil || planned != 0 {
 		t.Fatalf("DoTask: %v, planner calls %d", err, planned)
 	}
-	if !strings.HasPrefix(rep.GateCmd, "cd 'svc/b' && ") || rep.Status != StatusReadyForReviewUnjudged {
+	if !strings.HasPrefix(rep.GateCmd, "cd './svc/b' && ") || rep.Status != StatusReadyForReviewUnjudged {
 		t.Fatalf("gate %q, status %s", rep.GateCmd, rep.Status)
 	}
 	gone := *saved
@@ -135,7 +135,7 @@ func TestResolveToolchainProject(t *testing.T) {
 	if err := resolveToolchain(context.Background(), &spec); err != nil {
 		t.Fatal(err)
 	}
-	if want := "cd 'svc/b' && go build ./... && go vet ./calc && go test -count=1 ./calc"; spec.GateCmd != want || spec.Toolchain.Dir != "svc/b" {
+	if want := "cd './svc/b' && go build ./... && go vet ./calc && go test -count=1 ./calc"; spec.GateCmd != want || spec.Toolchain.Dir != "svc/b" {
 		t.Fatalf("gate %q", spec.GateCmd)
 	}
 	spec = RunSpec{RepoRoot: repo}
@@ -156,7 +156,7 @@ func TestResolveToolchainProject(t *testing.T) {
 	// --project в репозитории с манифестом в корне выбирает подпроект.
 	rooted := tcrRepo(t, map[string]string{"go.mod": "module r\n", "web/package.json": "{}\n"})
 	spec = RunSpec{RepoRoot: rooted, Project: "web"}
-	if err := resolveToolchain(context.Background(), &spec); err != nil || spec.GateCmd != "cd 'web' && npm test" {
+	if err := resolveToolchain(context.Background(), &spec); err != nil || spec.GateCmd != "cd './web' && npm test" {
 		t.Fatalf("project next to a root manifest: %q %v", spec.GateCmd, err)
 	}
 }
@@ -257,5 +257,53 @@ func TestToolchainProgramSubproject(t *testing.T) {
 	}
 	if got := toolchainProgram(&ps[0]); got != "npm" {
 		t.Fatalf("program %q", got)
+	}
+}
+
+// Спека autonomous-plan «Задача фронтенда в монорепозитории»: подпроект node
+// без pkgs, гейт — npm test в его каталоге; setup и deps там же. npm — заглушка.
+// CDPATH пользователя не уводит гейт в чужой каталог (ревью).
+func TestDoFrontendSubproject(t *testing.T) {
+	bin := t.TempDir()
+	npm := "#!/bin/sh\ncase \"$1\" in\nci|install) mkdir -p node_modules && echo dep > node_modules/dep.txt ;;\ntest) test -f node_modules/dep.txt && grep -q ok src/v.js ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(npm), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Чужое дерево с тем же каталогом: с CDPATH «cd frontend» ушёл бы туда.
+	decoy := t.TempDir()
+	tcrWrite(t, filepath.Join(decoy, "frontend", "src", "v.js"), "ok\n")
+	t.Setenv("CDPATH", decoy)
+	repo := tcrRepo(t, map[string]string{
+		".gitignore":                 "node_modules/\n",
+		"frontend/package.json":      "{}\n",
+		"frontend/package-lock.json": "{}\n",
+		"frontend/src/v.js":          "bad\n",
+		"svc/api/go.mod":             "module api\n",
+	})
+	planned := 0
+	exe := &stubExecutor{fn: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		if req.Mode == executor.ModeReadOnly {
+			planned++
+			return executor.ExecResult{StructuredOutput: json.RawMessage(`{"class":"bugfix","workflow":"best_of_n","gate_mode":"red_green","pkgs":[],"gate_cmd":"","task":"fix v in frontend","rationale":"r","project":"frontend"}`)}, nil
+		}
+		if _, err := os.Stat(filepath.Join(req.WorkDir, "frontend", "node_modules", "dep.txt")); err != nil {
+			t.Errorf("no dependencies in the candidate copy: %v", err)
+		}
+		_ = os.WriteFile(filepath.Join(req.WorkDir, "frontend", "src", "v.js"), []byte("ok\n"), 0o644)
+		return executor.ExecResult{Turns: 1}, nil
+	}}
+	rep, err := NewEngine(exe, tcrProber()).DoTask(context.Background(), DoSpec{
+		PlanSpec:    PlanSpec{TaskID: "sp-front", RepoRoot: repo, Request: "fix v", Slider: SliderCheap, Config: testConfig()},
+		GateTimeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("DoTask: %v", err)
+	}
+	if planned != 1 || rep.GateCmd != "cd './frontend' && npm test" || rep.Toolchain != "node (manifest frontend/package.json)" {
+		t.Fatalf("planner calls %d, gate %q, toolchain %q", planned, rep.GateCmd, rep.Toolchain)
+	}
+	if rep.Status != StatusReadyForReviewUnjudged || rep.BaseCheckOutput == "" && rep.Status != StatusReadyForReviewUnjudged {
+		t.Fatalf("status %s: %s", rep.Status, rep.Error)
 	}
 }

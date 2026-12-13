@@ -77,10 +77,12 @@ func TestTerminalSubprojectOutside(t *testing.T) {
 	spPwdBin(t, "gofmt", "go")
 	root := spRoot(t, "svc/api")
 	s := spSet(t, "go", "svc/api", root, Options{})
-	for _, cmd := range []string{"gofmt -l /etc", "go test ../../x"} {
-		if r := tctRun(s, cmd); !r.IsError || strings.Contains(r.Content, "cwd=") {
-			t.Fatalf("%s: %+v", cmd, r)
-		}
+	if r := tctRun(s, "gofmt -l /etc"); !r.IsError || !strings.Contains(r.Content, "outside the working copy") {
+		t.Fatalf("gofmt -l /etc: %+v", r)
+	}
+	// «..» запрещён; подсказка — путь от каталога подпроекта.
+	if r := tctRun(s, "go test ../../x"); !r.IsError || !strings.Contains(r.Content, "inside the project directory svc/api/") {
+		t.Fatalf("go test ../../x: %+v", r)
 	}
 	if r := tctRun(s, "go test ./..."); r.IsError || !strings.Contains(r.Content, "cwd="+filepath.Join(root, "svc", "api")+"\n") {
 		t.Fatalf("go test: %+v", r)

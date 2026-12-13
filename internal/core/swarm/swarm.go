@@ -45,7 +45,8 @@ func FrozenTestsRuleFor(tc *toolchain.Toolchain) string {
 	if tc != nil && tc.Dir != "" {
 		cp := *tc
 		cp.Dir = ""
-		return "Project: the task belongs to the project in " + tc.Dir + "/, its check runs in that directory.\n" + FrozenTestsRuleFor(&cp)
+		return "Project: the task belongs to the project in " + tc.Dir + "/, its check runs in that directory. " +
+			"The test files of the other projects of the repository are frozen too.\n" + FrozenTestsRuleFor(&cp)
 	}
 	if tc == nil || tc.GoSyntax {
 		return frozenTestsRule

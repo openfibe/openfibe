@@ -71,7 +71,7 @@ func resolveToolchain(ctx context.Context, spec *RunSpec) error {
 // вместе с ключом toolchain конфига — ошибка.
 func projectToolchain(ctx context.Context, repo, ref string, cfg *config.Config, dir string) (toolchain.Toolchain, error) {
 	if cfg != nil && cfg.Toolchain != nil {
-		return toolchain.Toolchain{}, fmt.Errorf("--project %s cannot be used together with the toolchain key of the config", dir)
+		return toolchain.Toolchain{}, fmt.Errorf("project %s cannot be used together with the toolchain key of the config", dir)
 	}
 	ps, err := toolchain.Projects(ctx, repo, ref)
 	if err != nil {

@@ -69,18 +69,18 @@ func TestResolveSingleSubproject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tc.Name != "node" || tc.Dir != "frontend" || tc.Check != "cd 'frontend' && npm test" ||
-		tc.Setup != "cd 'frontend' && npm ci --no-audit --no-fund" || strings.Join(tc.Deps, ",") != "frontend/node_modules" ||
+	if tc.Name != "node" || tc.Dir != "frontend" || tc.Check != "cd './frontend' && npm test" ||
+		tc.Setup != "cd './frontend' && npm ci --no-audit --no-fund" || strings.Join(tc.Deps, ",") != "frontend/node_modules" ||
 		tc.Source != "manifest frontend/package.json" || !strings.HasPrefix(tc.TestHint, "The project is in frontend/") || tc.Probes {
 		t.Fatalf("subproject toolchain: %+v", tc)
 	}
 	// Lock-файл ищется в каталоге подпроекта.
 	tc, _ = Resolve(context.Background(), tcRepo(t, []string{"frontend/package.json", "package-lock.json"}), nil)
-	if tc.Setup != "cd 'frontend' && npm install --no-audit --no-fund" {
+	if tc.Setup != "cd './frontend' && npm install --no-audit --no-fund" {
 		t.Fatalf("lock outside the subproject: %q", tc.Setup)
 	}
 	g, err := Resolve(context.Background(), tcRepo(t, []string{"svc/api/go.mod"}), nil)
-	if err != nil || g.Probes || !g.GoSyntax || g.Check != "cd 'svc/api' && "+goCheck {
+	if err != nil || g.Probes || !g.GoSyntax || g.Check != "cd './svc/api' && "+goCheck {
 		t.Fatalf("go subproject: %+v %v", g, err)
 	}
 }
@@ -124,6 +124,9 @@ func TestPick(t *testing.T) {
 	if err != nil || tc.Name != "go" || tc.Dir != "svc/api" {
 		t.Fatalf("pick: %+v %v", tc, err)
 	}
+	if tc, err := Pick(ps, "./svc/api/"); err != nil || tc.Dir != "svc/api" {
+		t.Fatalf("pick ./svc/api/: %+v %v", tc, err)
+	}
 	if _, err := Pick(ps, "other"); err == nil || !strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), "web (node)") {
 		t.Fatalf("pick unknown: %v", err)
 	}
@@ -140,6 +143,10 @@ func TestSubprojectIsTest(t *testing.T) {
 		if !rust.IsTest(p) {
 			t.Errorf("rust subproject: %s must be a test file", p)
 		}
+	}
+	// benches/** — только от каталога подпроекта (шаблоны других наборов его не ловят).
+	if !rust.IsTest("core/benches/b.rs") || rust.IsTest("other/benches/b.rs") {
+		t.Error("rust subproject: benches are matched from the subproject directory only")
 	}
 	if rust.IsTest("core/src/lib.rs") || rust.IsTest("other/tests2/a.rs") {
 		t.Error("rust subproject: source file counted as a test")

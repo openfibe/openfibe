@@ -52,7 +52,7 @@ func TestValidateSubprojectPkgs(t *testing.T) {
 	if errs := ValidateFor(p, repo, &tc); len(errs) != 0 {
 		t.Fatalf("valid subproject plan: %s", errText(errs))
 	}
-	if got, want := p.GateCommandFor(&tc), "cd 'svc/api' && go build ./... && go vet ./handler && go test -count=1 ./handler"; got != want {
+	if got, want := p.GateCommandFor(&tc), "cd './svc/api' && go build ./... && go vet ./handler && go test -count=1 ./handler"; got != want {
 		t.Fatalf("GateCommandFor = %q, want %q", got, want)
 	}
 	// Пакет от корня репозитория — не пакет подпроекта.
@@ -145,5 +145,39 @@ func gitInit(t *testing.T, dir string) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// Единственный Go-подпроект (ревью): промпт, схема и ошибка пакета называют
+// каталог подпроекта, пакеты отсчитываются от него.
+func TestSingleGoSubprojectPlanner(t *testing.T) {
+	tc := goSubproject("backend")
+	prompt := BuildPrompt(PromptInput{Request: "fix", Toolchain: &tc})
+	if !strings.Contains(prompt, "relative to the project directory backend/") {
+		t.Fatalf("prompt does not name the project directory:\n%s", prompt)
+	}
+	if s := SchemaFor(&tc); !strings.Contains(s, "backend/") {
+		t.Fatalf("schema does not name the project directory: %s", s)
+	}
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "backend/handler"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "backend/handler/h.go"), []byte("package handler\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := validPlan()
+	p.Pkgs = []string{"./backend/handler"}
+	if errs := ValidateFor(p, repo, &tc); !strings.Contains(errText(errs), "project directory backend/") {
+		t.Fatalf("error does not name the project directory: %s", errText(errs))
+	}
+	p.Pkgs = []string{"./handler"}
+	if errs := ValidateFor(p, repo, &tc); len(errs) != 0 {
+		t.Fatalf("valid: %s", errText(errs))
+	}
+	// У корневого go — прежние тексты.
+	g, _ := toolchain.Builtin("go")
+	if SchemaFor(&g) != JSONSchema || strings.Contains(BuildPrompt(PromptInput{Request: "fix", Toolchain: &g}), "project directory") {
+		t.Fatal("root go prompt or schema changed")
 	}
 }

@@ -1000,9 +1000,10 @@ var errSecretArg = errors.New("is a secret")
 // после "--" (у программ BSD — и после имени файла) это имя файла.
 // Значение флага проверяется так же, кроме флагов исключения.
 func (s *Set) checkTerminalArgs(words []string) error {
-	base := s.root
+	base, from := s.root, "give a path from the working copy root"
 	if s.inProject(words) {
 		base = filepath.Join(s.root, filepath.FromSlash(s.projDir))
+		from = "give a path inside the project directory " + s.projDir + "/ relative to it"
 	}
 	check := func(p string, write, excluding bool) error {
 		abs, err := s.resolveFrom(base, p, write)
@@ -1022,7 +1023,7 @@ func (s *Set) checkTerminalArgs(words []string) error {
 		}
 		// resolve сокращает «..» по тексту, а ОС сначала идёт по ссылке.
 		if slices.Contains(strings.Split(p, "/"), "..") {
-			return fmt.Errorf("path %q: \"..\" in a path is not supported, give a path from the working copy root", p)
+			return fmt.Errorf("path %q: \"..\" in a path is not supported, %s", p, from)
 		}
 		return nil
 	}

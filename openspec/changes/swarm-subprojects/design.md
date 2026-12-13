@@ -18,7 +18,7 @@
 
 ### 1. `Toolchain.Dir` и сборка набора подпроекта
 У `toolchain.Toolchain` появляется поле `Dir`: каталог от корня через `/`, пустой у корня. Набор подпроекта строится из встроенного:
-- `Check` и `Setup` получают префикс `cd '<dir>' && `;
+- `Check` и `Setup` получают префикс `cd './<dir>' && ` (`./` — чтобы `cd` не искал каталог по `CDPATH` пользователя);
 - `Deps` получают префикс `<dir>/`;
 - `TestHint` начинается с `The project is in <dir>/: its check and commands run there. `;
 - `Probes = false`;

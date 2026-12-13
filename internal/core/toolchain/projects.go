@@ -30,7 +30,7 @@ type ProjectsError struct {
 }
 
 func (e *ProjectsError) Error() string {
-	return fmt.Sprintf("%s: several projects in the repository: %s; choose one with --project <dir> or %s",
+	return fmt.Sprintf("%s: several projects in the repository: %s; choose one with fibe run --project <dir>, let the planner of fibe plan and fibe do choose it, or %s",
 		ErrNoToolchain, listProjects(e.Projects), toolchainKeyHint)
 }
 
@@ -154,12 +154,13 @@ func (t Toolchain) Cmd(c string) string {
 	if t.Dir == "" {
 		return c
 	}
-	return "cd '" + t.Dir + "' && " + c
+	// "./" — иначе cd искал бы каталог по CDPATH пользователя (ревью).
+	return "cd './" + t.Dir + "' && " + c
 }
 
 // Pick — подпроект с каталогом dir из списка ps.
 func Pick(ps []Toolchain, dir string) (Toolchain, error) {
-	dir = strings.Trim(strings.TrimSpace(dir), "/")
+	dir = strings.Trim(strings.TrimPrefix(strings.TrimSpace(dir), "./"), "/")
 	for _, p := range ps {
 		if p.Dir == dir {
 			return clone(p), nil
