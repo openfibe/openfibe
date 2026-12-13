@@ -108,6 +108,10 @@ type Set struct {
 	toolEnv  []string
 	// termDesc — описание terminal по набору; "" — описание go.
 	termDesc string
+	// projDir и dirCmds — каталог подпроекта (через '/') и команды набора,
+	// которые исполняются в нём (swarm-subprojects); projDir "" — корень.
+	projDir string
+	dirCmds []string
 	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
 	sandboxEnv sandbox.Env
 	approve    func(ctx context.Context, req ApprovalRequest) (Decision, error)
@@ -166,6 +170,16 @@ func New(opts Options) (*Set, error) {
 		if len(tc.Env) > 0 && len(extra) > 0 {
 			s.toolCmds, s.toolEnv = extra, slices.Clone(tc.Env)
 		}
+	}
+	// Команды набора подпроекта — в его каталоге (спека native-executor
+	// «Команды набора подпроекта в его каталоге»).
+	if tc := opts.Toolchain; tc != nil && tc.Dir != "" && len(tc.Commands) > 0 && len(opts.Allow) == 0 && opts.Mode != executor.ModeReadOnly {
+		s.projDir, s.dirCmds = tc.Dir, slices.Clone(tc.Commands)
+		desc := s.termDesc
+		if desc == "" {
+			desc = descriptions["terminal"]
+		}
+		s.termDesc = desc + " Project commands (`" + strings.Join(tc.Commands, "`, `") + "`) run in the project directory " + tc.Dir + "/; paths in their arguments are relative to it."
 	}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
@@ -385,12 +399,18 @@ type terminalInput struct {
 // --- разрешение пути (дизайн §2) --------------------------------------------------
 
 func (s *Set) resolve(p string, write bool) (string, error) {
+	return s.resolveFrom(s.root, p, write)
+}
+
+// resolveFrom — resolve с относительным путём от каталога base внутри корня
+// (у команд набора подпроекта — от его каталога); граница — по-прежнему корень.
+func (s *Set) resolveFrom(base, p string, write bool) (string, error) {
 	if p == "" {
 		return "", errors.New("empty path")
 	}
 	abs := p
 	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(s.root, p)
+		abs = filepath.Join(base, p)
 	}
 	abs = filepath.Clean(abs)
 	// Абсолютный путь принимается, если внутри корня в любой из двух форм:
@@ -980,8 +1000,12 @@ var errSecretArg = errors.New("is a secret")
 // после "--" (у программ BSD — и после имени файла) это имя файла.
 // Значение флага проверяется так же, кроме флагов исключения.
 func (s *Set) checkTerminalArgs(words []string) error {
+	base := s.root
+	if s.inProject(words) {
+		base = filepath.Join(s.root, filepath.FromSlash(s.projDir))
+	}
 	check := func(p string, write, excluding bool) error {
-		abs, err := s.resolve(p, write)
+		abs, err := s.resolveFrom(base, p, write)
 		if err != nil {
 			return err
 		}
@@ -1147,9 +1171,19 @@ func secretWords(cmd string) []string {
 	return out
 }
 
+// inProject — команда набора подпроекта: исполняется в его каталоге.
+func (s *Set) inProject(words []string) bool {
+	return s.projDir != "" && commandAllowed(words, s.dirCmds)
+}
+
+// projectShell — обёртка команды подпроекта в песочнице: каталог и слова идут
+// позиционными аргументами, а не текстом оболочки.
+const projectShell = `cd -- "$1" && shift && exec "$@"`
+
 // runListed исполняет проверенную команду белого списка без шелла.
 func (s *Set) runListed(ctx context.Context, words []string) Result {
 	args := searchArgs(words)
+	inProject := s.inProject(words)
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,
@@ -1159,7 +1193,11 @@ func (s *Set) runListed(ctx context.Context, words []string) Result {
 	var res proc.Result
 	var err error
 	if s.sandboxEnv != nil && words[0] != "git" {
-		res, err = s.sandboxEnv.Run(tctx, s.root, words[0], args...)
+		if inProject {
+			res, err = s.sandboxEnv.Run(tctx, s.root, "sh", append([]string{"-c", projectShell, "sh", s.projDir, words[0]}, args...)...)
+		} else {
+			res, err = s.sandboxEnv.Run(tctx, s.root, words[0], args...)
+		}
 	} else {
 		// Без POSIXLY_CORRECT: с ней флаги после первого имени файла
 		// стали бы именами файлов и исключения поиска перестали бы работать.
@@ -1198,7 +1236,12 @@ func (s *Set) runListed(ctx context.Context, words []string) Result {
 				args = newArgs
 			}
 		}
-		res, err = proc.Run(tctx, s.root, env, nil, proc.DefaultGracePeriod, words[0], args...)
+		dir := s.root
+		if inProject {
+			dir = filepath.Join(s.root, filepath.FromSlash(s.projDir))
+			env = append(env, "PWD="+dir)
+		}
+		res, err = proc.Run(tctx, dir, env, nil, proc.DefaultGracePeriod, words[0], args...)
 	}
 	return s.commandResult(res, err)
 }
