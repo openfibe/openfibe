@@ -28,4 +28,4 @@
 ## 6. Документация и проверка
 
 - [x] 6.1 README: профиль `kind: api`, `format`, ключи, сервисы
-- [ ] 6.2 Гейт проекта (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка: диалог через `chat.Service` с профилем `api` в формате `openai` на бесплатном стенде (`/v1/chat/completions`) и в формате `anthropic` с ключом на поддельном сервере
+- [x] 6.2 Гейт проекта (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка: диалог через `chat.Service` с профилем `api` в формате `openai` на бесплатном стенде (`/v1/chat/completions`) и в формате `anthropic` с ключом на поддельном сервере
