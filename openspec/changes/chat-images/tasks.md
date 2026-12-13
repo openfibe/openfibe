@@ -19,8 +19,8 @@
 
 ## 4. Формат `openai` (`native`)
 
-- [ ] 4.1 Тесты `toOpenAI`: картинка пользователя → `image_url` с `data:` («Картинка в формате OpenAI»); картинки `tool_result` → текст в `tool` и одно сообщение `user` после всех `tool` («Чтение картинки в формате OpenAI»); сообщения без картинок — строкой, как раньше
-- [ ] 4.2 `toOpenAI`, `oaiMessage.Content any`
+- [x] 4.1 Тесты `toOpenAI`: картинка пользователя → `image_url` с `data:` («Картинка в формате OpenAI»); картинки `tool_result` → текст в `tool` и одно сообщение `user` после всех `tool` («Чтение картинки в формате OpenAI»); сообщения без картинок — строкой, как раньше
+- [x] 4.2 `toOpenAI`, `oaiMessage.Content any`
 
 ## 5. Диалог (`chat`)
 

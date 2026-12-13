@@ -296,3 +296,35 @@ func TestForeignRedirectNotRetried(t *testing.T) {
 		t.Errorf("hits %d, err %v", hits, err)
 	}
 }
+
+// chat-images: картинка пользователя — часть image_url; картинки результатов
+// инструментов — одним сообщением user после всех сообщений tool.
+func TestOpenAIImages(t *testing.T) {
+	img := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}}`
+	msgs, err := toOpenAI("", []Message{
+		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"look"},` + img + `]`)},
+		{Role: "assistant", Content: json.RawMessage(`[{"type":"tool_use","id":"c1","name":"read_file","input":{}},{"type":"tool_use","id":"c2","name":"read_file","input":{}}]`)},
+		{Role: "user", Content: json.RawMessage(`[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"a.png: image/png"},` + img + `]},` +
+			`{"type":"tool_result","tool_use_id":"c2","content":"plain"},{"type":"text","text":"next"}]`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(msgs)
+	var got []map[string]any
+	_ = json.Unmarshal(raw, &got)
+	part := map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,QUJD"}}
+	want := []map[string]any{
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "look"}, part}},
+		{"role": "assistant", "tool_calls": []any{
+			map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "read_file", "arguments": "{}"}},
+			map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "read_file", "arguments": "{}"}}}},
+		{"role": "tool", "tool_call_id": "c1", "content": "a.png: image/png"},
+		{"role": "tool", "tool_call_id": "c2", "content": "plain"},
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Images from tool results:"}, part}},
+		{"role": "user", "content": "next"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("messages:\n got %v\nwant %v", got, want)
+	}
+}
