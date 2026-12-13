@@ -1,6 +1,6 @@
 // Поле ввода диалога (задача 4.7): режим, модель, переключатель роя, подсказки «@» и «/»,
 // черновик, очередь и индикатор контекста.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -9,13 +9,17 @@ import { contextInfo, formatTokens } from "../chat/contextUse";
 import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
 import { SEND_KEY, parseSendKey, usePref } from "../prefs";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
+import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
 
 // DRAFT_DELAY — пауза набора, после которой черновик уходит в ядро.
 export const DRAFT_DELAY = 400;
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function Composer({ view }: { view: SessionView }) {
+// NOT_AN_IMAGE — подсказка, когда перетащили не картинку.
+export const NOT_AN_IMAGE = "Only images can be attached; mention project files with @";
+
+export function Composer({ view, codec = canvasCodec }: { view: SessionView; codec?: Codec }) {
   const backend = useBackend();
   const id = view.session.ID;
   const repo = view.session.Repo;
@@ -99,7 +103,7 @@ export function Composer({ view }: { view: SessionView }) {
         <ContextMeter view={view} running={running} onError={fail} />
       </div>
       <Queue view={view} onError={fail} />
-      <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} onError={fail} onSent={() => setError("")} />
+      <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} codec={codec} onError={fail} onSent={() => setError("")} />
       {error && (
         <p role="alert" className="error">
           {error}
@@ -192,12 +196,14 @@ function Input({
   view,
   running,
   swarm,
+  codec,
   onError,
   onSent,
 }: {
   view: SessionView;
   running: boolean;
   swarm: string; // почему рой не запустить; "" — можно
+  codec: Codec;
   onError: (e: unknown) => void;
   onSent: () => void;
 }) {
@@ -284,19 +290,59 @@ function Input({
     place.current = null;
   });
 
+  // Картинки поля (chat-images): живут по диалогу, пока открыто окно.
+  const [images, setImagesState] = useState<Attached[]>(() => attachedImages.get(id) ?? []);
+  const setImages = (next: Attached[]) => {
+    attachedImages.set(id, next);
+    setImagesState(next);
+  };
+  const [hint, setHint] = useState("");
+  const addFiles = async (files: File[]) => {
+    try {
+      const limits = await imageLimits(() => backend.chat.ImageLimits());
+      const added: Attached[] = [];
+      for (const f of files) {
+        const blob = await prepareImage(f, limits, codec);
+        let name = f.name || "pasted image";
+        if (blob !== f) name = name.replace(/\.[^.]*$/, "") + (blob.type === "image/png" ? ".png" : ".jpg");
+        added.push({ key: `${Date.now()}-${Math.random()}`, name, mediaType: blob.type, data: await base64(blob) });
+      }
+      const next = [...(attachedImages.get(id) ?? []), ...added];
+      if (next.length > limits.MaxCount) throw new Error(`at most ${limits.MaxCount} images per message`);
+      setImages(next);
+    } catch (e) {
+      onError(e);
+    }
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    const { images: found } = imageFiles(e.clipboardData?.files);
+    if (found.length === 0) return;
+    e.preventDefault();
+    void addFiles(found);
+  };
+  const onDrop = (e: DragEvent) => {
+    const { images: found, others } = imageFiles(e.dataTransfer?.files);
+    if (found.length === 0 && others.length === 0) return;
+    e.preventDefault();
+    setHint(others.length > 0 ? NOT_AN_IMAGE : "");
+    if (found.length > 0) void addFiles(found);
+  };
+
   const [sending, setSending] = useState(false);
   // send отправляет текст сообщением или, по кнопке роя, предлагает его рою:
-  // карточка прогона ждёт подтверждения.
+  // карточка прогона ждёт подтверждения. Рой картинок не берёт.
   const send = async (toSwarm = false) => {
     const value = text;
-    if (!value.trim() || sending) return;
+    if ((!value.trim() && images.length === 0) || sending || (toSwarm && images.length > 0)) return;
     setSending(true);
     try {
       if (toSwarm) await backend.chat.ProposeSwarm(id, value);
-      else await backend.chat.Send(id, value);
+      else await backend.chat.Send(id, value, images.map((im) => ({ Name: im.name, Data: im.data })));
       setText("");
       setCaret(0);
       save("");
+      setImages([]);
+      setHint("");
       onSent();
     } catch (e) {
       onError(e);
@@ -336,7 +382,30 @@ function Input({
   const track = () => setCaret(area.current?.selectionStart ?? 0);
   const current = open ? Math.min(active, choices.length - 1) : -1;
   return (
-    <div className="input">
+    <div
+      className="input"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+      }}
+      onDrop={onDrop}
+    >
+      {images.length > 0 && (
+        <ul className="attached" aria-label="Attached images">
+          {images.map((im) => (
+            <li key={im.key}>
+              <img src={`data:${im.mediaType};base64,${im.data}`} alt={im.name} />
+              <button type="button" aria-label={`Remove image ${im.name}`} onClick={() => setImages(images.filter((x) => x.key !== im.key))}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hint && (
+        <p className="note" role="status">
+          {hint}
+        </p>
+      )}
       <textarea
         ref={area}
         aria-label="Message"
@@ -356,6 +425,7 @@ function Input({
         onSelect={track}
         onClick={track}
         onKeyDown={onKey}
+        onPaste={onPaste}
       />
       {open && (
         <ul id={listId} role="listbox" aria-label={t?.kind === "file" ? "Files" : "Skills"} className="suggest">
@@ -377,10 +447,15 @@ function Input({
         </ul>
       )}
       <div className="input-actions">
-        <button type="button" disabled={!text.trim() || sending} onClick={() => void send()}>
+        <button type="button" disabled={(!text.trim() && images.length === 0) || sending} onClick={() => void send()}>
           {running ? "Queue" : "Send"}
         </button>
-        <button type="button" disabled={!text.trim() || sending || !!swarm} title={swarm || "Propose this task to the swarm; it starts after you confirm"} onClick={() => void send(true)}>
+        <button
+          type="button"
+          disabled={!text.trim() || sending || !!swarm || images.length > 0}
+          title={images.length > 0 ? "The swarm takes text only; remove the images to hand the task to the swarm" : swarm || "Propose this task to the swarm; it starts after you confirm"}
+          onClick={() => void send(true)}
+        >
           Hand to swarm
         </button>
         {running && (

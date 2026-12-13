@@ -30,4 +30,10 @@ export interface ProbeResult {
     "optimal_jobs": number;
     "known": boolean;
     "warning"?: string;
+
+    /**
+     * Images — принимает ли модель картинки по architecture.input_modalities;
+     * nil — сервер не сообщает (chat-images).
+     */
+    "images"?: boolean | null;
 }

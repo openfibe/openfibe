@@ -6,6 +6,7 @@ import type { FeedItem } from "../feed/items";
 import type { SessionView } from "../chat/session";
 import { SwarmCard, type OpenRun } from "../swarm/SwarmCard";
 import { Markdown, type OpenFile } from "./Markdown";
+import { ImageStrip } from "./ChatImage";
 import { ToolCall } from "./ToolCall";
 
 // NEAR_BOTTOM — насколько выше конца ещё считается «внизу», пикселей.
@@ -95,7 +96,8 @@ function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: Sessio
     case "user":
       return (
         <div className="msg user">
-          <Markdown text={it.text} onOpenFile={onOpenFile} />
+          {it.text && <Markdown text={it.text} onOpenFile={onOpenFile} />}
+          {it.images && <ImageStrip session={view?.session.ID ?? ""} images={it.images} />}
           <MessageTools message={it.message} />
         </div>
       );
@@ -113,7 +115,7 @@ function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: Sessio
         </details>
       );
     case "tool":
-      return <ToolCall item={it} onOpenFile={onOpenFile} />;
+      return <ToolCall item={it} onOpenFile={onOpenFile} session={view?.session.ID ?? ""} />;
     case "card":
       return <p className="notice">Waiting for your decision ({it.card.Kind}).</p>;
     case "run":

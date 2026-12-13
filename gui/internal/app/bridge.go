@@ -37,7 +37,18 @@ func (a *ChatAPI) List(ctx context.Context, repo, query string) ([]history.Sessi
 	return a.svc.List(ctx, repo, query)
 }
 
-func (a *ChatAPI) Send(ctx context.Context, id, text string) error { return a.svc.Send(ctx, id, text) }
+// Send — сообщение с картинками; данные картинок приходят строкой base64.
+func (a *ChatAPI) Send(ctx context.Context, id, text string, images []chat.ImageInput) error {
+	return a.svc.Send(ctx, id, text, images...)
+}
+
+// Image — картинка диалога по ссылке из истории.
+func (a *ChatAPI) Image(ctx context.Context, id, image string) (chat.ImageData, error) {
+	return a.svc.Image(ctx, id, image)
+}
+
+// ImageLimits — пределы картинок ядра для поля ввода.
+func (a *ChatAPI) ImageLimits() chat.ImageLimits { return chat.Limits() }
 
 func (a *ChatAPI) Stop(ctx context.Context, id string) error { return a.svc.Stop(ctx, id) }
 

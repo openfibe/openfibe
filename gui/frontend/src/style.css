@@ -2008,3 +2008,72 @@ td.probe.compile_error {
   border-color: var(--danger-border);
   color: var(--danger);
 }
+
+/* Картинки (chat-images): миниатюры в поле ввода и в ленте, просмотр целиком. */
+.input > .attached,
+.input > .note {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
+}
+.attached,
+.images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attached li {
+  position: relative;
+}
+.attached img,
+.thumb img {
+  display: block;
+  max-width: 96px;
+  max-height: 72px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  object-fit: cover;
+}
+.attached button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+.msg.user > .images {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.thumb {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.image-view {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, #000 70%, transparent);
+  cursor: zoom-out;
+}
+.image-view img {
+  max-width: 92vw;
+  max-height: 92vh;
+  border-radius: 6px;
+}
+.image-view button {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}

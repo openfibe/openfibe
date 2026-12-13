@@ -78,6 +78,20 @@ export function Fork(id: string, message: number): $CancellablePromise<history$0
     return $Call.ByID(3693298737, id, message);
 }
 
+/**
+ * Image — картинка диалога по ссылке из истории.
+ */
+export function Image(id: string, image: string): $CancellablePromise<chat$0.ImageData> {
+    return $Call.ByID(2675989642, id, image);
+}
+
+/**
+ * ImageLimits — пределы картинок ядра для поля ввода.
+ */
+export function ImageLimits(): $CancellablePromise<chat$0.ImageLimits> {
+    return $Call.ByID(1644830430);
+}
+
 export function List(repo: string, query: string): $CancellablePromise<history$0.Session[] | null> {
     return $Call.ByID(53899953, repo, query);
 }
@@ -124,8 +138,11 @@ export function Revert(id: string, message: number, kind: history$0.RevertKind, 
     return $Call.ByID(3307006259, id, message, kind, shown, overwrite);
 }
 
-export function Send(id: string, text: string): $CancellablePromise<void> {
-    return $Call.ByID(3373837951, id, text);
+/**
+ * Send — сообщение с картинками; данные картинок приходят строкой base64.
+ */
+export function Send(id: string, text: string, images: chat$0.ImageInput[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3373837951, id, text, images);
 }
 
 /**
