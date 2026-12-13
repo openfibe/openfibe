@@ -464,3 +464,24 @@ func TestDoctorOutsideGitSkipsToolchain(t *testing.T) {
 		t.Fatalf("no go check: %+v", rep.Checks)
 	}
 }
+
+// stand-profiles «Программа явного набора»: doctor ищет первое слово check.
+func TestToolchainProgram(t *testing.T) {
+	gotool, _ := toolchain.Builtin("go")
+	node, _ := toolchain.Builtin("node")
+	cases := []struct {
+		tc   *toolchain.Toolchain
+		want string
+	}{
+		{nil, "go"},
+		{&gotool, "go"},
+		{&node, "npm"},
+		{&toolchain.Toolchain{Name: "custom", Check: "make test"}, "make"},
+		{&toolchain.Toolchain{Name: "custom", Check: "CI=1 make test"}, "make"},
+	}
+	for _, c := range cases {
+		if got := toolchainProgram(c.tc); got != c.want {
+			t.Errorf("toolchainProgram(%+v) = %q, want %q", c.tc, got, c.want)
+		}
+	}
+}
