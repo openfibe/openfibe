@@ -51,18 +51,18 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
-	s     *Service
-	d     *dialog
-	ctx   context.Context
-	turn  int
-	model turnModel
-	set   *tools.Set
-	call  string // id исполняемого вызова
-	tool  string // имя исполняемого инструмента
-	last  int64  // последнее сообщение диалога: место действий в истории
-	copy  chan struct{}
-	held  bool  // замок рабочей копии взят этим циклом
-	abort error // ход нельзя продолжать: снимок после действия не записан
+	s      *Service
+	d      *dialog
+	ctx    context.Context
+	turn   int
+	model  turnModel
+	set    *tools.Set
+	call   string // id исполняемого вызова
+	tool   string // имя исполняемого инструмента
+	last   int64  // последнее сообщение диалога: место действий в истории
+	copy   chan struct{}
+	held   bool       // замок рабочей копии взят этим циклом
+	abort  error      // ход нельзя продолжать: снимок после действия не записан
 	cl     *claudeRun // запуск claude; nil — ход ведёт локальная модель
 	manual bool       // сжатие по кнопке (Compact), а не внутри хода
 }

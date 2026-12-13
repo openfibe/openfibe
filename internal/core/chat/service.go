@@ -111,7 +111,7 @@ const (
 	EventCompaction EventKind = "compaction"
 	// EventUsage — изменился учёт платных ходов и токенов.
 	EventUsage EventKind = "usage"
-	EventAgent      EventKind = "agent"
+	EventAgent EventKind = "agent"
 	// EventNotice — предупреждение пользователю; в базу не пишется.
 	EventNotice EventKind = "notice"
 	// EventRevert — откат или его отмена: сообщения и файлы могли измениться.
