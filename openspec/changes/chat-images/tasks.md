@@ -40,5 +40,5 @@
 
 ## 7. Документация и проверка
 
-- [ ] 7.1 README: картинки в диалоге, поле `images`
-- [ ] 7.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка на стенде через `chat.Service`: сообщение с картинкой и `read_file` картинки в форматах `anthropic` и `openai`; одна короткая проверка ввода `stream-json` у `claude --model haiku` с картинкой 32×32 во временном каталоге
+- [x] 7.1 README: картинки в диалоге, поле `images`
+- [x] 7.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`); живая проверка на стенде через `chat.Service`: сообщение с картинкой и `read_file` картинки в форматах `anthropic` и `openai`; одна короткая проверка ввода `stream-json` у `claude --model haiku` с картинкой 32×32 во временном каталоге

@@ -206,6 +206,30 @@ belongs to the service address (scheme, host and port) and is sent only there. T
 screen offers ready services: Anthropic, Z.ai, DeepSeek, Moonshot, OpenAI, Google Gemini and
 OpenRouter.
 
+A chat message can carry images: paste a screenshot or drop a file into the message box,
+or mention an image with `@`. The chat orchestrator also sees an image it reads with
+`read_file`. PNG, JPEG, GIF and WebP are accepted, at most 10 per message and 3.75 MB
+each; the app downscales a larger picture to 1568 px on the long side and re-encodes
+it. A request carries the last 20 images of the dialogue, and older ones become a short
+mark. The images are kept in the chat history and are deleted with the dialogue. The
+swarm takes text only.
+
+Whether a model accepts images comes from the profile field `images: true|false`.
+Without it, a `local_stand` profile asks the stand (`input_modalities` of `/v1/models`)
+and any other profile is taken as accepting images. A model that does not accept them
+refuses a message with images and sees `[image <name>: not shown — …]` in place of the
+images already in the dialogue.
+
+```yaml
+profiles:
+  ollama:
+    kind: api
+    format: openai
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3
+    images: false
+```
+
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
 `cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
