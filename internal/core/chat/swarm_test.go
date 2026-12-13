@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -180,7 +181,8 @@ func TestChatSwarmPlanMode(t *testing.T) {
 	}
 }
 
-// Сценарий «Проект без go.mod»: рой недоступен ни кнопкой, ни инструментом.
+// Сценарий «Проект без набора инструментов» (swarm-any-language): рой недоступен
+// ни кнопкой, ни инструментом, причина называет ключ toolchain.
 func TestChatSwarmNoGoMod(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("понял")))
@@ -189,7 +191,7 @@ func TestChatSwarmNoGoMod(t *testing.T) {
 	git("rm", "-q", "--cached", "go.mod") // файл есть, но git его не знает
 	git("commit", "-qm", "без go.mod")
 	id := e.create()
-	if why := e.open(id).Swarm.Unavailable; !strings.Contains(why, "go.mod is not tracked") {
+	if why := e.open(id).Swarm.Unavailable; !strings.Contains(why, "no toolchain") || !strings.Contains(why, "toolchain key") {
 		t.Errorf("причина: %q", why)
 	}
 	if _, err := e.svc.ProposeSwarm(ctx, id, "задача"); err == nil || !strings.Contains(err.Error(), "go.mod") {
@@ -200,9 +202,27 @@ func TestChatSwarmNoGoMod(t *testing.T) {
 	if slices.Contains(swmTools(st.all()[0]), "start_swarm") {
 		t.Error("start_swarm объявлен без go.mod")
 	}
-	chtContains(t, "отказ", st.all()[1].last(), "go.mod is not tracked", `"is_error":true`)
+	chtContains(t, "отказ", st.all()[1].last(), "no toolchain", `"is_error":true`)
 	if runs := swmRuns(e, id); len(runs) != 0 {
 		t.Errorf("прогон записан: %+v", runs)
+	}
+}
+
+// project-toolchain «Рой в проекте на Node»: в проекте с одним package.json
+// рой доступен.
+func TestChatSwarmNodeProject(t *testing.T) {
+	st := chtNewStand(t, chtSteps())
+	e, _ := swmNew(t, st, false)
+	git := swmGit(e)
+	git("rm", "-q", "--cached", "go.mod")
+	if err := os.WriteFile(filepath.Join(e.root, "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "package.json")
+	git("commit", "-qm", "node")
+	id := e.create()
+	if why := e.open(id).Swarm.Unavailable; why != "" {
+		t.Errorf("причина: %q", why)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // Положения переключателя роя — режимы fibe do (spec chat-swarm).
@@ -56,9 +57,18 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
 	if s.opts.Swarm == nil {
 		return "the swarm is not set up in this app"
 	}
-	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "--error-unmatch", "--", "go.mod")
-	if err != nil || res.ExitCode != 0 {
-		return "the swarm works only with Go projects: go.mod is not tracked by git in the project"
+	// Рой доступен по набору инструментов проекта (swarm-any-language): причина
+	// отказа — из определения набора, она называет ключ toolchain.
+	var cfg *config.Config
+	if s.opts.Config != nil {
+		c, err := s.opts.Config(repo)
+		if err != nil {
+			return "the swarm is not available: read the config: " + err.Error()
+		}
+		cfg = c
+	}
+	if _, err := toolchain.Resolve(ctx, repo, cfg); err != nil {
+		return "the swarm is not available: " + err.Error() + " (or in the project settings)"
 	}
 	return ""
 }
