@@ -66,6 +66,7 @@ type turnRun struct {
 	abort  error      // ход нельзя продолжать: снимок после действия не записан
 	cl     *claudeRun // запуск claude; nil — ход ведёт локальная модель
 	manual bool       // сжатие по кнопке (Compact), а не внутри хода
+	images *bool      // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
 }
 
 // model читает диалог и его профиль модели.
@@ -299,7 +300,11 @@ func (r *turnRun) loop() (history.TurnState, string) {
 			if waits {
 				return "", ""
 			}
-			m, err := r.append(history.Message{Role: "user", Content: resultContent(c.ID, res.Content, res.IsError)})
+			content, err := r.toolContent(c.ID, res)
+			if err != nil {
+				return fail(err)
+			}
+			m, err := r.append(history.Message{Role: "user", Content: content})
 			if err != nil {
 				return fail(err)
 			}
@@ -343,8 +348,12 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	specs := r.specs()
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
+		full, err := r.withImages(request)
+		if err != nil {
+			return native.StreamReply{}, err
+		}
 		return r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
-			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: request, Tools: specs,
+			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: full, Tools: specs,
 		}), r.delta)
 	}
 	reply, err := send(request)
@@ -415,7 +424,7 @@ func (r *turnRun) prepareTools() error {
 	if r.set = r.d.sets[r.model.mode]; r.set != nil {
 		return nil
 	}
-	opts := tools.Options{Root: r.model.repo, Mode: executor.ModeReadOnly, TerminalTimeout: r.s.opts.CommandTimeout}
+	opts := tools.Options{Root: r.model.repo, Mode: executor.ModeReadOnly, TerminalTimeout: r.s.opts.CommandTimeout, Images: true}
 	if r.model.mode != ModePlan {
 		opts.Mode = executor.ModeImplement
 		// go mod нужна сеть, а из белого списка go работает без неё: пусть спрашивает.

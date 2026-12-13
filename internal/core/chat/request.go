@@ -1,12 +1,15 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
 )
 
 // interruptedText — результат вызова, который не успел закончиться.
@@ -69,8 +72,36 @@ func resultContent(id, text string, isError bool) json.RawMessage {
 type toolResult struct {
 	Type      string `json:"type"`
 	ToolUseID string `json:"tool_use_id"`
-	Content   string `json:"content"`
+	Content   any    `json:"content"` // строка или блоки (картинка read_file)
 	IsError   bool   `json:"is_error,omitempty"`
+}
+
+// toolContent — результат вызова для истории; картинка сохраняется в диалоге,
+// а в историю идёт ссылка на неё (chat-images).
+func (r *turnRun) toolContent(id string, res tools.Result) (json.RawMessage, error) {
+	if res.Image == nil {
+		return resultContent(id, res.Content, res.IsError), nil
+	}
+	ref, err := r.saveImage(res.Content, res.Image.MediaType, res.Image.Data)
+	if err != nil {
+		return nil, err
+	}
+	blocks := []json.RawMessage{textContentBlock(res.Content), imageBlock(ref)}
+	return mustJSON([]toolResult{{Type: "tool_result", ToolUseID: id, Content: blocks, IsError: res.IsError}}), nil
+}
+
+// saveImage сохраняет картинку результата; имя — путь из строки read_file.
+func (r *turnRun) saveImage(line, mediaType string, data []byte) (ImageRef, error) {
+	name, _, _ := strings.Cut(line, ": ")
+	id, err := r.s.opts.Store.PutImage(context.Background(), r.d.id, mediaType, data)
+	if err != nil {
+		return ImageRef{}, err
+	}
+	return ImageRef{ID: id, Name: name, MediaType: mediaType}, nil
+}
+
+func textContentBlock(text string) json.RawMessage {
+	return mustJSON(map[string]string{"type": "text", "text": text})
 }
 
 // mustJSON кодирует значение из строк и булевых: ошибки у него не бывает.

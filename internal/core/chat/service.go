@@ -70,8 +70,14 @@ type Options struct {
 
 // Queued — сообщение, ждущее окончания хода.
 type Queued struct {
-	ID   int64  `json:"id"`
-	Text string `json:"text"`
+	ID     int64      `json:"id"`
+	Text   string     `json:"text"`
+	Images []ImageRef `json:"images,omitempty"` // ссылки на сохранённые картинки
+}
+
+// sameQueue — очереди из тех же сообщений: номера в очереди не повторяются.
+func sameQueue(a, b []Queued) bool {
+	return slices.EqualFunc(a, b, func(x, y Queued) bool { return x.ID == y.ID })
 }
 
 // State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
@@ -506,9 +512,10 @@ func (s *Service) emitSession(ctx context.Context, d *dialog) error {
 	return nil
 }
 
-// Send начинает ход сообщением text, а при идущем ходе ставит его в очередь.
-func (s *Service) Send(ctx context.Context, id, text string) error {
-	if strings.TrimSpace(text) == "" {
+// Send начинает ход сообщением text с картинками images, а при идущем ходе
+// ставит его в очередь. Всё проверяется до записи: негодное сообщение не уходит.
+func (s *Service) Send(ctx context.Context, id, text string, images ...ImageInput) error {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("send message: text is empty")
 	}
 	x, err := s.opts.Store.Session(ctx, id)
@@ -516,15 +523,38 @@ func (s *Service) Send(ctx context.Context, id, text string) error {
 		return err
 	}
 	// Негодное вложение видно сразу, а не когда до сообщения дойдёт очередь.
-	if _, err := attachments(ctx, x.Repo, text); err != nil {
+	att, err := attachments(ctx, x.Repo, text)
+	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
-	return s.begin(ctx, id, &text)
+	if n := len(images) + len(att.images); n > maxMessageImages {
+		return fmt.Errorf("send message: at most %d images per message, got %d", maxMessageImages, n)
+	}
+	types := make([]string, len(images))
+	for i, im := range images {
+		if types[i], err = checkImage(im.Name, im.Data); err != nil {
+			return fmt.Errorf("send message: %w", err)
+		}
+	}
+	if len(images)+len(att.images) > 0 {
+		if err := s.checkModelImages(ctx, x); err != nil {
+			return fmt.Errorf("send message: %w", err)
+		}
+	}
+	item := Queued{Text: text}
+	for i, im := range images {
+		ref := ImageRef{Name: im.Name, MediaType: types[i]}
+		if ref.ID, err = s.opts.Store.PutImage(ctx, id, types[i], im.Data); err != nil {
+			return fmt.Errorf("send message: %w", err)
+		}
+		item.Images = append(item.Images, ref)
+	}
+	return s.begin(ctx, id, &item)
 }
 
 // begin начинает ход очередью и сообщением text (nil — только очередью). Конфигурация,
 // файлы и скиллы читаются без замка диалога, поэтому очередь потом сверяется.
-func (s *Service) begin(ctx context.Context, id string, text *string) error {
+func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 	for {
 		d, err := s.lock(ctx, id)
 		if err != nil {
@@ -535,7 +565,9 @@ func (s *Service) begin(ctx context.Context, id string, text *string) error {
 			if text != nil {
 				d.hold = false
 				d.lastQueued++
-				d.queue = append(d.queue, Queued{ID: d.lastQueued, Text: *text})
+				q := *text
+				q.ID = d.lastQueued
+				d.queue = append(d.queue, q)
 				s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
 			}
 			return nil
@@ -547,10 +579,7 @@ func (s *Service) begin(ctx context.Context, id string, text *string) error {
 		queue := slices.Clone(d.queue)
 		d.mu.Unlock()
 
-		texts := make([]string, 0, len(queue)+1)
-		for _, q := range queue {
-			texts = append(texts, q.Text)
-		}
+		texts := slices.Clone(queue)
 		if text != nil {
 			texts = append(texts, *text)
 		}
@@ -569,7 +598,7 @@ func (s *Service) begin(ctx context.Context, id string, text *string) error {
 		if d, err = s.lock(ctx, id); err != nil {
 			return err
 		}
-		if d.busy() || !slices.Equal(queue, d.queue) || text == nil && d.hold {
+		if d.busy() || !sameQueue(queue, d.queue) || text == nil && d.hold {
 			d.mu.Unlock()
 			continue
 		}
