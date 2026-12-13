@@ -92,7 +92,8 @@ func (s *Service) window(ctx context.Context, p config.Profile) int {
 	if isClaude(p) {
 		return s.claudeWindow(p)
 	}
-	if p.ContextWindow > 0 {
+	// Сервис по API окно не сообщает, а ключ на /v1/models отдавать незачем.
+	if p.ContextWindow > 0 || p.Kind == config.KindAPI {
 		return p.ContextWindow
 	}
 	key := p.BaseURL + " " + p.Model
@@ -181,7 +182,8 @@ func tooLong(err error) bool {
 		return false
 	}
 	text := strings.ToLower(m.Message)
-	return slices.ContainsFunc([]string{"context window", "context length", "context size", "prompt is too long"},
+	return slices.ContainsFunc([]string{"context window", "context length", "context size", "prompt is too long",
+		"context_length_exceeded", "too many tokens", "input token count"},
 		func(s string) bool { return strings.Contains(text, s) })
 }
 
@@ -306,10 +308,10 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.
 		}
 		summary, spent = strings.TrimSpace(text), u
 	} else {
-		reply, err := r.s.opts.Client.Send(r.ctx, native.StreamRequest{
-			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxSummaryTokens,
-			System: summaryPrompt, Messages: []native.Message{{Role: "user", Content: textContent(transcript(head))}},
-		}, nil)
+		reply, err := r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
+			MaxTokens: maxSummaryTokens, System: summaryPrompt,
+			Messages: []native.Message{{Role: "user", Content: textContent(transcript(head))}},
+		}), nil)
 		if err != nil {
 			return nil, spent, fmt.Errorf("summarize the dialogue: %w", err)
 		}

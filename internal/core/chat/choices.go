@@ -46,6 +46,8 @@ func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error
 			}
 		case isClaude(p):
 			c.Claude, c.Unavailable = true, s.claudeMissing(p)
+		case p.Kind == config.KindAPI:
+			_, c.Unavailable = s.apiKey(ctx, p)
 		default:
 			continue
 		}

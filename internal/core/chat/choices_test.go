@@ -14,7 +14,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
-// Возле поля ввода — профили, годные оркестратором: локальные и Claude, с пометкой платных.
+// Возле поля ввода — профили, годные оркестратором: локальные, Claude и по API, с пометкой платных.
 func TestModelChoices(t *testing.T) {
 	st := chtNewStand(t, chtOK)
 	exe, err := os.Executable()
@@ -40,6 +40,7 @@ func TestModelChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []chat.ModelChoice{
+		{Name: "api", Paid: true, Unavailable: "the profile has no base_url or model"},
 		{Name: "local"},
 		{Name: "nourl", Unavailable: "the profile has no base_url"},
 		{Name: "opus", Paid: true, Claude: true},
