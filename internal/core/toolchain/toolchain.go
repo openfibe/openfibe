@@ -31,6 +31,8 @@ type Toolchain struct {
 	Probes   bool     // зонды probe_author (только go)
 	GoSyntax bool     // test_author разбирает *_test.go (только go)
 	Source   string   // "config" | "manifest <файлы>"
+	// Dir — каталог подпроекта от корня через '/'; "" — корень (swarm-subprojects).
+	Dir string
 }
 
 const goCheck = "go build ./... && go vet ./... && go test -count=1 ./..."
@@ -46,10 +48,12 @@ const (
 	toolchainKeyHint = "set the toolchain key in .fibe/profiles.yaml"
 )
 
-// builtins — встроенные наборы по порядку подсказки; manifests — их манифесты в корне.
+// builtins — встроенные наборы по порядку подсказки; manifests — их манифесты,
+// weak — слабые манифесты: действуют, только если в каталоге нет других.
 var builtins = []struct {
 	tc        Toolchain
 	manifests []string
+	weak      []string
 }{
 	{Toolchain{
 		Name:     "go",
@@ -59,7 +63,7 @@ var builtins = []struct {
 		TestHint: "Tests are Go files named *_test.go in the package they test; fixtures go in testdata/.",
 		Probes:   true,
 		GoSyntax: true,
-	}, []string{"go.mod"}},
+	}, []string{"go.mod"}, nil},
 	{Toolchain{
 		Name:     "node",
 		Check:    "npm test",
@@ -69,7 +73,7 @@ var builtins = []struct {
 		Commands: []string{"npm test", "npm run", "npx"},
 		Env:      []string{"npm_config_offline=true"},
 		TestHint: "Tests are files named *.test.* or *.spec.* (or placed under __tests__/), run by npm test; use the test framework the project already uses.",
-	}, []string{"package.json"}},
+	}, []string{"package.json"}, nil},
 	{Toolchain{
 		Name:     "python",
 		Check:    "python -m pytest -q",
@@ -77,7 +81,7 @@ var builtins = []struct {
 		Commands: []string{"python -m pytest", "pytest"},
 		Env:      []string{"PIP_NO_INDEX=1"},
 		TestHint: "Tests are pytest files named test_*.py or *_test.py (or placed under tests/), run by python -m pytest.",
-	}, []string{"pyproject.toml", "setup.py", "setup.cfg", "pytest.ini"}},
+	}, []string{"pyproject.toml", "setup.py", "setup.cfg", "pytest.ini"}, []string{"requirements.txt"}},
 	{Toolchain{
 		Name:     "rust",
 		Check:    "cargo test",
@@ -86,7 +90,7 @@ var builtins = []struct {
 		Commands: []string{"cargo build", "cargo test", "cargo check", "cargo fmt", "cargo clippy"},
 		Env:      []string{"CARGO_NET_OFFLINE=true"},
 		TestHint: "Tests are integration tests in tests/*.rs, run by cargo test; tests inside src/ are not protected, put new tests in tests/.",
-	}, []string{"Cargo.toml"}},
+	}, []string{"Cargo.toml"}, nil},
 }
 
 // Builtin — встроенный набор по имени (копия: срезы свои).
@@ -126,41 +130,73 @@ func ResolveAt(ctx context.Context, repo, ref string, cfg *config.Config) (Toolc
 	if cfg != nil && cfg.Toolchain != nil {
 		return fromConfig(*cfg.Toolchain, root), nil
 	}
-	type found struct {
-		tc    Toolchain
-		files []string
-	}
-	var hits []found
-	var all []string
-	for _, b := range builtins {
-		var files []string
-		for _, m := range b.manifests {
-			if slices.Contains(root, m) {
-				files = append(files, m)
-			}
-		}
-		if len(files) > 0 {
-			slices.Sort(files)
-			hits = append(hits, found{b.tc, files})
-			all = append(all, files...)
-		}
-	}
+	hits := detect(root)
 	switch len(hits) {
 	case 0:
-		var names []string
-		for _, b := range builtins {
-			names = append(names, b.manifests...)
+		projects, err := Projects(ctx, repo, ref)
+		if err != nil {
+			return Toolchain{}, err
 		}
-		return Toolchain{}, fmt.Errorf("%w: no manifest of a known toolchain (%s) is tracked by git in the project root; %s",
-			ErrNoToolchain, strings.Join(names, ", "), toolchainKeyHint)
+		switch len(projects) {
+		case 0:
+			var names []string
+			for _, b := range builtins {
+				names = append(names, b.manifests...)
+				names = append(names, b.weak...)
+			}
+			return Toolchain{}, fmt.Errorf("%w: no manifest of a known toolchain (%s) is tracked by git in the project root or its subdirectories; %s",
+				ErrNoToolchain, strings.Join(names, ", "), toolchainKeyHint)
+		case 1:
+			return projects[0], nil
+		default:
+			return Toolchain{}, &ProjectsError{Projects: projects}
+		}
 	case 1:
 		tc := withLock(clone(hits[0].tc), root)
 		tc.Source = sourceManifest + strings.Join(hits[0].files, ", ")
 		return tc, nil
 	default:
+		var all []string
+		for _, h := range hits {
+			all = append(all, h.files...)
+		}
 		return Toolchain{}, fmt.Errorf("%w: several manifests are tracked in the project root (%s); %s, for example toolchain: {name: %s}",
 			ErrNoToolchain, strings.Join(all, ", "), toolchainKeyHint, hits[0].tc.Name)
 	}
+}
+
+// hit — набор, чьи манифесты есть в каталоге, и эти манифесты.
+type hit struct {
+	tc    Toolchain
+	files []string
+}
+
+// detect — наборы по именам файлов каталога: сильные манифесты, а без них — слабые.
+func detect(names []string) []hit {
+	find := func(weak bool) []hit {
+		var hits []hit
+		for _, b := range builtins {
+			list := b.manifests
+			if weak {
+				list = b.weak
+			}
+			var files []string
+			for _, m := range list {
+				if slices.Contains(names, m) {
+					files = append(files, m)
+				}
+			}
+			if len(files) > 0 {
+				slices.Sort(files)
+				hits = append(hits, hit{b.tc, files})
+			}
+		}
+		return hits
+	}
+	if hits := find(false); len(hits) > 0 {
+		return hits
+	}
+	return find(true)
 }
 
 // fromConfig — набор из ключа toolchain: встроенный с явными полями поверх или custom.
@@ -229,10 +265,27 @@ func (t Toolchain) Describe() string {
 	return t.Name + " (" + t.Source + ")"
 }
 
-// IsTest — путь (через '/', от корня) тестового файла набора.
+// IsTest — путь (через '/', от корня) тестового файла набора. У подпроекта —
+// ещё свои шаблоны от его каталога и шаблоны «**/…» всех встроенных наборов
+// (спека project-toolchain «Тесты подпроекта под Hash Lock»).
 func (t Toolchain) IsTest(slashed string) bool {
-	segs := strings.Split(strings.Trim(slashed, "/"), "/")
-	for _, p := range t.Tests {
+	slashed = strings.Trim(slashed, "/")
+	if matchAny(t.Tests, slashed) {
+		return true
+	}
+	if t.Dir == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(slashed, t.Dir+"/"); ok && matchAny(t.Tests, rest) {
+		return true
+	}
+	return matchAny(anywhere(), slashed)
+}
+
+// matchAny — путь подходит под один из шаблонов; шаблон без '/' — в любом каталоге.
+func matchAny(patterns []string, slashed string) bool {
+	segs := strings.Split(slashed, "/")
+	for _, p := range patterns {
 		if !strings.Contains(p, "/") {
 			p = "**/" + p
 		}
