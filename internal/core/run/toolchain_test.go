@@ -404,3 +404,33 @@ func TestPlanAndDoWithoutToolchain(t *testing.T) {
 		t.Fatalf("saved plan err = %v", err)
 	}
 }
+
+// stand-profiles «Набор проекта в диагностике» и «Два манифеста в диагностике».
+func TestDoctorToolchainCheck(t *testing.T) {
+	find := func(rep *DoctorReport, name string) (DoctorCheck, bool) {
+		for _, c := range rep.Checks {
+			if c.Name == name {
+				return c, true
+			}
+		}
+		return DoctorCheck{}, false
+	}
+	node := tcrRepo(t, map[string]string{"package.json": "{}\n"})
+	rep := NewEngine(nil, tcrProber()).DoctorWith(context.Background(), DoctorOptions{RepoRoot: node, Config: testConfig()})
+	if c, ok := find(rep, "toolchain"); !ok || !c.OK || c.Details != "node (manifest package.json)" {
+		t.Fatalf("toolchain check: %+v", rep.Checks)
+	}
+	if _, ok := find(rep, "cli:npm"); !ok {
+		t.Fatalf("no npm check: %+v", rep.Checks)
+	}
+	if _, ok := find(rep, "cli:go"); ok {
+		t.Fatalf("go is required for node: %+v", rep.Checks)
+	}
+	two := tcrRepo(t, map[string]string{"go.mod": "module x\n", "package.json": "{}\n"})
+	rep = NewEngine(nil, tcrProber()).DoctorWith(context.Background(), DoctorOptions{RepoRoot: two, Config: testConfig()})
+	c, ok := find(rep, "toolchain")
+	if !ok || c.OK || rep.OK || !strings.Contains(c.Details, "go.mod") || !strings.Contains(c.Details, "package.json") ||
+		!strings.Contains(c.Details, "toolchain: {name: go}") {
+		t.Fatalf("toolchain check: %+v", c)
+	}
+}

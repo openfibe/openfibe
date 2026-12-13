@@ -57,6 +57,20 @@ func resolveToolchain(ctx context.Context, spec *RunSpec) error {
 	return nil
 }
 
+// toolchainProgram — программа, которую fibe doctor ищет в PATH: go у набора go
+// и без набора, иначе первое слово check (присваивания NAME=… пропускаются).
+func toolchainProgram(tc *toolchain.Toolchain) string {
+	if tc == nil || tc.Name == "go" {
+		return "go"
+	}
+	for _, w := range strings.Fields(tc.Check) {
+		if !strings.Contains(w, "=") {
+			return w
+		}
+	}
+	return "go"
+}
+
 // checkDepsIgnored отказывает, если каталог зависимостей не скрыт .gitignore:
 // иначе он попал бы в дифф кандидата. Путь с '/' на конце: так git
 // check-ignore видит и шаблоны «только каталог», когда каталога ещё нет.

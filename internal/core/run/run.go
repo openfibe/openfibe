@@ -1029,7 +1029,19 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		localName = m.Local
 	}
 	native := cfg != nil && cfg.Profiles[localName].Executor == config.ExecutorNative
-	for _, bin := range []string{"git", "go", "claude"} {
+	// Набор инструментов проекта (swarm-any-language): программа набора вместо
+	// обязательного go; без каталога репозитория — прежняя проверка go.
+	var tc *toolchain.Toolchain
+	var tcErr error
+	if opts.RepoRoot != "" {
+		t, err := toolchain.Resolve(ctx, opts.RepoRoot, cfg)
+		if err == nil {
+			tc = &t
+		} else {
+			tcErr = err
+		}
+	}
+	for _, bin := range []string{"git", toolchainProgram(tc), "claude"} {
 		path, err := exec.LookPath(bin)
 		switch {
 		case err == nil:
@@ -1041,6 +1053,12 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		default:
 			add("cli:"+bin, false, "not found in PATH")
 		}
+	}
+
+	if tc != nil {
+		add("toolchain", true, tc.Describe())
+	} else if tcErr != nil {
+		add("toolchain", false, tcErr.Error())
 	}
 
 	if cfg != nil && localName != "" {
