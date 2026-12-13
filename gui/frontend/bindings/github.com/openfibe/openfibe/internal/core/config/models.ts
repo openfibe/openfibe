@@ -47,6 +47,12 @@ export interface Config {
     "sandbox"?: SandboxConfig;
 
     /**
+     * Toolchain — явный набор инструментов проекта (swarm-any-language); nil — не
+     * задан, набор определяется по манифесту. Слой репозитория заменяет его целиком.
+     */
+    "toolchain"?: ToolchainConfig | null;
+
+    /**
      * Modes — параметры режимов (add-gui, design §9); только в общем конфиге.
      */
     "modes"?: Modes;
@@ -241,4 +247,19 @@ export interface StandModel {
     "context_window"?: number;
     "optimal_jobs": number;
     "throughput_long_ctx"?: { [_ in `${number}`]?: number } | null;
+}
+
+/**
+ * ToolchainConfig — ключ toolchain конфига как он записан: поля, не заданные
+ * явно, берутся из встроенного набора name.
+ */
+export interface ToolchainConfig {
+    "name"?: string;
+    "check"?: string;
+    "tests"?: string[] | null;
+    "setup"?: string;
+    "deps"?: string[] | null;
+    "commands"?: string[] | null;
+    "env"?: string[] | null;
+    "test_hint"?: string;
 }

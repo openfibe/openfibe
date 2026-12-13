@@ -19,5 +19,6 @@ export type {
     Profile,
     SandboxConfig,
     SkillsConfig,
-    StandModel
+    StandModel,
+    ToolchainConfig
 } from "./models.js";

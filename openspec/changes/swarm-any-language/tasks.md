@@ -28,8 +28,8 @@
 
 ## 5. Приложение (после архивации `add-gui`)
 
-- [ ] 5.1 `chat/swarm.go`: доступность роя по `toolchain.Resolve`; дельта сценария «Проект не на Go» (`chat-swarm`) — по решению 7 proposal; `go test`
-- [ ] 5.2 Раздел «Toolchain» в настройках проекта: набор и источник, поля явного набора в `.fibe/profiles.yaml` проекта; `scripts/check-gui.sh`
+- [x] 5.1 `chat/swarm.go`: доступность роя по `toolchain.Resolve`; дельта сценария «Проект не на Go» (`chat-swarm`) — по решению 7 proposal; `go test`
+- [x] 5.2 Раздел «Toolchain» в настройках проекта: набор и источник, поля явного набора в `.fibe/profiles.yaml` проекта; `scripts/check-gui.sh`
 
 ## 6. Проверка
 

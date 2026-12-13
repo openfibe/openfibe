@@ -286,11 +286,6 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.GateMode == "" {
 		spec.GateMode = gate.ModeRedGreen
 	}
-	// Набор инструментов и гейт по умолчанию — до рабочих копий и расхода
-	// токенов (спека project-toolchain «Рой доступен по набору»).
-	if err := resolveToolchain(ctx, &spec); err != nil {
-		return nil, fmt.Errorf("fibe run: %w", err)
-	}
 	// Число кандидатов, потолок и зонды — из режима (add-gui, design §9);
 	// флаги -n и --probes сильнее режима.
 	mode, err := spec.Config.Mode(string(spec.Slider))
@@ -329,6 +324,11 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	// Подготовка скиллов — после нормализации и до любых действий: при ошибке
 	// (в том числе неизвестное имя --skill) прогон не начинается вовсе.
 	if err := prepareSkills(ctx, &spec); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
+	// Набор инструментов и гейт по умолчанию — после проверки скиллов, до
+	// рабочих копий и расхода токенов (спека project-toolchain «Рой доступен по набору»).
+	if err := resolveToolchain(ctx, &spec); err != nil {
 		return nil, fmt.Errorf("fibe run: %w", err)
 	}
 

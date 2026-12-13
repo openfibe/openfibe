@@ -42,6 +42,8 @@ export function settings(o: Over = {}): app.Settings {
     App: { Orchestrator: "", ...o.app },
     AppFile: { Path: "/h/.config/fibe/app.yaml", Data: null, Version: "" },
     AppError: "",
+    Toolchain: "",
+    ToolchainError: "",
     Uses: { stand: ["default_local"], opus: ["default_paid", "modes.quality.paid"], ...o.uses },
   } as unknown as app.Settings;
 }

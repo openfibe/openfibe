@@ -186,6 +186,13 @@ export interface RunReport {
     "mode"?: config$0.Mode | null;
     "gate_mode": gate$0.Mode;
     "gate_cmd": string;
+
+    /**
+     * Toolchain — набор инструментов прогона («node (manifest package.json)»);
+     * SetupSec — время его подготовки (swarm-any-language).
+     */
+    "toolchain"?: string;
+    "setup_sec"?: number;
     "gate_timeout_sec": number;
     "stand"?: stand$0.ProbeResult | null;
 

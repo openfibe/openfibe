@@ -208,11 +208,8 @@ func withLock(tc Toolchain, root []string) Toolchain {
 // ограничен текущим каталогом): рой работает от коммита, а не от диска.
 func headEntries(ctx context.Context, repo, ref string) ([]string, error) {
 	res, err := gitx.Run(ctx, repo, nil, nil, "ls-tree", "--name-only", "-z", ref+"^{tree}", "--")
-	if err != nil {
-		return nil, fmt.Errorf("list the project root in %s: %w", ref, err)
-	}
-	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("list the project root in %s: %s", ref, strings.TrimSpace(string(res.Stderr)))
+	if err != nil || res.ExitCode != 0 {
+		return nil, errors.Join(err, fmt.Errorf("list the project root in %s: %s", ref, strings.TrimSpace(string(res.Stderr))))
 	}
 	var out []string
 	for _, n := range strings.Split(string(res.Stdout), "\x00") {

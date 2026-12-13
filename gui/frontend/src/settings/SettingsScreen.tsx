@@ -9,6 +9,7 @@ import { BehaviorSection, DataSection } from "./BehaviorSection";
 import { ModesSection } from "./ModesSection";
 import { PermissionsSection, ProjectSection, SwarmSection } from "./PermissionsSection";
 import { SkillsSection } from "./SkillsSection";
+import { ToolchainSection } from "./ToolchainSection";
 import { ProfilesSection } from "./ProfilesSection";
 
 // Edit — правка ключа конфига (config.Edit).
@@ -107,6 +108,7 @@ export function SettingsScreen({ repo }: { repo: string }) {
             {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
             <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} saveApp={saveApp} saveGlobal={saveGlobal} />
             {repo && <ProjectSection key={`project-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
+            {repo && <ToolchainSection key={`toolchain-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
             <SkillsSection s={s} repo={repo} saveGlobal={saveGlobal} />
           </>
         ) : (
