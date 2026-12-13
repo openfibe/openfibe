@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // AgentExecutor — узкий интерфейс исполнителя на стороне testauthor.
@@ -40,6 +41,9 @@ type Options struct {
 	Sandbox sandbox.Env
 	// OnProgress получает ход агента попытки; nil — не нужен.
 	OnProgress func(executor.AgentProgress)
+	// Toolchain — набор инструментов проекта (swarm-any-language): тестовые
+	// файлы, промпт и разбор; nil — набор go.
+	Toolchain *toolchain.Toolchain
 }
 
 // Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
@@ -81,9 +85,23 @@ func unavailableReason(res executor.ExecResult) string {
 	return reason
 }
 
-// isNewTestPath — путь нового тестового файла: суффикс _test.go или сегмент testdata/.
-func isNewTestPath(slashed string) bool {
-	return strings.HasSuffix(slashed, "_test.go") || strings.Contains("/"+slashed+"/", "/testdata/")
+// goToolchain — набор go: прежние правила попытки, когда набор не передан.
+func goToolchain() toolchain.Toolchain {
+	tc, _ := toolchain.Builtin("go")
+	return tc
+}
+
+// authorPromptFor — промпт по набору: у go прежний, у других — шаблоны
+// тестовых файлов и test_hint набора вместо правила о *_test.go.
+func authorPromptFor(task string, tc toolchain.Toolchain) string {
+	if tc.GoSyntax {
+		return authorPrompt(task)
+	}
+	rule := "- Create only new test files matching: " + strings.Join(tc.Tests, ", ") + "."
+	if tc.TestHint != "" {
+		rule += "\n- " + tc.TestHint
+	}
+	return strings.Replace(authorPrompt(task), "- Create only new *_test.go files and new files in testdata/.", rule, 1)
 }
 
 // authorPrompt строит промпт автора воспроизводящих тестов.
@@ -144,7 +162,11 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 
 	// 2. Промпт начинается маркером (test_author): тесты-стабы отличают вызов
 	// test_author от probe_author по этой подстроке.
-	prompt := authorPrompt(opts.TaskPrompt)
+	tc := goToolchain()
+	if opts.Toolchain != nil {
+		tc = *opts.Toolchain
+	}
+	prompt := authorPromptFor(opts.TaskPrompt, tc)
 
 	// 3. Запуск агента.
 	res, err := exec.Run(ctx, executor.ExecRequest{
@@ -155,6 +177,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		Timeout:    opts.AgentTimeout,
 		Sandbox:    opts.Sandbox,
 		OnProgress: opts.OnProgress,
+		Toolchain:  opts.Toolchain,
 	})
 	a.InputTokens = res.InputTokens
 	a.OutputTokens = res.OutputTokens
@@ -181,7 +204,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	ignored := append(append([]string{}, changes.Modified...), changes.Deleted...)
 	fileMap := make(map[string][]byte, len(changes.Added))
 	for _, rel := range changes.Added {
-		if !isNewTestPath(rel) {
+		if !tc.IsTest(rel) {
 			ignored = append(ignored, rel)
 			continue
 		}
@@ -207,9 +230,11 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 
 	// 5. Без нового *_test.go попытка отклонена; каждый новый *_test.go
 	// разбирается синтаксически, гейт при ошибке разбора не запускается.
+	// У других наборов годится любой новый тестовый файл, синтаксис не
+	// проверяется (swarm-any-language, решение 6).
 	var hasTest bool
 	for _, rel := range a.Files {
-		if strings.HasSuffix(rel, "_test.go") {
+		if !tc.GoSyntax || strings.HasSuffix(rel, "_test.go") {
 			hasTest = true
 			break
 		}
@@ -219,7 +244,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	}
 	fset := token.NewFileSet()
 	for _, rel := range a.Files {
-		if !strings.HasSuffix(rel, "_test.go") {
+		if !tc.GoSyntax || !strings.HasSuffix(rel, "_test.go") {
 			continue
 		}
 		if _, pErr := parser.ParseFile(fset, rel, fileMap[rel], parser.SkipObjectResolution); pErr != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // Plan — план задачи, построенный планировщиком (дизайн §5.9).
@@ -51,9 +52,25 @@ var DesignWorkflows = []string{"fanout", "integrate", "worker_critic", "solo", "
 // переменной, а не init(), так что правило «без init()» соблюдено.
 var JSONSchema = schema()
 
-// schema строит JSON-схему ответа планировщика: все поля плана required,
-// class — enum store.Classes, workflow — enum ["best_of_n"], gate_mode — enum режимов гейта.
-func schema() string {
+// SchemaFor — схема ответа по набору инструментов (swarm-any-language): у go и
+// без набора — JSONSchema, у других наборов поля pkgs нет.
+func SchemaFor(tc *toolchain.Toolchain) string {
+	if isGo(tc) {
+		return JSONSchema
+	}
+	return schemaWith(false)
+}
+
+// isGo — набор go или набор не задан (прежнее поведение).
+func isGo(tc *toolchain.Toolchain) bool { return tc == nil || tc.Name == "go" }
+
+// schema — схема ответа для набора go (с полем pkgs).
+func schema() string { return schemaWith(true) }
+
+// schemaWith строит JSON-схему ответа планировщика: все поля плана required,
+// class — enum store.Classes, workflow — enum ["best_of_n"], gate_mode — enum режимов гейта;
+// withPkgs == false — без поля pkgs.
+func schemaWith(withPkgs bool) string {
 	type items struct {
 		Type string `json:"type"`
 	}
@@ -81,6 +98,11 @@ func schema() string {
 		},
 		Required:   []string{"class", "workflow", "gate_mode", "pkgs", "gate_cmd", "task", "rationale"},
 		Additional: false,
+	}
+	if !withPkgs {
+		delete(s.Properties, "pkgs")
+		s.Properties["gate_cmd"] = prop{Type: "string", Description: "the config gate_cmd verbatim, or empty: the gate is then the project check command"}
+		s.Required = []string{"class", "workflow", "gate_mode", "gate_cmd", "task", "rationale"}
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -127,6 +149,12 @@ func CheckPolicy(p Plan, pol Policy) []error {
 // Validate проверяет план против каталога repoDir; nil — план валиден.
 // Ошибки копятся все сразу, порядок — по полям плана.
 func Validate(p Plan, repoDir string) []error {
+	return ValidateFor(p, repoDir, nil)
+}
+
+// ValidateFor — Validate по набору инструментов проекта: у не-go pkgs
+// отвергается, а план без pkgs и gate_cmd допустим (гейт — check набора).
+func ValidateFor(p Plan, repoDir string, tc *toolchain.Toolchain) []error {
 	var errs []error
 	// 1. class: непустой и из перечня журнала.
 	if strings.TrimSpace(p.Class) == "" {
@@ -150,6 +178,10 @@ func Validate(p Plan, repoDir string) []error {
 	hasPkgs := len(p.Pkgs) > 0
 	hasCmd := strings.TrimSpace(p.GateCmd) != ""
 	switch {
+	case !isGo(tc):
+		if hasPkgs {
+			errs = append(errs, fmt.Errorf("pkgs: Go packages are allowed only in Go projects, the project toolchain is %s: leave pkgs out", tc.Name))
+		}
 	case hasPkgs && hasCmd:
 		errs = append(errs, errors.New("gate: set either pkgs or gate_cmd, not both"))
 	case !hasPkgs && !hasCmd:
@@ -157,6 +189,9 @@ func Validate(p Plan, repoDir string) []error {
 	}
 	// 5. каждый пакет — относительный путь внутри репозитория с .go-файлами.
 	for _, pkg := range p.Pkgs {
+		if !isGo(tc) {
+			break
+		}
 		if err := validatePkg(pkg, repoDir); err != nil {
 			errs = append(errs, fmt.Errorf("pkgs: %q — %w", pkg, err))
 		}
@@ -287,6 +322,8 @@ type PromptInput struct {
 	ConfigGateCmd string       // gate_cmd из конфига (пусто — нет)
 	History       []store.Cell // ячейки журнала репозитория (в промпт идут только Reliable)
 	PrevErrors    []string     // ошибки предыдущей попытки (пусто на первой)
+	// Toolchain — набор инструментов проекта; nil — go (swarm-any-language).
+	Toolchain *toolchain.Toolchain
 }
 
 // BuildPrompt строит промпт планировщика (design §1). В историю журнала попадают
@@ -322,22 +359,46 @@ func BuildPrompt(in PromptInput) string {
 	b.WriteString("- best_of_n: N local candidates with different angles, the gate, the judge; ")
 	b.WriteString("when the base is green in red_green mode, a failing test is written first (test_author)\n\n")
 
-	b.WriteString("Gate rules:\n")
-	b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
-	b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
-	if strings.TrimSpace(in.ConfigGateCmd) != "" {
-		b.WriteString("- the repository sets gate_cmd: ")
-		b.WriteString(in.ConfigGateCmd)
-		b.WriteString(" — propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n")
-	} else {
-		b.WriteString("- leave gate_cmd empty: the configuration does not set it, the gate is defined only by pkgs.\n")
-	}
-	b.WriteString("\n")
+	if isGo(in.Toolchain) {
+		b.WriteString("Gate rules:\n")
+		b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
+		b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
+		if strings.TrimSpace(in.ConfigGateCmd) != "" {
+			b.WriteString("- the repository sets gate_cmd: ")
+			b.WriteString(in.ConfigGateCmd)
+			b.WriteString(" — propose it verbatim if pkgs do not cover the task; any other gate_cmd is not allowed.\n")
+		} else {
+			b.WriteString("- leave gate_cmd empty: the configuration does not set it, the gate is defined only by pkgs.\n")
+		}
+		b.WriteString("\n")
 
-	b.WriteString("Task text rules:\n")
-	b.WriteString("- the *_test.go files and testdata already in the repository are frozen: a candidate that changes them is disqualified, so never ask to edit or extend them;\n")
-	b.WriteString("- if the task needs tests, ask for a new *_test.go file and give it a name that does not exist yet.\n")
-	b.WriteString("\n")
+		b.WriteString("Task text rules:\n")
+		b.WriteString("- the *_test.go files and testdata already in the repository are frozen: a candidate that changes them is disqualified, so never ask to edit or extend them;\n")
+		b.WriteString("- if the task needs tests, ask for a new *_test.go file and give it a name that does not exist yet.\n")
+		b.WriteString("\n")
+	} else {
+		tc := in.Toolchain
+		tests := strings.Join(tc.Tests, ", ")
+		fmt.Fprintf(&b, "Gate rules (the project toolchain is %s):\n", tc.Name)
+		if strings.TrimSpace(in.ConfigGateCmd) != "" {
+			b.WriteString("- the repository sets gate_cmd: ")
+			b.WriteString(in.ConfigGateCmd)
+			b.WriteString(" — it is the gate; propose it verbatim or leave gate_cmd empty, any other gate_cmd is not allowed;\n")
+		} else {
+			fmt.Fprintf(&b, "- the gate is the project check command %s: leave gate_cmd empty;\n", tc.Check)
+		}
+		b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n\n")
+
+		b.WriteString("Task text rules:\n")
+		fmt.Fprintf(&b, "- the test files already in the repository (%s) are frozen: a candidate that changes them is disqualified, so never ask to edit or extend them;\n", tests)
+		fmt.Fprintf(&b, "- if the task needs tests, ask for a new test file matching %s and give it a name that does not exist yet.\n", tests)
+		if tc.TestHint != "" {
+			b.WriteString("- ")
+			b.WriteString(tc.TestHint)
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
 
 	b.WriteString("Journal history (only cells with sufficient data):\n")
 	reliable := 0

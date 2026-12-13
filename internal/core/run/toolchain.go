@@ -24,6 +24,9 @@ import (
 // ErrNoToolchain — у проекта нет набора инструментов (причина — в тексте ошибки).
 var ErrNoToolchain = toolchain.ErrNoToolchain
 
+// ProbesOnlyGo — probes_unavailable у наборов без зондов.
+const ProbesOnlyGo = "probes are supported only for Go projects"
+
 // setupTail — сколько последних байт вывода setup попадает в причину отказа.
 const setupTail = 2000
 

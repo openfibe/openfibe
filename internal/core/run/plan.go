@@ -19,6 +19,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // add-plan-and-do: автономные входы fibe plan и fibe do (design §3–§4).
@@ -36,6 +37,9 @@ type PlanSpec struct {
 	OnEvent      func(Event)
 	// IgnoreRepoSettings — не читать настройки репозитория (design sandbox-repo-trust §4).
 	IgnoreRepoSettings bool
+	// Toolchain — набор инструментов проекта; nil — buildPlan определяет его сам
+	// до вызова планировщика (swarm-any-language).
+	Toolchain *toolchain.Toolchain
 }
 
 // ErrPlanFailed — планировщик не дал валидного плана (отказ агента или исчерпаны попытки).
@@ -68,6 +72,15 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		return nil, errors.New("task text is empty")
 	}
 	spec = normalizePlanSpec(spec)
+	// Без набора инструментов планировщик не вызывается (спека project-toolchain
+	// «Планировщик без набора»).
+	if spec.Toolchain == nil {
+		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
+		if err != nil {
+			return nil, err
+		}
+		spec.Toolchain = &tc
+	}
 
 	// Профили — режима ползунка; платный профиль планировщика берётся
 	// при любом ползунке (дизайн §5.8: «Планировщик — Sonnet», и в --cheap).
@@ -147,10 +160,11 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 				ConfigGateCmd: configGateCmd,
 				History:       spec.History,
 				PrevErrors:    lastErrs,
+				Toolchain:     spec.Toolchain,
 			}),
 			Profile:            paidProf,
 			Mode:               executor.ModeReadOnly,
-			JSONSchema:         planner.JSONSchema,
+			JSONSchema:         planner.SchemaFor(spec.Toolchain),
 			Timeout:            spec.AgentTimeout,
 			IgnoreRepoSettings: spec.IgnoreRepoSettings,
 		})
@@ -175,7 +189,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			lastErrs = []string{pErr.Error()}
 			continue
 		}
-		errs := planner.Validate(plan, ws.Path)
+		errs := planner.ValidateFor(plan, ws.Path, spec.Toolchain)
 		errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config))...)
 		if len(errs) == 0 {
 			return &planner.Saved{
@@ -284,6 +298,16 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		return nil, err
 	}
 
+	// Набор инструментов — до планировщика и до сохранённого плана: pkgs у не-go
+	// отвергается валидатором (swarm-any-language).
+	if spec.Toolchain == nil {
+		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
+		if err != nil {
+			return nil, fmt.Errorf("fibe do: %w", err)
+		}
+		spec.Toolchain = &tc
+	}
+
 	planPaid := 0
 	var saved *planner.Saved
 	if spec.Plan != nil {
@@ -294,7 +318,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 				return nil, fmt.Errorf("%w: saved plan: task_id: %w", ErrPlanFailed, err)
 			}
 		}
-		errs := planner.Validate(spec.Plan.Plan, spec.RepoRoot)
+		errs := planner.ValidateFor(spec.Plan.Plan, spec.RepoRoot, spec.Toolchain)
 		errs = append(errs, planner.CheckPolicy(spec.Plan.Plan, planPolicy(spec.Config))...)
 		if len(errs) > 0 {
 			msgs := make([]string, 0, len(errs))
@@ -362,6 +386,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			TaskPrompt:    taskPrompt,
 			BaseRef:       spec.BaseRef,
 			GateCmd:       saved.Plan.GateCommand(),
+			Toolchain:     spec.Toolchain,
 			GateMode:      gate.Mode(saved.Plan.GateMode),
 			Slider:        spec.Slider,
 			MaxPaidCalls:  runMax,

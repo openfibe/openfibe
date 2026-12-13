@@ -15,6 +15,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
+	"github.com/openfibe/openfibe/internal/core/planner"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/stand"
@@ -337,5 +338,69 @@ func TestRunToolchainSetupNetworkInSandbox(t *testing.T) {
 	}
 	if setups != 1 || gates < 2 {
 		t.Fatalf("calls: %q", rec)
+	}
+}
+
+// candidate-selection «Зонды в проекте не на Go»: probe_author не запускается,
+// судья — без матрицы, причина в probes_unavailable.
+func TestRunNoProbesForNonGo(t *testing.T) {
+	repo := tcrRepo(t, map[string]string{"src/v.txt": "bad\n"})
+	tcrWrite(t, filepath.Join(repo, "t", "check.sh"), "test \"$(cat src/v.txt)\" = ok\n")
+	var judges, writes int
+	var mu sync.Mutex
+	exe := &stubExecutor{fn: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Mode == executor.ModeReadOnly {
+			judges++
+			if strings.Contains(req.Prompt, "probe") && strings.Contains(req.Prompt, "pass/fail") {
+				t.Errorf("judge got a probe matrix")
+			}
+			raw := []byte(`{"verdict":"winner","winner":"A","candidates":[{"id":"A","status":"complete","defects":[]}],"summary":"ok"}`)
+			return executor.ExecResult{StructuredOutput: raw}, nil
+		}
+		writes++
+		_ = os.WriteFile(filepath.Join(req.WorkDir, "src", "v.txt"), []byte("ok\n"), 0o644)
+		return executor.ExecResult{Turns: 1}, nil
+	}}
+	rep, err := NewEngine(exe, tcrProber()).RunTask(context.Background(), RunSpec{
+		TaskID: "tc-probes", RepoRoot: repo, TaskPrompt: "p", FrozenTests: []string{"t/check.sh"},
+		Slider: SliderBalanced, ForceProbes: true, N: 1, GateTimeout: 30 * time.Second,
+		Config: tcrConfig(&config.ToolchainConfig{Name: "custom", Check: "sh t/check.sh", Tests: []string{"t/**"}}),
+	})
+	if err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	if rep.ProbesUnavailable != ProbesOnlyGo || rep.Probes != nil || rep.PaidCalls != 1 || judges != 1 || writes != 1 {
+		t.Fatalf("probes_unavailable %q, probes %v, paid %d, judges %d, writes %d", rep.ProbesUnavailable, rep.Probes, rep.PaidCalls, judges, writes)
+	}
+	if rep.Status != StatusReadyForReview {
+		t.Fatalf("status %s: %s", rep.Status, rep.Error)
+	}
+}
+
+// project-toolchain «Планировщик без набора»: ошибка до вызова планировщика;
+// fibe do — тоже, и сохранённый план с pkgs у не-go отвергается.
+func TestPlanAndDoWithoutToolchain(t *testing.T) {
+	exe := &stubExecutor{fn: func(context.Context, executor.ExecRequest) (executor.ExecResult, error) {
+		t.Fatal("planner was called")
+		return executor.ExecResult{}, nil
+	}}
+	repo := tcrRepo(t, map[string]string{"go.mod": "module x\n", "package.json": "{}\n"})
+	_, err := NewEngine(exe, tcrProber()).PlanTask(context.Background(), PlanSpec{TaskID: "pl", RepoRoot: repo, Request: "r", Config: testConfig()})
+	if !errors.Is(err, ErrNoToolchain) || !strings.Contains(err.Error(), "toolchain: {name: go}") {
+		t.Fatalf("plan err = %v", err)
+	}
+	_, err = NewEngine(exe, tcrProber()).DoTask(context.Background(), DoSpec{PlanSpec: PlanSpec{TaskID: "do", RepoRoot: repo, Request: "r", Config: testConfig()}})
+	if !errors.Is(err, ErrNoToolchain) {
+		t.Fatalf("do err = %v", err)
+	}
+	tcrNoWorktrees(t, repo)
+
+	node := tcrRepo(t, map[string]string{"package.json": "{}\n", "src/a.js": "x\n"})
+	saved := &planner.Saved{Plan: planner.Plan{Class: "bugfix", Workflow: planner.WorkflowBestOfN, GateMode: "red_green", Pkgs: []string{"./src"}, Task: "t"}}
+	_, err = NewEngine(exe, tcrProber()).DoTask(context.Background(), DoSpec{PlanSpec: PlanSpec{TaskID: "do2", RepoRoot: node, Config: testConfig()}, Plan: saved})
+	if !errors.Is(err, ErrPlanFailed) || !strings.Contains(err.Error(), "pkgs") {
+		t.Fatalf("saved plan err = %v", err)
 	}
 }

@@ -212,8 +212,8 @@ type Repo struct {
 	// PrepareDeps кладёт зависимости в новую рабочую копию dir, созданную с
 	// WithDeps; nil — зависимостей нет.
 	PrepareDeps func(ctx context.Context, dir string) error
-	wtMu sync.Mutex // сериализует команды git worktree этого репозитория
-	exMu sync.Mutex // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
+	wtMu        sync.Mutex // сериализует команды git worktree этого репозитория
+	exMu        sync.Mutex // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
 }
 
 // NewRepo создаёт обёртку над git-репозиторием в root.

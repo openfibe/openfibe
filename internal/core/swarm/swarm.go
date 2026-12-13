@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // Lens задаёт инженерный ракурс кандидата при диверсификации контекста.
@@ -35,6 +36,16 @@ func LensesFor(n int) []Lens {
 		out = append(out, order[i%len(order)])
 	}
 	return out
+}
+
+// FrozenTestsRuleFor — правило о замороженных тестах по набору (swarm-any-language):
+// у go и без набора — frozenTestsRule, у других — шаблоны тестовых файлов набора.
+func FrozenTestsRuleFor(tc *toolchain.Toolchain) string {
+	if tc == nil || tc.GoSyntax {
+		return frozenTestsRule
+	}
+	return "Frozen tests: the test files of the base commit (" + strings.Join(tc.Tests, ", ") + ") must not be changed or deleted, " +
+		"a candidate that does it is disqualified. This rule takes precedence over the task text: if the task asks to add or change tests, write them in a new test file."
 }
 
 // frozenTestsRule — правило для кандидата (текст для модели): тесты базового коммита заморожены.
@@ -148,6 +159,9 @@ type BestOfNOptions struct {
 	// OnProgress получает ход агента кандидата (а через Base — repair и
 	// эскалации); nil — не нужен. Вызывается из горутин кандидатов.
 	OnProgress func(index int, lens Lens, p executor.AgentProgress)
+	// Toolchain — набор инструментов проекта: правило о замороженных тестах;
+	// nil — набор go (swarm-any-language).
+	Toolchain *toolchain.Toolchain
 }
 
 // Runner оркестрирует параллельный прогон кандидатов в изолированных рабочих копиях.
@@ -331,13 +345,14 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,
-		SystemAppend: LensInstruction(lens) + "\n\n" + frozenTestsRule,
+		SystemAppend: LensInstruction(lens) + "\n\n" + FrozenTestsRuleFor(opts.Toolchain),
 		Profile:      profile,
 		Mode:         executor.ModeImplement,
 		Timeout:      opts.AgentTimeout,
 		Skills:       opts.Skills,
 		Sandbox:      opts.Sandbox,
 		OnProgress:   onProgress,
+		Toolchain:    opts.Toolchain,
 	})
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация

@@ -549,6 +549,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				AgentTimeout: spec.AgentTimeout,
 				Sandbox:      spec.Sandbox,
 				OnProgress:   attemptProgress(em, i+1),
+				Toolchain:    tc,
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
@@ -643,6 +644,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 		Skills:           spec.skillCatalog,
 		Sandbox:          spec.Sandbox,
+		Toolchain:        tc,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 		OnProgress:       em.progress(RoleCandidate),
@@ -694,7 +696,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			for _, g := range groups {
 				greenList = append(greenList, g.Representative)
 			}
-			if selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList) && report.PaidCalls < spec.MaxPaidCalls {
+			runProbes := selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList)
+			if runProbes && !tc.Probes {
+				// Зонды пишутся и запускаются только как тесты Go (swarm-any-language,
+				// решение 5): выбор идёт без матрицы, платный вызов не тратится.
+				report.ProbesUnavailable = ProbesOnlyGo
+				runProbes = false
+			}
+			if runProbes && report.PaidCalls < spec.MaxPaidCalls {
 				em.start(StageProbes)
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
 					TaskID:       spec.TaskID,
