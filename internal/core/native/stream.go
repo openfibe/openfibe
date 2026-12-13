@@ -32,6 +32,10 @@ type StreamRequest struct {
 	MaxTokens int
 	Messages  []Message
 	Tools     []tools.Spec
+	// Format — формат API: "" и "anthropic" — Messages, "openai" — Chat Completions.
+	Format string
+	// APIKey — ключ сервиса; "" — без ключа (стенд, свой сервер).
+	APIKey string
 }
 
 // StreamEventKind — вид события потока.
@@ -112,6 +116,13 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 	if onEvent == nil {
 		onEvent = func(StreamEvent) {}
 	}
+	if req.Format == formatOpenAI {
+		body, err := openAIBody(req)
+		if err != nil {
+			return StreamReply{}, err
+		}
+		return c.send(ctx, strings.TrimRight(req.BaseURL, "/")+"/chat/completions", req, body, readOpenAIStream, onEvent)
+	}
 	body, err := json.Marshal(struct {
 		Model     string       `json:"model"`
 		MaxTokens int          `json:"max_tokens"`
@@ -123,9 +134,16 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 	if err != nil {
 		return StreamReply{}, fmt.Errorf("build model request: %w", err)
 	}
-	endpoint := strings.TrimRight(req.BaseURL, "/") + "/v1/messages"
+	return c.send(ctx, strings.TrimRight(req.BaseURL, "/")+"/v1/messages", req, body, readStream, onEvent)
+}
+
+// readFunc читает поток ответа; второй результат — имеет ли смысл повтор.
+type readFunc func(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, error)
+
+// send выполняет запрос с повторами.
+func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, error) {
 	for attempt := 0; ; attempt++ {
-		reply, retryable, err := c.attempt(ctx, endpoint, body, onEvent)
+		reply, retryable, err := c.attempt(ctx, endpoint, req, body, read, onEvent)
 		if err == nil {
 			return reply, nil
 		}
@@ -148,17 +166,16 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 }
 
 // attempt выполняет один запрос; второй результат — имеет ли смысл повтор.
-func (c *StreamClient) attempt(ctx context.Context, endpoint string, body []byte, onEvent func(StreamEvent)) (StreamReply, bool, error) {
+func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, bool, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return StreamReply{}, false, fmt.Errorf("model request: %w", err)
 	}
 	httpReq.Header.Set("content-type", "application/json")
-	httpReq.Header.Set("anthropic-version", anthropicVersion)
-	httpReq.Header.Set("x-api-key", "local")
-	resp, err := c.httpClient.Do(httpReq)
+	setAPIHeaders(httpReq.Header, req.BaseURL, req.Format, req.APIKey)
+	resp, err := keyedClient(c.httpClient, req.APIKey).Do(httpReq)
 	if err != nil {
-		return StreamReply{}, true, fmt.Errorf("model request: %w", err)
+		return StreamReply{}, !errors.Is(err, errForeignRedirect), fmt.Errorf("model request: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -166,19 +183,25 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, body []byte
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 		return StreamReply{}, retryable, statusError(resp.StatusCode, data)
 	}
-	return readStream(resp.Body, onEvent)
+	return read(resp.Body, onEvent)
 }
 
-// statusError разбирает тело отказа; тело без известной формы идёт в текст как есть.
+// statusError разбирает тело отказа: {"error":{…}} или, как у Gemini, массив
+// таких объектов; тело без известной формы идёт в текст как есть.
 func statusError(status int, data []byte) *ModelError {
-	var parsed struct {
+	type apiError struct {
 		Error struct {
 			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
+	var parsed apiError
 	if json.Unmarshal(data, &parsed) == nil && parsed.Error.Message != "" {
 		return &ModelError{Status: status, Type: parsed.Error.Type, Message: parsed.Error.Message}
+	}
+	var list []apiError
+	if json.Unmarshal(data, &list) == nil && len(list) > 0 && list[0].Error.Message != "" {
+		return &ModelError{Status: status, Type: list[0].Error.Type, Message: list[0].Error.Message}
 	}
 	return &ModelError{Status: status, Message: bodyPreview(data)}
 }

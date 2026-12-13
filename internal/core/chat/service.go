@@ -19,6 +19,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/secrets"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -63,6 +64,8 @@ type Options struct {
 	Sandbox func(cfg *config.Config) (sandbox.Env, error)
 	// Claude — программа claude для профилей claude_sub; "" — claude из PATH.
 	Claude string
+	// Keys — ключи моделей по API (kind api, chat-any-model); nil — ключей нет.
+	Keys secrets.Store
 }
 
 // Queued — сообщение, ждущее окончания хода.

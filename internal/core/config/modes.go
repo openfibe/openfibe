@@ -138,11 +138,12 @@ func (c *Config) Mode(name string) (Mode, error) {
 	return m, nil
 }
 
-// firstInLane — первый по имени профиль полосы lane или пустая строка.
+// firstInLane — первый по имени профиль полосы lane или пустая строка. Профиль
+// api ролью роя не бывает и здесь пропускается (chat-any-model).
 func (c *Config) firstInLane(lane Lane) string {
 	names := make([]string, 0, len(c.Profiles))
 	for name, p := range c.Profiles {
-		if p.Lane == lane {
+		if p.Lane == lane && p.Kind != KindAPI {
 			names = append(names, name)
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -12,6 +14,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/secrets"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
@@ -24,14 +27,17 @@ type Paths struct {
 	GlobalDir string // "" — config.GlobalDir
 	Home      string // "" — os.UserHomeDir; корень глобальных скиллов
 	Snapshots string // "" — snapshot.DefaultRoot (FIBE_SNAPSHOTS)
+	// Keys — ключи моделей по API; nil — DefaultKeys для этой системы.
+	Keys secrets.Store
 }
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
 type Core struct {
 	Chat    *chat.Service
 	Store   *history.Store
-	Journal string // путь журнала прогонов
-	Paths   Paths  // пути данных, все заполнены (кроме журнала без дома)
+	Keys    secrets.Store // ключи моделей по API
+	Journal string        // путь журнала прогонов
+	Paths   Paths         // пути данных, все заполнены (кроме журнала без дома)
 
 	cleanupDone chan struct{}
 	cleanupErr  error
@@ -62,6 +68,9 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if p.Snapshots == "" {
 		p.Snapshots, _ = snapshot.DefaultRoot()
 	}
+	if p.Keys == nil {
+		p.Keys = DefaultKeys(runtime.GOOS, p.GlobalDir)
+	}
 	st, err := history.Open(ctx, p.Sessions, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open chat history: %w", err)
@@ -82,6 +91,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		SkillRoots: func(repo string) []skills.Root {
 			return skills.DefaultRoots(p.Home, repo)
 		},
+		Keys:  p.Keys,
 		Swarm: run.NewEngine(nil, nil).WithJournal(journal),
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
@@ -98,7 +108,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
 	}
-	c := &Core{Chat: svc, Store: st, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
+	c := &Core{Chat: svc, Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
 	c.stopCleanup = cancel
@@ -120,4 +130,13 @@ func (c *Core) Close() error {
 	c.stopCleanup()
 	<-c.cleanupDone
 	return errors.Join(c.Chat.Close(), c.Store.Close())
+}
+
+// DefaultKeys — хранилище ключей API системы goos (chat-any-model, design §2):
+// связка ключей на macOS, файл api-keys.yaml с правами 0600 в каталоге конфига — на прочих.
+func DefaultKeys(goos, globalDir string) secrets.Store {
+	if goos == "darwin" {
+		return secrets.Keychain{Program: "/usr/bin/security"}
+	}
+	return secrets.File{Path: filepath.Join(globalDir, "api-keys.yaml")}
 }

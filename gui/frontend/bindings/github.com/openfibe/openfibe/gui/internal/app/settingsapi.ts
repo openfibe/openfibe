@@ -26,6 +26,13 @@ import * as stand$0 from "../../../internal/core/stand/models.js";
 import * as $models from "./models.js";
 
 /**
+ * APIServices — готовые сервисы формы профиля API.
+ */
+export function APIServices(): $CancellablePromise<config$0.APIService[] | null> {
+    return $Call.ByID(3807702218);
+}
+
+/**
  * Check проверяет профиль name собранного конфига без платного вызова.
  */
 export function Check(repo: string, name: string): $CancellablePromise<stand$0.Check> {
@@ -47,6 +54,13 @@ export function Data(repo: string): $CancellablePromise<$models.DataInfo> {
 }
 
 /**
+ * DeleteAPIKey удаляет ключ адреса сервиса baseURL.
+ */
+export function DeleteAPIKey(baseURL: string): $CancellablePromise<void> {
+    return $Call.ByID(2809580230, baseURL);
+}
+
+/**
  * DeleteProfile удаляет незанятый профиль из слоя.
  */
 export function DeleteProfile(repo: string, repoLayer: boolean, base: string, name: string): $CancellablePromise<void> {
@@ -58,6 +72,13 @@ export function DeleteProfile(repo: string, repoLayer: boolean, base: string, na
  */
 export function DeleteProjectData(repo: string): $CancellablePromise<void> {
     return $Call.ByID(1755585702, repo);
+}
+
+/**
+ * HasAPIKey — сохранён ли ключ для адреса сервиса baseURL.
+ */
+export function HasAPIKey(baseURL: string): $CancellablePromise<boolean> {
+    return $Call.ByID(1056696325, baseURL);
 }
 
 /**
@@ -88,6 +109,20 @@ export function SaveApp(base: string, edits: config$0.Edit[] | null): $Cancellab
  */
 export function ServerModels(baseURL: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(4101210587, baseURL);
+}
+
+/**
+ * ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова.
+ */
+export function ServiceModels(baseURL: string, format: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1303639287, baseURL, format);
+}
+
+/**
+ * SetAPIKey сохраняет ключ для адреса сервиса baseURL.
+ */
+export function SetAPIKey(baseURL: string, key: string): $CancellablePromise<void> {
+    return $Call.ByID(3614719853, baseURL, key);
 }
 
 /**

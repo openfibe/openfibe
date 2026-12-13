@@ -9,12 +9,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/secrets"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
@@ -25,10 +29,11 @@ import (
 type SettingsAPI struct {
 	// mu — записи по очереди: сверка версии и rename двух вызовов окна не
 	// перемешиваются, второй получает config.ErrChanged.
-	mu        sync.Mutex
-	globalDir string
-	core      *Core // nil — без данных приложения (тесты конфига)
-	stand     *stand.Client
+	mu         sync.Mutex
+	globalDir  string
+	core       *Core // nil — без данных приложения (тесты конфига)
+	stand      *stand.Client
+	httpClient *http.Client
 }
 
 // Settings — всё, что показывает экран настроек.
@@ -47,7 +52,8 @@ type Settings struct {
 
 // NewSettingsAPI — привязка для окна и функция, задающая каталог конфига fibe и ядро.
 func NewSettingsAPI() (*SettingsAPI, func(globalDir string, core *Core)) {
-	a := &SettingsAPI{stand: stand.NewClient(&http.Client{Timeout: 10 * time.Second})}
+	hc := &http.Client{Timeout: 10 * time.Second}
+	a := &SettingsAPI{stand: stand.NewClient(hc), httpClient: hc}
 	return a, func(globalDir string, core *Core) { a.globalDir, a.core = globalDir, core }
 }
 
@@ -103,6 +109,108 @@ func (a *SettingsAPI) SaveApp(base string, edits []config.Edit) error {
 	return err
 }
 
+// APIServices — готовые сервисы формы профиля API.
+func (a *SettingsAPI) APIServices() []config.APIService { return config.APIServices() }
+
+// keys — хранилище ключей ядра.
+func (a *SettingsAPI) keys() (secrets.Store, error) {
+	if a.core == nil || a.core.Keys == nil {
+		return nil, errors.New("the API key store is not open")
+	}
+	return a.core.Keys, nil
+}
+
+// keyFor — ключ адреса сервиса; ok = false — ключа нет. Наружу ключ не отдаётся.
+func (a *SettingsAPI) keyFor(ctx context.Context, baseURL string) (origin, key string, ok bool, err error) {
+	keys, err := a.keys()
+	if err != nil {
+		return "", "", false, err
+	}
+	if origin, err = config.Origin(baseURL); err != nil {
+		return "", "", false, err
+	}
+	key, ok, err = keys.Get(ctx, origin)
+	return origin, key, ok, err
+}
+
+// HasAPIKey — сохранён ли ключ для адреса сервиса baseURL.
+func (a *SettingsAPI) HasAPIKey(baseURL string) (bool, error) {
+	_, _, ok, err := a.keyFor(context.Background(), baseURL)
+	if err != nil {
+		return false, fmt.Errorf("check API key: %w", err)
+	}
+	return ok, nil
+}
+
+// SetAPIKey сохраняет ключ для адреса сервиса baseURL.
+func (a *SettingsAPI) SetAPIKey(baseURL, key string) error {
+	keys, err := a.keys()
+	if err != nil {
+		return fmt.Errorf("save API key: %w", err)
+	}
+	origin, err := config.Origin(baseURL)
+	if err != nil {
+		return fmt.Errorf("save API key: %w", err)
+	}
+	if err := keys.Set(context.Background(), origin, strings.TrimSpace(key)); err != nil {
+		return fmt.Errorf("save API key: %w", err)
+	}
+	return nil
+}
+
+// DeleteAPIKey удаляет ключ адреса сервиса baseURL.
+func (a *SettingsAPI) DeleteAPIKey(baseURL string) error {
+	keys, err := a.keys()
+	if err != nil {
+		return fmt.Errorf("delete API key: %w", err)
+	}
+	origin, err := config.Origin(baseURL)
+	if err != nil {
+		return fmt.Errorf("delete API key: %w", err)
+	}
+	if err := keys.Delete(context.Background(), origin); err != nil {
+		return fmt.Errorf("delete API key: %w", err)
+	}
+	return nil
+}
+
+// ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова.
+func (a *SettingsAPI) ServiceModels(ctx context.Context, baseURL, format string) ([]string, error) {
+	_, key, _, err := a.keyFor(ctx, baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	return native.ListModels(ctx, a.httpClient, baseURL, format, key)
+}
+
+// checkAPI проверяет профиль API списком моделей сервиса; без ключа у платного
+// профиля к сервису не обращается.
+func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Check {
+	r := stand.Check{Paid: p.Lane == config.LanePaid}
+	origin, key, ok, err := a.keyFor(ctx, p.BaseURL)
+	if err != nil {
+		r.Detail = err.Error()
+		return r
+	}
+	if !ok && r.Paid {
+		r.Detail = "no API key is saved for " + origin
+		return r
+	}
+	models, err := native.ListModels(ctx, a.httpClient, p.BaseURL, p.FormatOf(), key)
+	if err != nil {
+		r.Detail = err.Error()
+		return r
+	}
+	r.Models = models
+	if slices.Contains(models, p.Model) {
+		r.OK = true
+		r.Detail = "the service answers and offers model " + p.Model + "; no paid call was made"
+	} else {
+		r.Detail = fmt.Sprintf("the service does not offer model %s", p.Model)
+	}
+	return r
+}
+
 // ServerModels — модели, которые называет локальный сервер по адресу baseURL.
 func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]string, error) {
 	return a.stand.ListModels(ctx, baseURL)
@@ -121,6 +229,9 @@ func (a *SettingsAPI) Check(ctx context.Context, repo, name string) (stand.Check
 	// Чужой закоммиченный конфиг не решает, куда идёт запрос (решение 68).
 	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
 		return stand.Check{}, fmt.Errorf("check profile %s: %w", name, err)
+	}
+	if p.Kind == config.KindAPI {
+		return a.checkAPI(ctx, p), nil
 	}
 	return a.stand.Check(ctx, p), nil
 }

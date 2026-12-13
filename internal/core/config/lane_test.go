@@ -17,7 +17,7 @@ func TestProfileLane(t *testing.T) {
 		errs       []string
 	}{
 		{"подписочный бесплатный", "profiles:\n  sonnet:\n    kind: claude_sub\n    lane: free\n", nil, []string{"profile sonnet", "claude_sub", "lane must be paid"}},
-		{"api бесплатный", "profiles:\n  remote:\n    kind: api\n    lane: free\n", nil, []string{"profile remote", "lane must be paid"}},
+		{"api бесплатный", "profiles:\n  remote:\n    kind: api\n    base_url: http://127.0.0.1:1/v1\n    model: m\n    lane: free\n", map[string]Lane{"remote": LaneFree}, nil},
 		{"своя program подписочного", "profiles:\n  sonnet:\n    kind: claude_sub\n    program: /opt/claude\n    lane: free\n", nil, []string{"profile sonnet", "lane must be paid"}},
 		{"опечатка в виде", "profiles:\n  basalt:\n    kind: local-stand\n    lane: free\n", nil, []string{"profile basalt", "local-stand"}},
 		{"вид не задан", "profiles:\n  basalt:\n    lane: free\n", nil, []string{"profile basalt", "lane must be paid"}},

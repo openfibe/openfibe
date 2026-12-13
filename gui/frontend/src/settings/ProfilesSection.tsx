@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useBackend } from "../api/backend";
 import type { config } from "../api/models";
 import { delKey, errText, setKey, type Edit, type Profiles, type Run } from "./SettingsScreen";
+import { APIProfileForm } from "./APIProfileForm";
 
 type Layer = (key: string) => { repoLayer: boolean; base: string };
 
@@ -33,7 +34,7 @@ export function ProfilesSection({
 }) {
   const backend = useBackend();
   // form — открытая форма: новый профиль вида kind или правка профиля name.
-  const [form, setForm] = useState<{ kind: "local_stand" | "claude_sub" } | { name: string } | null>(null);
+  const [form, setForm] = useState<{ kind: "local_stand" | "claude_sub" | "api" } | { name: string } | null>(null);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState("");
 
@@ -104,7 +105,10 @@ export function ProfilesSection({
                 </div>
               )}
               {/* Ключ — версия слоя: файл перечитан — черновик берёт новые значения. */}
-              {form && "name" in form && form.name === name && (
+              {form && "name" in form && form.name === name && p.kind === "api" && (
+                <APIProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
+              )}
+              {form && "name" in form && form.name === name && p.kind !== "api" && (
                 <ProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
             </li>
@@ -116,8 +120,14 @@ export function ProfilesSection({
       </button>{" "}
       <button type="button" onClick={() => setForm({ kind: "claude_sub" })}>
         Add Claude model
+      </button>{" "}
+      <button type="button" onClick={() => setForm({ kind: "api" })}>
+        Add API model
       </button>
-      {form && "kind" in form && (
+      {form && "kind" in form && form.kind === "api" && (
+        <APIProfileForm title="New API model" profiles={profiles} onSave={(edits, name) => submit(name, edits)} onCancel={() => setForm(null)} />
+      )}
+      {form && "kind" in form && form.kind !== "api" && (
         <ProfileForm
           title={form.kind === "local_stand" ? "New local model" : "New Claude model"}
           profiles={profiles}

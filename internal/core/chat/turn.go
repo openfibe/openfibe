@@ -47,6 +47,7 @@ type turnModel struct {
 	rules   string // AGENTS.md
 	scout   scout  // кому поручать поиск
 	swarm   string // почему рой не предложить; "" — start_swarm объявлен
+	key     string // ключ API профиля kind api; в историю и события не попадает
 }
 
 // turnRun — один запуск цикла хода.
@@ -88,10 +89,16 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if !ok {
 		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
 	}
+	var key string
 	switch {
 	case isClaude(p):
 		// Claude ведёт свой цикл (§6): стенд и его активная модель не нужны.
 		if why := s.claudeMissing(p); why != "" {
+			return turnModel{}, errors.New(why)
+		}
+	case p.Kind == config.KindAPI:
+		var why string
+		if key, why = s.apiKey(ctx, p); why != "" {
 			return turnModel{}, errors.New(why)
 		}
 	case p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "":
@@ -101,7 +108,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 			return turnModel{}, err
 		}
 	}
-	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo}
+	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, key: key}
 	if m.rules, err = repoRules(x.Repo); err != nil {
 		return turnModel{}, err
 	}
@@ -336,10 +343,9 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	specs := r.specs()
 	r.act("")
 	send := func(request []native.Message) (native.StreamReply, error) {
-		return r.s.opts.Client.Send(r.ctx, native.StreamRequest{
-			BaseURL: r.model.profile.BaseURL, Model: r.model.profile.Model, MaxTokens: maxReplyTokens,
-			System: systemPrompt(r.model), Messages: request, Tools: specs,
-		}, r.delta)
+		return r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
+			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: request, Tools: specs,
+		}), r.delta)
 	}
 	reply, err := send(request)
 	if tooLong(err) {

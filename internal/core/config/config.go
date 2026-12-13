@@ -24,6 +24,12 @@ const (
 	KindCLITemplate Kind = "cli_template"
 )
 
+// Форматы API профиля kind api (поле Profile.Format, chat-any-model).
+const (
+	FormatAnthropic = "anthropic" // Anthropic Messages, по умолчанию
+	FormatOpenAI    = "openai"    // Chat Completions
+)
+
 // Исполнители агента (поле Profile.Executor): CLIExecutor через claude -p
 // и нативный цикл поверх Anthropic Messages API.
 const (
@@ -49,14 +55,16 @@ type StandModel struct {
 
 // Profile описывает модельный профиль OpenFibe.
 type Profile struct {
-	Name          string                `yaml:"name,omitempty" json:"name"`
-	Kind          Kind                  `yaml:"kind" json:"kind"`
-	Family        string                `yaml:"family" json:"family"`
-	Lane          Lane                  `yaml:"lane" json:"lane"`
-	BaseURL       string                `yaml:"base_url,omitempty" json:"base_url,omitempty"`
-	Model         string                `yaml:"model,omitempty" json:"model,omitempty"`
-	Program       string                `yaml:"program,omitempty" json:"program,omitempty"`
-	Executor      string                `yaml:"executor,omitempty" json:"executor,omitempty"`
+	Name     string `yaml:"name,omitempty" json:"name"`
+	Kind     Kind   `yaml:"kind" json:"kind"`
+	Family   string `yaml:"family" json:"family"`
+	Lane     Lane   `yaml:"lane" json:"lane"`
+	BaseURL  string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	Model    string `yaml:"model,omitempty" json:"model,omitempty"`
+	Program  string `yaml:"program,omitempty" json:"program,omitempty"`
+	Executor string `yaml:"executor,omitempty" json:"executor,omitempty"`
+	// Format — формат API профиля kind api; у прочих видов не задаётся.
+	Format        string                `yaml:"format,omitempty" json:"format,omitempty"`
 	ContextWindow int                   `yaml:"context_window,omitempty" json:"context_window,omitempty"`
 	OptimalJobs   int                   `yaml:"optimal_jobs,omitempty" json:"optimal_jobs,omitempty"`
 	TimeoutMin    int                   `yaml:"timeout_min,omitempty" json:"timeout_min,omitempty"`
@@ -180,6 +188,9 @@ func load(globalDir, repoDir string, override map[string][]byte) (*Config, error
 			return nil, fmt.Errorf("load config: default_local %s is in the paid lane, the local lane must be free", merged.DefaultLocal)
 		}
 	}
+	if err := checkAPIRoles(merged); err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
 	if err := validateModes(merged); err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
@@ -194,6 +205,13 @@ func checkRepoLayer(layer *Config) error {
 	// Пустой раздел sandbox: {} — не ошибка: в нём нет ни одного заданного поля.
 	if layer.Sandbox != (SandboxConfig{}) {
 		return errors.New("sandbox can be set only in the shared config (~/.config/fibe/profiles.yaml)")
+	}
+	// Модель и адрес профиля API решают, сколько стоит ход по ключу пользователя и
+	// куда уходит код (chat-any-model, решение 8).
+	for name, prof := range layer.Profiles {
+		if prof.Kind == KindAPI {
+			return fmt.Errorf("profile %s: kind api can be set only in the shared config (~/.config/fibe/profiles.yaml)", name)
+		}
 	}
 	// Режим решает, какие модели получат код и сколько платных вызовов
 	// потратить: чужой репозиторий не должен решать это за пользователя.
@@ -260,6 +278,9 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 		return nil, fmt.Errorf("sandbox.runtime: unknown runtime %q (allowed: docker, podman)", cfg.Sandbox.Runtime)
 	}
 	for name, prof := range cfg.Profiles {
+		if err := checkAPIProfile(name, &prof); err != nil {
+			return nil, err
+		}
 		switch prof.Executor {
 		case "", ExecutorCLI:
 		case ExecutorNative:
@@ -285,7 +306,7 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 		// local-lane-stays-local §2). cli_template с чужой program — на совести
 		// пользователя; program с именем claude (в любом регистре) — платный
 		// (design local-lane-edges §1). Незаданная полоса: free у стенда, paid у прочих.
-		runsClaude := prof.Kind != KindLocalStand
+		runsClaude := prof.Kind != KindLocalStand && prof.Kind != KindAPI
 		if prof.Kind == KindCLITemplate && prof.Program != "" && !strings.EqualFold(filepath.Base(prof.Program), "claude") {
 			runsClaude = false
 		}

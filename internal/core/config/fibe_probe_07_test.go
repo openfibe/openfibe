@@ -15,8 +15,8 @@ func TestProbe07ErrorOrderAndText(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `profile p: unknown lane "nope" (allowed: free, paid)`) {
 		t.Fatalf("текст неизвестной полосы: %v", err)
 	}
-	_, err = loadGlobal(t, "profiles:\n  p:\n    kind: api\n    lane: free\n")
-	if err == nil || !strings.Contains(err.Error(), `profile p: kind "api" runs the claude CLI on your paid account, lane must be paid`) {
+	_, err = loadGlobal(t, "profiles:\n  p:\n    kind: claude_sub\n    lane: free\n")
+	if err == nil || !strings.Contains(err.Error(), `profile p: kind "claude_sub" runs the claude CLI on your paid account, lane must be paid`) {
 		t.Fatalf("текст платной полосы: %v", err)
 	}
 	_, err = loadGlobal(t, "default_local: p\nprofiles:\n  p:\n    kind: claude_sub\n")

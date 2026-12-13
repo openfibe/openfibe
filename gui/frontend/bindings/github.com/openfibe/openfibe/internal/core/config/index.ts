@@ -7,6 +7,7 @@ export {
 } from "./models.js";
 
 export type {
+    APIService,
     AppSettings,
     Config,
     Description,
