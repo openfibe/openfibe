@@ -90,6 +90,16 @@ func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResul
 		}
 		return res, nil
 	}
+	// Модель из model профиля без записи в таблице: optimal_jobs профиля
+	// (его пишет поле «Parallel jobs» приложения). Другая модель — лимит 1.
+	if modelID == profile.Model && profile.OptimalJobs > 0 {
+		res.Known = true
+		res.OptimalJobs = profile.OptimalJobs
+		if res.Family == "" {
+			res.Family = inferFamily(modelID)
+		}
+		return res, nil
+	}
 
 	if res.Family == "" {
 		res.Family = inferFamily(modelID)
