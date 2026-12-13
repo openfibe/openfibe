@@ -33,5 +33,5 @@
 
 ## 6. Проверка
 
-- [ ] 6.1 Живой прогон `fibe run` на стенде, без платных вызовов кроме судьи: маленький проект `node` (vitest) и `python` (pytest) с воспроизводящим тестом — `READY_FOR_REVIEW`; Go-задача из `bench/tasks-expr.jsonl` — без изменений результата
+- [x] 6.1 Живой прогон `fibe run` на стенде, без платных вызовов кроме судьи: маленький проект `node` (vitest) и `python` (pytest) с воспроизводящим тестом — `READY_FOR_REVIEW`; Go-задача из `bench/tasks-expr.jsonl` — без изменений результата
 - [x] 6.2 README: раздел о наборах инструментов и `toolchain` в конфиге; примеры `examples/profiles.*.yaml`
