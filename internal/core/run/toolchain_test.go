@@ -403,6 +403,18 @@ func TestPlanAndDoWithoutToolchain(t *testing.T) {
 	if !errors.Is(err, ErrPlanFailed) || !strings.Contains(err.Error(), "pkgs") {
 		t.Fatalf("saved plan err = %v", err)
 	}
+
+	// Годный сохранённый план без набора: отказ набора, прогон не начинается.
+	both := tcrRepo(t, map[string]string{"go.mod": "module x\n", "package.json": "{}\n", "calc/a.go": "package calc\n"})
+	ok := &planner.Saved{Plan: planner.Plan{Class: "bugfix", Workflow: planner.WorkflowBestOfN, GateMode: "red_green", Pkgs: []string{"./calc"}, Task: "t"}}
+	_, err = NewEngine(exe, tcrProber()).DoTask(context.Background(), DoSpec{PlanSpec: PlanSpec{TaskID: "do3", RepoRoot: both, Config: testConfig()}, Plan: ok})
+	if !errors.Is(err, ErrNoToolchain) || strings.HasPrefix(err.Error(), "fibe do") {
+		t.Fatalf("valid saved plan without toolchain: err = %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(both, ".fibe", "runs")); serr == nil {
+		t.Fatalf("run started without toolchain")
+	}
+	tcrNoWorktrees(t, both)
 }
 
 // stand-profiles «Набор проекта в диагностике» и «Два манифеста в диагностике».

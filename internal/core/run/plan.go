@@ -299,13 +299,19 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	}
 
 	// Набор инструментов — до планировщика и до сохранённого плана: pkgs у не-go
-	// отвергается валидатором (swarm-any-language).
+	// отвергается валидатором (swarm-any-language). Ошибка набора у сохранённого
+	// плана откладывается: сначала план проверяется по правилам Go, как раньше,
+	// чтобы негодный план назывался своей ошибкой.
+	var tcErr error
 	if spec.Toolchain == nil {
 		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
-		if err != nil {
-			return nil, fmt.Errorf("fibe do: %w", err)
+		if err != nil && spec.Plan == nil {
+			return nil, err
 		}
-		spec.Toolchain = &tc
+		if err == nil {
+			spec.Toolchain = &tc
+		}
+		tcErr = err
 	}
 
 	planPaid := 0
@@ -326,6 +332,9 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 				msgs = append(msgs, err.Error())
 			}
 			return nil, fmt.Errorf("%w: saved plan is invalid: %s", ErrPlanFailed, strings.Join(msgs, "; "))
+		}
+		if tcErr != nil {
+			return nil, tcErr
 		}
 		// Ползунок: spec → файл → balanced; TaskID: spec → файл → t-<время>.
 		spec.Request = spec.Plan.Request
