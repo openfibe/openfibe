@@ -202,12 +202,31 @@ the project at the run's base commit:
 |---|---|---|---|---|
 | `go` | `go.mod` | `go build ./... && go vet ./... && go test -count=1 ./...` | `*_test.go`, `testdata/**` | — |
 | `node` | `package.json` | `npm test` | `*.test.*`, `*.spec.*`, `__tests__/**` | `npm ci` (`npm install` without a tracked `package-lock.json`) |
-| `python` | `pyproject.toml`, `setup.py`, `setup.cfg` or `pytest.ini` | `python -m pytest -q` | `test_*.py`, `*_test.py`, `tests/**`, `conftest.py` | — |
+| `python` | `pyproject.toml`, `setup.py`, `setup.cfg` or `pytest.ini`; `requirements.txt` when there is no other manifest | `python -m pytest -q` | `test_*.py`, `*_test.py`, `tests/**`, `conftest.py` | — |
 | `rust` | `Cargo.toml` | `cargo test` | `tests/**`, `benches/**` | `cargo fetch` |
 
-Without a manifest, or with manifests of several toolchains in the root (a Go service with
-a `package.json` for its front end, say), `fibe run`, `fibe plan`, `fibe do` and the app's
-swarm stop with `no toolchain` and ask for the `toolchain` key. Set it in
+**Monorepos need no setup.** When the root has no manifest, `fibe` looks for
+**subprojects**: directories with the manifest of exactly one toolchain, at any depth
+(`node_modules`, `vendor`, `testdata` and hidden directories are skipped; `go.work` is not a
+manifest, the modules under it are subprojects). A repository with Go services under
+`go.work`, a front end in `frontend/` and a Python service with `requirements.txt` gives,
+for example, `services/api (go)`, `frontend (node)` and `ml (python)`. Then:
+
+- with one subproject, it is used;
+- `fibe plan`, `fibe do` and the app's swarm let the planner choose the subproject of the
+  task from this list (the plan gets a `project` field); the model never writes the check
+  command;
+- `fibe run` takes `--project <dir>` (it also works next to a manifest in the root), and
+  without it stops with the list of subprojects.
+
+A subproject's check and setup run in its directory (`cd 'frontend' && npm test`), `--pkgs`
+and the planner's packages are relative to it, its `deps` live in it, and the candidates'
+toolchain commands run there. Tests of every subproject stay frozen. Probes run only for a
+Go project in the root. `fibe doctor` and the app's settings list the subprojects.
+
+With manifests of several toolchains in the root (a Go service with a `package.json` for
+its front end, say), or with no manifest anywhere, `fibe run`, `fibe plan`, `fibe do` and
+the app's swarm stop with `no toolchain` and ask for the `toolchain` key. Set it in
 `<repository>/.fibe/profiles.yaml`; the repository layer replaces the whole key:
 
 ```yaml
@@ -228,8 +247,8 @@ the test author and the candidates read about the test framework.
 
 How the toolchain is used:
 
-- **The gate** is `--gate`, then `--pkgs` (Go only), then `gate_cmd` from the config, then
-  the toolchain's check. A `gate_cmd` in the shared config therefore applies to every
+- **The gate** is `--gate`, then `--pkgs` (Go only), then `gate_cmd` from the config (it
+  runs in the repository root), then the toolchain's check. A `gate_cmd` in the shared config therefore applies to every
   project: leave it out there if you work on more than one language. The same holds for a
   `toolchain` key in the shared config: put it in the repository's config instead.
 - **Setup** runs once per run, before the RED check, in a temporary working copy. Its
@@ -246,8 +265,12 @@ How the toolchain is used:
   (`pip install -e .`) points at another working copy and would test the wrong code.
 - **Probes** run through `go test`, so outside Go `--probes` and `--quality` skip them and
   `report.json` says why in `probes_unavailable`.
-- `report.json` records the toolchain and its source (`node (manifest package.json)` or
-  `custom (config)`) and the setup time. `fibe doctor` in a repository shows the same line
+- **A failing base.** If the check already fails on the base commit and neither
+  `--frozen-tests` nor the test author made it fail, `report.json` keeps the end of that
+  output in `base_check_output`; when no candidate turns it green, the app's swarm result
+  says the failures came before the swarm and may be unrelated to the task.
+- `report.json` records the toolchain and its source (`node (manifest package.json)`,
+  `go (manifest services/api/go.mod)` or `custom (config)`) and the setup time. `fibe doctor` in a repository shows the same line
   and checks the toolchain's program instead of `go`.
 
 `toolchain.setup` and `toolchain.commands` start programs, so with `--sandbox` a tracked

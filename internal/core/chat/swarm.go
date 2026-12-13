@@ -67,7 +67,10 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
 		}
 		cfg = c
 	}
-	if _, err := toolchain.Resolve(ctx, repo, cfg); err != nil {
+	// Несколько подпроектов — рой доступен: подпроект выбирает планировщик
+	// (swarm-subprojects).
+	var pe *toolchain.ProjectsError
+	if _, err := toolchain.Resolve(ctx, repo, cfg); err != nil && !errors.As(err, &pe) {
 		return "the swarm is not available: " + err.Error() + " (or in the project settings)"
 	}
 	return ""
