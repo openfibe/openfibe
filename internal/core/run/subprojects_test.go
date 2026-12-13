@@ -303,7 +303,7 @@ func TestDoFrontendSubproject(t *testing.T) {
 	if planned != 1 || rep.GateCmd != "cd './frontend' && npm test" || rep.Toolchain != "node (manifest frontend/package.json)" {
 		t.Fatalf("planner calls %d, gate %q, toolchain %q", planned, rep.GateCmd, rep.Toolchain)
 	}
-	if rep.Status != StatusReadyForReviewUnjudged || rep.BaseCheckOutput == "" && rep.Status != StatusReadyForReviewUnjudged {
+	if rep.Status != StatusReadyForReviewUnjudged {
 		t.Fatalf("status %s: %s", rep.Status, rep.Error)
 	}
 }

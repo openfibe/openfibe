@@ -115,7 +115,7 @@ func writeProjectRules(b *strings.Builder, in PromptInput) {
 	if strings.TrimSpace(in.ConfigGateCmd) != "" {
 		b.WriteString("- the repository sets gate_cmd: ")
 		b.WriteString(in.ConfigGateCmd)
-		b.WriteString(" — it runs in the repository root; propose it verbatim only if the project check does not cover the task, any other gate_cmd is not allowed;\n")
+		b.WriteString(" — it runs in the repository root and is the gate of every project without pkgs; propose it verbatim or leave gate_cmd empty, any other gate_cmd is not allowed;\n")
 	} else {
 		b.WriteString("- leave gate_cmd empty: the configuration does not set it;\n")
 	}
