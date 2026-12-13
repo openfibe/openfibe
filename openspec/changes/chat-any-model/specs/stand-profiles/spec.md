@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Профиль модели по API
-Профиль `kind: api` SHALL задавать модель сервиса по API. Поля `base_url` и `model` SHALL быть обязательны: без любого из них загрузка конфига SHALL завершаться ошибкой с именем профиля и именем поля. Поле `executor` у профиля `api` SHALL давать ошибку загрузки. Ключ API в конфиге SHALL NOT храниться: в профиле нет поля для него.
+Профиль `kind: api` SHALL задавать модель сервиса по API. Поля `base_url` и `model` SHALL быть обязательны: без любого из них загрузка конфига SHALL завершаться ошибкой с именем профиля и именем поля. Любое значение поля `executor` у профиля `api`, включая `cli`, SHALL давать ошибку загрузки: профиль не исполняет кандидатов. Ключ API в конфиге SHALL NOT храниться: в профиле нет поля для него.
 
 #### Scenario: Профиль GLM
 - **WHEN** общий конфиг задаёт профиль `glm` с `kind: api`, `base_url: https://api.z.ai/api/anthropic`, `model: glm-5` и `family: glm` без `format` и `lane`
@@ -12,7 +12,7 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `glm` и `model`
 
 #### Scenario: Исполнитель у профиля API
-- **WHEN** профиль `glm` с `kind: api` задаёт `executor: native`
+- **WHEN** профиль `glm` с `kind: api` задаёт `executor: native` или `executor: cli`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `glm` и `executor`
 
 ### Requirement: Формат профиля API

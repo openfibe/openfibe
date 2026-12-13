@@ -27,6 +27,7 @@
   - `format` пуст или из двух значений; `format` у другого вида — ошибка;
   - `executor` у `api` — ошибка;
   - полоса по умолчанию `paid`, `free` допустима. `runsClaude` для `api` — `false`.
+- Профиль слоя репозитория заменяет профиль общего конфига с тем же именем целиком (`mergeConfig`). Поэтому слой репозитория не может поменять `base_url` или `model` профиля `api`, не став другим видом, а ключ уходит только профилю `api`.
 - `checkRepoLayer` отказывает профилю `kind: api` с текстом «profile X: kind api can be set only in the shared config (~/.config/fibe/profiles.yaml)».
 - После слияния проверяется, что `default_local`, `default_paid` и `modes.<режим>.local`/`paid` не называют профиль `api`: «load config: <ключ> names profile X of kind api, it can only lead a chat». `Mode` с незаданными ролями берёт `default_*`, поэтому проверки ключей хватает.
 - `config.APIServices()` — готовые сервисы, типизированный список `[]APIService{ID, Name, BaseURL, Format, Family}`:
@@ -100,8 +101,12 @@ type Store interface {
 - Запросы хода и сжатия (`turn.go`, `context.go`) передают `Format` и `APIKey`.
 - `Service.Models` добавляет профили `api`. `Unavailable`: «the profile has no base_url or model» либо «no API key is saved for <origin>» (только у платных); проверка хранилища — без сети.
 - `window`: у `api` — только `ContextWindow` профиля, `serverWindow` не зовётся: сервис без ключа ответит 401, а ключ туда отдавать незачем.
-- `tooLong` дополняется: `maximum context length`, `context_length_exceeded`, `too many tokens`.
+- `tooLong` дополняется признаками формата `openai`: `maximum context length` (OpenAI, OpenRouter), `context_length_exceeded` (код OpenAI), `too many tokens`, `input token count` (Gemini). Сжатие работает над хранимыми блоками, перевод в `openai` идёт после него, поэтому повтор после сжатия одинаков для обоих форматов.
 - `paidReadingPrompt` работает и для `api` (условие — полоса `paid`).
+- Неподписанные блоки `thinking` (рассуждения формата `openai`) в запрос формата `anthropic` не идут: `request.go` убирает блок `thinking` с пустой подписью при любой модели. API Anthropic такой блок отвергает.
+- Сбой хранилища (связка заблокирована, файл с правами шире `0600`) — причина недоступности в списке и ошибка хода `read API key for <origin>: …`. «Ключа нет» — только при штатном отсутствии.
+- Отказ сервиса с ключом (401, 403) — обычный сбой модели с текстом ответа сервиса. Тело ответа ключ не повторяет, а заголовки в текст ошибки не идут.
+- Платность хода — по полосе профиля, как у стенда: `lane: free` у сервиса за деньги — выбор пользователя. Форма ставит `paid` всем сервисам из списка, `free` можно выбрать только у «Other».
 
 ### 5. Приложение
 - `app.Open` собирает хранилище: `secrets.Keychain{Program: "/usr/bin/security"}` на `darwin`, иначе `secrets.File{Path: <globalDir>/api-keys.yaml}`. Оно передаётся в `chat.Options.Keys` и в `SettingsAPI`.
