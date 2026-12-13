@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -236,4 +237,35 @@ func imageMark(b json.RawMessage) string {
 	var ref imageRefBlock
 	_ = json.Unmarshal(b, &ref)
 	return fmt.Sprintf("[image %s]", ref.Name)
+}
+
+// imageRefs — блоки-ссылки на картинки в сообщении человека.
+func imageRefs(content json.RawMessage) []json.RawMessage {
+	raw, _ := blocksOf(content)
+	var out []json.RawMessage
+	for _, b := range raw {
+		var x struct{ Type, Image string }
+		if json.Unmarshal(b, &x) == nil && x.Type == "image" && x.Image != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// claudeInput — ввод claude: без картинок — текст prompt, с картинками —
+// одно сообщение stream-json с текстом и картинками (chat-images).
+func (r *turnRun) claudeInput(prompt string, images []json.RawMessage) (stdin []byte, stream bool, err error) {
+	if len(images) == 0 {
+		return []byte(prompt), false, nil
+	}
+	var blocks []json.RawMessage
+	if strings.TrimSpace(prompt) != "" {
+		blocks = append(blocks, textContentBlock(prompt))
+	}
+	msgs, err := r.withImages([]native.Message{{Role: "user", Content: mustJSON(append(blocks, images...))}})
+	if err != nil {
+		return nil, false, err
+	}
+	line := mustJSON(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": msgs[0].Content}})
+	return append(line, '\n'), true, nil
 }

@@ -28,8 +28,8 @@
 - [x] 5.2 `Send(..., images ...ImageInput)`, проверки, `PutImage`, `Queued.Images`, `compose` с картинками, `attachments` с картинками, `acceptsImages`, `Service.Image`, `ImageLimits`
 - [x] 5.3 Тесты запроса: «Чтение картинки» (anthropic), «Предел картинок в запросе» (25 → 20 и 5 отметок), «Смена модели», «Смена модели с очередью», «Сжатие с картинкой», «Картинка у субагента» (исполнитель поиска получает инструменты без `Images`), оценка размера считает картинку
 - [x] 5.4 `withImages` в `ask` и `summarize`, `toolResult.Content any`, `read_file` оркестратора с `Images`, `size` с картинками, `textsOf`/`transcript`/`resultText` для массива в `tool_result`
-- [ ] 5.5 Тесты Claude на поддельном `claude`: «Картинка для Claude» (`--input-format stream-json`, блок `image` на stdin), без картинок — прежний текстовый ввод, «Пересказ для новой сессии Claude», «Картинка у Claude» (MCP-результат с `image`), модель Claude с `images: false` — текст без данных
-- [ ] 5.6 `claudePlan`/`claudeOnce` с вводом `stream-json`, `mcpCall` с картинкой
+- [x] 5.5 Тесты Claude на поддельном `claude`: «Картинка для Claude» (`--input-format stream-json`, блок `image` на stdin), без картинок — прежний текстовый ввод, «Пересказ для новой сессии Claude», «Картинка у Claude» (MCP-результат с `image`), модель Claude с `images: false` — текст без данных
+- [x] 5.6 `claudePlan`/`claudeOnce` с вводом `stream-json`, `mcpCall` с картинкой
 
 ## 6. Приложение (`gui`)
 
