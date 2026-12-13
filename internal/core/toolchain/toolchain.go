@@ -209,7 +209,11 @@ func withLock(tc Toolchain, root []string) Toolchain {
 func headEntries(ctx context.Context, repo, ref string) ([]string, error) {
 	res, err := gitx.Run(ctx, repo, nil, nil, "ls-tree", "--name-only", "-z", ref+"^{tree}", "--")
 	if err != nil || res.ExitCode != 0 {
-		return nil, errors.Join(err, fmt.Errorf("list the project root in %s: %s", ref, strings.TrimSpace(string(res.Stderr))))
+		msg := strings.TrimSpace(string(res.Stderr))
+		if err != nil {
+			return nil, fmt.Errorf("list the project root in %s: %s: %w", ref, msg, err)
+		}
+		return nil, fmt.Errorf("list the project root in %s: %s (exit code %d)", ref, msg, res.ExitCode)
 	}
 	var out []string
 	for _, n := range strings.Split(string(res.Stdout), "\x00") {

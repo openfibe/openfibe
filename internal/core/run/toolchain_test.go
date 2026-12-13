@@ -446,3 +446,21 @@ func TestDoctorToolchainCheck(t *testing.T) {
 		t.Fatalf("toolchain check: %+v", c)
 	}
 }
+
+// fibe doctor вне git-репозитория (CLI передаёт --repo .) не проверяет набор
+// и ищет go, как раньше (решение 12).
+func TestDoctorOutsideGitSkipsToolchain(t *testing.T) {
+	rep := NewEngine(nil, tcrProber()).DoctorWith(context.Background(), DoctorOptions{RepoRoot: t.TempDir(), Config: testConfig()})
+	for _, c := range rep.Checks {
+		if c.Name == "toolchain" {
+			t.Fatalf("toolchain check outside git: %+v", c)
+		}
+	}
+	found := false
+	for _, c := range rep.Checks {
+		found = found || c.Name == "cli:go"
+	}
+	if !found {
+		t.Fatalf("no go check: %+v", rep.Checks)
+	}
+}

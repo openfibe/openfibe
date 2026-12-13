@@ -73,3 +73,17 @@ func TestPromptTestsRuleByToolchain(t *testing.T) {
 		t.Fatal("go prompt changed")
 	}
 }
+
+// Ошибка gate_cmd у проекта не на Go не советует pkgs: повтор с pkgs отверг бы
+// валидатор, а каждый повтор — платный вызов.
+func TestCheckPolicyGateCmdHintByToolchain(t *testing.T) {
+	p := tcpPlan()
+	p.GateCmd = "make test"
+	errs := CheckPolicy(p, Policy{NoPkgs: true})
+	if len(errs) != 1 || strings.Contains(errs[0].Error(), "pkgs") || !strings.Contains(errs[0].Error(), "toolchain") {
+		t.Fatalf("non-go errs = %v", errs)
+	}
+	if errs := CheckPolicy(p, Policy{}); len(errs) != 1 || !strings.Contains(errs[0].Error(), "pkgs") {
+		t.Fatalf("go errs = %v", errs)
+	}
+}

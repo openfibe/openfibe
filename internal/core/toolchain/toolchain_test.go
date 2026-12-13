@@ -216,3 +216,21 @@ func TestDescribe(t *testing.T) {
 		t.Fatalf("Describe = %q", got)
 	}
 }
+
+// Шаблон без ** не совпадает с путями глубже себя.
+func TestIsTestNoDeeperMatch(t *testing.T) {
+	cases := []struct {
+		pat, path string
+		want      bool
+	}{
+		{"tests/*.py", "tests/a.py", true},
+		{"tests/*.py", "tests/sub/a.py", false},
+		{"e2e/main", "e2e/main/x", false},
+		{"**/fixtures/*.json", "a/fixtures/b/c.json", false},
+	}
+	for _, c := range cases {
+		if got := (Toolchain{Tests: []string{c.pat}}).IsTest(c.path); got != c.want {
+			t.Errorf("IsTest(%q, %q) = %v, want %v", c.pat, c.path, got, c.want)
+		}
+	}
+}

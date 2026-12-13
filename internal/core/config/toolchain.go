@@ -52,6 +52,11 @@ func (t *ToolchainConfig) validate() error {
 		if strings.TrimSpace(p) == "" {
 			return errors.New("toolchain.tests: empty pattern")
 		}
+		// Шаблон с «./», «/» в начале или конце либо пустым сегментом не совпал бы
+		// ни с одним файлом: заморозка тестов выключилась бы молча.
+		if strings.HasPrefix(p, "./") || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.Contains(p, "//") || p != strings.TrimSpace(p) {
+			return fmt.Errorf("toolchain.tests: pattern %q must be a path from the repository root without a leading \"./\" or \"/\", a trailing \"/\" or spaces (a directory is written as \"tests/**\")", p)
+		}
 		if _, err := path.Match(strings.ReplaceAll(p, "**", "*"), ""); err != nil {
 			return fmt.Errorf("toolchain.tests: bad pattern %q: %w", p, err)
 		}

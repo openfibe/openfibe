@@ -128,3 +128,20 @@ func TestToolchainRepoExec(t *testing.T) {
 		t.Fatalf("RepoExec = %q", cfg.RepoExec)
 	}
 }
+
+// Шаблон, который не совпал бы ни с одним файлом, — ошибка загрузки, а не
+// молча выключенная заморозка тестов.
+func TestToolchainTestPatternShape(t *testing.T) {
+	for _, p := range []string{"./tests/**", "/tests/**", "tests/", "a//b", " tests/**"} {
+		global := t.TempDir()
+		rexWrite(t, filepath.Join(global, "profiles.yaml"), "toolchain: {name: python, tests: [\""+p+"\"]}\n")
+		if _, err := Load(global, ""); err == nil || !strings.Contains(err.Error(), "toolchain.tests") || !strings.Contains(err.Error(), "tests/**") {
+			t.Fatalf("%q: err = %v", p, err)
+		}
+	}
+	global := t.TempDir()
+	rexWrite(t, filepath.Join(global, "profiles.yaml"), "toolchain: {name: python, tests: [\"tests/**\", \"*_check.py\"]}\n")
+	if _, err := Load(global, ""); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -190,7 +190,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			continue
 		}
 		errs := planner.ValidateFor(plan, ws.Path, spec.Toolchain)
-		errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config))...)
+		errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config, spec.Toolchain))...)
 		if len(errs) == 0 {
 			return &planner.Saved{
 				Plan:      plan,
@@ -247,11 +247,12 @@ func writePlanFile(repoRoot string, saved *planner.Saved) (string, error) {
 }
 
 // planPolicy — ограничения плана из конфигурации.
-func planPolicy(cfg *config.Config) planner.Policy {
-	if cfg == nil {
-		return planner.Policy{}
+func planPolicy(cfg *config.Config, tc *toolchain.Toolchain) planner.Policy {
+	pol := planner.Policy{NoPkgs: tc != nil && tc.Name != "go"}
+	if cfg != nil {
+		pol.ConfigGateCmd = cfg.GateCmd
 	}
-	return planner.Policy{ConfigGateCmd: cfg.GateCmd}
+	return pol
 }
 
 // DoSpec описывает входные параметры fibe do.
@@ -325,7 +326,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			}
 		}
 		errs := planner.ValidateFor(spec.Plan.Plan, spec.RepoRoot, spec.Toolchain)
-		errs = append(errs, planner.CheckPolicy(spec.Plan.Plan, planPolicy(spec.Config))...)
+		errs = append(errs, planner.CheckPolicy(spec.Plan.Plan, planPolicy(spec.Config, spec.Toolchain))...)
 		if len(errs) > 0 {
 			msgs := make([]string, 0, len(errs))
 			for _, err := range errs {

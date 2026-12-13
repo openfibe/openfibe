@@ -123,6 +123,8 @@ var pkgCharsRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 type Policy struct {
 	// ConfigGateCmd — gate_cmd конфигурации; только он допустим как gate_cmd плана.
 	ConfigGateCmd string
+	// NoPkgs — набор не go: pkgs недоступен, гейт — команда набора.
+	NoPkgs bool
 }
 
 // CheckPolicy проверяет план на инварианты продукта поверх Validate:
@@ -137,6 +139,8 @@ func CheckPolicy(p Plan, pol Policy) []error {
 	if cmd := strings.TrimSpace(p.GateCmd); cmd != "" {
 		want := strings.TrimSpace(pol.ConfigGateCmd)
 		switch {
+		case want == "" && pol.NoPkgs:
+			errs = append(errs, errors.New("gate_cmd: the config has no gate_cmd — leave gate_cmd empty, the project toolchain check is the gate"))
 		case want == "":
 			errs = append(errs, errors.New("gate_cmd: the config has no gate_cmd — set the gate through pkgs"))
 		case cmd != want:

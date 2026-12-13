@@ -1030,10 +1030,10 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	}
 	native := cfg != nil && cfg.Profiles[localName].Executor == config.ExecutorNative
 	// Набор инструментов проекта (swarm-any-language): программа набора вместо
-	// обязательного go; без каталога репозитория — прежняя проверка go.
+	// обязательного go; без каталога репозитория (или вне git) — прежняя проверка go.
 	var tc *toolchain.Toolchain
 	var tcErr error
-	if opts.RepoRoot != "" {
+	if opts.RepoRoot != "" && insideWorkTree(ctx, opts.RepoRoot) {
 		t, err := toolchain.Resolve(ctx, opts.RepoRoot, cfg)
 		if err == nil {
 			tc = &t
@@ -1579,4 +1579,11 @@ func saveArtifacts(rep *RunReport) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// insideWorkTree — каталог внутри рабочей копии git: fibe doctor вне
+// репозитория не проверяет набор проекта (решение 12 swarm-any-language).
+func insideWorkTree(ctx context.Context, dir string) bool {
+	res, err := gitx.Run(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
+	return err == nil && res.ExitCode == 0 && strings.TrimSpace(string(res.Stdout)) == "true"
 }

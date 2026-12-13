@@ -93,3 +93,30 @@ func TestTerminalDescriptionByToolchain(t *testing.T) {
 		t.Fatalf("node: %s", n)
 	}
 }
+
+// Явный набор go со своими командами и env: команды разрешены, env у команд
+// набора, go — как прежде; встроенный go описание не меняет.
+func TestTerminalExplicitGoCommands(t *testing.T) {
+	tctFakeBin(t, "make")
+	tc, _ := toolchain.Builtin("go")
+	tc.Commands = append(tc.Commands, "make test")
+	tc.Env = []string{"FIBE_X=1"}
+	s, err := New(Options{Root: t.TempDir(), Mode: executor.ModeImplement, Toolchain: &tc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := tctRun(s, "make test"); r.IsError || !strings.Contains(r.Content, "FIBE_X=1") {
+		t.Fatalf("make test: %+v", r)
+	}
+	if r := tctRun(s, "make clean"); !r.IsError {
+		t.Fatalf("make clean allowed: %+v", r)
+	}
+	if r := tctRun(s, "go version"); r.IsError {
+		t.Fatalf("go version: %+v", r)
+	}
+	for _, sp := range s.Specs() {
+		if sp.Name == "terminal" && !strings.Contains(sp.Description, "`make test`") {
+			t.Fatalf("terminal description: %s", sp.Description)
+		}
+	}
+}

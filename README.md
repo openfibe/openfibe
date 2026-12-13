@@ -230,7 +230,8 @@ How the toolchain is used:
 
 - **The gate** is `--gate`, then `--pkgs` (Go only), then `gate_cmd` from the config, then
   the toolchain's check. A `gate_cmd` in the shared config therefore applies to every
-  project: leave it out there if you work on more than one language.
+  project: leave it out there if you work on more than one language. The same holds for a
+  `toolchain` key in the shared config: put it in the repository's config instead.
 - **Setup** runs once per run, before the RED check, in a temporary working copy. Its
   directories (`deps`) are copied into every candidate's working copy (a copy-on-write
   clone where the file system supports it) and never reach the branch. They must be listed
@@ -239,6 +240,10 @@ How the toolchain is used:
 - **The candidates** of the `native` executor may run the toolchain's `commands` in the
   `terminal` tool instead of `go` and `gofmt`. These commands get `env` added: the built-in
   values switch the package manager to offline mode, so candidates install nothing.
+- **Python with a `src/` layout:** the check runs `python -m pytest` in the working copy,
+  which finds a package in the root but not in `src/`. Add `pythonpath = ["src"]` to the
+  pytest settings (or set `check: "PYTHONPATH=src python -m pytest -q"`); an editable install
+  (`pip install -e .`) points at another working copy and would test the wrong code.
 - **Probes** run through `go test`, so outside Go `--probes` and `--quality` skip them and
   `report.json` says why in `probes_unavailable`.
 - `report.json` records the toolchain and its source (`node (manifest package.json)` or
