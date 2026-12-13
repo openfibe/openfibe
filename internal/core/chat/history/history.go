@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 6 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий
+const SchemaVersion = 7 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -307,6 +307,14 @@ ALTER TABLE compactions ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE IF NOT EXISTS images (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	id TEXT NOT NULL,
+	media_type TEXT NOT NULL,
+	data BLOB NOT NULL,
+	PRIMARY KEY (session_id, id)
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
