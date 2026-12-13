@@ -83,3 +83,36 @@ func TestProbeUnavailableStand(t *testing.T) {
 		t.Fatalf("ожидали ошибку при HTTP 503 от стенда")
 	}
 }
+
+// stand-profile-jobs: optimal_jobs профиля — для модели из его model.
+func TestProbeProfileModelJobs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"qwen/q"}]}`))
+	}))
+	defer srv.Close()
+	probe := func(p config.Profile) *ProbeResult {
+		t.Helper()
+		p.Name, p.Kind, p.Lane, p.BaseURL, p.Family = "stand", config.KindLocalStand, config.LaneFree, srv.URL, "qwen"
+		res, err := NewClient(srv.Client()).Probe(context.Background(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	// «Модель профиля без таблицы моделей».
+	if res := probe(config.Profile{Model: "qwen/q", OptimalJobs: 3}); res.OptimalJobs != 3 || res.Warning != "" || !res.Known || res.Family != "qwen" {
+		t.Fatalf("profile model: %+v", res)
+	}
+	// «Таблица моделей важнее профиля».
+	if res := probe(config.Profile{Model: "qwen/q", OptimalJobs: 3, Models: map[string]config.StandModel{"qwen/q": {OptimalJobs: 2}}}); res.OptimalJobs != 2 {
+		t.Fatalf("table wins: %+v", res)
+	}
+	// «Неизвестная модель активна на стенде»: profile.model — другая модель.
+	if res := probe(config.Profile{Model: "qwen/other", OptimalJobs: 3}); res.OptimalJobs != 1 || res.Known || !strings.Contains(res.Warning, "fibe doctor") {
+		t.Fatalf("other model: %+v", res)
+	}
+	// Модель профиля без optimal_jobs — прежний безопасный лимит.
+	if res := probe(config.Profile{Model: "qwen/q"}); res.OptimalJobs != 1 || res.Warning == "" {
+		t.Fatalf("no jobs: %+v", res)
+	}
+}
