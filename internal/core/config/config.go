@@ -87,6 +87,9 @@ type Config struct {
 	KeepProbes     *bool         `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
 	Skills         SkillsConfig  `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Sandbox        SandboxConfig `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	// Toolchain — явный набор инструментов проекта (swarm-any-language); nil — не
+	// задан, набор определяется по манифесту. Слой репозитория заменяет его целиком.
+	Toolchain *ToolchainConfig `yaml:"toolchain,omitempty" json:"toolchain,omitempty"`
 	// Modes — параметры режимов (add-gui, design §9); только в общем конфиге.
 	Modes    Modes              `yaml:"modes,omitempty" json:"modes,omitempty"`
 	Profiles map[string]Profile `yaml:"profiles" json:"profiles"`
@@ -212,6 +215,16 @@ func repoExecFields(layer *Config) []string {
 			fields = append(fields, "profiles."+name+".program")
 		}
 	}
+	// Подготовка идёт с сетью, commands дают модели новые программы
+	// (swarm-any-language, решение 8); check и tests — как gate_cmd.
+	if tc := layer.Toolchain; tc != nil {
+		if tc.Setup != "" {
+			fields = append(fields, "toolchain.setup")
+		}
+		if len(tc.Commands) > 0 {
+			fields = append(fields, "toolchain.commands")
+		}
+	}
 	slices.Sort(fields)
 	return fields
 }
@@ -237,6 +250,9 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 	}
 	if cfg.JournalMinN < 0 {
 		return nil, fmt.Errorf("journal_min_n must not be negative: %d", cfg.JournalMinN)
+	}
+	if err := cfg.Toolchain.validate(); err != nil {
+		return nil, err
 	}
 	switch cfg.Sandbox.Runtime {
 	case "", "docker", "podman":
@@ -322,6 +338,10 @@ func mergeConfig(dst, src *Config) {
 	}
 	if !src.Modes.empty() {
 		dst.Modes = src.Modes
+	}
+	if src.Toolchain != nil {
+		tc := *src.Toolchain
+		dst.Toolchain = &tc
 	}
 	for name, prof := range src.Profiles {
 		prof.Name = name
