@@ -67,34 +67,46 @@ func normalizePlanSpec(spec PlanSpec) PlanSpec {
 // рабочем дереве от базового коммита в платной полосе, в режиме только чтения,
 // с JSON-схемой плана (design §3). Попытки: 3, при cheap — 1; отказ агента
 // не повторяется; начатый платный вызов учитывается всегда (D-011 c).
-func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*planner.Saved, error) {
+// Второй результат — набор плана: заданный, корня или выбранного подпроекта.
+func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*planner.Saved, *toolchain.Toolchain, error) {
 	if strings.TrimSpace(spec.Request) == "" {
-		return nil, errors.New("task text is empty")
+		return nil, nil, errors.New("task text is empty")
 	}
 	spec = normalizePlanSpec(spec)
-	// Без набора инструментов планировщик не вызывается (спека project-toolchain
-	// «Планировщик без набора»).
+	// Без набора инструментов и без подпроектов планировщик не вызывается
+	// (спека project-toolchain «Планировщик без набора»); при нескольких
+	// подпроектах подпроект выбирает планировщик (swarm-subprojects).
+	var projects []toolchain.Toolchain
 	if spec.Toolchain == nil {
 		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
-		if err != nil {
-			return nil, err
+		var pe *toolchain.ProjectsError
+		switch {
+		case errors.As(err, &pe):
+			projects = pe.Projects
+		case err != nil:
+			return nil, nil, err
+		default:
+			spec.Toolchain = &tc
 		}
-		spec.Toolchain = &tc
+	}
+	schema := planner.SchemaFor(spec.Toolchain)
+	if len(projects) > 0 {
+		schema = planner.SchemaForProjects(projects)
 	}
 
 	// Профили — режима ползунка; платный профиль планировщика берётся
 	// при любом ползунке (дизайн §5.8: «Планировщик — Sonnet», и в --cheap).
 	localProf, _, err := resolveProfiles(spec.Config, spec.Slider)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	paidProf, err := plannerProfile(spec.Config, spec.Slider)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	mode, err := spec.Config.Mode(string(spec.Slider))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Активная модель стенда и optimal_jobs — для промпта планировщика.
@@ -104,10 +116,10 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		probeRes, pErr := e.prober.Probe(ctx, localProf)
 		if pErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, fmt.Errorf("planning interrupted: %w", ctxErr)
+				return nil, nil, fmt.Errorf("planning interrupted: %w", ctxErr)
 			}
 			// Текст ошибки прежний: ErrStandUnavailable уже содержит префикс.
-			return nil, fmt.Errorf("%w: %w", ErrStandUnavailable, pErr)
+			return nil, nil, fmt.Errorf("%w: %w", ErrStandUnavailable, pErr)
 		}
 		if probeRes.ModelID != "" {
 			standModel = probeRes.ModelID
@@ -121,9 +133,9 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	baseSHA, rErr := repo.ResolveRef(ctx, spec.BaseRef)
 	if rErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("planning interrupted: %w", ctxErr)
+			return nil, nil, fmt.Errorf("planning interrupted: %w", ctxErr)
 		}
-		return nil, fmt.Errorf("resolve planning base commit: %w", rErr)
+		return nil, nil, fmt.Errorf("resolve planning base commit: %w", rErr)
 	}
 	// Планировщик видит ровно то, на чём пойдёт рой: рабочее дерево от базового коммита (решение 4).
 	ws, wErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
@@ -132,7 +144,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		BaseCommit: baseSHA,
 	})
 	if wErr != nil {
-		return nil, fmt.Errorf("create planner worktree: %w", wErr)
+		return nil, nil, fmt.Errorf("create planner worktree: %w", wErr)
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
@@ -161,17 +173,19 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 				History:       spec.History,
 				PrevErrors:    lastErrs,
 				Toolchain:     spec.Toolchain,
+				Projects:      planner.Offered(projects),
+				ProjectsTotal: len(projects),
 			}),
 			Profile:            paidProf,
 			Mode:               executor.ModeReadOnly,
-			JSONSchema:         planner.SchemaFor(spec.Toolchain),
+			JSONSchema:         schema,
 			Timeout:            spec.AgentTimeout,
 			IgnoreRepoSettings: spec.IgnoreRepoSettings,
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		em.spend(&used)
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
+			return nil, nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
 		}
 		if runErr != nil || res.IsError || res.TimedOut {
 			// Отказ платной полосы (лимит, таймаут) не лечится повтором: ретрая нет.
@@ -182,15 +196,28 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			if reason == "" {
 				reason = fmt.Sprintf("exit_code=%d", res.ExitCode)
 			}
-			return nil, fmt.Errorf("%w: planner unavailable after %d paid calls: %s", ErrPlanFailed, used, reason)
+			return nil, nil, fmt.Errorf("%w: planner unavailable after %d paid calls: %s", ErrPlanFailed, used, reason)
 		}
 		plan, pErr := planner.Parse(res)
 		if pErr != nil {
 			lastErrs = []string{pErr.Error()}
 			continue
 		}
-		errs := planner.ValidateFor(plan, ws.Path, spec.Toolchain)
-		errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config, spec.Toolchain))...)
+		tc := spec.Toolchain
+		var errs []error
+		if len(projects) > 0 {
+			picked, prjErr := planner.ValidateProject(plan, projects)
+			if prjErr != nil {
+				errs = append(errs, prjErr)
+			}
+			tc = picked
+		} else {
+			plan.Project = ""
+		}
+		if len(errs) == 0 {
+			errs = append(errs, planner.ValidateFor(plan, ws.Path, tc)...)
+			errs = append(errs, planner.CheckPolicy(plan, planPolicy(spec.Config, tc))...)
+		}
 		if len(errs) == 0 {
 			return &planner.Saved{
 				Plan:      plan,
@@ -199,14 +226,14 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 				BaseSHA:   baseSHA,
 				PaidCalls: used,
 				Request:   spec.Request,
-			}, nil
+			}, tc, nil
 		}
 		lastErrs = make([]string, 0, len(errs))
 		for _, err := range errs {
 			lastErrs = append(lastErrs, err.Error())
 		}
 	}
-	return nil, fmt.Errorf("%w: plan did not pass the validator after %d paid calls: %s",
+	return nil, nil, fmt.Errorf("%w: plan did not pass the validator after %d paid calls: %s",
 		ErrPlanFailed, used, strings.Join(lastErrs, "; "))
 }
 
@@ -218,7 +245,7 @@ func (e *Engine) PlanTask(ctx context.Context, spec PlanSpec) (*planner.Saved, e
 		return nil, err
 	}
 	em := newEmitter(spec.OnEvent, spec.TaskID)
-	saved, err := e.buildPlan(ctx, spec, em)
+	saved, _, err := e.buildPlan(ctx, spec, em)
 	if err != nil || saved == nil {
 		return nil, err
 	}
@@ -303,16 +330,30 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	// отвергается валидатором (swarm-any-language). Ошибка набора у сохранённого
 	// плана откладывается: сначала план проверяется по правилам Go, как раньше,
 	// чтобы негодный план назывался своей ошибкой.
+	// План подпроекта исполняется в этом подпроекте, как fibe run --project;
+	// при нескольких подпроектах без плана подпроект выбирает планировщик
+	// (swarm-subprojects).
 	var tcErr error
-	if spec.Toolchain == nil {
-		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
-		if err != nil && spec.Plan == nil {
+	switch {
+	case spec.Toolchain != nil:
+	case spec.Plan != nil && spec.Plan.Project != "":
+		tc, err := projectToolchain(ctx, spec.RepoRoot, spec.BaseRef, spec.Config, spec.Plan.Project)
+		if err != nil {
 			return nil, err
 		}
-		if err == nil {
+		spec.Toolchain = &tc
+	default:
+		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
+		var pe *toolchain.ProjectsError
+		switch {
+		case err == nil:
 			spec.Toolchain = &tc
+		case spec.Plan != nil:
+			tcErr = err
+		case errors.As(err, &pe):
+		default:
+			return nil, err
 		}
-		tcErr = err
 	}
 
 	planPaid := 0
@@ -362,11 +403,12 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		// Проверка текста задачи — на пути построения плана (buildPlan); у сохранённого
 		// плана текст роя берётся из plan.Task, пустой Request допустим.
 		// .fibe/plans в fibe do не пишется: план живёт в plan.json каталога прогона.
-		built, err := e.buildPlan(ctx, spec.PlanSpec, em)
+		built, tc, err := e.buildPlan(ctx, spec.PlanSpec, em)
 		if err != nil {
 			return nil, err
 		}
 		saved = built
+		spec.Toolchain = tc
 		planPaid = saved.PaidCalls
 	}
 
@@ -395,7 +437,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			RepoRoot:      spec.RepoRoot,
 			TaskPrompt:    taskPrompt,
 			BaseRef:       spec.BaseRef,
-			GateCmd:       saved.Plan.GateCommand(),
+			GateCmd:       saved.Plan.GateCommandFor(spec.Toolchain),
 			Toolchain:     spec.Toolchain,
 			GateMode:      gate.Mode(saved.Plan.GateMode),
 			Slider:        spec.Slider,

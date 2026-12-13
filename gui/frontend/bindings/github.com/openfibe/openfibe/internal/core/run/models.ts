@@ -273,6 +273,12 @@ export interface RunReport {
      * ProbesUnavailable — текст отказа probe_author: прогон продолжается без зондов.
      */
     "probes_unavailable"?: string;
+
+    /**
+     * BaseCheckOutput — конец вывода гейта на красной базе, когда красноту не
+     * дали ни --frozen-tests, ни test_author (swarm-subprojects).
+     */
+    "base_check_output"?: string;
 }
 
 /**

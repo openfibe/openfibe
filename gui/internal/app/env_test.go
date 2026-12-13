@@ -54,7 +54,9 @@ func TestShellPATHHungShell(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	sh := envShell(t, "sleep 60 &\necho $! > "+pidFile+"\nwait\n")
 	start := time.Now()
-	got := ShellPATH(context.Background(), sh, 300*time.Millisecond, "/usr/bin", "/home/u")
+	// Срок 2 с: первый запуск свежего скрипта на macOS бывает дольше 300 мс,
+	// и шелл снимался раньше, чем запускал потомка.
+	got := ShellPATH(context.Background(), sh, 2*time.Second, "/usr/bin", "/home/u")
 	if time.Since(start) > 5*time.Second {
 		t.Fatalf("ShellPATH waited %v", time.Since(start))
 	}

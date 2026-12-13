@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
@@ -290,7 +291,7 @@ func PreflightIn(ctx context.Context, env sandbox.Env, dir string, mode Mode, ga
 			return res, timeoutGateError(timeout)
 		}
 		if !res.Passed {
-			return res, fmt.Errorf("base commit does not pass the gate in regression mode (exit=%d)", res.ExitCode)
+			return res, fmt.Errorf("base commit does not pass the gate in regression mode (exit=%d); output tail:\n%s", res.ExitCode, OutputTail(res.Output))
 		}
 		return res, nil
 	case ModeNone:
@@ -298,4 +299,19 @@ func PreflightIn(ctx context.Context, env sandbox.Env, dir string, mode Mode, ga
 	default:
 		return Result{}, fmt.Errorf("unknown gate mode: %q", mode)
 	}
+}
+
+// tailBytes — сколько последних байт вывода гейта попадает в причину отказа.
+const tailBytes = 2000
+
+// OutputTail — последние 2000 байт вывода гейта, по границе символа UTF-8.
+func OutputTail(s string) string {
+	if len(s) <= tailBytes {
+		return s
+	}
+	s = s[len(s)-tailBytes:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
@@ -27,15 +28,24 @@ var ErrNoToolchain = toolchain.ErrNoToolchain
 // ProbesOnlyGo — probes_unavailable у наборов без зондов.
 const ProbesOnlyGo = "probes are supported only for Go projects"
 
+// ProbesNotInSubproject — probes_unavailable у Go-подпроекта (swarm-subprojects).
+const ProbesNotInSubproject = "probes are not supported in a subproject"
+
 // setupTail — сколько последних байт вывода setup попадает в причину отказа.
 const setupTail = 2000
 
 // resolveToolchain заполняет spec.Toolchain и гейт по порядку: --gate (или
 // --pkgs, только у go) → gate_cmd конфига → команда проверки набора.
+// spec.Project выбирает подпроект (swarm-subprojects).
 func resolveToolchain(ctx context.Context, spec *RunSpec) error {
 	if spec.Toolchain == nil {
-		var cfg = spec.Config
-		tc, err := toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, cfg)
+		var tc toolchain.Toolchain
+		var err error
+		if spec.Project != "" {
+			tc, err = projectToolchain(ctx, spec.RepoRoot, spec.BaseRef, spec.Config, spec.Project)
+		} else {
+			tc, err = toolchain.ResolveAt(ctx, spec.RepoRoot, spec.BaseRef, spec.Config)
+		}
 		if err != nil {
 			return err
 		}
@@ -46,7 +56,7 @@ func resolveToolchain(ctx context.Context, spec *RunSpec) error {
 		return fmt.Errorf("--pkgs works only for Go projects, the project toolchain is %s: use --gate", spec.Toolchain.Name)
 	}
 	if spec.GateCmd == "" && pkgs != "" {
-		spec.GateCmd = fmt.Sprintf("go build ./... && go vet %s && go test -count=1 %s", pkgs, pkgs)
+		spec.GateCmd = spec.Toolchain.Cmd(fmt.Sprintf("go build ./... && go vet %s && go test -count=1 %s", pkgs, pkgs))
 	}
 	if spec.GateCmd == "" && spec.Config != nil {
 		spec.GateCmd = spec.Config.GateCmd
@@ -57,13 +67,27 @@ func resolveToolchain(ctx context.Context, spec *RunSpec) error {
 	return nil
 }
 
+// projectToolchain — набор подпроекта dir (--project, project сохранённого плана);
+// вместе с ключом toolchain конфига — ошибка.
+func projectToolchain(ctx context.Context, repo, ref string, cfg *config.Config, dir string) (toolchain.Toolchain, error) {
+	if cfg != nil && cfg.Toolchain != nil {
+		return toolchain.Toolchain{}, fmt.Errorf("project %s cannot be used together with the toolchain key of the config", dir)
+	}
+	ps, err := toolchain.Projects(ctx, repo, ref)
+	if err != nil {
+		return toolchain.Toolchain{}, err
+	}
+	return toolchain.Pick(ps, dir)
+}
+
 // toolchainProgram — программа, которую fibe doctor ищет в PATH: go у набора go
 // и без набора, иначе первое слово check (присваивания NAME=… пропускаются).
 func toolchainProgram(tc *toolchain.Toolchain) string {
 	if tc == nil || tc.Name == "go" {
 		return "go"
 	}
-	for _, w := range strings.Fields(tc.Check) {
+	check := strings.TrimPrefix(tc.Check, tc.Cmd(""))
+	for _, w := range strings.Fields(check) {
 		if !strings.Contains(w, "=") {
 			return w
 		}
@@ -159,4 +183,17 @@ func cloneDeps(ctx context.Context, src, dst string, deps []string) error {
 		}
 	}
 	return nil
+}
+
+// baseCheckOutput — конец вывода гейта на базе, если в red_green база красная
+// сама по себе: без --frozen-tests и без test_author (спека gate-verification
+// «Вывод проверки на красной базе»). Иначе — пусто.
+func baseCheckOutput(spec RunSpec, res gate.Result, preflightErr error) string {
+	if preflightErr != nil || len(spec.FrozenTests) != 0 {
+		return ""
+	}
+	if spec.GateMode != gate.ModeRedGreen && spec.GateMode != "" {
+		return ""
+	}
+	return tail(res.Output, setupTail)
 }

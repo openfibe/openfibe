@@ -65,7 +65,11 @@ func (a *SettingsAPI) Load(repo string) Settings {
 		}
 	}
 	if repo != "" {
-		if tc, err := toolchain.Resolve(context.Background(), repo, s.Config.Effective); err != nil {
+		// Несколько подпроектов — их список (swarm-subprojects).
+		var pe *toolchain.ProjectsError
+		if tc, err := toolchain.Resolve(context.Background(), repo, s.Config.Effective); errors.As(err, &pe) {
+			s.Toolchain = toolchain.Summary(pe.Projects)
+		} else if err != nil {
 			s.ToolchainError = err.Error()
 		} else {
 			s.Toolchain = tc.Describe()

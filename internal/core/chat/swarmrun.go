@@ -260,6 +260,9 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 		if rep.Status == run.StatusJudgeUnavailable && rep.JudgeUnavailable != "" {
 			r.Error = rep.JudgeUnavailable
 		}
+		if r.Error == "" && rep.BaseCheckOutput != "" && !goodOrInterrupted(rep.Status) {
+			r.Error = baseCheckFailed + rep.BaseCheckOutput
+		}
 	}
 	if runErr != nil {
 		r.Error = runErr.Error()
@@ -274,6 +277,19 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	}
 	r.Noted = false
 	return r, s.saveRun(ctx, d, r)
+}
+
+// baseCheckFailed — причина итога, когда гейт падал на базе до роя (спека
+// gate-verification «Вывод проверки на красной базе»).
+const baseCheckFailed = "the project check already failed on the base commit before the swarm, the failures may not be related to the task; check output on the base:\n"
+
+// goodOrInterrupted — статус с годным кандидатом, ожидающий судью или прерванный.
+func goodOrInterrupted(st run.Status) bool {
+	switch st {
+	case run.StatusReadyForReview, run.StatusReadyForReviewUnjudged, run.StatusJudgeUnavailable, run.StatusInterrupted:
+		return true
+	}
+	return false
 }
 
 // deliver передаёт итог оркестратору: бесплатная модель начинает ход (или ставит

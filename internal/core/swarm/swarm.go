@@ -40,7 +40,14 @@ func LensesFor(n int) []Lens {
 
 // FrozenTestsRuleFor — правило о замороженных тестах по набору (swarm-any-language):
 // у go и без набора — frozenTestsRule, у других — шаблоны тестовых файлов набора.
+// У подпроекта (swarm-subprojects) правило начинается с его каталога.
 func FrozenTestsRuleFor(tc *toolchain.Toolchain) string {
+	if tc != nil && tc.Dir != "" {
+		cp := *tc
+		cp.Dir = ""
+		return "Project: the task belongs to the project in " + tc.Dir + "/, its check runs in that directory. " +
+			"The test files of the other projects of the repository are frozen too.\n" + FrozenTestsRuleFor(&cp)
+	}
 	if tc == nil || tc.GoSyntax {
 		return frozenTestsRule
 	}
