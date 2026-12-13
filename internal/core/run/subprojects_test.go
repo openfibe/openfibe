@@ -150,7 +150,7 @@ func TestResolveToolchainProject(t *testing.T) {
 		t.Fatalf("unknown project: %v", err)
 	}
 	spec = RunSpec{RepoRoot: repo, Project: "svc/b", Config: tcrConfig(&config.ToolchainConfig{Name: "go"})}
-	if err := resolveToolchain(context.Background(), &spec); err == nil || !strings.Contains(err.Error(), "--project") {
+	if err := resolveToolchain(context.Background(), &spec); err == nil || !strings.Contains(err.Error(), "toolchain key") || !strings.Contains(err.Error(), "svc/b") {
 		t.Fatalf("project with toolchain key: %v", err)
 	}
 	// --project в репозитории с манифестом в корне выбирает подпроект.
