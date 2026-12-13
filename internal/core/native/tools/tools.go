@@ -150,7 +150,7 @@ func New(opts Options) (*Set, error) {
 		s.allow, s.toolCmds, s.toolEnv = toolchainAllow(writeModeWhitelist, tc.Commands), slices.Clone(tc.Commands), slices.Clone(tc.Env)
 		s.termDesc = toolchainTerminalDescription(tc.Commands)
 	} else if tc != nil && tc.Name == "go" && len(opts.Allow) == 0 && opts.Mode != executor.ModeReadOnly {
-		// Явный набор go: свои команды сверх go и gofmt и env к командам набора;
+		// Явный набор go: свои команды сверх go и gofmt и env к ним;
 		// у встроенного набора ничего не меняется.
 		var extra []string
 		for _, c := range tc.Commands {
@@ -162,8 +162,9 @@ func New(opts Options) (*Set, error) {
 			s.allow = append(slices.Clone(writeModeWhitelist), extra...)
 			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "`."
 		}
-		if len(tc.Env) > 0 {
-			s.toolCmds, s.toolEnv = slices.Clone(tc.Commands), slices.Clone(tc.Env)
+		// env — только своим командам: у go он мог бы перекрыть офлайн-окружение.
+		if len(tc.Env) > 0 && len(extra) > 0 {
+			s.toolCmds, s.toolEnv = extra, slices.Clone(tc.Env)
 		}
 	}
 	if s.terminalTimeout <= 0 {

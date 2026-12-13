@@ -114,6 +114,9 @@ func TestTerminalExplicitGoCommands(t *testing.T) {
 	if r := tctRun(s, "go version"); r.IsError {
 		t.Fatalf("go version: %+v", r)
 	}
+	if r := tctRun(s, "go env"); r.IsError || strings.Contains(r.Content, "FIBE_X") {
+		t.Fatalf("go got the toolchain env: %+v", r)
+	}
 	for _, sp := range s.Specs() {
 		if sp.Name == "terminal" && !strings.Contains(sp.Description, "`make test`") {
 			t.Fatalf("terminal description: %s", sp.Description)
