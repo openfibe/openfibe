@@ -188,7 +188,11 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	}
 	msgs := live(all)
 	system := systemPrompt(r.model)
-	prompt, link, resume, err := r.claudePlan(all, msgs, fingerprint(system), fresh)
+	prompt, images, link, resume, err := r.claudePlan(all, msgs, fingerprint(system), fresh)
+	if err != nil {
+		return "", "", err
+	}
+	stdin, streamInput, err := r.claudeInput(prompt, images)
 	if err != nil {
 		return "", "", err
 	}
@@ -215,6 +219,9 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	args := []string{"-p", "--model", model, "--tools", "", "--mcp-config", mcpFile, "--strict-mcp-config",
 		"--setting-sources", "", "--allowedTools", claudePrefix + "*", "--system-prompt", system,
 		"--output-format", "stream-json", "--include-partial-messages", "--verbose"}
+	if streamInput {
+		args = append(args, "--input-format", "stream-json")
+	}
 	if resume {
 		args = append(args, "--resume", link.ClaudeID)
 	} else {
@@ -239,7 +246,7 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	lines := &lineWriter{line: r.claudeLine}
 	r.act("")
-	res, runErr := proc.RunStream(runCtx, r.model.repo, env, []byte(prompt), proc.DefaultGracePeriod, lines,
+	res, runErr := proc.RunStream(runCtx, r.model.repo, env, stdin, proc.DefaultGracePeriod, lines,
 		r.s.claudeBinary(r.model.profile), args...)
 	lines.close()
 	cl.stderr = res.Stderr
@@ -324,16 +331,16 @@ func tail(b []byte, n int) []byte {
 // ей сообщением кончился успешно, после него в диалоге только новые сообщения
 // человека и ничего из известного ей не откатили. Иначе — новая сессия: прежние
 // ходы пересказаны текстом (§6).
-func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool) (prompt string, link history.ClaudeLink, resume bool, err error) {
+func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool) (prompt string, images []json.RawMessage, link history.ClaudeLink, resume bool, err error) {
 	ctx := context.Background()
 	link, ok, err := r.s.opts.Store.ClaudeLink(ctx, r.d.id)
 	if err != nil {
-		return "", link, false, err
+		return "", nil, link, false, err
 	}
 	ok = ok && !fresh && link.Model == r.model.name && link.Prompt == fp && link.Synced > 0 && !revertedSince(all, link)
 	if ok {
 		if ok, err = r.syncedDone(ctx, all, link.Synced); err != nil {
-			return "", link, false, err
+			return "", nil, link, false, err
 		}
 	}
 	if ok {
@@ -348,10 +355,12 @@ func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool)
 				break
 			}
 			texts = append(texts, textsOf(m.Content)...)
+			images = append(images, imageRefs(m.Content)...)
 		}
-		if plain && len(texts) > 0 {
-			return strings.Join(texts, "\n\n"), link, true, nil
+		if plain && (len(texts) > 0 || len(images) > 0) {
+			return strings.Join(texts, "\n\n"), images, link, true, nil
 		}
+		images = nil
 	}
 	link = history.ClaudeLink{SessionID: r.d.id, Model: r.model.name, Prompt: fp}
 	for _, m := range all { // убранное до начала сессии ей неизвестно — его откаты не в счёт
@@ -369,13 +378,14 @@ func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool)
 	var news []string
 	for _, m := range msgs[cut:] {
 		news = append(news, textsOf(m.Content)...)
+		images = append(images, imageRefs(m.Content)...)
 	}
 	if cut == 0 {
-		return strings.Join(news, "\n\n"), link, false, nil
+		return strings.Join(news, "\n\n"), images, link, false, nil
 	}
 	request, _, err := r.assemble(msgs[:cut])
 	if err != nil {
-		return "", link, false, err
+		return "", nil, link, false, err
 	}
 	prior := transcript(request)
 	if len(prior) > maxPriorText {
@@ -384,10 +394,10 @@ func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool)
 	text := claudeIntro + prior + "--- end of record ---\n\n"
 	if len(news) > 0 {
 		text += strings.Join(news, "\n\n")
-	} else {
+	} else if len(images) == 0 {
 		text += claudeContinue
 	}
-	return text, link, false, nil
+	return text, images, link, false, nil
 }
 
 // revertedSince — откат после начала сессии link убрал какое-то из известных ей
@@ -787,7 +797,11 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		return r.claudeCard(ctx, call)
 	}
 	res, _ := r.exec(call)
-	saved, err := r.append(history.Message{Role: "user", Content: resultContent(call.ID, res.Content, res.IsError)})
+	content, err := r.toolContent(call.ID, res)
+	var saved history.Message
+	if err == nil {
+		saved, err = r.append(history.Message{Role: "user", Content: content})
+	}
 	cl.mu.Lock()
 	cl.answered[call.ID] = true
 	cl.mu.Unlock()
@@ -801,7 +815,15 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		cl.fail(r.abort)
 	}
 	r.act("")
-	return mcpserve.Result{Content: res.Content, IsError: res.IsError}
+	out := mcpserve.Result{Content: res.Content, IsError: res.IsError}
+	if res.Image != nil {
+		if r.imagesShown() {
+			out.Image = &mcpserve.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}
+		} else {
+			out.Content += "\n[the image is not shown: the current model does not accept images]"
+		}
+	}
+	return out
 }
 
 // claudeCard показывает карточку и ждёт ответа на неё внутри вызова (§6).

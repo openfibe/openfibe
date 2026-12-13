@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -240,7 +241,7 @@ func (r *turnRun) estimate(request []native.Message, u ContextUse) int {
 func size(msgs []native.Message) int {
 	n := 0
 	for _, m := range msgs {
-		n += len(m.Content)
+		n += len(m.Content) + imageWeight*bytes.Count(m.Content, []byte(`"type":"image"`))
 	}
 	return max(n, 1)
 }
@@ -356,6 +357,25 @@ func textsOf(content json.RawMessage) []string {
 	return out
 }
 
+// contentTexts — тексты блоков и отметки картинок (содержимое tool_result).
+func contentTexts(content json.RawMessage) []string {
+	raw, _ := blocksOf(content)
+	var out []string
+	for _, b := range raw {
+		var x struct{ Type, Text string }
+		if json.Unmarshal(b, &x) != nil {
+			continue
+		}
+		switch x.Type {
+		case "text":
+			out = append(out, x.Text)
+		case "image":
+			out = append(out, imageMark(b))
+		}
+	}
+	return out
+}
+
 // transcript — диалог простым текстом: сводке не нужны блоки инструментов.
 func transcript(msgs []native.Message) string {
 	var b strings.Builder
@@ -374,9 +394,13 @@ func transcript(msgs []native.Message) string {
 				fmt.Fprintf(&b, "%s: %s\n\n", strings.ToUpper(m.Role), v.Text)
 			case "tool_use":
 				fmt.Fprintf(&b, "TOOL CALL %s %s\n\n", v.Name, v.Input)
+			case "image":
+				fmt.Fprintf(&b, "%s: %s\n\n", strings.ToUpper(m.Role), imageMark(x))
 			case "tool_result":
 				var text string
-				_ = json.Unmarshal(v.Content, &text)
+				if json.Unmarshal(v.Content, &text) != nil {
+					text = strings.Join(contentTexts(v.Content), "\n")
+				}
 				fmt.Fprintf(&b, "TOOL RESULT: %s\n\n", text)
 			}
 		}

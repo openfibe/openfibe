@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 6 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий
+const SchemaVersion = 7 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -307,6 +307,14 @@ ALTER TABLE compactions ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE compactions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE IF NOT EXISTS images (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	id TEXT NOT NULL,
+	media_type TEXT NOT NULL,
+	data BLOB NOT NULL,
+	PRIMARY KEY (session_id, id)
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -503,10 +511,16 @@ func (s *Store) ForkSession(ctx context.Context, from string, before int64, in S
 			WHERE session_id = ? AND number IN (SELECT turn `+kept+`)`, in.ID, from, from, before); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO messages
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages
 			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
 			SELECT ?, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at `+kept+` ORDER BY id`,
-			in.ID, from, before)
+			in.ID, from, before); err != nil {
+			return err
+		}
+		// Картинки ссылками из сообщений: данные копируются, чтобы ответвление
+		// пережило удаление исходного диалога.
+		_, err := tx.ExecContext(ctx, `INSERT INTO images (session_id, id, media_type, data)
+			SELECT ?, id, media_type, data FROM images WHERE session_id = ?`, in.ID, from)
 		return err
 	})
 	if err != nil {

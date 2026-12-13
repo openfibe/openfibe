@@ -169,6 +169,41 @@ export interface FileDiff {
 }
 
 /**
+ * ImageData — картинка по ссылке.
+ */
+export interface ImageData {
+    "MediaType": string;
+    "Data": string | null;
+}
+
+/**
+ * ImageInput — картинка, приложенная к сообщению.
+ */
+export interface ImageInput {
+    "Name": string;
+    "Data": string | null;
+}
+
+/**
+ * ImageLimits — пределы картинок ядра: окно своих чисел не держит.
+ */
+export interface ImageLimits {
+    "MaxBytes": number;
+    "MaxSide": number;
+    "MaxCount": number;
+    "Types": string[] | null;
+}
+
+/**
+ * ImageRef — ссылка на сохранённую картинку диалога.
+ */
+export interface ImageRef {
+    "id": string;
+    "name": string;
+    "media_type": string;
+}
+
+/**
  * ModelChoice — профиль, который можно выбрать моделью диалога.
  */
 export interface ModelChoice {
@@ -215,6 +250,11 @@ export interface ProjectData {
 export interface Queued {
     "id": number;
     "text": string;
+
+    /**
+     * ссылки на сохранённые картинки
+     */
+    "images"?: ImageRef[] | null;
 }
 
 /**

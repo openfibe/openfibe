@@ -64,7 +64,9 @@ type Profile struct {
 	Program  string `yaml:"program,omitempty" json:"program,omitempty"`
 	Executor string `yaml:"executor,omitempty" json:"executor,omitempty"`
 	// Format — формат API профиля kind api; у прочих видов не задаётся.
-	Format        string                `yaml:"format,omitempty" json:"format,omitempty"`
+	Format string `yaml:"format,omitempty" json:"format,omitempty"`
+	// Images — принимает ли модель картинки на вход (chat-images); nil — по виду профиля и стенду.
+	Images        *bool                 `yaml:"images,omitempty" json:"images,omitempty"`
 	ContextWindow int                   `yaml:"context_window,omitempty" json:"context_window,omitempty"`
 	OptimalJobs   int                   `yaml:"optimal_jobs,omitempty" json:"optimal_jobs,omitempty"`
 	TimeoutMin    int                   `yaml:"timeout_min,omitempty" json:"timeout_min,omitempty"`
@@ -257,6 +259,9 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 	}
 	// Ключи modes — до разбора в структуру: ошибка называет режим и поле.
 	if err := checkModeKeys(data); err != nil {
+		return nil, err
+	}
+	if err := checkProfileImages(data); err != nil {
 		return nil, err
 	}
 	var cfg Config

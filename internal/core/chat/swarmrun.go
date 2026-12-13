@@ -316,7 +316,7 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if err != nil {
 		return
 	}
-	if err := s.begin(ctx, r.SessionID, ptr(resultText(r))); err != nil {
+	if err := s.begin(ctx, r.SessionID, &Queued{Text: resultText(r)}); err != nil {
 		if d, lErr := s.lock(ctx, r.SessionID); lErr == nil {
 			r.Noted = false
 			_ = s.saveRun(ctx, d, r) // не ушло — уйдёт со следующим ходом

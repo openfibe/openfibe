@@ -7,10 +7,17 @@ import type { SessionView } from "../chat/session";
 export interface ToolResult {
   text: string;
   isError: boolean;
+  images?: FeedImage[];
+}
+
+// FeedImage — ссылка на картинку диалога (chat-images).
+export interface FeedImage {
+  id: string;
+  name: string;
 }
 
 export type FeedItem =
-  | { kind: "user"; key: string; message: number; text: string }
+  | { kind: "user"; key: string; message: number; text: string; images?: FeedImage[] }
   | { kind: "text"; key: string; text: string; streaming?: boolean }
   | { kind: "thinking"; key: string; text: string; streaming?: boolean }
   | {
@@ -37,6 +44,7 @@ interface Block {
   tool_use_id?: string;
   content?: unknown;
   is_error?: boolean;
+  image?: string;
 }
 
 function blocks(content: unknown): Block[] {
@@ -52,6 +60,13 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
+// imagesOf — ссылки на картинки среди блоков.
+function imagesOf(content: unknown): FeedImage[] {
+  return blocks(content)
+    .filter((b) => b.type === "image" && b.image)
+    .map((b) => ({ id: b.image as string, name: b.name ?? "" }));
+}
+
 // feedItems строит ленту; diffs — дифы правок по id вызова.
 export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = new Map()): FeedItem[] {
   const shown = v.messages.filter((m) => !m.RevertedBy);
@@ -60,7 +75,8 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     if (m.Role !== "user") continue;
     for (const b of blocks(m.Content)) {
       if (b.type === "tool_result" && b.tool_use_id) {
-        results.set(b.tool_use_id, { text: resultText(b.content), isError: !!b.is_error });
+        const images = imagesOf(b.content);
+        results.set(b.tool_use_id, { text: resultText(b.content), isError: !!b.is_error, ...(images.length > 0 && { images }) });
       }
     }
   }
@@ -115,6 +131,12 @@ function messageItems(m: history.Message, results: Map<string, ToolResult>, diff
     const key = `${m.ID}-${i}`;
     if (m.Role === "user") {
       if (b.type === "text" && b.text) out.push({ kind: "user", key, message: m.ID, text: b.text });
+      if (b.type === "image" && b.image) {
+        const im = { id: b.image, name: b.name ?? "" };
+        const last = out[out.length - 1];
+        if (last?.kind === "user" && last.message === m.ID) last.images = [...(last.images ?? []), im];
+        else out.push({ kind: "user", key, message: m.ID, text: "", images: [im] });
+      }
       return;
     }
     if (b.type === "text" && b.text) out.push({ kind: "text", key, text: b.text });

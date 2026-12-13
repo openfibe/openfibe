@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,9 @@ type ProbeResult struct {
 	OptimalJobs int    `json:"optimal_jobs"`
 	Known       bool   `json:"known"`
 	Warning     string `json:"warning,omitempty"`
+	// Images — принимает ли модель картинки по architecture.input_modalities;
+	// nil — сервер не сообщает (chat-images).
+	Images *bool `json:"images,omitempty"`
 }
 
 // Client выполняет HTTP-опрос локального стенда.
@@ -38,7 +42,10 @@ func NewClient(httpClient *http.Client) *Client {
 
 type modelsResponse struct {
 	Data []struct {
-		ID string `json:"id"`
+		ID           string `json:"id"`
+		Architecture *struct {
+			InputModalities []string `json:"input_modalities"`
+		} `json:"architecture"`
 	} `json:"data"`
 }
 
@@ -78,6 +85,10 @@ func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResul
 		ModelID:     modelID,
 		Family:      profile.Family,
 		OptimalJobs: 1,
+	}
+	if a := body.Data[0].Architecture; a != nil && a.InputModalities != nil {
+		images := slices.Contains(a.InputModalities, "image")
+		res.Images = &images
 	}
 
 	if known, ok := profile.Models[modelID]; ok {

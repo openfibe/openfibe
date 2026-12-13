@@ -138,7 +138,7 @@ test("Enter sends, Shift+Enter breaks the line, the field and the draft are clea
   expect(b.chat.Send).not.toHaveBeenCalled();
   await waitFor(() => expect(b.chat.SetDraft).toHaveBeenLastCalledWith("s", "first\nsecond"));
   await userEvent.keyboard("{Enter}");
-  expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond");
+  expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond", []);
   await waitFor(() => expect(box().value).toBe(""));
   expect(b.chat.SetDraft).toHaveBeenLastCalledWith("s", "");
 });
@@ -156,7 +156,7 @@ test("during a turn messages queue, can be removed, and the turn can be stopped"
   const { b } = show(v);
   await userEvent.type(box(), "also docs");
   await userEvent.click(screen.getByRole("button", { name: "Queue" }));
-  expect(b.chat.Send).toHaveBeenCalledWith("s", "also docs");
+  expect(b.chat.Send).toHaveBeenCalledWith("s", "also docs", []);
   const list = screen.getByRole("list", { name: "Queued messages" });
   expect(list.textContent).toContain("and the tests");
   await userEvent.click(within(list).getByRole("button", { name: "Remove queued message: and the tests" }));
@@ -324,5 +324,5 @@ test("with the Cmd/Ctrl+Enter setting, Enter breaks the line and Cmd/Ctrl+Enter 
   expect(b.chat.Send).not.toHaveBeenCalled();
   expect(box().value).toBe("first\nsecond");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
-  expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond");
+  expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond", []);
 });

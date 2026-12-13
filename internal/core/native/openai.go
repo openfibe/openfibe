@@ -79,7 +79,7 @@ func origin(u *url.URL) string {
 // oaiMessage — сообщение Chat Completions.
 type oaiMessage struct {
 	Role       string        `json:"role"`
-	Content    *string       `json:"content,omitempty"`
+	Content    any           `json:"content,omitempty"` // *string или []oaiPart
 	ToolCalls  []oaiToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
@@ -111,6 +111,31 @@ type anthBlock struct {
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
+	Source    *struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	} `json:"source"`
+}
+
+// oaiPart — часть сообщения Chat Completions: текст или картинка (chat-images).
+type oaiPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"`
+	} `json:"image_url,omitempty"`
+}
+
+// imagePart — часть image_url из блока картинки base64; ok=false — не картинка.
+func imagePart(b anthBlock) (oaiPart, bool) {
+	if b.Type != "image" || b.Source == nil || b.Source.Type != "base64" {
+		return oaiPart{}, false
+	}
+	p := oaiPart{Type: "image_url", ImageURL: &struct {
+		URL string `json:"url"`
+	}{URL: "data:" + b.Source.MediaType + ";base64," + b.Source.Data}}
+	return p, true
 }
 
 // blocksOf разбирает content: строку или массив блоков.
@@ -184,15 +209,37 @@ func toOpenAI(system string, msgs []Message) ([]oaiMessage, error) {
 			out = append(out, msg)
 			continue
 		}
+		// Картинки идут частями; сообщение без картинок остаётся строкой.
+		var parts, resultImages []oaiPart
+		hasImage := false
 		for _, b := range bs {
 			switch b.Type {
 			case "tool_result":
 				out = append(out, oaiMessage{Role: "tool", ToolCallID: b.ToolUseID, Content: strPtr(resultText(b.Content))})
+				// Chat Completions не принимает картинки в сообщении tool.
+				if inner, err := blocksOf(b.Content); err == nil {
+					for _, ib := range inner {
+						if p, ok := imagePart(ib); ok {
+							resultImages = append(resultImages, p)
+						}
+					}
+				}
 			case "text":
 				texts = append(texts, b.Text)
+				parts = append(parts, oaiPart{Type: "text", Text: b.Text})
+			case "image":
+				if p, ok := imagePart(b); ok {
+					parts, hasImage = append(parts, p), true
+				}
 			}
 		}
-		if len(texts) > 0 {
+		if len(resultImages) > 0 {
+			out = append(out, oaiMessage{Role: "user", Content: append([]oaiPart{{Type: "text", Text: "Images from tool results:"}}, resultImages...)})
+		}
+		switch {
+		case hasImage:
+			out = append(out, oaiMessage{Role: m.Role, Content: parts})
+		case len(texts) > 0:
 			out = append(out, oaiMessage{Role: m.Role, Content: strPtr(strings.Join(texts, "\n"))})
 		}
 	}

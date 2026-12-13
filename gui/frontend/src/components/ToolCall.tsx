@@ -4,6 +4,7 @@ import type { CommandPayload, QuestionPayload } from "../api/models";
 import { useChatActions } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import { commandOutput, editDiff, toolTarget } from "../feed/items";
+import { ImageStrip } from "./ChatImage";
 import { DiffView } from "./DiffView";
 import type { OpenFile } from "./Markdown";
 import { PermissionCard } from "./PermissionCard";
@@ -33,7 +34,7 @@ function AskUser({ item }: { item: ToolItem }) {
   );
 }
 
-export function ToolCall({ item, onOpenFile }: { item: ToolItem; onOpenFile?: OpenFile }) {
+export function ToolCall({ item, onOpenFile, session = "" }: { item: ToolItem; onOpenFile?: OpenFile; session?: string }) {
   const actions = useChatActions();
   if (item.name === "ask_user") return <AskUser item={item} />;
   const target = toolTarget(item.name, item.input);
@@ -75,6 +76,7 @@ export function ToolCall({ item, onOpenFile }: { item: ToolItem; onOpenFile?: Op
           <PermissionCard card={item.card.ID} command={item.card.Payload as unknown as CommandPayload} onDecide={actions.decide} />
         )}
         {!cmd && item.result && (!edits || item.result.isError) && <pre className="output">{item.result.text}</pre>}
+        {item.result?.images && <ImageStrip session={session} images={item.result.images} />}
       </details>
     </div>
   );

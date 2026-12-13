@@ -83,44 +83,73 @@ func mentions(repo, text string) []string {
 	return out
 }
 
-// attachments читает упомянутые файлы по правилам read_file.
-func attachments(ctx context.Context, repo, text string) ([]string, error) {
+// attached — упомянутые файлы: тексты блоками <file> и картинки (chat-images).
+type attached struct {
+	files  []string
+	images []attachedImage
+}
+
+type attachedImage struct {
+	name, mediaType string
+	data            []byte
+}
+
+// attachments читает упомянутые файлы по правилам read_file; картинка — картинкой.
+func attachments(ctx context.Context, repo, text string) (attached, error) {
+	var out attached
 	names := mentions(repo, text)
 	if len(names) == 0 {
-		return nil, nil
+		return out, nil
 	}
-	set, err := tools.New(tools.Options{Root: repo, Mode: executor.ModeReadOnly})
+	set, err := tools.New(tools.Options{Root: repo, Mode: executor.ModeReadOnly, Images: true})
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var out []string
 	for _, name := range names {
 		res := set.Exec(ctx, "read_file", mustJSON(map[string]string{"path": name}))
 		if res.IsError {
-			return nil, fmt.Errorf("attach @%s: %s", name, res.Content)
+			return attached{}, fmt.Errorf("attach @%s: %s", name, res.Content)
+		}
+		if res.Image != nil {
+			out.images = append(out.images, attachedImage{name: name, mediaType: res.Image.MediaType, data: res.Image.Data})
+			continue
 		}
 		if strings.ContainsRune(res.Content, 0) {
-			return nil, fmt.Errorf("attach @%s: the file is binary", name)
+			return attached{}, fmt.Errorf("attach @%s: the file is binary", name)
 		}
-		out = append(out, fmt.Sprintf("<file path=%q>\n%s\n</file>", name, strings.TrimSuffix(res.Content, "\n")))
+		out.files = append(out.files, fmt.Sprintf("<file path=%q>\n%s\n</file>", name, strings.TrimSuffix(res.Content, "\n")))
 	}
 	return out, nil
 }
 
 // compose собирает содержимое сообщений: слова пользователя, файлы и скиллы — отдельными блоками.
-func (s *Service) compose(ctx context.Context, id string, model turnModel, texts []string) (msgs []json.RawMessage, notices []string, err error) {
+func (s *Service) compose(ctx context.Context, id string, model turnModel, items []Queued) (msgs []json.RawMessage, notices []string, err error) {
 	used, err := s.injectedSkills(ctx, id, model)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, text := range texts {
-		blocks := []string{text}
-		files, err := attachments(ctx, model.repo, text)
+	for _, item := range items {
+		text := item.Text
+		var out []json.RawMessage
+		if strings.TrimSpace(text) != "" {
+			out = append(out, textContentBlock(text))
+		}
+		for _, ref := range item.Images {
+			out = append(out, imageBlock(ref))
+		}
+		att, err := attachments(ctx, model.repo, text)
 		if err != nil {
 			// Файл стал негодным, пока сообщение ждало: слова пользователя важнее вложения.
 			notices = append(notices, err.Error())
 		}
-		blocks = append(blocks, files...)
+		for _, im := range att.images {
+			ref := ImageRef{Name: im.name, MediaType: im.mediaType}
+			if ref.ID, err = s.opts.Store.PutImage(ctx, id, im.mediaType, im.data); err != nil {
+				return nil, nil, err
+			}
+			out = append(out, imageBlock(ref))
+		}
+		blocks := att.files
 		if model.catalog != nil {
 			explicit := explicitSkill(model.catalog, text)
 			catalog := *model.catalog
@@ -139,9 +168,8 @@ func (s *Service) compose(ctx context.Context, id string, model turnModel, texts
 			}
 			notices = append(notices, res.Warnings...)
 		}
-		out := make([]map[string]string, len(blocks))
-		for i, b := range blocks {
-			out[i] = map[string]string{"type": "text", "text": b}
+		for _, b := range blocks {
+			out = append(out, textContentBlock(b))
 		}
 		msgs = append(msgs, mustJSON(out))
 	}

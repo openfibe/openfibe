@@ -294,3 +294,22 @@ func TestHugeBodyRefused(t *testing.T) {
 		t.Fatalf("huge body: status %d, want 413", resp.StatusCode)
 	}
 }
+
+// chat-images: картинка результата идёт частью image после текста.
+func TestToolCallImage(t *testing.T) {
+	s := start(t, func(ctx context.Context, c Call) Result {
+		return Result{Content: "shot.png: image/png", Image: &Image{MediaType: "image/png", Data: []byte("PNGDATA")}}
+	})
+	_, out := post(t, s, s.Token, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_file","arguments":{}}}`)
+	content := out["result"].(map[string]any)["content"].([]any)
+	if len(content) != 2 {
+		t.Fatalf("content %v", content)
+	}
+	text, img := content[0].(map[string]any), content[1].(map[string]any)
+	if text["type"] != "text" || text["text"] != "shot.png: image/png" {
+		t.Fatalf("text %v", text)
+	}
+	if img["type"] != "image" || img["mimeType"] != "image/png" || img["data"] != "UE5HREFUQQ==" {
+		t.Fatalf("image %v", img)
+	}
+}

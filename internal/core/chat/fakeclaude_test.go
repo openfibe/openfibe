@@ -267,7 +267,10 @@ func (m *fakeMCP) call(c fakeCall) (string, bool, error) {
 	}
 	var out struct {
 		Content []struct {
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			MimeType string `json:"mimeType"`
+			Data     string `json:"data"`
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	}
@@ -276,6 +279,10 @@ func (m *fakeMCP) call(c fakeCall) (string, bool, error) {
 	}
 	var texts []string
 	for _, c := range out.Content {
+		if c.Type == "image" { // chat-images: картинка — отметкой с типом и данными
+			texts = append(texts, fmt.Sprintf("[image %s %s]", c.MimeType, c.Data))
+			continue
+		}
 		texts = append(texts, c.Text)
 	}
 	return strings.Join(texts, "\n"), out.IsError, nil

@@ -235,6 +235,11 @@ export interface Profile {
      * Format — формат API профиля kind api; у прочих видов не задаётся.
      */
     "format"?: string;
+
+    /**
+     * Images — принимает ли модель картинки на вход (chat-images); nil — по виду профиля и стенду.
+     */
+    "images"?: boolean | null;
     "context_window"?: number;
     "optimal_jobs"?: number;
     "timeout_min"?: number;
