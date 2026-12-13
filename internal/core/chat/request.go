@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 )
 
@@ -27,11 +28,19 @@ const planPrompt = `
 
 The dialogue is in the Plan mode: you can only read, search and ask. Do not try to change files or run other commands. Finish with a plan the user can approve.`
 
+// paidReadingPrompt — платному оркестратору: чтение отдавать бесплатным субагентам (6.5).
+const paidReadingPrompt = `
+
+Reading costs: your own reading is paid, while the explore subagents run on a free local model and send back only their answers. When you need more than a couple of files or commands to learn something — getting to know the project, finding where something lives, reading several files — give it to explore and work from its answers. Read a file yourself when you are about to edit it or need its exact text.`
+
 // systemPrompt — промпт режима, каталог скиллов и правила репозитория.
 func systemPrompt(m turnModel) string {
 	out := basePrompt
 	if m.mode == ModePlan {
 		out += planPrompt
+	}
+	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
+		out += paidReadingPrompt
 	}
 	if len(m.skills) > 0 {
 		out += native.SkillCatalogSection(m.skills)

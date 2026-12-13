@@ -25,8 +25,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
 	"github.com/openfibe/openfibe/internal/core/native"
-	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/proc"
 )
 
 // claudeCallTimeout — срок одного вызова инструмента: вопрос ждёт человека внутри
