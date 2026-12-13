@@ -1,9 +1,9 @@
 ## 1. Признак картинок (`config`, `stand`)
 
-- [ ] 1.1 Тесты `config`: сценарии «Явный запрет», «Неверное значение» (ошибка называет профиль и `images`)
-- [ ] 1.2 `config.Profile.Images *bool`, ошибка разбора с именем профиля
-- [ ] 1.3 Тесты `stand`: `Probe` заполняет `Images` по `data[0].architecture.input_modalities` («Стенд сообщает картинки», «Стенд без картинок», «Стенд не сообщает»)
-- [ ] 1.4 `stand.ProbeResult.Images`
+- [x] 1.1 Тесты `config`: сценарии «Явный запрет», «Неверное значение» (ошибка называет профиль и `images`)
+- [x] 1.2 `config.Profile.Images *bool`, ошибка разбора с именем профиля
+- [x] 1.3 Тесты `stand`: `Probe` заполняет `Images` по `data[0].architecture.input_modalities` («Стенд сообщает картинки», «Стенд без картинок», «Стенд не сообщает»)
+- [x] 1.4 `stand.ProbeResult.Images`
 
 ## 2. Инструменты (`native/tools`, `mcpserve`)
 
