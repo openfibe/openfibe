@@ -33,6 +33,16 @@ func imgPNG(t *testing.T, n int) []byte {
 	return b.Bytes()
 }
 
+// imgSized — серый PNG заданного размера.
+func imgSized(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
 func imgJPEG(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -192,6 +202,8 @@ func TestImageRefused(t *testing.T) {
 	}{
 		{"bmp", "local", []chat.ImageInput{bmp}, []string{"a.bmp", "PNG, JPEG, GIF and WebP"}},
 		{"много", "local", many, []string{"10"}},
+		{"большая", "local", []chat.ImageInput{{Name: "big.png", Data: append(imgPNG(t, 1), make([]byte, 4<<20)...)}}, []string{"big.png", "3.75 MB"}},
+		{"широкая", "local", []chat.ImageInput{{Name: "wide.png", Data: imgSized(t, 8001, 2)}}, []string{"wide.png", "8001x2", "8000"}},
 		{"поле images", "blind", []chat.ImageInput{{Name: "a.png", Data: imgPNG(t, 1)}}, []string{"blind", "images"}},
 	}
 	for _, c := range cases {
@@ -346,6 +358,24 @@ func TestImageRequestLimit(t *testing.T) {
 		if !strings.Contains(m, fmt.Sprintf("i%d.png", i)) || !strings.Contains(m, "last 20") {
 			t.Errorf("mark %d: %q", i, m)
 		}
+	}
+}
+
+// «Предел объёма картинок»: в запрос идут последние картинки до 20 МБ, ранние — отметкой.
+func TestImageRequestBytes(t *testing.T) {
+	st := chtNewStand(t, chtOK)
+	e := imgEnv(t, st)
+	id := e.create()
+	// Заголовок PNG и хвост: 3,5 МБ каждая, шесть — больше 20 МБ.
+	var ims []chat.ImageInput
+	for i := range 6 {
+		ims = append(ims, chat.ImageInput{Name: fmt.Sprintf("b%d.png", i), Data: append(imgPNG(t, i), make([]byte, 3500<<10)...)})
+	}
+	e.must(imgSend(e, id, "many", ims...))
+	e.ended(id, 1)
+	images, marks := imgCount(t, st.all()[0])
+	if len(images) != 5 || len(marks) != 1 || !strings.Contains(marks[0], "b0.png") || !strings.Contains(marks[0], "20 MB") {
+		t.Fatalf("images %d marks %q", len(images), marks)
 	}
 }
 

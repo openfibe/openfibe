@@ -14,6 +14,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/stand"
 )
 
@@ -24,6 +25,9 @@ const (
 	maxMessageImages = 10   // картинок в одном сообщении
 	maxImageSide     = 1568 // сторона, до которой окно уменьшает картинку
 	maxRequestImages = 20   // картинок данными в одном запросе
+	// maxRequestImageBytes — байт картинок в одном запросе: в base64 это ≈27 МБ,
+	// ниже предела запроса API Anthropic (32 МБ) с запасом на текст.
+	maxRequestImageBytes = 20 << 20
 	// imageWeight — сколько байт истории считается за картинку при оценке размера
 	// запроса: ≈1600 токенов картинки в 1568 точек при 4 байтах на токен.
 	imageWeight = 6400
@@ -83,6 +87,9 @@ func checkImage(name string, data []byte) (string, error) {
 	if len(data) > tools.MaxImageBytes {
 		return "", fmt.Errorf("image %q is larger than 3.75 MB (%d bytes)", name, len(data))
 	}
+	if err := tools.CheckImageSide(name, data); err != nil {
+		return "", err
+	}
 	return mt, nil
 }
 
@@ -118,6 +125,10 @@ func (s *Service) checkModelImages(ctx context.Context, x history.Session) error
 	if err != nil {
 		return err
 	}
+	// Признак картинок спрашивается у стенда — адрес из чужого конфига не годится.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return err
+	}
 	p, ok := cfg.Profiles[x.Model]
 	if !ok {
 		return nil // ход сам скажет, что профиля нет
@@ -143,7 +154,7 @@ func (r *turnRun) withImages(msgs []native.Message) ([]native.Message, error) {
 	if !slices.ContainsFunc(msgs, func(m native.Message) bool { return bytes.Contains(m.Content, []byte(`"image"`)) }) {
 		return msgs, nil
 	}
-	x := imageExpander{ctx: context.Background(), store: r.s.opts.Store, session: r.d.id, show: r.imagesShown(), left: maxRequestImages}
+	x := imageExpander{ctx: context.Background(), store: r.s.opts.Store, session: r.d.id, show: r.imagesShown(), left: maxRequestImages, bytes: maxRequestImageBytes}
 	out := slices.Clone(msgs)
 	for i := len(out) - 1; i >= 0; i-- {
 		if !bytes.Contains(out[i].Content, []byte(`"image"`)) {
@@ -164,7 +175,8 @@ type imageExpander struct {
 	store   *history.Store
 	session string
 	show    bool
-	left    int
+	left    int // сколько ещё картинок войдёт
+	bytes   int // сколько ещё байт картинок войдёт
 }
 
 // blocks заменяет ссылки в массиве блоков, включая содержимое tool_result.
@@ -227,7 +239,12 @@ func (x *imageExpander) one(b json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data) > x.bytes {
+		x.bytes = 0 // более ранние картинки тоже не войдут
+		return mark(fmt.Sprintf("only the last %d MB of images are sent", maxRequestImageBytes>>20)), nil
+	}
 	x.left--
+	x.bytes -= len(data)
 	return mustJSON(map[string]any{"type": "image", "source": map[string]string{
 		"type": "base64", "media_type": mt, "data": base64.StdEncoding.EncodeToString(data)}}), nil
 }

@@ -631,6 +631,9 @@ func (s *Set) readImage(path, mediaType string, data []byte) Result {
 	if len(data) > MaxImageBytes {
 		return errRes(fmt.Errorf("image %q is larger than 3.75 MB (%d bytes)", path, len(data)))
 	}
+	if err := CheckImageSide(path, data); err != nil {
+		return errRes(err)
+	}
 	return Result{Content: fmt.Sprintf("%s: %s, %d bytes", path, mediaType, len(data)), Image: &Image{MediaType: mediaType, Data: data}}
 }
 

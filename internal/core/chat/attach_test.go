@@ -265,9 +265,10 @@ func TestChatUntrustedRepository(t *testing.T) {
 	before := len(st.requests) + st.asked
 	st.mu.Unlock()
 	for name, err := range map[string]error{
-		"Send":    e.svc.Send(ctx, id, "ещё"),
-		"Compact": e.svc.Compact(ctx, id),
-		"Answer":  e.svc.Answer(ctx, waiting, card.ID, []chat.Answer{{Text: "так"}}),
+		"Send":       e.svc.Send(ctx, id, "ещё"),
+		"Send image": e.svc.Send(ctx, id, "ещё", chat.ImageInput{Name: "a.png", Data: imgPNG(t, 1)}),
+		"Compact":    e.svc.Compact(ctx, id),
+		"Answer":     e.svc.Answer(ctx, waiting, card.ID, []chat.Answer{{Text: "так"}}),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "base_url") || !strings.Contains(err.Error(), "~/.config/fibe") {
 			t.Errorf("%s: %v", name, err)

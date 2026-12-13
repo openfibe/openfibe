@@ -39,7 +39,7 @@
 - `chat.(*Service).acceptsImages(ctx, p) (bool, error)` решает так:
   - задано поле профиля — оно;
   - `isClaude` → `true`;
-  - `local_stand` — по пробе, `nil` или ошибка пробы → `true`; ответ кэшируется по `base_url + model`;
+  - `local_stand` — по пробе, `nil` или ошибка пробы → `true`; проба одна на ход (таймаут клиента стенда 5 с) и одна на отправку с картинкой;
   - `api` → `true`.
 
   Недоступность стенда сообщит сам ход (proposal, решение 13).
@@ -79,9 +79,9 @@
 
 ### 5. Запрос
 - `size` считает блок картинки за 6400 байт (≈1600 токенов при обычных 4 байтах на токен). Оценка сжатия видит картинки.
-- `(*turnRun).withImages(msgs []native.Message, show bool) ([]native.Message, error)` — единственная точка, где ссылки становятся данными. Её зовут перед каждой отправкой: обычный запрос в `ask`, пересказ в `summarize` (`show=false`) и Claude.
+- `(*turnRun).withImages(msgs []native.Message) ([]native.Message, error)` — единственная точка, где ссылки становятся данными. Её зовут перед каждой отправкой модели в `ask` и для ввода `stream-json` Claude. Видит ли модель картинки — `imagesShown()`, один раз за ход. Предел — 20 картинок и 20 МБ данных от конца запроса.
   - Обход идёт с конца. Пока `show` и модель принимает картинки, первые 20 ссылок с конца заменяются блоком `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}`.
-  - Остальные ссылки заменяются блоком `text` `[image <name>: not shown — <причина>]`. Причины: `the model does not accept images`, `only the last 20 images are sent`, `images are not sent for summaries`.
+  - Остальные ссылки заменяются блоком `text` `[image <name>: not shown — <причина>]`. Причины: `the model does not accept images`, `only the last 20 images are sent`, `only the last 20 MB of images are sent`, `the image is no longer stored`. Пересказ (сжатие, новая сессия Claude) данных не получает: `transcript` пишет `[image <name>]`.
   - Блок внутри `tool_result` заменяется там же.
 - Формат `anthropic` отправляет результат как есть.
 - `toOpenAI` для формата `openai`:

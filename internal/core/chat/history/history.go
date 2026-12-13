@@ -511,10 +511,16 @@ func (s *Store) ForkSession(ctx context.Context, from string, before int64, in S
 			WHERE session_id = ? AND number IN (SELECT turn `+kept+`)`, in.ID, from, from, before); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO messages
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages
 			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
 			SELECT ?, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at `+kept+` ORDER BY id`,
-			in.ID, from, before)
+			in.ID, from, before); err != nil {
+			return err
+		}
+		// Картинки ссылками из сообщений: данные копируются, чтобы ответвление
+		// пережило удаление исходного диалога.
+		_, err := tx.ExecContext(ctx, `INSERT INTO images (session_id, id, media_type, data)
+			SELECT ?, id, media_type, data FROM images WHERE session_id = ?`, in.ID, from)
 		return err
 	})
 	if err != nil {

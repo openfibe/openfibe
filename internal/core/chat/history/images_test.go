@@ -72,3 +72,26 @@ func TestImagesMigrateFromV6(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Ответвление диалога несёт его картинки и переживает удаление исходного.
+func TestImagesForked(t *testing.T) {
+	ctx := context.Background()
+	s := hstOpen(t, filepath.Join(t.TempDir(), "sessions.db"))
+	x := hstSession(t, s, history.Session{Title: "img"})
+	data := []byte("\x89PNG fake")
+	id, err := s.PutImage(ctx, x.ID, "image/png", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.ForkSession(ctx, x.ID, 1<<40, history.Session{Repo: x.Repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSession(ctx, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	mt, got, err := s.Image(ctx, f.ID, id)
+	if err != nil || mt != "image/png" || !bytes.Equal(got, data) {
+		t.Fatalf("forked image %s %q %v", mt, got, err)
+	}
+}

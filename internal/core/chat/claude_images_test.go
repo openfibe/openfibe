@@ -63,6 +63,26 @@ func TestClaudeImageInput(t *testing.T) {
 	}
 }
 
+// Картинка в продолженной сессии Claude уходит вводом stream-json с --resume.
+func TestClaudeImageResumed(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "hi"}}, {{Text: "red"}}}}, nil)
+	c.send(c.id, "hello")
+	c.ended(c.id, 1)
+	data := imgPNG(t, 4)
+	c.must(imgSend(c.chtEnv, c.id, "and this?", chat.ImageInput{Name: "shot.png", Data: data}))
+	if turn := c.ended(c.id, 2); turn.State != history.TurnDone {
+		t.Fatalf("turn %s: %s", turn.State, turn.Reason)
+	}
+	run := c.runs()[1]
+	if _, ok := argOf(run.Args, "--resume"); !ok {
+		t.Fatalf("not resumed: %q", run.Args)
+	}
+	texts, images := clImageInput(t, run.Stdin)
+	if len(images) != 1 || images[0].Source.Data != base64.StdEncoding.EncodeToString(data) || strings.Join(texts, " ") != "and this?" {
+		t.Fatalf("texts %q images %d", texts, len(images))
+	}
+}
+
 func TestClaudeImageRetold(t *testing.T) {
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "ok"}}}}, nil)
 	ctx := context.Background()
@@ -95,6 +115,17 @@ func TestClaudeImageReadFile(t *testing.T) {
 	res, ok := c.result("toolu_1")
 	if !ok || !strings.Contains(res.Result, "[image image/png "+base64.StdEncoding.EncodeToString(data)+"]") || !strings.Contains(res.Result, "shot.png") {
 		t.Fatalf("result %+v", res)
+	}
+	// В историю результат пишется ссылкой, без данных.
+	var stored bool
+	for _, m := range c.open(c.id).Messages {
+		if strings.Contains(string(m.Content), `"tool_use_id":"toolu_1"`) {
+			stored = strings.Contains(string(m.Content), `"type":"image"`) && strings.Contains(string(m.Content), `"name":"shot.png"`) &&
+				!strings.Contains(string(m.Content), base64.StdEncoding.EncodeToString(data))
+		}
+	}
+	if !stored {
+		t.Fatalf("tool result is not stored as a reference: %+v", c.open(c.id).Messages)
 	}
 	// Модель Claude без картинок получает текст без данных.
 	no := false
