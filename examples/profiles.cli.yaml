@@ -4,7 +4,10 @@
 # with your own.
 default_local: basalt
 default_paid: claude-sonnet
-gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
+# The gate comes from the project's toolchain (detected from go.mod, package.json,
+# pyproject.toml, Cargo.toml...). gate_cmd overrides it for every project that reads this
+# file, so set it here only if all your projects use the same check.
+# gate_cmd: "go build ./... && go vet ./... && go test -count=1 ./..."
 # Gate time limit for runs and for fibe doctor, in minutes; the --gate-timeout flag takes
 # precedence, the default is 5.
 gate_timeout_min: 10
@@ -40,6 +43,18 @@ keep_probes: true
 #     paid: claude-sonnet    # e.g. a stronger model: planner, judge, probes, paid candidate
 #     candidates: 3
 #     max_paid_calls: 8
+
+# The project's toolchain: set it in <repository>/.fibe/profiles.yaml when the project root
+# has no manifest of a known toolchain or has several (see README, "Toolchains").
+# toolchain:
+#   name: node               # go | node | python | rust | custom
+#   check: "npm test"        # every field below overrides the built-in default
+#   tests: ["**/*.test.*"]
+#   setup: "npm ci --no-audit --no-fund"
+#   deps: [node_modules]     # must be in .gitignore
+#   commands: ["npm test", "npm run", "npx"]
+#   env: [npm_config_offline=true]
+#   test_hint: "Use vitest."
 
 profiles:
   basalt:

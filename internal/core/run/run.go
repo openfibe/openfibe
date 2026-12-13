@@ -30,6 +30,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/store"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 	"github.com/openfibe/openfibe/internal/core/testauthor"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // DefaultGateTimeout — срок гейта, если он не задан ни флагом, ни gate_timeout_min.
@@ -82,9 +83,14 @@ type RunSpec struct {
 	RepoRoot   string
 	TaskPrompt string
 	// Class — класс задачи из store.Classes; пусто — класс не указан.
-	Class       string
-	BaseRef     string
-	GateCmd     string
+	Class   string
+	BaseRef string
+	GateCmd string
+	// Pkgs — пакеты Go для гейта по умолчанию (--pkgs); только у набора go.
+	Pkgs string
+	// Toolchain — набор инструментов проекта; nil — RunTask определяет его
+	// по конфигу и манифестам (swarm-any-language).
+	Toolchain   *toolchain.Toolchain
 	GateMode    gate.Mode
 	FrozenTests []string
 	Slider      Slider
@@ -147,9 +153,13 @@ type RunReport struct {
 	MaxPaidCalls  int       `json:"max_paid_calls"`
 	// Mode — действующие параметры режима (spec run-modes «Действующие
 	// параметры видны в результатах»); в отчётах до add-gui поля нет.
-	Mode           *config.Mode       `json:"mode,omitempty"`
-	GateMode       gate.Mode          `json:"gate_mode"`
-	GateCmd        string             `json:"gate_cmd"`
+	Mode     *config.Mode `json:"mode,omitempty"`
+	GateMode gate.Mode    `json:"gate_mode"`
+	GateCmd  string       `json:"gate_cmd"`
+	// Toolchain — набор инструментов прогона («node (manifest package.json)»);
+	// SetupSec — время его подготовки (swarm-any-language).
+	Toolchain      string             `json:"toolchain,omitempty"`
+	SetupSec       float64            `json:"setup_sec,omitempty"`
 	GateTimeoutSec float64            `json:"gate_timeout_sec"`
 	Stand          *stand.ProbeResult `json:"stand,omitempty"`
 	// Sandbox — среда исполнения прогона (design add-sandbox §6): без песочницы
@@ -276,12 +286,6 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	if spec.GateMode == "" {
 		spec.GateMode = gate.ModeRedGreen
 	}
-	if spec.GateCmd == "" && spec.Config != nil {
-		spec.GateCmd = spec.Config.GateCmd
-	}
-	if spec.GateCmd == "" {
-		spec.GateCmd = "go build ./... && go vet ./... && go test -count=1 ./..."
-	}
 	// Число кандидатов, потолок и зонды — из режима (add-gui, design §9);
 	// флаги -n и --probes сильнее режима.
 	mode, err := spec.Config.Mode(string(spec.Slider))
@@ -320,6 +324,11 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	// Подготовка скиллов — после нормализации и до любых действий: при ошибке
 	// (в том числе неизвестное имя --skill) прогон не начинается вовсе.
 	if err := prepareSkills(ctx, &spec); err != nil {
+		return nil, fmt.Errorf("fibe run: %w", err)
+	}
+	// Набор инструментов и гейт по умолчанию — после проверки скиллов, до
+	// рабочих копий и расхода токенов (спека project-toolchain «Рой доступен по набору»).
+	if err := resolveToolchain(ctx, &spec); err != nil {
 		return nil, fmt.Errorf("fibe run: %w", err)
 	}
 
@@ -394,6 +403,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	repo := gitx.NewRepo(spec.RepoRoot)
+	tc := spec.Toolchain
+	repo.IsTest = tc.IsTest
 	baseSHA, frozenSHA, err := repo.PrepareFrozenBase(ctx, spec.TaskID, spec.BaseRef, spec.FrozenTests)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -415,22 +426,54 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if err != nil {
 		return nil, fmt.Errorf("create preflight worktree: %w", err)
 	}
-	manifest, mErr := gate.BuildManifest(preWS.Path, spec.FrozenTests)
+	manifest, mErr := gate.BuildManifestFor(preWS.Path, spec.FrozenTests, tc.IsTest, tc.Deps)
 	if mErr != nil {
 		_ = preWS.Cleanup(context.Background())
 		return nil, fmt.Errorf("build SHA-256 manifest: %w", mErr)
+	}
+	// Подготовка набора — один раз в копии базы (design swarm-any-language §3):
+	// копия живёт до конца прогона, из неё клонируются зависимости.
+	if len(tc.Deps) > 0 {
+		if err := checkDepsIgnored(ctx, preWS.Path, tc.Deps); err != nil {
+			_ = preWS.Cleanup(context.Background())
+			return nil, err
+		}
+	}
+	var setupDur time.Duration
+	if tc.Setup != "" {
+		d, sErr := runSetup(ctx, spec.Sandbox, preWS.Path, tc.Setup, spec.GateTimeout)
+		setupDur = d
+		if sErr != nil {
+			_ = preWS.Cleanup(context.Background())
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("run interrupted: %w", ctxErr)
+			}
+			return nil, sErr
+		}
+	}
+	keepBase := len(tc.Deps) > 0
+	if keepBase {
+		basePath := preWS.Path
+		repo.PrepareDeps = func(ctx context.Context, dir string) error {
+			return cloneDeps(ctx, basePath, dir, tc.Deps)
+		}
+		defer func() { _ = preWS.Cleanup(context.Background()) }()
 	}
 	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
 	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
 	needTestAuthor := false
 	if _, pErr := gate.PreflightIn(ctx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout); pErr != nil {
-		_ = preWS.Cleanup(context.Background())
+		if !keepBase {
+			_ = preWS.Cleanup(context.Background())
+		}
 		if !errors.Is(pErr, gate.ErrBaseGreen) || len(spec.FrozenTests) != 0 {
 			return nil, fmt.Errorf("preflight gate check: %w", pErr)
 		}
 		needTestAuthor = true
 	}
-	_ = preWS.Cleanup(context.Background())
+	if !keepBase {
+		_ = preWS.Cleanup(context.Background())
+	}
 
 	if err := interruptCheck(ctx); err != nil {
 		return nil, err
@@ -448,6 +491,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		GateMode:       spec.GateMode,
 		GateCmd:        spec.GateCmd,
 		GateTimeoutSec: spec.GateTimeout.Seconds(),
+		Toolchain:      tc.Describe(),
+		SetupSec:       setupDur.Seconds(),
 		Stand:          probeRes,
 		LocalExecutor:  localExecutorOf(localProf),
 		Skills:         spec.appliedSkills,
@@ -504,6 +549,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				AgentTimeout: spec.AgentTimeout,
 				Sandbox:      spec.Sandbox,
 				OnProgress:   attemptProgress(em, i+1),
+				Toolchain:    tc,
 			})
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
@@ -560,7 +606,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.WallSeconds = time.Since(t0).Seconds()
 			return report, saveJoin(saveArtifacts, report, wrapped)
 		}
-		newManifest, bErr := gate.BuildManifest(mWS.Path, nil)
+		newManifest, bErr := gate.BuildManifestFor(mWS.Path, nil, tc.IsTest, tc.Deps)
 		_ = mWS.Cleanup(context.Background())
 		if bErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -598,6 +644,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 		Skills:           spec.skillCatalog,
 		Sandbox:          spec.Sandbox,
+		Toolchain:        tc,
 		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 		OnProgress:       em.progress(RoleCandidate),
@@ -649,7 +696,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			for _, g := range groups {
 				greenList = append(greenList, g.Representative)
 			}
-			if selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList) && report.PaidCalls < spec.MaxPaidCalls {
+			runProbes := selector.ShouldRunProbes(string(spec.Slider), spec.ForceProbes, greenList)
+			if runProbes && !tc.Probes {
+				// Зонды пишутся и запускаются только как тесты Go (swarm-any-language,
+				// решение 5): выбор идёт без матрицы, платный вызов не тратится.
+				report.ProbesUnavailable = ProbesOnlyGo
+				runProbes = false
+			}
+			if runProbes && report.PaidCalls < spec.MaxPaidCalls {
 				em.start(StageProbes)
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
 					TaskID:       spec.TaskID,
@@ -975,7 +1029,19 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		localName = m.Local
 	}
 	native := cfg != nil && cfg.Profiles[localName].Executor == config.ExecutorNative
-	for _, bin := range []string{"git", "go", "claude"} {
+	// Набор инструментов проекта (swarm-any-language): программа набора вместо
+	// обязательного go; без каталога репозитория (или вне git) — прежняя проверка go.
+	var tc *toolchain.Toolchain
+	var tcErr error
+	if opts.RepoRoot != "" && insideWorkTree(ctx, opts.RepoRoot) {
+		t, err := toolchain.Resolve(ctx, opts.RepoRoot, cfg)
+		if err == nil {
+			tc = &t
+		} else {
+			tcErr = err
+		}
+	}
+	for _, bin := range []string{"git", toolchainProgram(tc), "claude"} {
 		path, err := exec.LookPath(bin)
 		switch {
 		case err == nil:
@@ -987,6 +1053,12 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		default:
 			add("cli:"+bin, false, "not found in PATH")
 		}
+	}
+
+	if tc != nil {
+		add("toolchain", true, tc.Describe())
+	} else if tcErr != nil {
+		add("toolchain", false, tcErr.Error())
 	}
 
 	if cfg != nil && localName != "" {
@@ -1507,4 +1579,11 @@ func saveArtifacts(rep *RunReport) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// insideWorkTree — каталог внутри рабочей копии git: fibe doctor вне
+// репозитория не проверяет набор проекта (решение 12 swarm-any-language).
+func insideWorkTree(ctx context.Context, dir string) bool {
+	res, err := gitx.Run(ctx, dir, nil, nil, "rev-parse", "--is-inside-work-tree")
+	return err == nil && res.ExitCode == 0 && strings.TrimSpace(string(res.Stdout)) == "true"
 }

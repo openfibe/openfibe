@@ -46,6 +46,7 @@ var xlTranslated = []string{
 	"internal/core/store",
 	"internal/core/swarm",
 	"internal/core/testauthor",
+	"internal/core/toolchain",
 	"internal/testgo",
 }
 

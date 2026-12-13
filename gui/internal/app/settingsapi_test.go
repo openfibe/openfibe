@@ -403,6 +403,15 @@ func TestSettingsReachFibeDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := relGitRepo(t)
+	// Без манифеста fibe do остановится до планировщика (swarm-any-language).
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "go.mod"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "go.mod"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
 	fibeDo := func() string {
 		t.Helper()
 		_ = os.Remove(calls)

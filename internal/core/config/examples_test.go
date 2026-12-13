@@ -97,3 +97,41 @@ func TestExamplesModesBlock(t *testing.T) {
 		}
 	}
 }
+
+// Закомментированный ключ toolchain примеров, раскрытый, проходит проверку
+// загрузчика (swarm-any-language 6.2).
+func TestExamplesToolchainBlock(t *testing.T) {
+	for _, file := range []string{"profiles.cli.yaml", "profiles.native.yaml"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "examples", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		in := false
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == "# toolchain:" {
+				in = true
+			}
+			if in && !strings.HasPrefix(line, "#") {
+				in = false
+			}
+			if in {
+				line = strings.TrimPrefix(line, "# ")
+			}
+			out = append(out, line)
+		}
+		text := strings.Join(out, "\n")
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "profiles.yaml"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir, "")
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		tc := cfg.Toolchain
+		if tc == nil || tc.Name != "node" || tc.Check != "npm test" || len(tc.Deps) != 1 || len(tc.Commands) != 3 || tc.TestHint == "" {
+			t.Errorf("%s: toolchain = %+v", file, tc)
+		}
+	}
+}

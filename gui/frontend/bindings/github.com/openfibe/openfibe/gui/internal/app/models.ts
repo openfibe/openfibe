@@ -129,4 +129,11 @@ export interface Settings {
      * Uses — профиль → где его называют собранный конфиг и его слой (пусто — нигде).
      */
     "Uses": { [_ in string]?: string[] | null } | null;
+
+    /**
+     * Toolchain — набор инструментов проекта («node (manifest package.json)»);
+     * ToolchainError — почему набора нет. Оба пусты без проекта (swarm-any-language).
+     */
+    "Toolchain": string;
+    "ToolchainError": string;
 }

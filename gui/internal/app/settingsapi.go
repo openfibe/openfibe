@@ -17,6 +17,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // SettingsAPI — экран настроек (привязка Wails): общий конфиг fibe, конфиг
@@ -38,6 +39,10 @@ type Settings struct {
 	AppError string // app.yaml не разбирается
 	// Uses — профиль → где его называют собранный конфиг и его слой (пусто — нигде).
 	Uses map[string][]string
+	// Toolchain — набор инструментов проекта («node (manifest package.json)»);
+	// ToolchainError — почему набора нет. Оба пусты без проекта (swarm-any-language).
+	Toolchain      string
+	ToolchainError string
 }
 
 // NewSettingsAPI — привязка для окна и функция, задающая каталог конфига fibe и ядро.
@@ -57,6 +62,13 @@ func (a *SettingsAPI) Load(repo string) Settings {
 	if cfg := s.Config.Effective; cfg != nil {
 		for name := range cfg.Profiles {
 			s.Uses[name] = s.Config.Uses(name)
+		}
+	}
+	if repo != "" {
+		if tc, err := toolchain.Resolve(context.Background(), repo, s.Config.Effective); err != nil {
+			s.ToolchainError = err.Error()
+		} else {
+			s.Toolchain = tc.Describe()
 		}
 	}
 	return s

@@ -15,6 +15,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 // Mode ограничивает набор инструментов запускаемого агента.
@@ -55,6 +56,9 @@ type ExecRequest struct {
 	// OnProgress получает ход агента (add-gui, design §5.1); nil — никому не нужен.
 	// Зовёт только NativeExecutor, из своей горутины.
 	OnProgress func(AgentProgress)
+	// Toolchain — набор инструментов проекта: команды и окружение terminal
+	// встроенного исполнителя (swarm-any-language); nil — набор go.
+	Toolchain *toolchain.Toolchain
 }
 
 // AgentProgress — шаг агента: начало инструмента или, при пустом Tool, ответ модели.

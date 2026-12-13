@@ -24,6 +24,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
 const (
@@ -72,6 +73,10 @@ type Options struct {
 	// readonly (path пуст); у команды с согласия — после согласия (add-gui, design §7.2).
 	// Не позвав do, Change отменяет действие. nil — без обёртки.
 	Change func(ctx context.Context, path string, do func() Result) Result
+	// Toolchain — набор инструментов проекта (swarm-any-language): в режимах
+	// записи его commands дополняют список, а go и gofmt остаются только у go;
+	// env набора добавляется к его командам. nil — набор go.
+	Toolchain *toolchain.Toolchain
 }
 
 // ApprovalRequest — команда, ждущая решения человека.
@@ -98,6 +103,11 @@ type Set struct {
 	terminalTimeout time.Duration
 	maxOutput       int
 	allow           []string
+	// toolCmds и toolEnv — команды набора инструментов и их окружение.
+	toolCmds []string
+	toolEnv  []string
+	// termDesc — описание terminal по набору; "" — описание go.
+	termDesc string
 	// sandboxEnv — среда terminal; имя не sandbox, чтобы не затенять пакет в методах.
 	sandboxEnv sandbox.Env
 	approve    func(ctx context.Context, req ApprovalRequest) (Decision, error)
@@ -136,6 +146,27 @@ func New(opts Options) (*Set, error) {
 		return nil, errors.New("tools: command approval is not supported together with a sandbox")
 	}
 	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, onChange: opts.Change, created: map[string]bool{}}
+	if tc := opts.Toolchain; tc != nil && tc.Name != "go" && len(opts.Allow) == 0 && opts.Mode != executor.ModeReadOnly {
+		s.allow, s.toolCmds, s.toolEnv = toolchainAllow(writeModeWhitelist, tc.Commands), slices.Clone(tc.Commands), slices.Clone(tc.Env)
+		s.termDesc = toolchainTerminalDescription(tc.Commands)
+	} else if tc != nil && tc.Name == "go" && len(opts.Allow) == 0 && opts.Mode != executor.ModeReadOnly {
+		// Явный набор go: свои команды сверх go и gofmt и env к ним;
+		// у встроенного набора ничего не меняется.
+		var extra []string
+		for _, c := range tc.Commands {
+			if f := strings.Fields(c)[0]; f != "go" && f != "gofmt" {
+				extra = append(extra, c)
+			}
+		}
+		if len(extra) > 0 {
+			s.allow = append(slices.Clone(writeModeWhitelist), extra...)
+			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "`."
+		}
+		// env — только своим командам: у go он мог бы перекрыть офлайн-окружение.
+		if len(tc.Env) > 0 && len(extra) > 0 {
+			s.toolCmds, s.toolEnv = extra, slices.Clone(tc.Env)
+		}
+	}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -234,6 +265,9 @@ func (s *Set) Specs() []Spec {
 			continue
 		}
 		spec := Spec{Name: name, Description: descriptions[name], InputSchema: schemas[name]}
+		if name == "terminal" && s.termDesc != "" {
+			spec.Description = s.termDesc
+		}
 		if name == "terminal" && s.asks() {
 			spec.Description, spec.InputSchema = approveDescription, approveSchema
 		}
@@ -870,6 +904,30 @@ var modeWhitelist = map[executor.Mode][]string{
 	executor.ModeReadOnly:  {"ls", "cat", "git diff", "git status"},
 }
 
+// toolchainAllow — список режима записи у набора не go: без go и gofmt, плюс
+// команды набора (спека native-executor «Команды набора инструментов»).
+func toolchainAllow(base, cmds []string) []string {
+	out := make([]string, 0, len(base)+len(cmds))
+	for _, e := range base {
+		if first := strings.Fields(e)[0]; first == "go" || first == "gofmt" {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, cmds...)
+}
+
+// toolchainTerminalDescription — описание terminal у набора не go: команды
+// набора вместо строки о go.
+func toolchainTerminalDescription(cmds []string) string {
+	quoted := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		quoted = append(quoted, "`"+c+"`")
+	}
+	return "Run one command in the working copy root with a time limit; the command runs without a shell: quotes, `$` and `*` patterns are not supported, composition (;, &&, |, >) is forbidden, commands come from an allow list; paths in arguments must stay inside the working copy, secret files are unavailable; " +
+		"the project commands are " + strings.Join(quoted, ", ") + ", the package manager works without network access, installing packages is unavailable; `rm` deletes only files you created with write_file."
+}
+
 // AllowList возвращает копию белого списка terminal для режима.
 func AllowList(mode executor.Mode) []string { return slices.Clone(modeWhitelist[mode]) }
 
@@ -1118,6 +1176,11 @@ func (s *Set) runListed(ctx context.Context, words []string) Result {
 		// Сеть у go выключена: добавленное в конец перекрывает окружение процесса.
 		env = append(env, goOfflineEnv...)
 		env = append(env, "GOWORK="+goWork(s.root))
+		// Менеджер пакетов набора без сети (спека native-executor «Менеджер
+		// пакетов у кандидата без сети»).
+		if commandAllowed(words, s.toolCmds) {
+			env = append(env, s.toolEnv...)
+		}
 		// В песочнице на машине остаётся только git (design own-git-config §2):
 		// его окружение защищается настройками, а у подкоманд кроме status
 		// отключаются внешний дифф и textconv.

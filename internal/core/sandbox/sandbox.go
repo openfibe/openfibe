@@ -150,6 +150,22 @@ type Container struct {
 	gid              int
 	exec             func(ctx context.Context, name string, args ...string) (proc.Result, error)
 	removeQuarantine func(holder string) error
+	// network — контейнер подготовки набора инструментов: без --network none
+	// (swarm-any-language, спека sandbox «Контейнер подготовки»).
+	network bool
+}
+
+// Networker — среда, у которой есть вариант с сетью для подготовки рабочей копии.
+type Networker interface {
+	WithNetwork() Env
+}
+
+// WithNetwork — та же среда, но контейнер получает сеть рантайма по умолчанию;
+// остальные ограничения те же.
+func (c *Container) WithNetwork() Env {
+	cp := *c
+	cp.network = true
+	return &cp
 }
 
 // NewContainer валидирует настройки и создаёт контейнерную среду.
@@ -422,14 +438,18 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 		"--rm",
 		"--name", cname,
 		"--label", "fibe.sandbox=1",
-		"--network", "none",
+	}
+	if !c.network {
+		out = append(out, "--network", "none")
+	}
+	out = append(out,
 		"--pull", "never",
 		"--init",
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
 		"--pids-limit", "4096",
 		"--user", fmt.Sprintf("%d:%d", c.uid, c.gid),
-	}
+	)
 	if c.runtime == "podman" {
 		// podman подставляет прокси из своих настроек; --http-proxy=false выключает это.
 		out = append(out, "--userns", "keep-id", "--http-proxy=false")

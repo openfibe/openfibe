@@ -8,16 +8,18 @@ into `dev` or `main` on its own.
 
 It is a single static Go binary: no daemon, no external runtime.
 
-> Status: used by the author on his own repositories. Target repositories must be Go for
-> now (test freezing looks for `*_test.go`, probes run through `go test`). CLI messages,
-> error texts and the prompts sent to models are in English.
+> Status: used by the author on his own repositories. Target repositories can be Go,
+> Node.js, Python or Rust, or any other language with an explicit toolchain (see
+> “Toolchains”); probe tests work only for Go. CLI messages, error texts and the prompts
+> sent to models are in English.
 
 ## What it does differently
 
 - **RED → GREEN protocol.** Before any candidate starts, `fibe` checks that the task's
   test fails on the base commit. A green test suite without a failing test does not count
   as a solution. If there is no such test, the `test_author` step writes and freezes one.
-- **Frozen tests.** Existing `*_test.go` files and `testdata/**` are locked by SHA-256.
+- **Frozen tests.** Existing test files of the project's toolchain (`*_test.go` and
+  `testdata/**` for Go) are locked by SHA-256.
   A candidate that changes or deletes them is disqualified (`DQ_TEST_TAMPERED`).
   Candidates and the planner are told so: new tests go into new files.
 - **No "smallest diff wins".** Green candidates are compared by a judge and, on harder
@@ -33,7 +35,8 @@ It is a single static Go binary: no daemon, no external runtime.
 
 ## Requirements
 
-- Go 1.27+ and `git`.
+- `git`, plus the project's own toolchain (`go`, `npm`, `python`, `cargo` or whatever
+  the check command needs). Building `fibe` from source needs Go 1.27+.
 - **A local model** behind HTTP: a server that answers `GET /v1/models` and
   `POST /v1/messages` (Anthropic Messages API).
 - **The paid lane** is the `claude` CLI with a subscription. The judge, the probe author,
@@ -187,6 +190,68 @@ checker roles are built into the binary; there are no role files yet.
 
 The journal lives in `~/.local/share/fibe/journal.db`; the `FIBE_JOURNAL` variable
 overrides the path.
+
+### Toolchains
+
+The toolchain tells `fibe` how to check a project: the check command (the gate), which
+files are tests (they are frozen), how to install dependencies and which commands the
+candidates may run. It is detected from the single manifest that git tracks in the root of
+the project at the run's base commit:
+
+| Toolchain | Manifest | Check | Test files | Setup |
+|---|---|---|---|---|
+| `go` | `go.mod` | `go build ./... && go vet ./... && go test -count=1 ./...` | `*_test.go`, `testdata/**` | — |
+| `node` | `package.json` | `npm test` | `*.test.*`, `*.spec.*`, `__tests__/**` | `npm ci` (`npm install` without a tracked `package-lock.json`) |
+| `python` | `pyproject.toml`, `setup.py`, `setup.cfg` or `pytest.ini` | `python -m pytest -q` | `test_*.py`, `*_test.py`, `tests/**`, `conftest.py` | — |
+| `rust` | `Cargo.toml` | `cargo test` | `tests/**`, `benches/**` | `cargo fetch` |
+
+Without a manifest, or with manifests of several toolchains in the root (a Go service with
+a `package.json` for its front end, say), `fibe run`, `fibe plan`, `fibe do` and the app's
+swarm stop with `no toolchain` and ask for the `toolchain` key. Set it in
+`<repository>/.fibe/profiles.yaml`; the repository layer replaces the whole key:
+
+```yaml
+toolchain:
+  name: node                  # go | node | python | rust | custom
+  check: "npm run lint && npm test"   # overrides the built-in check
+  tests: ["**/*.test.ts", "e2e/**"]   # overrides the built-in test patterns
+  setup: "npm ci --no-audit --no-fund"
+  deps: [node_modules]
+  commands: ["npm test", "npm run", "npx"]
+  env: [npm_config_offline=true]
+  test_hint: "Use vitest: import { test, expect } from 'vitest'."
+```
+
+Every field except `name` is optional for a built-in toolchain and replaces its default.
+`custom` describes any other language and needs `check` and `tests`. `test_hint` is the line
+the test author and the candidates read about the test framework.
+
+How the toolchain is used:
+
+- **The gate** is `--gate`, then `--pkgs` (Go only), then `gate_cmd` from the config, then
+  the toolchain's check. A `gate_cmd` in the shared config therefore applies to every
+  project: leave it out there if you work on more than one language. The same holds for a
+  `toolchain` key in the shared config: put it in the repository's config instead.
+- **Setup** runs once per run, before the RED check, in a temporary working copy. Its
+  directories (`deps`) are copied into every candidate's working copy (a copy-on-write
+  clone where the file system supports it) and never reach the branch. They must be listed
+  in `.gitignore`; `fibe` checks that before it starts. A failed setup stops the run with
+  the end of its output.
+- **The candidates** of the `native` executor may run the toolchain's `commands` in the
+  `terminal` tool instead of `go` and `gofmt`. These commands get `env` added: the built-in
+  values switch the package manager to offline mode, so candidates install nothing.
+- **Python with a `src/` layout:** the check runs `python -m pytest` in the working copy,
+  which finds a package in the root but not in `src/`. Add `pythonpath = ["src"]` to the
+  pytest settings (or set `check: "PYTHONPATH=src python -m pytest -q"`); an editable install
+  (`pip install -e .`) points at another working copy and would test the wrong code.
+- **Probes** run through `go test`, so outside Go `--probes` and `--quality` skip them and
+  `report.json` says why in `probes_unavailable`.
+- `report.json` records the toolchain and its source (`node (manifest package.json)` or
+  `custom (config)`) and the setup time. `fibe doctor` in a repository shows the same line
+  and checks the toolchain's program instead of `go`.
+
+`toolchain.setup` and `toolchain.commands` start programs, so with `--sandbox` a tracked
+repository config may not set them, as with `program` and `base_url`.
 
 ## Benchmark
 
@@ -447,9 +512,11 @@ With `--sandbox` the repository does not choose what runs on your machine:
 
 Limits to know about:
 
-- There is no network in the container, so the gate cannot download modules. Dependencies
-  must already be in the host module cache (`go mod download` beforehand).
-- The image must contain everything the gate needs (`go`, `git`, a shell). Tools missing
+- There is no network in the container, so the gate cannot download modules. For Go,
+  dependencies must already be in the host module cache (`go mod download` beforehand).
+  The toolchain's setup is the one step that runs in a container with network access.
+- The image must contain everything the gate needs (the toolchain, `git`, a shell): use an
+  image with Node, Python or Rust for such projects. Tools missing
   from the image (`rg`, for example) fail with exit code 127.
 - The build cache is shared between runs and candidates. Hostile code could poison it;
   delete the directory after running code you do not trust.

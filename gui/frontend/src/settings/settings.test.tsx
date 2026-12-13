@@ -496,7 +496,7 @@ test("the section nav lists the shown sections and scrolls to one", async () => 
   const names = within(nav)
     .getAllByRole("button")
     .map((b) => b.textContent);
-  expect(names).toEqual(["Config files", "Default models", "Models", "Modes", "Permissions", "Swarm runs", "Project", "Skills", "Appearance and behavior", "Data"]);
+  expect(names).toEqual(["Config files", "Default models", "Models", "Modes", "Permissions", "Swarm runs", "Project", "Toolchain", "Skills", "Appearance and behavior", "Data"]);
   const modes = screen.getByRole("region", { name: "Modes" });
   const scroll = vi.fn();
   modes.scrollIntoView = scroll;
