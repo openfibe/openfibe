@@ -333,7 +333,8 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 	}
 	var out []map[string]any
 	if thinkIdx >= 0 {
-		out = append(out, map[string]any{"type": "thinking", "thinking": thinking.String(), "signature": ""})
+		// Метка формата: такой блок не уходит ни в один запрос (chat-any-model, решение 10).
+		out = append(out, map[string]any{"type": "thinking", "thinking": thinking.String(), "signature": "", "format": formatOpenAI})
 	}
 	if textIdx >= 0 {
 		out = append(out, map[string]any{"type": "text", "text": text.String()})

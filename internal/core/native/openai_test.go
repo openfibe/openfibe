@@ -144,7 +144,7 @@ func TestOpenAIStream(t *testing.T) {
 	if len(blocks) != 4 {
 		t.Fatalf("blocks %v", blocks)
 	}
-	if blocks[0]["type"] != "thinking" || blocks[0]["thinking"] != "think more" || blocks[0]["signature"] != "" {
+	if blocks[0]["type"] != "thinking" || blocks[0]["thinking"] != "think more" || blocks[0]["signature"] != "" || blocks[0]["format"] != "openai" {
 		t.Errorf("thinking %v", blocks[0])
 	}
 	if blocks[1]["type"] != "text" || blocks[1]["text"] != "Hello" {

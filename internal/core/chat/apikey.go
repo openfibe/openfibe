@@ -43,15 +43,16 @@ func (m turnModel) stream(req native.StreamRequest) native.StreamRequest {
 	if m.profile.Kind == config.KindAPI {
 		req.Format, req.APIKey = m.profile.FormatOf(), m.key
 		if req.Format == config.FormatAnthropic {
-			req.Messages = dropUnsigned(req.Messages)
+			req.Messages = dropOpenAIThinking(req.Messages)
 		}
 	}
 	return req
 }
 
-// dropUnsigned убирает блоки thinking без подписи (рассуждения формата openai):
-// API Anthropic такой блок отвергает (design §4).
-func dropUnsigned(msgs []native.Message) []native.Message {
+// dropOpenAIThinking убирает рассуждения, собранные из формата openai (блок thinking
+// с полем format): у них нет подписи, и API Anthropic такой блок отвергает. Рассуждения
+// сервисов с API Anthropic без подписи (стенд) остаются (design §4).
+func dropOpenAIThinking(msgs []native.Message) []native.Message {
 	out := make([]native.Message, 0, len(msgs))
 	for _, m := range msgs {
 		var blocks []map[string]json.RawMessage
@@ -62,10 +63,10 @@ func dropUnsigned(msgs []native.Message) []native.Message {
 		kept := blocks[:0]
 		dropped := false
 		for _, b := range blocks {
-			var kind, sign string
+			var kind, format string
 			_ = json.Unmarshal(b["type"], &kind)
-			_ = json.Unmarshal(b["signature"], &sign)
-			if kind == "thinking" && sign == "" {
+			_ = json.Unmarshal(b["format"], &format)
+			if kind == "thinking" && format == config.FormatOpenAI {
 				dropped = true
 				continue
 			}

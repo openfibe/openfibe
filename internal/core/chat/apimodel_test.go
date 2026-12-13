@@ -385,3 +385,38 @@ func TestAPIModelCompaction(t *testing.T) {
 		t.Fatal("no summary request")
 	}
 }
+
+// Рассуждения без подписи от сервиса с API Anthropic (так отвечает стенд) уходят ему
+// обратно в цикле инструментов: убираются только рассуждения формата openai.
+func TestAPIModelAnthropicThinkingKept(t *testing.T) {
+	st := chtNewStand(t, chtSteps(
+		chtReply{blocks: []string{`{"type":"thinking","thinking":"check the file"}`, chtCall("c1", "read_file", `{"path":"a.go"}`)}, stop: "tool_use"},
+		chtText("done"),
+	))
+	e := chtNew(t, st, nil)
+	e.load = func(string) (*config.Config, error) {
+		return &config.Config{Profiles: map[string]config.Profile{
+			"api": {Kind: config.KindAPI, Format: config.FormatAnthropic, BaseURL: st.url, Model: "m", Lane: config.LaneFree}}}, nil
+	}
+	e.restart()
+	e.write("a.go", "package a\n")
+	id := e.create()
+	e.must(e.svc.SetModel(context.Background(), id, "api"))
+	e.send(id, "read a.go")
+	if turn := e.ended(id, 1); turn.State != history.TurnDone {
+		t.Fatalf("turn %s: %s", turn.State, turn.Reason)
+	}
+	reqs := st.all()
+	if len(reqs) != 2 {
+		t.Fatalf("requests %d", len(reqs))
+	}
+	var body strings.Builder
+	for _, m := range reqs[1].Messages {
+		for _, b := range m.Content {
+			body.Write(b)
+		}
+	}
+	if !strings.Contains(body.String(), "check the file") {
+		t.Errorf("thinking dropped: %s", body.String())
+	}
+}
