@@ -304,7 +304,8 @@ func cmdRun(args []string) int {
 		specPath       = fs.String("spec", "", "path to the task specification file")
 		promptText     = fs.String("prompt", "", "task text given directly")
 		baseRef        = fs.String("base", "HEAD", "base git ref")
-		pkgs           = fs.String("pkgs", "", "Go packages for the default gate (for example, ./internal/core/gate)")
+		pkgs           = fs.String("pkgs", "", "Go packages for the default gate (for example, ./internal/core/gate); relative to --project when it is set")
+		project        = fs.String("project", "", "subproject directory of a monorepo (for example, services/api): the toolchain and the gate are taken from it")
 		taskClass      = fs.String("class", "", "task class: bugfix | feature | refactor | test | config_docs | perf_sec")
 		gateCmd        = fs.String("gate", "", "explicit gate command")
 		gateMode       = fs.String("gate-mode", string(gate.ModeRedGreen), "gate mode: red_green | regression")
@@ -409,6 +410,7 @@ func cmdRun(args []string) int {
 		BaseRef:          *baseRef,
 		GateCmd:          gCmd,
 		Pkgs:             strings.TrimSpace(*pkgs),
+		Project:          strings.TrimSpace(*project),
 		GateMode:         gate.Mode(*gateMode),
 		FrozenTests:      frozen,
 		Slider:           slider,
