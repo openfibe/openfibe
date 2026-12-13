@@ -5,8 +5,8 @@
 
 ## 2. Планировщик
 
-- [ ] 2.1 Тесты `planner`: «Пакеты Go подпроекта» (валидатор и `GateCommandFor`), «Подпроект не из списка», промпт и схема с подпроектами
-- [ ] 2.2 `planner`: `Plan.Project`, `SchemaForProjects`, промпт с подпроектами, `ValidateFor` от `Dir`, `ValidateProject`, `GateCommandFor`
+- [x] 2.1 Тесты `planner`: «Пакеты Go подпроекта» (валидатор и `GateCommandFor`), «Подпроект не из списка», промпт и схема с подпроектами
+- [x] 2.2 `planner`: `Plan.Project`, `SchemaForProjects`, промпт с подпроектами, `ValidateFor` от `Dir`, `ValidateProject`, `GateCommandFor`
 
 ## 3. Движок
 

@@ -29,6 +29,9 @@ type Plan struct {
 	GateCmd   string   `json:"gate_cmd"`
 	Task      string   `json:"task"`
 	Rationale string   `json:"rationale"`
+	// Project — каталог подпроекта, выбранный планировщиком (swarm-subprojects);
+	// пусто — набор корня.
+	Project string `json:"project,omitempty"`
 }
 
 // Saved — план в файле: поля Plan на верхнем уровне плюс контекст планирования.
@@ -196,7 +199,7 @@ func ValidateFor(p Plan, repoDir string, tc *toolchain.Toolchain) []error {
 		if !isGo(tc) {
 			break
 		}
-		if err := validatePkg(pkg, repoDir); err != nil {
+		if err := validatePkg(pkg, projectRoot(repoDir, tc)); err != nil {
 			errs = append(errs, fmt.Errorf("pkgs: %q — %w", pkg, err))
 		}
 	}
@@ -286,6 +289,23 @@ func checkGoFilesRecursive(dir string) error {
 	return nil
 }
 
+// projectRoot — каталог проекта: корень репозитория или каталог подпроекта.
+func projectRoot(repoDir string, tc *toolchain.Toolchain) string {
+	if tc == nil || tc.Dir == "" {
+		return repoDir
+	}
+	return filepath.Join(repoDir, filepath.FromSlash(tc.Dir))
+}
+
+// GateCommandFor — GateCommand в каталоге набора tc: гейт из pkgs исполняется
+// в каталоге подпроекта, gate_cmd конфига — в корне, как раньше.
+func (p Plan) GateCommandFor(tc *toolchain.Toolchain) string {
+	if len(p.Pkgs) > 0 && tc != nil {
+		return tc.Cmd(p.GateCommand())
+	}
+	return p.GateCommand()
+}
+
 // GateCommand — команда гейта плана: при Pkgs —
 // "go build ./... && go vet <pkgs через пробел> && go test -count=1 <pkgs через пробел>",
 // иначе GateCmd.
@@ -328,6 +348,10 @@ type PromptInput struct {
 	PrevErrors    []string     // ошибки предыдущей попытки (пусто на первой)
 	// Toolchain — набор инструментов проекта; nil — go (swarm-any-language).
 	Toolchain *toolchain.Toolchain
+	// Projects — подпроекты на выбор (swarm-subprojects); непусто — планировщик
+	// выбирает project, Toolchain не используется. ProjectsTotal — их общее число.
+	Projects      []toolchain.Toolchain
+	ProjectsTotal int
 }
 
 // BuildPrompt строит промпт планировщика (design §1). В историю журнала попадают
@@ -363,7 +387,9 @@ func BuildPrompt(in PromptInput) string {
 	b.WriteString("- best_of_n: N local candidates with different angles, the gate, the judge; ")
 	b.WriteString("when the base is green in red_green mode, a failing test is written first (test_author)\n\n")
 
-	if isGo(in.Toolchain) {
+	if len(in.Projects) > 0 {
+		writeProjectRules(&b, in)
+	} else if isGo(in.Toolchain) {
 		b.WriteString("Gate rules:\n")
 		b.WriteString("- pkgs: the Go packages affected by the task, of the form ./path or ./path/...; the package in the repository root is \"./\", never \".\";\n")
 		b.WriteString("- gate_mode regression is only for refactoring that does not change behavior; it is not allowed for bugfix and feature.\n")
