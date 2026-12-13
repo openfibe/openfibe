@@ -172,3 +172,40 @@ func TestAPIServices(t *testing.T) {
 		}
 	}
 }
+
+// Роль без default_* берётся первым по имени профилем полосы, и профиль api
+// им не становится, даже если он первый.
+func TestAPIProfileNotImplicitRole(t *testing.T) {
+	g, r := writeLayers(t, `profiles:
+  aollama:
+    kind: api
+    format: openai
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3
+    lane: free
+  basalt:
+    kind: local_stand
+    base_url: http://127.0.0.1:8004
+    model: qwen
+  glm:
+    kind: api
+    base_url: https://api.z.ai/api/anthropic
+    model: glm-5
+  sonnet:
+    kind: claude_sub
+    model: sonnet
+`, "")
+	cfg, err := Load(g, r)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, name := range []string{ModeCheap, ModeBalanced, ModeQuality} {
+		m, err := cfg.Mode(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Local != "basalt" || m.Paid != "sonnet" {
+			t.Errorf("%s: local %q paid %q, want basalt and sonnet", name, m.Local, m.Paid)
+		}
+	}
+}

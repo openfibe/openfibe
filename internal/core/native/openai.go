@@ -40,6 +40,42 @@ func setAPIHeaders(h http.Header, baseURL, format, key string) {
 	}
 }
 
+// errForeignRedirect — перенаправление на другой адрес; повтор не поможет.
+var errForeignRedirect = errors.New("redirect refused")
+
+// keyedClient — клиент для запроса с ключом: по перенаправлению на другой адрес
+// (схема, хост, порт) он не идёт. Go снимает при этом только Authorization,
+// а x-api-key пересылает, и Authorization — тоже, если хост тот же.
+func keyedClient(c *http.Client, key string) *http.Client {
+	if key == "" {
+		return c
+	}
+	cc := *c
+	next := c.CheckRedirect
+	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if origin(req.URL) != origin(via[0].URL) {
+			return fmt.Errorf("%w: the service redirected to %s, the API key is sent only to %s", errForeignRedirect, origin(req.URL), origin(via[0].URL))
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &cc
+}
+
+// origin — схема, хост и порт адреса; порт по умолчанию подставляется.
+func origin(u *url.URL) string {
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
 // oaiMessage — сообщение Chat Completions.
 type oaiMessage struct {
 	Role       string        `json:"role"`
@@ -382,7 +418,7 @@ func ListModels(ctx context.Context, client *http.Client, baseURL, format, key s
 		return nil, fmt.Errorf("list models: %w", err)
 	}
 	setAPIHeaders(req.Header, base, format, key)
-	resp, err := client.Do(req)
+	resp, err := keyedClient(client, key).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("list models: the service %s is unavailable: %w", base, err)
 	}

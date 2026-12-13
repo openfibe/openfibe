@@ -27,7 +27,7 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `format`
 
 ### Requirement: Профиль API ведёт только диалог
-Профиль `kind: api` SHALL NOT быть ролью роя: если после слияния слоёв его называет `default_local`, `default_paid` или `modes.<режим>.local` либо `modes.<режим>.paid`, загрузка конфига SHALL завершаться ошибкой с именем ключа и профиля. `modes.<режим>.orchestrator` и оркестратор новых диалогов приложения SHALL принимать профиль `api`.
+Профиль `kind: api` SHALL NOT быть ролью роя: если после слияния слоёв его называет `default_local`, `default_paid` или `modes.<режим>.local` либо `modes.<режим>.paid`, загрузка конфига SHALL завершаться ошибкой с именем ключа и профиля; роль, которую не задал ни один ключ и которая берётся первым по имени профилем полосы, SHALL пропускать профили `api`. `modes.<режим>.orchestrator` и оркестратор новых диалогов приложения SHALL принимать профиль `api`.
 
 #### Scenario: Профиль API платной ролью
 - **WHEN** общий конфиг задаёт профиль `glm` с `kind: api` и `default_paid: glm`
@@ -36,6 +36,10 @@
 #### Scenario: Профиль API ролью режима
 - **WHEN** общий конфиг задаёт профиль `glm` с `kind: api` и `modes.quality.paid: glm`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `modes.quality.paid` и `glm`
+
+#### Scenario: Профиль API не берётся ролью по умолчанию
+- **WHEN** общий конфиг задаёт профили `basalt` (`local_stand`), `aollama` (`api`, `lane: free`), `glm` (`api`) и `sonnet` (`claude_sub`), а `default_local` и `default_paid` не заданы
+- **THEN** загрузка MUST пройти, и у каждого режима бесплатной ролью MUST быть `basalt`, а платной — `sonnet`
 
 #### Scenario: Профиль API оркестратором режима
 - **WHEN** общий конфиг задаёт профиль `glm` с `kind: api` и `modes.balanced.orchestrator: glm`

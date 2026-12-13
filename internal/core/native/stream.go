@@ -173,9 +173,9 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 	}
 	httpReq.Header.Set("content-type", "application/json")
 	setAPIHeaders(httpReq.Header, req.BaseURL, req.Format, req.APIKey)
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := keyedClient(c.httpClient, req.APIKey).Do(httpReq)
 	if err != nil {
-		return StreamReply{}, true, fmt.Errorf("model request: %w", err)
+		return StreamReply{}, !errors.Is(err, errForeignRedirect), fmt.Errorf("model request: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

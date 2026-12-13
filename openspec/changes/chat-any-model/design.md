@@ -29,7 +29,7 @@
   - полоса по умолчанию `paid`, `free` допустима. `runsClaude` для `api` — `false`.
 - Профиль слоя репозитория заменяет профиль общего конфига с тем же именем целиком (`mergeConfig`). Поэтому слой репозитория не может поменять `base_url` или `model` профиля `api`, не став другим видом, а ключ уходит только профилю `api`.
 - `checkRepoLayer` отказывает профилю `kind: api` с текстом «profile X: kind api can be set only in the shared config (~/.config/fibe/profiles.yaml)».
-- После слияния проверяется, что `default_local`, `default_paid` и `modes.<режим>.local`/`paid` не называют профиль `api`: «load config: <ключ> names profile X of kind api, it can only lead a chat». `Mode` с незаданными ролями берёт `default_*`, поэтому проверки ключей хватает.
+- После слияния проверяется, что `default_local`, `default_paid` и `modes.<режим>.local`/`paid` не называют профиль `api`: «load config: <ключ> names profile X of kind api, it can only lead a chat». `Mode` с незаданными ролями берёт `default_*`, а без них — первый по имени профиль полосы (`firstInLane`); он пропускает профили `api`, иначе неявной ролью роя стал бы профиль `api`.
 - `config.APIServices()` — готовые сервисы, типизированный список `[]APIService{ID, Name, BaseURL, Format, Family}`:
 
   | ID | Name | BaseURL | Format | Family |

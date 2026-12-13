@@ -239,3 +239,60 @@ func TestListModels(t *testing.T) {
 		t.Errorf("401: %v", err)
 	}
 }
+
+// Перенаправление на другой адрес: Go снимает Authorization, а x-api-key
+// пересылает, поэтому запрос с ключом туда не идёт вовсе.
+func TestKeyNotSentOnRedirect(t *testing.T) {
+	var leaked []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = append(leaked, r.URL.Path+" "+r.Header.Get("x-api-key")+" "+r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer other.Close()
+	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/same/v1/models" {
+			http.Redirect(w, r, "/v1/models", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
+			return
+		}
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer svc.Close()
+
+	req := stcReq(svc.URL)
+	req.APIKey = "sk-redirect"
+	if _, err := stcClient(0).Send(context.Background(), req, nil); err == nil || strings.Contains(err.Error(), "sk-redirect") {
+		t.Errorf("send: %v", err)
+	}
+	if _, err := ListModels(context.Background(), nil, svc.URL+"/x", "openai", "sk-redirect"); err == nil {
+		t.Error("list models: no error")
+	}
+	if len(leaked) != 0 {
+		t.Errorf("запрос ушёл на другой адрес: %q", leaked)
+	}
+	// Перенаправление в пределах того же адреса работает.
+	if ms, err := ListModels(context.Background(), nil, svc.URL+"/same", "anthropic", "sk-redirect"); err != nil || len(ms) != 1 {
+		t.Errorf("same origin: %v %v", ms, err)
+	}
+}
+
+// Отказ перенаправления не повторяется.
+func TestForeignRedirectNotRetried(t *testing.T) {
+	var hits int
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer other.Close()
+	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer svc.Close()
+	req := stcReq(svc.URL)
+	req.APIKey = "sk-r"
+	_, err := stcClient(3).Send(context.Background(), req, nil)
+	if err == nil || !strings.Contains(err.Error(), "redirect") || hits != 1 {
+		t.Errorf("hits %d, err %v", hits, err)
+	}
+}
