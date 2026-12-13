@@ -7,10 +7,10 @@
 
 ## 2. Инструменты (`native/tools`, `mcpserve`)
 
-- [ ] 2.1 Тесты `tools`: `SniffImage` (PNG, JPEG, GIF, WebP; BMP и текст — нет); `read_file` картинки с `Images` (результат с `Image` и строкой пути, типа и размера), больше 3,75 МиБ — ошибка с `3.75 MB`, без `Images` — строка без данных; `offset`/`limit` для картинки не действуют; прочие бинарные файлы — как раньше
-- [ ] 2.2 `tools.SniffImage`, `MaxImageBytes`, `Result.Image`, `Options.Images`, `read_file`
-- [ ] 2.3 Тест `mcpserve`: результат с картинкой даёт часть `image` с `data` и `mimeType`
-- [ ] 2.4 `mcpserve.Result.Image`
+- [x] 2.1 Тесты `tools`: `SniffImage` (PNG, JPEG, GIF, WebP; BMP и текст — нет); `read_file` картинки с `Images` (результат с `Image` и строкой пути, типа и размера), больше 3,75 МиБ — ошибка с `3.75 MB`, без `Images` — строка без данных; `offset`/`limit` для картинки не действуют; прочие бинарные файлы — как раньше
+- [x] 2.2 `tools.SniffImage`, `MaxImageBytes`, `Result.Image`, `Options.Images`, `read_file`
+- [x] 2.3 Тест `mcpserve`: результат с картинкой даёт часть `image` с `data` и `mimeType`
+- [x] 2.4 `mcpserve.Result.Image`
 
 ## 3. Хранение (`chat/history`)
 

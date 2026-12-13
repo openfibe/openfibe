@@ -46,6 +46,13 @@ type Call struct {
 type Result struct {
 	Content string
 	IsError bool
+	Image   *Image // картинка после текста (chat-images)
+}
+
+// Image — картинка результата вызова.
+type Image struct {
+	MediaType string
+	Data      []byte
 }
 
 // Handler исполняет вызов; ctx отменяется, когда клиент ушёл или сервер закрыт.
@@ -245,10 +252,12 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 			input = json.RawMessage(`{}`)
 		}
 		res := s.call(ctx, Call{Name: p.Name, Input: input, ToolUseID: p.Meta.ToolUseID})
-		return map[string]any{
-			"content": []map[string]string{{"type": "text", "text": res.Content}},
-			"isError": res.IsError,
-		}, nil
+		content := []map[string]string{{"type": "text", "text": res.Content}}
+		if res.Image != nil {
+			content = append(content, map[string]string{"type": "image", "mimeType": res.Image.MediaType,
+				"data": base64.StdEncoding.EncodeToString(res.Image.Data)})
+		}
+		return map[string]any{"content": content, "isError": res.IsError}, nil
 	default:
 		return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 	}

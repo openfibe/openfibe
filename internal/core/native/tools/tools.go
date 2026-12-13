@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,6 +54,26 @@ type Result struct {
 	Content string // текст для модели
 	IsError bool   // ошибка инструмента — модель видит её и продолжает
 	Done    bool   // attempt_completion: Content — итог агента
+	Image   *Image // картинка read_file при Options.Images (chat-images)
+}
+
+// Image — картинка для модели.
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
+// MaxImageBytes — предел картинки: в base64 это 5 МБ, предел API Anthropic.
+const MaxImageBytes = 3_932_160
+
+// SniffImage распознаёт по содержимому картинку, которую принимают модели:
+// PNG, JPEG, GIF или WebP.
+func SniffImage(data []byte) (string, bool) {
+	switch t := http.DetectContentType(data); t {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return t, true
+	}
+	return "", false
 }
 
 // Options — настройки набора инструментов.
@@ -62,6 +83,9 @@ type Options struct {
 	TerminalTimeout time.Duration // 0 — 2 минуты
 	MaxOutput       int           // 0 — 30000 байт
 	Allow           []string      // nil — белый список режима; запись "go" или "git diff"
+	// Images — read_file отдаёт картинку картинкой (оркестратор диалога); без
+	// него — строкой без данных (рой, субагенты).
+	Images bool
 	// Sandbox — среда исполнения команд terminal (design add-sandbox §7);
 	// nil — машина пользователя.
 	Sandbox sandbox.Env
@@ -122,6 +146,8 @@ type Set struct {
 	// created — файлы, созданные write_file (ключ — разрешённый путь от resolve):
 	// их может удалять rm (design candidate-guardrails §2).
 	created map[string]bool
+	// images — read_file отдаёт картинки картинками (Options.Images).
+	images bool
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -149,7 +175,7 @@ func New(opts Options) (*Set, error) {
 	if opts.Approve != nil && opts.Sandbox != nil {
 		return nil, errors.New("tools: command approval is not supported together with a sandbox")
 	}
-	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, onChange: opts.Change, created: map[string]bool{}}
+	s := &Set{root: root, rootRaw: abs, mode: opts.Mode, terminalTimeout: opts.TerminalTimeout, maxOutput: opts.MaxOutput, allow: opts.Allow, sandboxEnv: opts.Sandbox, approve: opts.Approve, onChange: opts.Change, created: map[string]bool{}, images: opts.Images}
 	if tc := opts.Toolchain; tc != nil && tc.Name != "go" && len(opts.Allow) == 0 && opts.Mode != executor.ModeReadOnly {
 		s.allow, s.toolCmds, s.toolEnv = toolchainAllow(writeModeWhitelist, tc.Commands), slices.Clone(tc.Commands), slices.Clone(tc.Env)
 		s.termDesc = toolchainTerminalDescription(tc.Commands)
@@ -579,6 +605,9 @@ func (s *Set) readFile(input json.RawMessage) Result {
 	if err != nil {
 		return errRes(fmt.Errorf("read %q: %w", in.Path, err))
 	}
+	if mt, ok := SniffImage(data); ok {
+		return s.readImage(in.Path, mt, data)
+	}
 	lines := splitKeepNewline(string(data))
 	start := in.Offset - 1
 	if start < 0 {
@@ -592,6 +621,17 @@ func (s *Set) readFile(input json.RawMessage) Result {
 		end = start + in.Limit
 	}
 	return Result{Content: strings.Join(lines[start:end], "")}
+}
+
+// readImage — результат read_file для картинки; offset и limit для неё не действуют.
+func (s *Set) readImage(path, mediaType string, data []byte) Result {
+	if !s.images {
+		return Result{Content: fmt.Sprintf("%q is an image (%s, %d bytes); read_file shows images only to the dialogue orchestrator", path, mediaType, len(data))}
+	}
+	if len(data) > MaxImageBytes {
+		return errRes(fmt.Errorf("image %q is larger than 3.75 MB (%d bytes)", path, len(data)))
+	}
+	return Result{Content: fmt.Sprintf("%s: %s, %d bytes", path, mediaType, len(data)), Image: &Image{MediaType: mediaType, Data: data}}
 }
 
 // splitKeepNewline режет текст на строки с сохранением переводов строк.
