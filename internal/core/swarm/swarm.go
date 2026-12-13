@@ -305,6 +305,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Name:             name,
 		BaseCommit:       opts.FrozenBase,
 		IsolatedSnapshot: opts.IsolatedSnapshot,
+		WithDeps:         true,
 	})
 	if err != nil {
 		return CandidateResult{}, fmt.Errorf("create working copy %s: %w", name, err)

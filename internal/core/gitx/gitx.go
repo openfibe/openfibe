@@ -206,6 +206,12 @@ func TextPatch(patch string) string {
 // (мьютекс wtMu копируется вместе со структурой — go vet это проверяет).
 type Repo struct {
 	Root string
+	// IsTest — правило тестового файла набора инструментов (swarm-any-language);
+	// nil — правило Go: *_test.go и testdata/.
+	IsTest func(slashed string) bool
+	// PrepareDeps кладёт зависимости в новую рабочую копию dir, созданную с
+	// WithDeps; nil — зависимостей нет.
+	PrepareDeps func(ctx context.Context, dir string) error
 	wtMu sync.Mutex // сериализует команды git worktree этого репозитория
 	exMu sync.Mutex // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
 }
@@ -560,6 +566,9 @@ type WorkspaceOptions struct {
 	Name             string
 	BaseCommit       string
 	IsolatedSnapshot bool // true: однокоммитный снимок дерева без будущей истории
+	// WithDeps — копия будет исполнять код проекта (гейт, агент): в неё кладутся
+	// зависимости Repo.PrepareDeps.
+	WithDeps bool
 }
 
 // Workspace представляет изолированную директорию кандидата или шага.
@@ -698,6 +707,12 @@ func (r *Repo) CreateWorkspace(ctx context.Context, opts WorkspaceOptions) (*Wor
 		return nil, fmt.Errorf("resolve base commit of working copy: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	ws.baseSHA = strings.TrimSpace(string(res.Stdout))
+	if opts.WithDeps && r.PrepareDeps != nil {
+		if err := r.PrepareDeps(ctx, wsPath); err != nil {
+			_ = ws.Cleanup(context.WithoutCancel(ctx))
+			return nil, fmt.Errorf("put dependencies into working copy: %w", err)
+		}
+	}
 	return ws, nil
 }
 
@@ -1325,7 +1340,7 @@ func (w *Workspace) Diff(ctx context.Context) (DiffInfo, error) {
 			continue
 		}
 		path := fields[2]
-		if isTestPath(path) {
+		if w.repo.isTest(path) {
 			continue
 		}
 		srcs = append(srcs, path)
@@ -1447,6 +1462,14 @@ func parseNameStatus(out []byte) (WorkspaceChanges, error) {
 	sort.Strings(ch.Modified)
 	sort.Strings(ch.Deleted)
 	return ch, nil
+}
+
+// isTest — путь тестового файла по правилу набора (IsTest), иначе правило Go.
+func (r *Repo) isTest(p string) bool {
+	if r != nil && r.IsTest != nil {
+		return r.IsTest(filepath.ToSlash(p))
+	}
+	return isTestPath(p)
 }
 
 func isTestPath(p string) bool {

@@ -134,6 +134,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		TaskID:     opts.TaskID,
 		Name:       name,
 		BaseCommit: opts.BaseCommit,
+		WithDeps:   true,
 	})
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()
@@ -247,6 +248,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		TaskID:     opts.TaskID,
 		Name:       name + "-gate",
 		BaseCommit: sha,
+		WithDeps:   true,
 	})
 	if err != nil {
 		a.DurationSec = time.Since(start).Seconds()

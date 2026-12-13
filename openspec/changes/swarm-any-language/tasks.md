@@ -1,9 +1,9 @@
 ## 1. Набор инструментов
 
-- [ ] 1.1 `config.ToolchainConfig` (ключ `toolchain`, слой репозитория заменяет целиком), проверка `name` и `custom` (`check`, `tests`), `toolchain.setup` и `toolchain.commands` в `repoExecFields`; `go test` на сценарии `stand-profiles`, «Явный набор в конфиге» и сценарии доверия дельты `sandbox`
-- [ ] 1.2 Пакет `internal/core/toolchain`: встроенные `go`/`node`/`python`/`rust`, слияние с явными полями, `IsTest` с `*` и `**`; табличные тесты шаблонов и сценарии «Явный набор в конфиге»
-- [ ] 1.3 `Resolve`: определение по манифестам из `git ls-files` HEAD, причины «нет» и «несколько», `Source`; тесты на `t.TempDir()` с git-репозиторием (сценарии «Определение набора по манифесту», «Встроенный набор …»)
-- [ ] 1.4 Добавить `internal/core/toolchain` в `xlTranslated` теста языка сообщений
+- [x] 1.1 `config.ToolchainConfig` (ключ `toolchain`, слой репозитория заменяет целиком), проверка `name` и `custom` (`check`, `tests`), `toolchain.setup` и `toolchain.commands` в `repoExecFields`; `go test` на сценарии `stand-profiles`, «Явный набор в конфиге» и сценарии доверия дельты `sandbox`
+- [x] 1.2 Пакет `internal/core/toolchain`: встроенные `go`/`node`/`python`/`rust`, слияние с явными полями, `IsTest` с `*` и `**`; табличные тесты шаблонов и сценарии «Явный набор в конфиге»
+- [x] 1.3 `Resolve`: определение по манифестам из `git ls-files` HEAD, причины «нет» и «несколько», `Source`; тесты на `t.TempDir()` с git-репозиторием (сценарии «Определение набора по манифесту», «Встроенный набор …»)
+- [x] 1.4 Добавить `internal/core/toolchain` в `xlTranslated` теста языка сообщений
 
 ## 2. Гейт, заморозка и подготовка
 

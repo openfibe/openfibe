@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -55,25 +56,35 @@ type Manifest struct {
 // BuildManifest обходит dir и фиксирует SHA-256 всех *_test.go, файлов в testdata/**
 // и явно переданных extraFrozen путей.
 func BuildManifest(dir string, extraFrozen []string) (*Manifest, error) {
+	return BuildManifestFor(dir, extraFrozen, nil, nil)
+}
+
+// BuildManifestFor — BuildManifest с правилом тестового файла набора
+// (swarm-any-language): isTest == nil — правило Go; каталоги skip (пути от dir
+// через '/', например node_modules) не обходятся — это зависимости, а не тесты.
+func BuildManifestFor(dir string, extraFrozen []string, isTest func(slashed string) bool, skip []string) (*Manifest, error) {
+	if isTest == nil {
+		isTest = isFrozenTestPath
+	}
 	hashes := make(map[string]string)
 
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == ".fibe" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
 		slashed := filepath.ToSlash(rel)
-		if isFrozenTestPath(slashed) {
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == ".fibe" || slices.Contains(skip, slashed) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isTest(slashed) {
 			sum, err := hashFile(path)
 			if err != nil {
 				return err

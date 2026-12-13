@@ -369,10 +369,8 @@ func cmdRun(args []string) int {
 		slider = run.SliderBalanced
 	}
 
+	// --pkgs превращается в гейт в ядре: там известен набор проекта (только go).
 	gCmd := strings.TrimSpace(*gateCmd)
-	if gCmd == "" && strings.TrimSpace(*pkgs) != "" {
-		gCmd = fmt.Sprintf("go build ./... && go vet %s && go test -count=1 %s", *pkgs, *pkgs)
-	}
 
 	globalDir, _ := config.GlobalDir()
 	cfg, err := config.Load(globalDir, absRepo)
@@ -410,6 +408,7 @@ func cmdRun(args []string) int {
 		Class:            *taskClass,
 		BaseRef:          *baseRef,
 		GateCmd:          gCmd,
+		Pkgs:             strings.TrimSpace(*pkgs),
 		GateMode:         gate.Mode(*gateMode),
 		FrozenTests:      frozen,
 		Slider:           slider,

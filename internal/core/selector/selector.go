@@ -258,6 +258,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		TaskID:     opts.TaskID,
 		Name:       "probe-author",
 		BaseCommit: opts.FrozenBase,
+		WithDeps:   true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create worktree for probe_author: %w", err)
@@ -348,6 +349,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 			TaskID:     opts.TaskID,
 			Name:       fmt.Sprintf("probe-eval-c%d", idx),
 			BaseCommit: opts.FrozenBase,
+			WithDeps:   true,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("probe evaluation worktree for c%d: %w", idx, err)

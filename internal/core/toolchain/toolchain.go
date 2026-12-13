@@ -111,7 +111,15 @@ func clone(t Toolchain) Toolchain {
 // единственный набор по манифестам, отслеживаемым в HEAD в каталоге repo.
 // Ошибка с ErrNoToolchain — причина, почему набора нет.
 func Resolve(ctx context.Context, repo string, cfg *config.Config) (Toolchain, error) {
-	root, err := headEntries(ctx, repo)
+	return ResolveAt(ctx, repo, "HEAD", cfg)
+}
+
+// ResolveAt — Resolve по коммиту ref ("" — HEAD): рой работает от него.
+func ResolveAt(ctx context.Context, repo, ref string, cfg *config.Config) (Toolchain, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	root, err := headEntries(ctx, repo, ref)
 	if err != nil {
 		return Toolchain{}, err
 	}
@@ -196,15 +204,15 @@ func withLock(tc Toolchain, root []string) Toolchain {
 	return tc
 }
 
-// headEntries — имена в каталоге repo по коммиту HEAD (ls-tree без --full-tree
+// headEntries — имена в каталоге repo по коммиту ref (ls-tree без --full-tree
 // ограничен текущим каталогом): рой работает от коммита, а не от диска.
-func headEntries(ctx context.Context, repo string) ([]string, error) {
-	res, err := gitx.Run(ctx, repo, nil, nil, "ls-tree", "--name-only", "-z", "HEAD")
+func headEntries(ctx context.Context, repo, ref string) ([]string, error) {
+	res, err := gitx.Run(ctx, repo, nil, nil, "ls-tree", "--name-only", "-z", ref+"^{tree}", "--")
 	if err != nil {
-		return nil, fmt.Errorf("list the project root in HEAD: %w", err)
+		return nil, fmt.Errorf("list the project root in %s: %w", ref, err)
 	}
 	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("list the project root in HEAD: %s", strings.TrimSpace(string(res.Stderr)))
+		return nil, fmt.Errorf("list the project root in %s: %s", ref, strings.TrimSpace(string(res.Stderr)))
 	}
 	var out []string
 	for _, n := range strings.Split(string(res.Stdout), "\x00") {
