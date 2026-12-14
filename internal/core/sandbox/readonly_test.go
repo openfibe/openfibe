@@ -92,8 +92,9 @@ func TestReadOnlyArgs(t *testing.T) {
 			t.Errorf("общий кэш сборки смонтирован: %s", v)
 		}
 	}
-	if tmpfs := sbxValues(args, "--tmpfs"); len(tmpfs) != 1 || !strings.HasPrefix(tmpfs[0], "/gocache:") {
-		t.Errorf("кэш сборки в памяти: %v", tmpfs)
+	tmpfs := sbxValues(args, "--tmpfs")
+	if len(tmpfs) != 2 || !strings.HasPrefix(tmpfs[0], "/gocache:") || tmpfs[1] != "/tmp:rw,exec,mode=1777" {
+		t.Errorf("кэш сборки и /tmp в памяти: %v", tmpfs)
 	}
 	// Записи .git отдельно не монтируются: копия и так только на чтение.
 	for _, v := range vols {
