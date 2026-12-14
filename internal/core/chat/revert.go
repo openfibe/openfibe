@@ -278,7 +278,7 @@ func (s *Service) Fork(ctx context.Context, id string, message int64) (history.S
 		return history.Session{}, err
 	}
 	return s.opts.Store.ForkSession(ctx, id, message, history.Session{
-		Repo: x.Repo, Title: x.Title, Model: x.Model, Mode: x.Mode, Slider: x.Slider, Draft: firstText(m.Content)})
+		Repo: x.Repo, Title: x.Title, Model: x.Model, Mode: x.Mode, Permissions: x.Permissions, Slider: x.Slider, Draft: firstText(m.Content)})
 }
 
 // openResults — id вызовов, на которые отвечают блоки tool_result.
