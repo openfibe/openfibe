@@ -69,7 +69,7 @@
 ## 7. Документация и проверка
 
 - [x] 7.1 README: поиск, `web_fetch`, согласие, поле `web_search`
-- [ ] 7.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`)
+- [x] 7.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`)
 - [x] 7.3 Живая проверка во временном каталоге:
   - стенд: `web_fetch` адреса из сообщения (без вопроса) и составленного моделью (карточка);
   - `claude --model haiku`: WebSearch одним коротким вопросом;
