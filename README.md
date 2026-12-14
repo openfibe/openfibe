@@ -766,6 +766,9 @@ with no network and no access to your secrets.
 - The desktop app is the separate Go module [gui/](gui/) (Wails, cgo, a React frontend). Check
   it with `scripts/check-gui.sh` (needs Node.js); `scripts/build-app.sh <version> <directory>`
   builds the app archive for the platform it runs on.
+- A release: the `release` workflow builds and checks every platform but `darwin/arm64` and
+  creates a draft; `scripts/release-mac-arm64.sh <version>` on a Mac with Apple silicon builds
+  and checks `darwin/arm64`, uploads it and publishes the draft.
 
 ## License
 
