@@ -60,7 +60,7 @@ func TestReadOnlyArgs(t *testing.T) {
 		// бывает, но и карантина быть не должно.
 		return proc.Result{}, os.MkdirAll(filepath.Join(dir, "sub", ".git"), 0o700)
 	}
-	if _, err := c.ReadOnly(hide).Run(context.Background(), dir, "sh", "-c", "cat .env"); err != nil {
+	if _, err := c.ReadOnly(dir, hide).Run(context.Background(), dir, "sh", "-c", "cat .env"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	args := stub.snapshot()[0].args
@@ -112,7 +112,7 @@ func TestReadOnlyCancelRemovesContainer(t *testing.T) {
 	c, dir, hide := roSetup(t, stub)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _ = c.ReadOnly(hide).Run(ctx, dir, "sh", "-c", "sleep 100")
+	_, _ = c.ReadOnly(dir, hide).Run(ctx, dir, "sh", "-c", "sleep 100")
 	sbxRemoval(t, stub.snapshot())
 }
 
@@ -122,7 +122,7 @@ func TestReadOnlyRuntimeError(t *testing.T) {
 		return proc.Result{ExitCode: 125}, nil
 	}}
 	c, dir, hide := roSetup(t, stub)
-	_, err := c.ReadOnly(hide).Run(context.Background(), dir, "sh", "-c", "true")
+	_, err := c.ReadOnly(dir, hide).Run(context.Background(), dir, "sh", "-c", "true")
 	if !errors.Is(err, ErrRuntime) || !strings.Contains(err.Error(), "docker") {
 		t.Errorf("ошибка: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestReadOnlyHideOutsideDir(t *testing.T) {
 	if err := os.WriteFile(other, []byte("KEY=1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := c.ReadOnly([]string{other}).Run(context.Background(), dir, "sh", "-c", "cat .env")
+	_, err := c.ReadOnly(dir, []string{other}).Run(context.Background(), dir, "sh", "-c", "cat .env")
 	if err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Errorf("ошибка: %v", err)
 	}
@@ -164,8 +164,22 @@ func TestReadOnlyHideUnreadable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	hide = append(hide, filepath.Join(locked, ".env"))
-	if _, err := c.ReadOnly(hide).Run(context.Background(), dir, "sh", "-c", "true"); err == nil {
+	if _, err := c.ReadOnly(dir, hide).Run(context.Background(), dir, "sh", "-c", "true"); err == nil {
 		t.Error("ошибки нет")
+	}
+	if n := len(stub.snapshot()); n != 0 {
+		t.Errorf("контейнер запущен %d раз", n)
+	}
+}
+
+// Секреты искали от другого корня, чем смонтирован: список заглушек к копии
+// не относится — отказ без запуска.
+func TestReadOnlyRootMismatch(t *testing.T) {
+	stub := &sbxStub{}
+	c, dir, _ := roSetup(t, stub)
+	_, err := c.ReadOnly(t.TempDir(), nil).Run(context.Background(), dir, "sh", "-c", "cat .env")
+	if err == nil || !strings.Contains(err.Error(), "mounted directory") {
+		t.Errorf("ошибка: %v", err)
 	}
 	if n := len(stub.snapshot()); n != 0 {
 		t.Errorf("контейнер запущен %d раз", n)

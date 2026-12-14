@@ -28,16 +28,19 @@ func TestSecretPaths(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	got, err := secretPaths(link, 100)
+	walked, got, err := secretPaths(link, 100)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if walked != real {
+		t.Errorf("корень обхода: %s, ждали %s", walked, real)
 	}
 	want := []string{filepath.Join(real, ".env"), filepath.Join(real, ".env.d"), filepath.Join(real, ".ssh", "id_rsa"), filepath.Join(real, "sub", "deep", ".env")}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("секреты: %v, ждали %v", got, want)
 	}
-	if _, err := secretPaths(real, 3); err == nil || !strings.Contains(err.Error(), "more than 3") {
+	if _, _, err := secretPaths(real, 3); err == nil || !strings.Contains(err.Error(), "more than 3") {
 		t.Errorf("предел: %v", err)
 	}
 }

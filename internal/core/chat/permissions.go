@@ -108,21 +108,22 @@ func (r *turnRun) commandSandbox() (sandbox.Env, string) {
 	if !ok {
 		return nil, prefix + "the sandbox has no read-only variant"
 	}
-	hide, err := secretPaths(r.model.repo, maxSecretScan)
+	root, hide, err := secretPaths(r.model.repo, maxSecretScan)
 	if err != nil {
 		return nil, prefix + err.Error()
 	}
-	return c.ReadOnly(hide), ""
+	return c.ReadOnly(root, hide), ""
 }
 
 // secretPaths — файлы и каталоги секретов рабочей копии по перечню
 // инструментов, кроме .git; найденный каталог не обходится дальше. Обход идёт
 // от настоящего каталога, как его монтирует песочница: корень-ссылку WalkDir
-// не раскрывает, и секреты остались бы открытыми. Больше limit записей — отказ.
-func secretPaths(root string, limit int) ([]string, error) {
+// не раскрывает, и секреты остались бы открытыми. Возвращает и этот корень:
+// песочница сверит его с монтируемым каталогом. Больше limit записей — отказ.
+func secretPaths(root string, limit int) (string, []string, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("look for secret files: %w", err)
+		return "", nil, fmt.Errorf("look for secret files: %w", err)
 	}
 	var out []string
 	n := 0
@@ -148,7 +149,7 @@ func secretPaths(root string, limit int) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("look for secret files: %w", err)
+		return "", nil, fmt.Errorf("look for secret files: %w", err)
 	}
-	return out, nil
+	return root, out, nil
 }

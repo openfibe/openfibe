@@ -158,16 +158,17 @@ type Container struct {
 	// readOnly — песочница команд диалога (chat-permissions): рабочая копия
 	// только на чтение, пути hide закрыты пустыми, обхода .git и карантина нет.
 	readOnly bool
+	hideRoot string // корень, от которого собран hide; должен совпасть с монтируемым каталогом
 	hide     []string
 }
 
 // ReadOnly — та же среда для команд диалога: рабочая копия смонтирована только
-// на чтение, каждый путь из hide (файл или каталог секрета) закрыт пустым того
-// же вида. Заразить такую копию нельзя, поэтому её .git не обходится и в
+// на чтение, каждый путь из hide (файл или каталог секрета, найденный обходом
+// root) закрыт пустым того же вида; root должен совпасть с монтируемым каталогом. Заразить такую копию нельзя, поэтому её .git не обходится и в
 // карантин она не уводится (спека sandbox «Без карантина у песочницы диалога»).
-func (c *Container) ReadOnly(hide []string) Env {
+func (c *Container) ReadOnly(root string, hide []string) Env {
 	cp := *c
-	cp.readOnly, cp.hide, cp.network = true, slices.Clone(hide), false
+	cp.readOnly, cp.hideRoot, cp.hide, cp.network = true, root, slices.Clone(hide), false
 	return &cp
 }
 
@@ -597,6 +598,11 @@ func (c *Container) runReadOnly(ctx context.Context, dir, name string, args []st
 	emptyDir := filepath.Join(tmp, "emptydir")
 	if err := os.Mkdir(emptyDir, 0o500); err != nil {
 		return proc.Result{}, fmt.Errorf("sandbox: create empty mask: %w", err)
+	}
+	// Заглушки собраны обходом корня hideRoot: смонтирован другой каталог —
+	// список к нему не относится, и секреты копии остались бы открытыми.
+	if c.hideRoot != dir {
+		return proc.Result{}, fmt.Errorf("sandbox: secrets were looked up in %s, but the mounted directory is %s", c.hideRoot, dir)
 	}
 	var masks []string
 	for _, h := range c.hide {
