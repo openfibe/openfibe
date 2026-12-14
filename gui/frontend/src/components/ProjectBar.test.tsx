@@ -62,3 +62,18 @@ test("a cancelled directory dialog opens nothing", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
   expect(open).not.toHaveBeenCalled();
 });
+
+// desktop-app «Закрытие проекта»: крестик есть у открытого проекта, у недавних — нет.
+test("an open project closes from its own button", async () => {
+  const onClose = vi.fn();
+  const backend = fakeBackend({ app: { RecentProjects: vi.fn().mockResolvedValue([a, b]) } });
+  render(
+    <BackendContext.Provider value={backend}>
+      <ProjectBar open={[a]} active="/src/a" onOpen={() => {}} onSelect={() => {}} onClose={onClose} />
+    </BackendContext.Provider>,
+  );
+  await screen.findByRole("combobox", { name: "Recent projects" });
+  expect(screen.queryByRole("button", { name: "Close project b" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Close project a" }));
+  expect(onClose).toHaveBeenCalledWith("/src/a");
+});
