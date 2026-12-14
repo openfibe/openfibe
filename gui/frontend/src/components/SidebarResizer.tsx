@@ -1,0 +1,76 @@
+// Край левой панели (спека desktop-app «Левая панель»): тянется мышью, стрелки
+// меняют ширину на 16 px, Home и End — к пределам, двойной щелчок — сброс.
+import { useRef } from "react";
+
+export const SIDEBAR_WIDTH = "sidebar_width";
+export const SIDEBAR_DEFAULT = 240;
+export const SIDEBAR_MIN = 180;
+export const SIDEBAR_MAX = 600;
+const STEP = 16;
+
+// maxWidth — наибольшая ширина в окне win: 600 и не шире половины окна, но
+// нижний предел главнее.
+export function maxWidth(win: number): number {
+  return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.floor(win / 2)));
+}
+
+// clampWidth прижимает ширину w к пределам окна win; негодная — умолчание.
+export function clampWidth(w: unknown, win: number): number {
+  const n = typeof w === "number" && Number.isFinite(w) ? w : SIDEBAR_DEFAULT;
+  return Math.round(Math.min(Math.max(n, SIDEBAR_MIN), maxWidth(win)));
+}
+
+export interface SidebarResizerProps {
+  width: number;
+  max: number;
+  // onChange получает новую ширину; commit — изменение окончено и его пора сохранить.
+  onChange(width: number, commit: boolean): void;
+}
+
+export function SidebarResizer({ width, max, onChange }: SidebarResizerProps) {
+  const drag = useRef<{ x: number; w: number; id: number } | null>(null);
+  const clamp = (w: number) => Math.min(Math.max(w, SIDEBAR_MIN), max);
+  const at = (x: number) => clamp(drag.current!.w + x - drag.current!.x);
+  return (
+    <div
+      className="sidebar-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuenow={width}
+      aria-valuemin={SIDEBAR_MIN}
+      aria-valuemax={max}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        drag.current = { x: e.clientX, w: width, id: e.pointerId };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (drag.current?.id === e.pointerId) onChange(at(e.clientX), false);
+      }}
+      onPointerUp={(e) => {
+        if (drag.current?.id !== e.pointerId) return;
+        onChange(at(e.clientX), true);
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        if (drag.current) onChange(drag.current.w, true);
+        drag.current = null;
+      }}
+      onDoubleClick={() => onChange(clamp(SIDEBAR_DEFAULT), true)}
+      onKeyDown={(e) => {
+        const next = {
+          ArrowLeft: width - STEP,
+          ArrowRight: width + STEP,
+          Home: SIDEBAR_MIN,
+          End: max,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        onChange(clamp(next), true);
+      }}
+    />
+  );
+}
