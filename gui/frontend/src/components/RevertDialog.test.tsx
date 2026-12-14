@@ -218,3 +218,25 @@ test("a failed fork shows the reason", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Fork" }));
   expect((await screen.findByRole("alert")).textContent).toContain("no such message");
 });
+
+// Сценарий 7.3: плашка отката одна, сколько бы раз ни менялись соседи в окне диалога,
+// и уходит, когда откат больше нельзя отменить.
+test("the revert bar stays single while the chat updates and goes away after the next message", async () => {
+  const b = fakeBackend({ chat: { ActionDiffs: vi.fn().mockResolvedValue([]), Models: vi.fn().mockResolvedValue([]), PreviewRevert: vi.fn().mockResolvedValue(preview()) } });
+  const at = (v: SessionView) => (
+    <BackendContext.Provider value={b}>
+      <ChatView view={v} />
+    </BackendContext.Provider>
+  );
+  const done = view({ Messages: [tstMessage(3, "user", "third")], Revert: revert("done") });
+  const { rerender } = render(at(done));
+  for (let i = 0; i < 3; i++) {
+    await userEvent.click(screen.getByRole("button", { name: "Revert…" }));
+    await screen.findByRole("dialog", { name: "Revert" });
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    rerender(at(view({ Messages: [tstMessage(3, "user", "third"), tstMessage(4 + i, "assistant", "notice")], Revert: revert("done") })));
+  }
+  expect(screen.getAllByRole("status", { name: "Last revert" })).toHaveLength(1);
+  rerender(at(view({ Messages: [tstMessage(3, "user", "third"), tstMessage(9, "user", "next")], Revert: null as never })));
+  expect(screen.queryAllByRole("status", { name: "Last revert" })).toHaveLength(0);
+});

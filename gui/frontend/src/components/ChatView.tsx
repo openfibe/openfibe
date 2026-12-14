@@ -79,8 +79,9 @@ export function ChatView({
         </p>
       )}
       {revertAt !== null && <RevertDialog key={revertAt} view={view} message={revertAt} onClose={() => setRevertAt(null)} />}
-      <RevertBar key={id} view={view} locked={locked} />
-      <Composer key={id} view={view} />
+      {/* Ключи соседей различны: одинаковый key у соседей оставлял в DOM старые копии плашки. */}
+      <RevertBar key={`revert-bar:${id}`} view={view} locked={locked} />
+      <Composer key={`composer:${id}`} view={view} />
     </section>
   );
 }

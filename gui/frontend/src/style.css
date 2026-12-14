@@ -733,6 +733,16 @@ button.link:hover:not(:disabled) {
   max-height: 80vh;
   overflow: auto;
 }
+/* Варианты отката — в строку, с промежутком между подписью и следующим кружком. */
+.revert-dialog fieldset legend {
+  margin-bottom: 4px;
+}
+.revert-dialog fieldset label {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 16px;
+  white-space: nowrap;
+}
 .revert-dialog .buttons {
   display: flex;
   gap: 8px;
