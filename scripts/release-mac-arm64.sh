@@ -7,7 +7,8 @@
 # в checksums.txt и только потом публикует выпуск.
 #
 #   scripts/release-mac-arm64.sh v1.2.3           выпуск
-#   scripts/release-mac-arm64.sh --check v1.2.3   только сборка и проверка приложения, без GitHub
+#   scripts/release-mac-arm64.sh --check <версия>  только сборка и проверка приложения, без GitHub;
+#                                                  версия — тега или, без тега, текущего коммита
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
@@ -34,6 +35,13 @@ ref=$version
 if ! git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
 	$check || die "tag $version not found: run git fetch --tags"
 	ref=HEAD
+fi
+commit=$(git rev-parse "$ref^{commit}")
+if ! $check; then
+	# Тег могли перевыпустить с другой машины: fetch без --force локальный не обновит.
+	remote=$(git ls-remote origin "refs/tags/$version^{}" | cut -f1)
+	[ "$remote" = "$commit" ] ||
+		die "local tag $version is $commit, on GitHub it is ${remote:-missing}: run git fetch --force origin tag $version"
 fi
 work=$(mktemp -d)
 cleanup() {
@@ -84,14 +92,18 @@ case "$line" in
 "fibe $version darwin/arm64 "*) ;;
 *) die "unexpected version line of fibe" ;;
 esac
+# Остальные архивы черновика собраны из того же коммита, что приложение.
+built=$(go version -m "$cli/fibe" | awk '$1 == "build" && $2 ~ /^vcs.revision=/ { sub(/^vcs.revision=/, "", $2); print $2 }')
+[ "$built" = "$commit" ] || die "the draft was built from ${built:-an unknown commit}, the tag is $commit"
 # Файл должен быть: без него report не открывает базу и SQLite не проверяется.
 : >"$work/journal.db"
 FIBE_JOURNAL="$work/journal.db" "$cli/fibe" report >/dev/null
 
-if grep -q "  $name.tar.gz\$" checksums.txt; then
-	die "checksums.txt already lists $name.tar.gz: the release was changed by hand"
-fi
-(cd "$work/dist" && shasum -a 256 "$name.tar.gz") >>checksums.txt
+# Повторный запуск после обрыва: прежняя сумма приложения заменяется новой,
+# архив перезаписывается --clobber.
+grep -v "  $name.tar.gz\$" checksums.txt >checksums.new || true
+(cd "$work/dist" && shasum -a 256 "$name.tar.gz") >>checksums.new
+mv checksums.new checksums.txt
 gh release upload "$version" --repo "$repo" --clobber "$work/dist/$name.tar.gz" checksums.txt
 gh release edit "$version" --repo "$repo" --draft=false
 echo "release-mac-arm64: $version is published"

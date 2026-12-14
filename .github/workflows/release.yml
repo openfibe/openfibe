@@ -198,6 +198,11 @@ jobs:
             echo "the tag has no message: create it with git tag -a" >&2
             exit 1
           fi
+          # Перевыпущенный тег не должен дать второй черновик рядом с первым.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "a release or draft $GITHUB_REF_NAME already exists: delete it first" >&2
+            exit 1
+          fi
           git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           prerelease=()
           case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
