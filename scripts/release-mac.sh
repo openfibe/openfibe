@@ -116,6 +116,7 @@ gh release download "$version" --repo "$repo" --dir "$work/rel" "${patterns[@]}"
 cd "$work/rel"
 for a in "${archs[@]}"; do
 	cli=fibe_${version#v}_darwin_$a
+	[ -f "$cli.tar.gz" ] || die "the draft has no $cli.tar.gz"
 	grep -q "  $cli.tar.gz\$" checksums.txt || die "checksums.txt has no sum for $cli.tar.gz"
 done
 shasum -a 256 --ignore-missing -c checksums.txt
@@ -148,6 +149,9 @@ for a in "${archs[@]}"; do
 	apps+=("$work/dist/$name.tar.gz")
 done
 mv checksums.new checksums.txt
+# Сборки идут минуты: за это время выпуск могли опубликовать — тогда не трогать его.
+draft=$(gh release view "$version" --repo "$repo" --json isDraft --jq .isDraft)
+[ "$draft" = true ] || die "release $version was published while this script ran: nothing uploaded"
 gh release upload "$version" --repo "$repo" --clobber "${apps[@]}" checksums.txt
 gh release edit "$version" --repo "$repo" --draft=false
 echo "release-mac: $version is published"
