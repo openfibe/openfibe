@@ -23,6 +23,12 @@ import {
 import { applyTheme, parseTheme, THEME } from "./theme";
 import { FONT_SIZE, parseFontSize, usePref } from "./prefs";
 import { FileTree } from "./files/FileTree";
+import {
+  SIDEBAR_WIDTH,
+  SidebarResizer,
+  clampWidth,
+  maxWidth,
+} from "./components/SidebarResizer";
 import { QuickOpen, SearchPanel } from "./files/Search";
 import { Viewer, type OpenAt } from "./files/Viewer";
 import { ChangesPanel } from "./changes/ChangesPanel";
@@ -67,6 +73,9 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
+  // Ширина левой панели: сохранённая (null — умолчание) и ширина окна для пределов.
+  const [sidebarSaved, setSidebarSaved] = useState<unknown>(null);
+  const [winWidth, setWinWidth] = useState(() => window.innerWidth);
   const [side, setSide] = useState<
     "history" | "files" | "search" | "changes" | "runs"
   >("history");
@@ -114,6 +123,26 @@ export function App() {
       model.dispose();
     };
   }, [backend, model]);
+
+  useEffect(() => {
+    let live = true;
+    backend.app.UIState(SIDEBAR_WIDTH).then(
+      (raw) => live && setSidebarSaved(raw),
+      () => {},
+    );
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => {
+      live = false;
+      window.removeEventListener("resize", onResize);
+    };
+  }, [backend]);
+  const sidebarWidth = clampWidth(sidebarSaved, winWidth);
+  const resizeSidebar = (w: number, commit: boolean) => {
+    const next = clampWidth(w, winWidth);
+    setSidebarSaved(next);
+    if (commit) void backend.app.SetUIState(SIDEBAR_WIDTH, next);
+  };
 
   useEffect(() => {
     let live = true;
@@ -424,7 +453,7 @@ export function App() {
       {(error || tabs.error) && <p role="alert">{error || tabs.error}</p>}
       <div className="body">
         {project && !showSettings && (
-          <aside className="sidebar">
+          <aside className="sidebar" style={{ flexBasis: `${sidebarWidth}px` }}>
             <nav className="side-tabs">
               {(["history", "files", "search", "changes", "runs"] as const).map(
                 (v) => (
@@ -498,6 +527,13 @@ export function App() {
               />
             )}
           </aside>
+        )}
+        {project && !showSettings && (
+          <SidebarResizer
+            width={sidebarWidth}
+            max={maxWidth(winWidth)}
+            onChange={resizeSidebar}
+          />
         )}
         <div className="center">
           {showSettings ? (

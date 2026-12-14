@@ -754,14 +754,17 @@ button.link:hover:not(:disabled) {
   background: var(--side);
   border-right: 1px solid var(--border);
 }
+/* Подписи вкладок не выходят за панель: не влезли — следующая строка. */
 .side-tabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 10px 10px 6px;
 }
 .side-tabs button {
-  flex: 1;
+  flex: 1 0 auto;
+  white-space: nowrap;
   height: 24px;
   padding: 0 4px;
   border: 0;
@@ -774,6 +777,22 @@ button.link:hover:not(:disabled) {
 .side-tabs button[aria-pressed="true"] {
   background: var(--hover);
   color: var(--fg);
+}
+/* Край левой панели: полоска поверх её правой границы. */
+.sidebar-resizer {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer:hover,
+.sidebar-resizer:focus-visible {
+  background: var(--accent);
+  outline: none;
+  opacity: 0.6;
 }
 .sidebar > :not(.side-tabs) {
   flex: 1;
