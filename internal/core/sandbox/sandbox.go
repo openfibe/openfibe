@@ -496,6 +496,10 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 	} else {
 		out = append(out, "-v", c.buildCache+":/gocache")
 	}
+	// /tmp — в памяти: туда go кладёт свой рабочий каталог (сборка и компоновка
+	// тестов, десятки МБ на гейт), а слой контейнера лежит на диске рантайма.
+	// Без size: занимается только записанное, потолок — по умолчанию tmpfs.
+	out = append(out, "--tmpfs", "/tmp:rw,exec,mode=1777")
 	out = append(out,
 		// Окружение хоста не передаётся: только перечисленные переменные.
 		"-e", "HOME=/tmp",

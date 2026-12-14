@@ -172,6 +172,11 @@ func TestSbxRunArgs(t *testing.T) {
 	if !slices.Equal(vols, wantVols) {
 		t.Errorf("тома: %v, нужны %v", vols, wantVols)
 	}
+	// Временный каталог go (сборка тестов, компоновка) — в памяти: в слое
+	// контейнера он ложится на диск рантайма, десятки МБ на каждый гейт.
+	if tmpfs := sbxValues(args, "--tmpfs"); !slices.Contains(tmpfs, "/tmp:rw,exec,mode=1777") {
+		t.Errorf("/tmp не в памяти: %v", tmpfs)
+	}
 
 	env := sbxValues(args, "-e")
 	for _, want := range []string{"HOME=/tmp", "GOPROXY=off", "GOFLAGS=-buildvcs=false", "GOTOOLCHAIN=local", "GOCACHE=/gocache", "GOMODCACHE=/go/pkg/mod"} {
