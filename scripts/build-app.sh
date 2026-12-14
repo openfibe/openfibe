@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Собирает архив настольного приложения для платформы этой машины (add-gui, задача 7.1).
-# Окно собирается с cgo, поэтому каждая платформа собирается на своей машине.
+# Окно собирается с cgo, поэтому Linux собирается на машине своей платформы. На Mac
+# с Apple silicon GOARCH=amd64 даёт архив darwin/amd64 (release-mac-local): clang
+# из Xcode собирает x86_64, проверка версии идёт под Rosetta 2.
 # Запускать на чистом дереве тега; нужны Go, Node.js с npm и, на Linux,
 # пакеты разработки GTK 4 и WebKitGTK 6.0.
 #
 #   scripts/build-app.sh v1.2.3 dist
+#   GOARCH=amd64 scripts/build-app.sh v1.2.3 dist   (Mac с Apple silicon)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)

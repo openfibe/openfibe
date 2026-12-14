@@ -1,7 +1,8 @@
-# Выпуск по тегу v*: сборка архивов fibe и приложения, запуск каждого на своей
-# платформе, черновик выпуска. darwin/arm64 собирает и проверяет Mac сопровождающего:
-# очередь раннеров macOS arm64 GitHub часами не даёт машину. Черновик публикует
-# scripts/release-mac-arm64.sh после своих проверок. Ручной запуск — без черновика.
+# Выпуск по тегу v*: сборка архивов fibe всех платформ и приложения Linux, запуск
+# Linux на своих платформах, черновик выпуска. Приложение macOS (обе архитектуры)
+# собирает и проверяет Mac сопровождающего вместе с архивами fibe macOS: раннеры
+# macOS GitHub не дают машину вовремя (release-mac-local). Черновик публикует
+# scripts/release-mac.sh после своих проверок. Ручной запуск — без черновика.
 name: release
 
 on:
@@ -46,8 +47,8 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
-  # Окно собирается с cgo: каждая платформа — на машине своей платформы.
-  # Linux — на Ubuntu 24.04: бинарнику нужны её glibc, GTK 4 и WebKitGTK 6.0.
+  # Окно собирается с cgo: Linux — на машине своей платформы, на Ubuntu 24.04:
+  # бинарнику нужны её glibc, GTK 4 и WebKitGTK 6.0. macOS — scripts/release-mac.sh.
   app:
     needs: build
     strategy:
@@ -55,7 +56,6 @@ jobs:
         include:
           - { runner: ubuntu-24.04, os: linux, arch: amd64 }
           - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
-          - { runner: macos-15-intel, os: darwin, arch: amd64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,7 +70,6 @@ jobs:
         with:
           node-version: 22
       - name: Install GTK 4 and WebKitGTK 6.0
-        if: matrix.os == 'linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
@@ -83,8 +82,8 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
-  # Все архивы в одном каталоге и одна сумма на каждый. Приложения darwin/arm64
-  # здесь нет: его сумму дописывает scripts/release-mac-arm64.sh.
+  # Все архивы в одном каталоге и одна сумма на каждый. Приложений macOS здесь нет:
+  # их суммы дописывает scripts/release-mac.sh.
   collect:
     needs: [build, app]
     runs-on: ubuntu-latest
@@ -100,8 +99,8 @@ jobs:
           rm -f checksums.txt
           cli=(fibe_*.tar.gz)
           app=(fibe-app_*.tar.gz)
-          if [ "${#cli[@]}" -ne 4 ] || [ "${#app[@]}" -ne 3 ]; then
-            echo "expected 4 fibe and 3 fibe-app archives" >&2
+          if [ "${#cli[@]}" -ne 4 ] || [ "${#app[@]}" -ne 2 ]; then
+            echo "expected 4 fibe and 2 fibe-app archives" >&2
             exit 1
           fi
           sha256sum -- "${cli[@]}" "${app[@]}" > checksums.txt
@@ -112,6 +111,7 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
+  # Linux на своих платформах; архивы macOS запускает scripts/release-mac.sh.
   smoke:
     needs: [build, collect]
     strategy:
@@ -119,7 +119,6 @@ jobs:
         include:
           - { runner: ubuntu-24.04, os: linux, arch: amd64 }
           - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
-          - { runner: macos-15-intel, os: darwin, arch: amd64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -153,20 +152,12 @@ jobs:
           set -euo pipefail
           dir="fibe-app_${VERSION#v}_$NAME"
           tar -xzf "$dir.tar.gz"
-          if [ "$RUNNER_OS" = macOS ]; then
-            codesign --verify --strict "$dir/OpenFibe.app"
-            # sed дочитывает вывод: grep -q закрыл бы канал раньше, и codesign упал бы по SIGPIPE.
-            id=$(codesign -dv "$dir/OpenFibe.app" 2>&1 | sed -n 's/^Identifier=//p')
-            [ "$id" = dev.openfibe.app ] || { echo "bundle identifier is $id" >&2; exit 1; }
-            line=$("$dir/OpenFibe.app/Contents/MacOS/OpenFibe" --version)
-          else
-            # Чистая Ubuntu 24.04 и только пакеты из README: на образе раннера их больше.
-            line=$(docker run --rm -v "$PWD/$dir:/app:ro" ubuntu:24.04 sh -c '
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update -qq >/dev/null
-              apt-get install -y -qq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 >/dev/null
-              /app/fibe-app --version')
-          fi
+          # Чистая Ubuntu 24.04 и только пакеты из README: на образе раннера их больше.
+          line=$(docker run --rm -v "$PWD/$dir:/app:ro" ubuntu:24.04 sh -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq >/dev/null
+            apt-get install -y -qq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 >/dev/null
+            /app/fibe-app --version')
           echo "$line"
           case "$line" in
             "fibe-app $VERSION $PLATFORM "*) ;;
@@ -206,6 +197,6 @@ jobs:
           git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           prerelease=()
           case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
-          # Черновик: опубликует scripts/release-mac-arm64.sh, проверив darwin/arm64.
+          # Черновик: опубликует scripts/release-mac.sh, проверив архивы macOS.
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md" ${prerelease[@]+"${prerelease[@]}"} "$RUNNER_TEMP"/dist/*
