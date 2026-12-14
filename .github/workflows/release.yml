@@ -154,7 +154,9 @@ jobs:
           tar -xzf "$dir.tar.gz"
           if [ "$RUNNER_OS" = macOS ]; then
             codesign --verify --strict "$dir/OpenFibe.app"
-            codesign -dv "$dir/OpenFibe.app" 2>&1 | grep -qx 'Identifier=dev.openfibe.app'
+            # sed дочитывает вывод: grep -q закрыл бы канал раньше, и codesign упал бы по SIGPIPE.
+            id=$(codesign -dv "$dir/OpenFibe.app" 2>&1 | sed -n 's/^Identifier=//p')
+            [ "$id" = dev.openfibe.app ] || { echo "bundle identifier is $id" >&2; exit 1; }
             line=$("$dir/OpenFibe.app/Contents/MacOS/OpenFibe" --version)
           else
             # Чистая Ubuntu 24.04 и только пакеты из README: на образе раннера их больше.
