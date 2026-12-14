@@ -143,12 +143,6 @@ jobs:
           # Файл должен быть: без него report не открывает базу и SQLite не проверяется.
           : > "$RUNNER_TEMP/journal.db"
           FIBE_JOURNAL="$RUNNER_TEMP/journal.db" "$dir/fibe" report
-      # Те же пакеты, что README велит поставить для приложения.
-      - name: Install the app's libraries
-        if: matrix.os == 'linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4
       - name: Run the app on its own platform
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -160,11 +154,16 @@ jobs:
           tar -xzf "$dir.tar.gz"
           if [ "$RUNNER_OS" = macOS ]; then
             codesign --verify --strict "$dir/OpenFibe.app"
-            bin="$dir/OpenFibe.app/Contents/MacOS/OpenFibe"
+            codesign -dv "$dir/OpenFibe.app" 2>&1 | grep -qx 'Identifier=dev.openfibe.app'
+            line=$("$dir/OpenFibe.app/Contents/MacOS/OpenFibe" --version)
           else
-            bin="$dir/fibe-app"
+            # Чистая Ubuntu 24.04 и только пакеты из README: на образе раннера их больше.
+            line=$(docker run --rm -v "$PWD/$dir:/app:ro" ubuntu:24.04 sh -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq >/dev/null
+              apt-get install -y -qq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 >/dev/null
+              /app/fibe-app --version')
           fi
-          line=$("$bin" --version)
           echo "$line"
           case "$line" in
             "fibe-app $VERSION $PLATFORM "*) ;;

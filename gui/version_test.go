@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Сценарий «Проверка запуском» (release): приложение называет версию без окна.
+// Сценарий «Версия приложения без экрана» (release): строка версии без окна.
 func TestAppVersionPrintsLine(t *testing.T) {
 	var out bytes.Buffer
 	if !appVersion([]string{"--version"}, "v1.2.3", &out) {
@@ -20,14 +20,17 @@ func TestAppVersionPrintsLine(t *testing.T) {
 
 func TestAppVersionDevelWithoutStamp(t *testing.T) {
 	var out bytes.Buffer
-	appVersion([]string{"--version"}, "", &out)
+	if !appVersion([]string{"--version"}, "", &out) {
+		t.Fatal("--version was not handled")
+	}
 	want := "fibe-app (devel) " + runtime.GOOS + "/" + runtime.GOARCH + " " + runtime.Version() + "\n"
 	if out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 }
 
-// Прочие аргументы (Finder на старых macOS передаёт -psn_…) окно не останавливают.
+// Сценарий «Посторонний аргумент»: прочие аргументы (Finder на старых macOS
+// передаёт -psn_…) окно не останавливают.
 func TestAppVersionIgnoresOtherArgs(t *testing.T) {
 	for _, args := range [][]string{nil, {"-psn_0_12345"}, {"--version", "x"}, {"version"}} {
 		var out bytes.Buffer

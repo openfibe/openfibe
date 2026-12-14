@@ -46,7 +46,9 @@ if [ "$os" = darwin ]; then
 	export CGO_CFLAGS="-O2 -mmacosx-version-min=13.0"
 	export CGO_LDFLAGS="-O2 -mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries"
 fi
-CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/fibe-app" .
+# production — сборка выпуска Wails: без инструментов разработчика, отладочного
+# журнала и подмены фронтенда через FRONTEND_DEVSERVER_URL.
+CGO_ENABLED=1 go build -tags production -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/fibe-app" .
 line=$("$work/fibe-app" --version)
 case "$line" in
 "fibe-app $version $os/$arch "*) ;;

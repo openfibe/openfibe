@@ -142,10 +142,11 @@ tar -xzf "fibe-app_${version}_$platform.tar.gz"
 
 **macOS 13 or newer.** The archive has `OpenFibe.app`. The app is signed ad hoc and not
 notarized, so macOS refuses to open it after a download with a browser. Remove the quarantine
-flag, move the app to `Applications` and start it:
+flag, move the app to `Applications` (in place of an older copy, if there is one) and start it:
 
 ```sh
 xattr -dr com.apple.quarantine "fibe-app_${version}_$platform/OpenFibe.app"
+rm -rf /Applications/OpenFibe.app
 mv "fibe-app_${version}_$platform/OpenFibe.app" /Applications/
 open /Applications/OpenFibe.app
 ```
@@ -178,7 +179,8 @@ login shell does, so it needs nothing beyond what `fibe` needs.
 | Snapshots for rollback | `~/.local/share/fibe/snapshots/` (`FIBE_SNAPSHOTS`) |
 | App settings | `~/.config/fibe/app.yaml` |
 | API keys | macOS: keychain items named `OpenFibe API key`; Linux: `~/.config/fibe/api-keys.yaml` |
-| Web view cache | macOS: `~/Library/WebKit/dev.openfibe.app`, `~/Library/Caches/dev.openfibe.app`; Linux: `~/.local/share/fibe-app`, `~/.cache/fibe-app`, `~/.config/OpenFibe` |
+| Web view cache | macOS: `~/Library/WebKit/dev.openfibe.app`, `~/Library/Caches/dev.openfibe.app`; Linux: `~/.local/share/fibe-app`, `~/.cache/fibe-app` |
+| Notification settings (Linux) | `~/.config/OpenFibe` |
 
 To delete the app and its data, quit it first. On macOS:
 
