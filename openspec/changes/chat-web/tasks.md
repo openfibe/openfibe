@@ -5,8 +5,8 @@
 
 ## 2. Поток и запрос (`native`)
 
-- [ ] 2.1 Тесты `native`: тело запроса `anthropic` с `WebSearch` содержит `web_search_20250305` с `max_uses: 5` после инструментов `fibe`; поток с `server_tool_use` (вход частями), `web_search_tool_result` с `encrypted_content`, текстом с двумя `citations_delta` и `usage.server_tool_use` даёт блоки «Ответ с поиском» без потерь; `server_tool_use` с неполным входом при `max_tokens` отбрасывается; `stop_reason: pause_turn` передаётся в ответ
-- [ ] 2.2 `StreamRequest.WebSearch`, `tools` как `[]any`, сборка `server_tool_use` и `citations`, `StreamUsage.ServerToolUse`, `StreamToolStart` для `server_tool_use`
+- [x] 2.1 Тесты `native`: тело запроса `anthropic` с `WebSearch` содержит `web_search_20250305` с `max_uses: 5` после инструментов `fibe`; поток с `server_tool_use` (вход частями), `web_search_tool_result` с `encrypted_content`, текстом с двумя `citations_delta` и `usage.server_tool_use` даёт блоки «Ответ с поиском» без потерь; `server_tool_use` с неполным входом при `max_tokens` отбрасывается; `stop_reason: pause_turn` передаётся в ответ
+- [x] 2.2 `StreamRequest.WebSearch`, `tools` как `[]any`, сборка `server_tool_use` и `citations`, `StreamUsage.ServerToolUse`, `StreamToolStart` для `server_tool_use`
 
 ## 3. Чтение страницы (`webfetch`)
 
