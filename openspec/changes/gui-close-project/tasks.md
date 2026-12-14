@@ -12,4 +12,4 @@
 ## 3. Документация и проверка
 
 - [x] 3.1 README: строка о закрытии проекта в разделе приложения — правка не нужна: README не описывает полосу проектов окна (проверено 2026-12-14)
-- [ ] 3.2 Гейт: `scripts/check-gui.sh`, `go build ./... && go vet ./... && go test -count=1 ./...`, `openspec validate --strict` обоих change'ей
+- [x] 3.2 Гейт: `scripts/check-gui.sh`, `go build ./... && go vet ./... && go test -count=1 ./...`, `openspec validate --strict` обоих change'ей
