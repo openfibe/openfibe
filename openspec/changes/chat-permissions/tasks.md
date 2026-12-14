@@ -31,5 +31,5 @@
 ## 5. Документация и проверка
 
 - [x] 5.1 README: режимы разрешений, что они не меняют, песочница команд диалога
-- [ ] 5.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`)
+- [x] 5.2 Гейт (`go build/vet/test -race`, `scripts/check-gui.sh`, `openspec validate --strict`)
 - [x] 5.3 Живая проверка во временном каталоге на стенде: `Allow all` — команда не из списка без карточки; `Deny` — отказ и продолжение хода; итог — в proposal
