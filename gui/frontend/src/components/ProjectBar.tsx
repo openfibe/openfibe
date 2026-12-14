@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
+import type { TabStatus } from "../chat/tabs";
+import { STATUS_TEXT } from "./TabBar";
 
 export interface ProjectBarProps {
   open: app.Project[];
@@ -10,14 +12,26 @@ export interface ProjectBarProps {
   onSelect(root: string): void;
   // onClose закрывает открытый проект (спека «Закрытие проекта»).
   onClose?(root: string): void;
+  // status — состояние вкладок проекта; у активного проекта метки нет, его вкладки видны.
+  status?(root: string): TabStatus;
 }
 
-export function ProjectBar({ open, active, onOpen, onSelect, onClose }: ProjectBarProps) {
+export function ProjectBar({
+  open,
+  active,
+  onOpen,
+  onSelect,
+  onClose,
+  status,
+}: ProjectBarProps) {
   const backend = useBackend();
   const [recent, setRecent] = useState<app.Project[]>([]);
   const [error, setError] = useState("");
 
-  const refresh = useCallback(async () => setRecent((await backend.app.RecentProjects()) ?? []), [backend]);
+  const refresh = useCallback(
+    async () => setRecent((await backend.app.RecentProjects()) ?? []),
+    [backend],
+  );
   useEffect(() => {
     void refresh().catch((err) => setError(String(err)));
   }, [refresh]);
@@ -41,23 +55,49 @@ export function ProjectBar({ open, active, onOpen, onSelect, onClose }: ProjectB
   const others = recent.filter((r) => !open.some((o) => o.Root === r.Root));
   return (
     <nav aria-label="Projects" className="projects">
-      {open.map((p) => (
-        <span key={p.Root} className="project">
-          <button type="button" aria-pressed={p.Root === active} title={p.Root} onClick={() => onSelect(p.Root)}>
-            {p.Name}
-          </button>
-          {onClose && (
-            <button type="button" className="close" aria-label={`Close project ${p.Name}`} title={`Close ${p.Name}`} onClick={() => onClose(p.Root)}>
-              ×
+      {open.map((p) => {
+        const st = p.Root !== active && status ? status(p.Root) : "idle";
+        return (
+          <span key={p.Root} className="project">
+            <button
+              type="button"
+              aria-pressed={p.Root === active}
+              title={p.Root}
+              onClick={() => onSelect(p.Root)}
+            >
+              {p.Name}
             </button>
-          )}
-        </span>
-      ))}
+            {st !== "idle" && (
+              <span
+                className={`project-status status-${st}`}
+                role="img"
+                aria-label={STATUS_TEXT[st]}
+                title={STATUS_TEXT[st]}
+              />
+            )}
+            {onClose && (
+              <button
+                type="button"
+                className="close"
+                aria-label={`Close project ${p.Name}`}
+                title={`Close ${p.Name}`}
+                onClick={() => onClose(p.Root)}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        );
+      })}
       <button type="button" onClick={() => void pick()}>
         Open project…
       </button>
       {others.length > 0 && (
-        <select aria-label="Recent projects" value="" onChange={(e) => e.target.value && void openDir(e.target.value)}>
+        <select
+          aria-label="Recent projects"
+          value=""
+          onChange={(e) => e.target.value && void openDir(e.target.value)}
+        >
           <option value="">Recent…</option>
           {others.map((r) => (
             <option key={r.Root} value={r.Root}>

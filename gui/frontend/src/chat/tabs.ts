@@ -11,6 +11,8 @@ export const TABS = "tabs";
 export interface SavedTabs {
   open: string[];
   active: string;
+  // last — последняя активная вкладка каждого проекта (desktop-app «Вкладки проекта»).
+  last?: Record<string, string>;
 }
 
 export type TabStatus = "idle" | "running" | "waiting" | "unread" | "error";
@@ -28,7 +30,10 @@ export interface TabsSnapshot {
 }
 
 export function lastTurn(v: SessionView): history.Turn | undefined {
-  return v.turns.reduce<history.Turn | undefined>((a, t) => (!a || t.Number > a.Number ? t : a), undefined);
+  return v.turns.reduce<history.Turn | undefined>(
+    (a, t) => (!a || t.Number > a.Number ? t : a),
+    undefined,
+  );
 }
 
 function lastMessage(v: SessionView): number {
@@ -38,7 +43,21 @@ function lastMessage(v: SessionView): number {
 // tabStatus — что показать на вкладке: ждёт человека важнее идущего хода,
 // ошибка — последний ход упал, непрочитанное — ответ пришёл, пока вкладка
 // была неактивной.
-export function tabStatus(v: SessionView | null, seen: number | undefined): TabStatus {
+// projectStatus — самое важное состояние вкладок проекта root для его кнопки
+// в полосе проектов: ждёт ответа, ошибка, работает, новый ответ.
+export function projectStatus(tabs: Tab[], root: string): TabStatus {
+  const st = new Set(
+    tabs.filter((t) => t.view?.session.Repo === root).map((t) => t.status),
+  );
+  for (const s of ["waiting", "error", "running", "unread"] as const)
+    if (st.has(s)) return s;
+  return "idle";
+}
+
+export function tabStatus(
+  v: SessionView | null,
+  seen: number | undefined,
+): TabStatus {
   if (!v) return "idle";
   if (v.pending.length > 0) return "waiting";
   const t = lastTurn(v);
@@ -56,6 +75,8 @@ export class TabsModel {
   // seen — последнее сообщение, которое видел пользователь; у активной вкладки
   // двигается само.
   private seen = new Map<string, number>();
+  // last — последняя активная вкладка проекта: к ней возвращает showProject.
+  private last = new Map<string, string>();
   private error = "";
   private listeners = new Set<() => void>();
   private snap: TabsSnapshot = { tabs: [], active: "", error: "" };
@@ -71,9 +92,15 @@ export class TabsModel {
 
   // restore открывает вкладки прошлого запуска; удалённые диалоги отпадают.
   async restore(): Promise<void> {
-    const saved = ((await this.backend.app.UIState(TABS)) as SavedTabs | null) ?? { open: [], active: "" };
+    const saved = ((await this.backend.app.UIState(
+      TABS,
+    )) as SavedTabs | null) ?? { open: [], active: "" };
     for (const id of saved.open ?? []) this.attach(id);
-    this.active = this.order.includes(saved.active) ? saved.active : (this.order[0] ?? "");
+    for (const [root, id] of Object.entries(saved.last ?? {}))
+      this.last.set(root, id);
+    this.active = this.order.includes(saved.active)
+      ? saved.active
+      : (this.order[0] ?? "");
     this.changed(false);
   }
 
@@ -93,7 +120,21 @@ export class TabsModel {
   activate(id: string): void {
     if (!this.syncs.has(id)) return;
     this.active = id;
+    this.remember(id);
     this.markSeen(id);
+    this.changed(true);
+  }
+
+  // showProject делает активной вкладку проекта root: запомненную, иначе первую
+  // его вкладку, иначе никакую.
+  showProject(root: string): void {
+    const kept = this.last.get(root);
+    const id =
+      kept && this.repoOf(kept) === root
+        ? kept
+        : (this.inProject(root)[0] ?? "");
+    this.active = id;
+    if (id) this.markSeen(id);
     this.changed(true);
   }
 
@@ -148,22 +189,44 @@ export class TabsModel {
     this.views.set(id, null);
     const sync = new SessionSync(
       id,
-      { open: (x) => this.backend.chat.Open(x), subscribe: this.backend.subscribe },
+      {
+        open: (x) => this.backend.chat.Open(x),
+        subscribe: this.backend.subscribe,
+      },
       (v) => this.update(id, v),
       (err) => this.failed(id, err),
     );
     this.syncs.set(id, sync);
   }
 
+  // detach убирает вкладку; закрытую активную сменяет соседняя вкладка того же
+  // проекта (справа, без неё слева), без них — никакая. Вкладка без загруженного
+  // диалога проекта не знает: её сменяет соседняя вкладка окна, как прежде.
   private detach(id: string): void {
+    const repo = this.repoOf(id);
+    const i = this.order.indexOf(id);
+    const rest = this.order.filter((x) => x !== id);
+    if (this.active === id) {
+      const same = (x: string) => repo === undefined || this.repoOf(x) === repo;
+      const right = rest.slice(i).find(same);
+      const left = rest.slice(0, i).reverse().find(same);
+      this.active = right ?? left ?? "";
+    }
     this.syncs.get(id)?.close();
     this.syncs.delete(id);
     this.views.delete(id);
     this.seen.delete(id);
-    const i = this.order.indexOf(id);
-    this.order = this.order.filter((x) => x !== id);
-    if (this.active === id) this.active = this.order[Math.min(i, this.order.length - 1)] ?? "";
+    this.order = rest;
     if (this.active) this.markSeen(this.active);
+  }
+
+  private repoOf(id: string): string | undefined {
+    return this.views.get(id)?.session.Repo;
+  }
+
+  private remember(id: string): void {
+    const repo = this.repoOf(id);
+    if (repo) this.last.set(repo, id);
   }
 
   private update(id: string, v: SessionView): void {
@@ -175,7 +238,10 @@ export class TabsModel {
     this.views.set(id, v);
     // Открытое из прошлого запуска прочитано; дальше непрочитанное копится.
     if (first && !this.seen.has(id)) this.seen.set(id, lastMessage(v));
-    if (id === this.active) this.markSeen(id);
+    if (id === this.active) {
+      this.markSeen(id);
+      if (first) this.remember(id);
+    }
     this.changed(false);
   }
 
@@ -205,6 +271,11 @@ export class TabsModel {
       error: this.error,
     };
     this.listeners.forEach((fn) => fn());
-    if (save) void this.backend.app.SetUIState(TABS, { open: this.order, active: this.active } satisfies SavedTabs);
+    if (save)
+      void this.backend.app.SetUIState(TABS, {
+        open: this.order,
+        active: this.active,
+        last: Object.fromEntries(this.last),
+      } satisfies SavedTabs);
   }
 }

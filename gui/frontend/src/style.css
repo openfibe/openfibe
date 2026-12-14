@@ -515,6 +515,45 @@ button.link:hover:not(:disabled) {
   font-size: 0.923rem;
 }
 
+/* Метка проекта, чьи вкладки скрыты: точка того же цвета, что у вкладки. */
+.project-status {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 -2px;
+  border-radius: 50%;
+}
+.project-status.status-running {
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.project-status.status-unread {
+  background: var(--accent);
+}
+.project-status.status-error {
+  background: var(--danger);
+}
+.project-status.status-waiting {
+  background: var(--warn, var(--danger));
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-status.status-running {
+    animation: none;
+  }
+}
+
+/* Вторая строка заголовка: вкладки активного проекта. Окно за неё не тянется. */
+.tabsrow {
+  display: flex;
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
 /* Вкладки диалогов. */
 .tabbar {
   display: flex;

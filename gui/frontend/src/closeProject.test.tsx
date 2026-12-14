@@ -44,7 +44,10 @@ async function mount(projects: { Root: string; Name: string }[], active: string,
       <App />
     </BackendContext.Provider>,
   );
-  for (const id of open) await screen.findByRole("tab", { name: new RegExp({ s1: "first", s2: "second", s3: "third" }[id]!) });
+  // Видны только вкладки активного проекта (desktop-app «Вкладки проекта»).
+  const repoOf: Record<string, string> = { s1: "/q", s2: "/q", s3: "/p" };
+  for (const id of open.filter((x) => repoOf[x] === active))
+    await screen.findByRole("tab", { name: new RegExp({ s1: "first", s2: "second", s3: "third" }[id]!) });
   await screen.findByRole("button", { name: `Close project ${projects[0].Name}` });
   return backend;
 }
@@ -106,7 +109,7 @@ test("cancel keeps the project and its tabs", async () => {
   const ask = await screen.findByRole("alertdialog", { name: "Close a working project" });
   await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(tabNames().join()).toMatch(/first.*second.*third/);
+  expect(tabNames().join()).toMatch(/first.*second/);
   expect(screen.getByRole("button", { name: "q" })).toBeTruthy();
   expect(b.chat.Stop).not.toHaveBeenCalled();
   expect(b.chat.StopSwarm).not.toHaveBeenCalled();
@@ -115,7 +118,7 @@ test("cancel keeps the project and its tabs", async () => {
 test("closing an inactive project keeps the active project and tab", async () => {
   const b = await mount([p, q], "/p", ["s3", "s1"]);
   await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
-  await waitFor(() => expect(tabNames().join()).not.toMatch(/first/));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "q" })).toBeNull());
   expect(screen.getByRole("button", { name: "p" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent).toMatch(/third/);
   expect(lastWorkspace(b)).toEqual({ projects: [p], active: "/p" });
@@ -128,6 +131,20 @@ test("a failed stop closes nothing and shows the reason", async () => {
   const ask = await screen.findByRole("alertdialog", { name: "Close a working project" });
   await userEvent.click(within(ask).getByRole("button", { name: "Stop and close" }));
   expect((await screen.findByRole("alert")).textContent).toContain("stop turn: boom");
-  expect(tabNames().join()).toMatch(/first.*second.*third/);
+  expect(tabNames().join()).toMatch(/first.*second/);
   expect(screen.getByRole("button", { name: "q" })).toBeTruthy();
+});
+
+// Ревью ef0d9ec: выбран один проект, а вкладка открыта у другого — после закрытия
+// активным становится сосед по полосе, и чужая вкладка не показывается.
+test("closing the shown project makes the strip neighbour active, not another project's tab", async () => {
+  const b = await mount([p, q, r], "/p", ["s3", "s1"]);
+  await userEvent.click(screen.getByRole("button", { name: "q" }));
+  expect((await screen.findByRole("tab", { name: /first/ })).getAttribute("aria-selected")).toBe("true");
+  await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "r" }).getAttribute("aria-pressed")).toBe("true"));
+  expect(tabNames()).toEqual([]);
+  expect(lastWorkspace(b)).toEqual({ projects: [p, r], active: "/r" });
+  await userEvent.click(screen.getByRole("button", { name: "p" }));
+  expect((await screen.findByRole("tab", { name: /third/ })).getAttribute("aria-selected")).toBe("true");
 });
