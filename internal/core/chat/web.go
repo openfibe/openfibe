@@ -76,6 +76,14 @@ func (r *turnRun) fetchAllowed(raw string) (tools.Result, bool) {
 		d.mu.Unlock()
 		return tools.Result{}, true
 	}
+	switch r.s.permissions(d.id) {
+	case PermAllow:
+		d.mu.Unlock()
+		return tools.Result{}, true
+	case PermDeny:
+		d.mu.Unlock()
+		return tools.Result{Content: denyFetch + raw, IsError: true}, false
+	}
 	p, err := r.card(history.PendingFetch, FetchCard{ToolUseID: r.call, URL: raw, Site: site})
 	if err != nil {
 		d.mu.Unlock()

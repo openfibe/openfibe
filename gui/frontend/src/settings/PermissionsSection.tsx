@@ -15,6 +15,18 @@ export function PermissionsSection({ s, saveApp }: { s: app.Settings; saveApp: S
   return (
     <section aria-label="Permissions" className="settings-permissions">
       <h3>Permissions</h3>
+      <label>
+        New chats permission mode{" "}
+        <select
+          value={s.App.NewChatPermissions || "ask"}
+          onChange={(e) => void saveApp([e.target.value === "ask" ? delKey(["new_chat_permissions"]) : setKey(["new_chat_permissions"], e.target.value)])}
+        >
+          <option value="ask">Ask</option>
+          <option value="allow">Allow all</option>
+          <option value="deny">Deny</option>
+          <option value="sandbox">Sandbox</option>
+        </select>
+      </label>
       <p className="muted">
         Commands the orchestrator runs without asking. Compared by exact text: <code>npm test</code> does not allow <code>npm test -- --watch</code>.
       </p>

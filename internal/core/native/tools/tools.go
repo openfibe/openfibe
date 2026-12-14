@@ -113,6 +113,12 @@ type ApprovalRequest struct {
 type Decision struct {
 	Allow   bool
 	Comment string
+	// Refusal — готовый текст отказа для модели вместо «the user rejected
+	// the command» (режим разрешений, chat-permissions).
+	Refusal string
+	// In — среда, в которой исполняется согласованная команда (песочница
+	// команд диалога); nil — машина пользователя.
+	In sandbox.Env
 }
 
 // Set — набор инструментов, привязанный к корню рабочей копии.
@@ -1179,6 +1185,9 @@ func (s *Set) ask(ctx context.Context, cmd string, refused Result) Result {
 		return errRes(fmt.Errorf("wait for the user's decision: %w", err))
 	}
 	if !d.Allow {
+		if d.Refusal != "" {
+			return errRes(errors.New(d.Refusal))
+		}
 		text := "the user rejected the command"
 		if c := strings.TrimSpace(d.Comment); c != "" {
 			text += ": " + c
@@ -1188,6 +1197,10 @@ func (s *Set) ask(ctx context.Context, cmd string, refused Result) Result {
 	return s.change(ctx, "", func() Result {
 		tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 		defer cancel()
+		if d.In != nil {
+			res, err := d.In.Run(tctx, s.root, "sh", "-c", cmd)
+			return s.commandResult(res, err)
+		}
 		env := append(os.Environ(), "GIT_PAGER=cat", "PAGER=cat")
 		res, err := proc.RunNoLinger(tctx, s.root, env, nil, proc.DefaultGracePeriod, "sh", "-c", cmd)
 		out := s.commandResult(res, err)

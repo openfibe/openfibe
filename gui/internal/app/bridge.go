@@ -76,6 +76,11 @@ func (a *ChatAPI) SetMode(ctx context.Context, id, mode string) error {
 	return a.svc.SetMode(ctx, id, mode)
 }
 
+// SetPermissions выбирает режим разрешений диалога (chat-permissions).
+func (a *ChatAPI) SetPermissions(ctx context.Context, id, perm string) error {
+	return a.svc.SetPermissions(ctx, id, perm)
+}
+
 func (a *ChatAPI) SetModel(ctx context.Context, id, model string) error {
 	return a.svc.SetModel(ctx, id, model)
 }

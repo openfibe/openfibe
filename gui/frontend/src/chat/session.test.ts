@@ -46,6 +46,7 @@ class FakeCore {
       Usage: { PaidTurns: 0, Models: [] },
       Revert: null,
       Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Progress: null },
+      SandboxReady: false,
       Seq: this.seq,
     };
   }

@@ -15,6 +15,8 @@ export interface SessionView {
   usage: chat.Usage;
   revert: history.Revert | null;
   swarm: chat.SwarmState;
+  // sandboxReady — режим разрешений Sandbox доступен (chat-permissions).
+  sandboxReady: boolean;
   notices: string[];
   // recent — последние действия агентов прогона по «роль:номер»; живут, пока окно открыто.
   recent: Record<string, string[]>;
@@ -36,6 +38,7 @@ export function fromState(st: chat.State): SessionView {
     usage: { PaidTurns: st.Usage?.PaidTurns ?? 0, Models: st.Usage?.Models ?? [] },
     revert: st.Revert,
     swarm: st.Swarm,
+    sandboxReady: !!st.SandboxReady,
     notices: [],
     recent: {},
     deleted: false,

@@ -52,6 +52,19 @@ test("allowed commands are added and removed by exact text", async () => {
   expect(saveApp).toHaveBeenLastCalledWith("av", [del(["allowed_commands"])]);
 });
 
+// app-settings «Режим разрешений новых диалогов» (chat-permissions).
+test("the permission mode of new chats goes to app settings", async () => {
+  const saveApp = vi.fn().mockResolvedValue(undefined);
+  show({ Load: vi.fn().mockResolvedValue(settings({ app: { NewChatPermissions: "deny" } })), SaveApp: saveApp });
+  const perm = await screen.findByRole("region", { name: "Permissions" });
+  const select = within(perm).getByLabelText("New chats permission mode") as HTMLSelectElement;
+  expect(select.value).toBe("deny");
+  await userEvent.selectOptions(select, "ask");
+  expect(saveApp).toHaveBeenLastCalledWith("", [del(["new_chat_permissions"])]);
+  await userEvent.selectOptions(select, "allow");
+  expect(saveApp).toHaveBeenLastCalledWith("", [set(["new_chat_permissions"], "allow")]);
+});
+
 test("removing one of several commands keeps the rest", async () => {
   const saveApp = vi.fn().mockResolvedValue(undefined);
   show({ Load: vi.fn().mockResolvedValue(settings({ app: { AllowedCommands: ["a", "b"] } })), SaveApp: saveApp });

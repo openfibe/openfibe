@@ -376,6 +376,11 @@ export interface State {
      */
     "Revert": history$0.Revert | null;
     "Swarm": SwarmState;
+
+    /**
+     * SandboxReady — у репозитория есть песочница: режим разрешений Sandbox доступен.
+     */
+    "SandboxReady": boolean;
     "Seq": number;
 }
 

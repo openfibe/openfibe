@@ -103,7 +103,9 @@ type State struct {
 	// и applying, applying ещё и повторить.
 	Revert *history.Revert
 	Swarm  SwarmState
-	Seq    uint64
+	// SandboxReady — у репозитория есть песочница: режим разрешений Sandbox доступен.
+	SandboxReady bool
+	Seq          uint64
 }
 
 // EventKind — вид события диалога.
@@ -344,7 +346,8 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	if app.NewChatMode == ModePlan {
 		mode = ModePlan
 	}
-	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider})
+	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider,
+		Permissions: s.newPermissions(app, cfg)})
 }
 
 // app — настройки приложения; без опции — умолчания. При ошибке — умолчания и ошибка.
@@ -411,6 +414,7 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Swarm, err = s.swarmState(ctx, st.Session); err != nil {
 		return State{}, err
 	}
+	st.SandboxReady = s.sandboxReady(st.Session.Repo)
 	return st, nil
 }
 

@@ -276,6 +276,12 @@ export interface Session {
     "Title": string;
     "Model": string;
     "Mode": string;
+
+    /**
+     * Permissions — режим разрешений: ask, allow, deny, sandbox (chat-permissions);
+     * пусто при создании — ask.
+     */
+    "Permissions": string;
     "Slider": string;
     "Draft": string;
     "ParentID": string;

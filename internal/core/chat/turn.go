@@ -513,6 +513,22 @@ func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools
 		d.mu.Unlock()
 		return tools.Decision{Allow: true}, nil
 	}
+	// Режим разрешений читается в момент решения (chat-permissions, design §3).
+	switch r.s.permissions(d.id) {
+	case PermAllow:
+		d.mu.Unlock()
+		return tools.Decision{Allow: true}, nil
+	case PermDeny:
+		d.mu.Unlock()
+		return tools.Decision{Refusal: denyCommand}, nil
+	case PermSandbox:
+		d.mu.Unlock()
+		env, why := r.commandSandbox()
+		if why != "" {
+			return tools.Decision{Refusal: why}, nil
+		}
+		return tools.Decision{Allow: true, In: env}, nil
+	}
 	p, err := r.card(history.PendingCommand, CommandCard{ToolUseID: r.call, Command: req.Command, Secrets: req.Secrets})
 	if err != nil {
 		d.mu.Unlock()

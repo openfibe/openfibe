@@ -263,6 +263,31 @@ reason. This keeps the model from carrying repository data out in an address. It
 reach the network themselves. The swarm and the search subagents do not get `web_fetch` or
 web search.
 
+Next to Build and Plan, each chat has a permission mode. It decides what a command card or
+a page card would otherwise ask you about: a command outside the allowed lists, and an
+address with no source in the chat.
+
+- **Ask** (the default) shows the card and waits.
+- **Allow all** runs such a command at once, in your shell environment with the network,
+  and reads such an address at once. A red `allow all` mark stays next to the composer
+  while it is on.
+- **Deny** refuses them at once. The model gets the reason and carries on.
+- **Sandbox** runs such a command without asking in a throwaway container from the
+  `sandbox` section of the global config: no network, none of your environment, the working
+  copy read-only, and secret files (the same list the file tools refuse) replaced with empty
+  ones. A command that has to write fails there. The build cache lives in the container's
+  memory and goes away with it; the host module cache is mounted read-only, so the model can
+  read the dependency sources downloaded there. Addresses are handled as in Ask. The mode
+  is offered only when the `sandbox` section is set.
+
+No mode skips the swarm confirmation, the model's questions to you, the limits of Plan,
+the working copy boundaries, the file tools' refusal of secrets and `.fibe`, or the ban on
+addresses of this machine and the local network. Commands from the lists and earlier
+"always" answers still run in Deny. A new mode applies from the next decision; an open
+card stays open. New chats take the mode from Settings → Permissions
+(`new_chat_permissions` in `app.yaml`); Sandbox there falls back to Ask without the
+`sandbox` section.
+
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
 `cheap` only the planner), the number of local candidates (`candidates`, 1–3), the

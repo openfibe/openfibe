@@ -164,6 +164,13 @@ export function SetModel(id: string, model: string): $CancellablePromise<void> {
     return $Call.ByID(1390678320, id, model);
 }
 
+/**
+ * SetPermissions выбирает режим разрешений диалога (chat-permissions).
+ */
+export function SetPermissions(id: string, perm: string): $CancellablePromise<void> {
+    return $Call.ByID(3199856293, id, perm);
+}
+
 export function SetSlider(id: string, slider: string): $CancellablePromise<void> {
     return $Call.ByID(539163522, id, slider);
 }
