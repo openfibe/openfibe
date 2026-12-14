@@ -257,7 +257,7 @@ connection, redirects included, and no proxy is used. An address from your messa
 tool result or from a search is read at once; an address the model put together itself
 waits for your decision — once, always for that site until the app closes, or reject with a
 reason — so the model cannot carry repository data out in an address. The swarm and the
-search subagents have no network tools.
+search subagents do not get `web_fetch` or web search.
 
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
