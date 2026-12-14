@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -153,6 +154,20 @@ type Container struct {
 	// network — контейнер подготовки набора инструментов: без --network none
 	// (swarm-any-language, спека sandbox «Контейнер подготовки»).
 	network bool
+	// readOnly — песочница команд диалога (chat-permissions): рабочая копия
+	// только на чтение, пути hide закрыты пустыми, обхода .git и карантина нет.
+	readOnly bool
+	hide     []string
+}
+
+// ReadOnly — та же среда для команд диалога: рабочая копия смонтирована только
+// на чтение, каждый путь из hide (файл или каталог секрета) закрыт пустым того
+// же вида. Заразить такую копию нельзя, поэтому её .git не обходится и в
+// карантин она не уводится (спека sandbox «Без карантина у песочницы диалога»).
+func (c *Container) ReadOnly(hide []string) Env {
+	cp := *c
+	cp.readOnly, cp.hide, cp.network = true, slices.Clone(hide), false
+	return &cp
 }
 
 // Networker — среда, у которой есть вариант с сетью для подготовки рабочей копии.
@@ -428,7 +443,7 @@ func (c *Container) quarantineTaintedDir(dir, reason string, cmdErr error) error
 }
 
 // runArgs собирает аргументы команды рантайма по порядку design §2.
-func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEntry) ([]string, error) {
+func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEntry, masks []string) ([]string, error) {
 	cname, err := containerName()
 	if err != nil {
 		return nil, err
@@ -458,8 +473,12 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 		"--workdir", dir,
 		// Рабочая копия монтируется по своему же пути: пути в выводе компилятора
 		// и абсолютные пути агента совпадают с путями на машине.
-		"-v", dir+":"+dir,
+		"-v", dir+":"+dir+map[bool]string{true: ":ro"}[c.readOnly],
 	)
+	// Заглушки секретов поверх копии только на чтение (песочница диалога).
+	for _, m := range masks {
+		out = append(out, "-v", m)
+	}
 	// Записи .git каталога команды — только на чтение (design §13): иначе git
 	// на машине пользователя исполнил бы настройки, написанные кодом в контейнере.
 	for _, e := range gitEntries {
@@ -505,13 +524,16 @@ func (c *Container) removeContainer(name string) {
 
 // Run исполняет name args в одноразовом контейнере с рабочим каталогом dir.
 func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (proc.Result, error) {
+	if c.readOnly {
+		return c.runReadOnly(ctx, dir, name, args)
+	}
 	// Записи .git каталога команды до запуска — только на чтение (design §13 шаг 1):
 	// иначе git на машине пользователя исполнил бы настройки, подменённые кодом в контейнере.
 	before, err := scanGitEntries(dir, true)
 	if err != nil {
 		return proc.Result{}, err
 	}
-	rargs, err := c.runArgs(dir, name, args, before)
+	rargs, err := c.runArgs(dir, name, args, before, nil)
 	if err != nil {
 		return proc.Result{}, err
 	}
@@ -524,17 +546,7 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 	// Подстановок нет (design §3): nil-ошибку Exec не заменяем ошибкой контекста —
 	// команда, завершившаяся сама в момент истечения срока, возвращается как есть.
 	finalErr := runErr
-	// Код 125 — рантайм не запустил контейнер (docker run и podman run сообщают так):
-	// это ошибка ErrRuntime, а не результат команды кандидата. Коды 126 и 127 —
-	// результат команды, как у sh.
-	if res.ExitCode == 125 && ctx.Err() == nil && !res.TimedOut {
-		stderr := strings.TrimSpace(string(res.Stderr))
-		if stderr == "" {
-			finalErr = fmt.Errorf("%w: runtime %s returned code 125", ErrRuntime, c.runtime)
-		} else {
-			finalErr = fmt.Errorf("%w: %s", ErrRuntime, stderr)
-		}
-	}
+	finalErr = c.runtimeErr(ctx, res, finalErr)
 	// После возврата Exec (и после снятия контейнера при отмене или сроке) обход
 	// повторяется (design §13 шаг 2–3): новая запись .git или ошибка обхода
 	// уводят каталог в карантин целиком, ошибка заражения присоединяется к ошибке
@@ -543,6 +555,64 @@ func (c *Container) Run(ctx context.Context, dir, name string, args ...string) (
 		finalErr = c.quarantineTaintedDir(dir, reason, finalErr)
 	}
 	return res, finalErr
+}
+
+// runtimeErr: код 125 — рантайм не запустил контейнер (docker run и podman run
+// сообщают так): это ошибка ErrRuntime, а не результат команды кандидата. Коды
+// 126 и 127 — результат команды, как у sh.
+func (c *Container) runtimeErr(ctx context.Context, res proc.Result, err error) error {
+	if res.ExitCode != 125 || ctx.Err() != nil || res.TimedOut {
+		return err
+	}
+	if stderr := strings.TrimSpace(string(res.Stderr)); stderr != "" {
+		return fmt.Errorf("%w: %s: %s", ErrRuntime, c.runtime, stderr)
+	}
+	return fmt.Errorf("%w: runtime %s returned code 125", ErrRuntime, c.runtime)
+}
+
+// runReadOnly исполняет команду песочницы диалога: заглушки секретов живут
+// во временном каталоге рядом с кэшем сборки (его каталог уже доступен
+// рантайму, в том числе ВМ Docker Desktop) и удаляются после запуска.
+func (c *Container) runReadOnly(ctx context.Context, dir, name string, args []string) (proc.Result, error) {
+	base := filepath.Join(filepath.Dir(c.buildCache), "masks")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return proc.Result{}, fmt.Errorf("sandbox: create mask directory: %w", err)
+	}
+	tmp, err := os.MkdirTemp(base, "run-")
+	if err != nil {
+		return proc.Result{}, fmt.Errorf("sandbox: create mask directory: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	file := filepath.Join(tmp, "empty")
+	if err := os.WriteFile(file, nil, 0o400); err != nil {
+		return proc.Result{}, fmt.Errorf("sandbox: create empty mask: %w", err)
+	}
+	emptyDir := filepath.Join(tmp, "emptydir")
+	if err := os.Mkdir(emptyDir, 0o500); err != nil {
+		return proc.Result{}, fmt.Errorf("sandbox: create empty mask: %w", err)
+	}
+	var masks []string
+	for _, h := range c.hide {
+		fi, err := os.Lstat(h)
+		if err != nil {
+			continue // путь исчез — закрывать нечего
+		}
+		src := file
+		if fi.IsDir() {
+			src = emptyDir
+		}
+		masks = append(masks, src+":"+h+":ro")
+	}
+	rargs, err := c.runArgs(dir, name, args, nil, masks)
+	if err != nil {
+		return proc.Result{}, err
+	}
+	cname := rargs[nameFlagIndex]
+	res, runErr := c.exec(ctx, c.runtime, rargs...)
+	if ctx.Err() != nil || res.TimedOut {
+		c.removeContainer(cname)
+	}
+	return res, c.runtimeErr(ctx, res, runErr)
 }
 
 // Check проверяет наличие образа: <runtime> image inspect <image>.
