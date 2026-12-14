@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ type ModelChoice struct {
 	Name        string
 	Paid        bool
 	Claude      bool
+	WebSearch   bool   // поиск через сервис модели (chat-web)
 	Unavailable string // "" — можно выбрать; иначе причина
 }
 
@@ -38,7 +40,7 @@ func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error
 	}
 	var out []ModelChoice
 	for name, p := range cfg.Profiles {
-		c := ModelChoice{Name: name, Paid: p.Lane == config.LanePaid}
+		c := ModelChoice{Name: name, Paid: p.Lane == config.LanePaid, WebSearch: searches(p)}
 		switch {
 		case p.Kind == config.KindLocalStand:
 			if strings.TrimSpace(p.BaseURL) == "" {
@@ -63,6 +65,22 @@ func isClaude(p config.Profile) bool {
 		return true
 	}
 	return p.Kind == config.KindCLITemplate && strings.EqualFold(filepath.Base(p.Program), "claude")
+}
+
+// searches — ищет ли модель профиля через свой сервис (stand-profiles «Поле
+// профиля web_search»): поле, иначе Claude и API Anthropic.
+func searches(p config.Profile) bool {
+	if p.WebSearch != nil {
+		return *p.WebSearch
+	}
+	if isClaude(p) {
+		return true
+	}
+	if p.Kind != config.KindAPI || p.FormatOf() != config.FormatAnthropic {
+		return false
+	}
+	u, err := url.Parse(p.BaseURL)
+	return err == nil && strings.EqualFold(u.Hostname(), "api.anthropic.com")
 }
 
 // Skills — скиллы, которые увидит ход диалога в репозитории repo, по имени.
