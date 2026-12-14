@@ -25,12 +25,20 @@ export interface SidebarResizerProps {
   max: number;
   // onChange получает новую ширину; commit — изменение окончено и его пора сохранить.
   onChange(width: number, commit: boolean): void;
+  // onCancel — перетаскивание кончилось без изменения: щелчок без сдвига или
+  // прерванное; показ возвращается к ширине до него, ничего не сохраняется.
+  onCancel(): void;
 }
 
-export function SidebarResizer({ width, max, onChange }: SidebarResizerProps) {
-  const drag = useRef<{ x: number; w: number; id: number } | null>(null);
+export function SidebarResizer({ width, max, onChange, onCancel }: SidebarResizerProps) {
+  const drag = useRef<{ x: number; w: number; id: number; moved: boolean } | null>(null);
   const clamp = (w: number) => Math.min(Math.max(w, SIDEBAR_MIN), max);
   const at = (x: number) => clamp(drag.current!.w + x - drag.current!.x);
+  const cancel = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    onCancel();
+  };
   return (
     <div
       className="sidebar-resizer"
@@ -44,21 +52,27 @@ export function SidebarResizer({ width, max, onChange }: SidebarResizerProps) {
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
-        drag.current = { x: e.clientX, w: width, id: e.pointerId };
+        drag.current = { x: e.clientX, w: width, id: e.pointerId, moved: false };
         e.currentTarget.setPointerCapture?.(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (drag.current?.id === e.pointerId) onChange(at(e.clientX), false);
+        const d = drag.current;
+        if (d?.id !== e.pointerId) return;
+        // Кнопку отпустили, а pointerup потерялся — перетаскивание прервано.
+        if (e.buttons === 0) return cancel();
+        if (e.clientX === d.x && !d.moved) return;
+        d.moved = true;
+        onChange(at(e.clientX), false);
       }}
       onPointerUp={(e) => {
-        if (drag.current?.id !== e.pointerId) return;
-        onChange(at(e.clientX), true);
+        const d = drag.current;
+        if (d?.id !== e.pointerId) return;
+        if (!d.moved && e.clientX === d.x) return cancel();
         drag.current = null;
+        onChange(clamp(d.w + e.clientX - d.x), true);
       }}
-      onPointerCancel={() => {
-        if (drag.current) onChange(drag.current.w, true);
-        drag.current = null;
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onDoubleClick={() => onChange(clamp(SIDEBAR_DEFAULT), true)}
       onKeyDown={(e) => {
         const next = {

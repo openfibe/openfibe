@@ -73,8 +73,11 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
-  // Ширина левой панели: сохранённая (null — умолчание) и ширина окна для пределов.
+  // Ширина левой панели: сохранённая (null — умолчание), ширина во время
+  // перетаскивания (null — его нет) и ширина окна для пределов. Сохранённая
+  // меняется только законченным изменением: сужение окна и щелчок её не трогают.
   const [sidebarSaved, setSidebarSaved] = useState<unknown>(null);
+  const [sidebarDrag, setSidebarDrag] = useState<number | null>(null);
   const [winWidth, setWinWidth] = useState(() => window.innerWidth);
   const [side, setSide] = useState<
     "history" | "files" | "search" | "changes" | "runs"
@@ -137,11 +140,13 @@ export function App() {
       window.removeEventListener("resize", onResize);
     };
   }, [backend]);
-  const sidebarWidth = clampWidth(sidebarSaved, winWidth);
+  const sidebarWidth = clampWidth(sidebarDrag ?? sidebarSaved, winWidth);
   const resizeSidebar = (w: number, commit: boolean) => {
     const next = clampWidth(w, winWidth);
+    if (!commit) return setSidebarDrag(next);
+    setSidebarDrag(null);
     setSidebarSaved(next);
-    if (commit) void backend.app.SetUIState(SIDEBAR_WIDTH, next);
+    void backend.app.SetUIState(SIDEBAR_WIDTH, next);
   };
 
   useEffect(() => {
@@ -533,6 +538,7 @@ export function App() {
             width={sidebarWidth}
             max={maxWidth(winWidth)}
             onChange={resizeSidebar}
+            onCancel={() => setSidebarDrag(null)}
           />
         )}
         <div className="center">

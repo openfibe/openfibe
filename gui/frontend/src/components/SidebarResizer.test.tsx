@@ -5,28 +5,29 @@ import { SIDEBAR_DEFAULT, SidebarResizer, clampWidth } from "./SidebarResizer";
 
 function mount(width = 240, max = 600) {
   const onChange = vi.fn();
-  render(<SidebarResizer width={width} max={max} onChange={onChange} />);
-  return { onChange, edge: screen.getByRole("separator", { name: "Resize sidebar" }) };
+  const onCancel = vi.fn();
+  render(<SidebarResizer width={width} max={max} onChange={onChange} onCancel={onCancel} />);
+  return { onChange, onCancel, edge: screen.getByRole("separator", { name: "Resize sidebar" }) };
 }
 
 test("dragging the edge follows the pointer and commits on release", () => {
   const { onChange, edge } = mount();
-  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0 });
-  fireEvent.pointerMove(edge, { clientX: 300, pointerId: 1 });
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 300, pointerId: 1, buttons: 1 });
   expect(onChange).toHaveBeenLastCalledWith(300, false);
   fireEvent.pointerUp(edge, { clientX: 320, pointerId: 1 });
   expect(onChange).toHaveBeenLastCalledWith(320, true);
   onChange.mockClear();
-  fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1, buttons: 1 });
   expect(onChange).not.toHaveBeenCalled();
 });
 
 test("dragging stops at the limits", () => {
   const { onChange, edge } = mount(240, 500);
-  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0 });
-  fireEvent.pointerMove(edge, { clientX: 900, pointerId: 1 });
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 900, pointerId: 1, buttons: 1 });
   expect(onChange).toHaveBeenLastCalledWith(500, false);
-  fireEvent.pointerMove(edge, { clientX: 10, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 10, pointerId: 1, buttons: 1 });
   expect(onChange).toHaveBeenLastCalledWith(180, false);
 });
 
@@ -64,4 +65,38 @@ test("in a narrow window the reset stops at half the window", () => {
   const { onChange, edge } = mount(400, 200);
   fireEvent.doubleClick(edge);
   expect(onChange).toHaveBeenLastCalledWith(200, true);
+});
+
+test("a click without moving changes and saves nothing", () => {
+  const { onChange, onCancel, edge } = mount(500);
+  fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 500, pointerId: 1, button: 0, buttons: 0 });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onCancel).toHaveBeenCalledTimes(1);
+});
+
+test("a double click saves once", () => {
+  const { onChange, edge } = mount(400);
+  for (let i = 0; i < 2; i++) {
+    fireEvent.pointerDown(edge, { clientX: 400, pointerId: 1, button: 0, buttons: 1 });
+    fireEvent.pointerUp(edge, { clientX: 400, pointerId: 1, button: 0, buttons: 0 });
+  }
+  fireEvent.doubleClick(edge);
+  expect(onChange.mock.calls.filter((c) => c[1] === true)).toEqual([[240, true]]);
+});
+
+test.each([
+  ["the system cancels the pointer", (edge: HTMLElement) => fireEvent.pointerCancel(edge, { pointerId: 1 })],
+  ["the edge loses the pointer capture", (edge: HTMLElement) => fireEvent.lostPointerCapture(edge, { pointerId: 1 })],
+  ["the pointer moves with no button pressed", (edge: HTMLElement) => fireEvent.pointerMove(edge, { clientX: 380, pointerId: 1, buttons: 0 })],
+])("an interrupted drag ends without saving when %s", (_, interrupt) => {
+  const { onChange, onCancel, edge } = mount(240);
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 300, pointerId: 1, buttons: 1 });
+  interrupt(edge);
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  onChange.mockClear();
+  fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 400, pointerId: 1, buttons: 0 });
+  expect(onChange).not.toHaveBeenCalled();
 });
