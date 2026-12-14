@@ -7,6 +7,8 @@ export const SIDEBAR_DEFAULT = 240;
 export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 600;
 const STEP = 16;
+// SLOP — сдвиг меньше него от точки нажатия считается щелчком, не перетаскиванием.
+const SLOP = 3;
 
 // maxWidth — наибольшая ширина в окне win: 600 и не шире половины окна, но
 // нижний предел главнее.
@@ -60,14 +62,14 @@ export function SidebarResizer({ width, max, onChange, onCancel }: SidebarResize
         if (d?.id !== e.pointerId) return;
         // Кнопку отпустили, а pointerup потерялся — перетаскивание прервано.
         if (e.buttons === 0) return cancel();
-        if (e.clientX === d.x && !d.moved) return;
+        if (!d.moved && Math.abs(e.clientX - d.x) < SLOP) return;
         d.moved = true;
         onChange(at(e.clientX), false);
       }}
       onPointerUp={(e) => {
         const d = drag.current;
         if (d?.id !== e.pointerId) return;
-        if (!d.moved && e.clientX === d.x) return cancel();
+        if (!d.moved && Math.abs(e.clientX - d.x) < SLOP) return cancel();
         drag.current = null;
         onChange(clamp(d.w + e.clientX - d.x), true);
       }}

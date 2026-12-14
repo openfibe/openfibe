@@ -100,3 +100,25 @@ test.each([
   fireEvent.pointerUp(edge, { clientX: 400, pointerId: 1, buttons: 0 });
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("a jitter under 3 px is still a click, 3 px is a drag", () => {
+  const { onChange, onCancel, edge } = mount(240);
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 242, pointerId: 1, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 238, pointerId: 1, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 242, pointerId: 1, button: 0, buttons: 0 });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 243, pointerId: 1, buttons: 1 });
+  expect(onChange).toHaveBeenLastCalledWith(243, false);
+  fireEvent.pointerUp(edge, { clientX: 243, pointerId: 1, button: 0, buttons: 0 });
+  expect(onChange).toHaveBeenLastCalledWith(243, true);
+});
+
+test("a release 3 px away without a move is a drag", () => {
+  const { onChange, edge } = mount(240);
+  fireEvent.pointerDown(edge, { clientX: 240, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 237, pointerId: 1, button: 0, buttons: 0 });
+  expect(onChange).toHaveBeenLastCalledWith(237, true);
+});
