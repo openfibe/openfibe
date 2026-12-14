@@ -43,6 +43,12 @@ export interface AppSettings {
     "NewChatMode": string;
 
     /**
+     * NewChatPermissions — режим разрешений новых диалогов: ask (по умолчанию),
+     * allow, deny, sandbox (chat-permissions).
+     */
+    "NewChatPermissions": string;
+
+    /**
      * SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
      */
     "SwarmSandbox": boolean;

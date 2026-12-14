@@ -308,6 +308,23 @@ button.link:hover:not(:disabled) {
   border-color: var(--danger-border);
   color: var(--danger);
 }
+/* Режим разрешений у поля ввода (chat-permissions): Allow all — красным. */
+.perm-mark {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.846rem;
+  font-weight: 500;
+  line-height: 1.385rem;
+}
+.perm-mark.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
 /* Поиск через сервис модели и источники ответа (chat-web). */
 .search-mark {
   display: inline-block;

@@ -135,6 +135,41 @@ test("the mode switches between Build and Plan", async () => {
   expect(b.chat.SetMode).toHaveBeenCalledWith("s", "plan");
 });
 
+// desktop-app «Поле ввода», «Разрешить всё» (chat-permissions).
+test("the permission mode switches next to Build and Plan, Allow all is marked red", async () => {
+  const { b, rerender } = show(view());
+  const select = screen.getByRole("combobox", { name: "Permissions" }) as HTMLSelectElement;
+  expect(select.value).toBe("ask");
+  expect([...select.options].map((o) => o.textContent)).toEqual(["Ask", "Allow all", "Deny", "Sandbox"]);
+  expect(screen.queryByText("allow all")).toBeNull();
+  await userEvent.selectOptions(select, "allow");
+  expect(b.chat.SetPermissions).toHaveBeenCalledWith("s", "allow");
+  rerender(view({}, { Permissions: "allow" }));
+  const mark = screen.getByText("allow all");
+  expect(mark.className).toContain("danger");
+  rerender(view({}, { Permissions: "deny" }));
+  expect(screen.queryByText("allow all")).toBeNull();
+  expect(screen.getByText("deny").className).not.toContain("danger");
+});
+
+test("Sandbox is unavailable without the sandbox section", () => {
+  show(view());
+  const sandbox = screen.getByRole("option", { name: "Sandbox" }) as HTMLOptionElement;
+  expect(sandbox.disabled).toBe(true);
+  expect(sandbox.title).toContain("sandbox section");
+});
+
+test("Sandbox is available when the sandbox is set up", () => {
+  show(view({ SandboxReady: true }));
+  expect((screen.getByRole("option", { name: "Sandbox" }) as HTMLOptionElement).disabled).toBe(false);
+});
+
+test("a refused permission mode shows the reason", async () => {
+  show(view(), backend({ SetPermissions: vi.fn().mockRejectedValue(new Error("set permission mode: no")) }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Permissions" }), "deny");
+  expect((await screen.findByRole("alert")).textContent).toContain("set permission mode: no");
+});
+
 // desktop-app «Черновик»: после возврата на вкладку и после перезапуска.
 test("the draft is saved while typing and on leaving the tab", async () => {
   const { b, unmount } = show(view());

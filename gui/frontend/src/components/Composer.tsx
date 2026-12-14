@@ -43,6 +43,8 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
   const chosen = models.find((m) => m.Name === model);
   const paid = chosen ? chosen.Paid : !!view.agents[0]?.Paid;
 
+  const perm = view.session.Permissions || "ask";
+
   // Переключатель меняется сразу; ядро подтвердит событием session.
   const [slider, setSlider] = useState(view.swarm.Slider || view.session.Slider || "balanced");
   useEffect(() => setSlider(view.swarm.Slider || view.session.Slider || "balanced"), [view.swarm.Slider, view.session.Slider]);
@@ -74,6 +76,20 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
             </label>
           ))}
         </div>
+        <label className="permissions">
+          <span className="sr-only">Permissions</span>
+          <select aria-label="Permissions" value={perm} onChange={(e) => backend.chat.SetPermissions(id, e.target.value).catch(fail)}>
+            {PERMISSIONS.map((p) => {
+              const off = p.value === "sandbox" && !view.sandboxReady && perm !== "sandbox";
+              return (
+                <option key={p.value} value={p.value} disabled={off} title={off ? SANDBOX_MISSING : p.hint}>
+                  {p.label}
+                </option>
+              );
+            })}
+          </select>
+          {perm !== "ask" && <span className={perm === "allow" ? "perm-mark danger" : "perm-mark"}>{PERMISSIONS.find((p) => p.value === perm)?.mark}</span>}
+        </label>
         <label className="model">
           <span className="sr-only">Model</span>
           <select aria-label="Model" value={model} onChange={(e) => backend.chat.SetModel(id, e.target.value).catch(fail)}>
@@ -113,6 +129,18 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
     </div>
   );
 }
+
+// PERMISSIONS — режимы разрешений диалога (chat-permissions): что делать с
+// командой не из списка и адресом без источника.
+const PERMISSIONS = [
+  { value: "ask", label: "Ask", mark: "", hint: "Ask before commands outside the list and unknown addresses" },
+  { value: "allow", label: "Allow all", mark: "allow all", hint: "Run any command and read any address without asking" },
+  { value: "deny", label: "Deny", mark: "deny", hint: "Refuse anything that would need your approval, without asking" },
+  { value: "sandbox", label: "Sandbox", mark: "sandbox", hint: "Run commands outside the list in the sandbox: no network, read-only copy, secrets hidden" },
+];
+
+// SANDBOX_MISSING — почему режим Sandbox недоступен.
+export const SANDBOX_MISSING = "Needs the sandbox section in the global config (Settings, Swarm runs)";
 
 // modelMarks — пометки модели в списке: платная, с поиском (chat-web).
 function modelMarks(m: chat.ModelChoice): string {

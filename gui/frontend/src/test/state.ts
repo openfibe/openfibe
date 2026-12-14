@@ -3,7 +3,7 @@ import type { chat, history } from "../api/models";
 
 export function tstSession(id: string, title = "chat " + id, repo = "/src/proj"): history.Session {
   return {
-    ID: id, Repo: repo, Title: title, Model: "", Mode: "build", Slider: "balanced", Draft: "",
+    ID: id, Repo: repo, Title: title, Model: "", Mode: "build", Permissions: "ask", Slider: "balanced", Draft: "",
     ParentID: "", CreatedAt: "", UpdatedAt: "",
   } as history.Session;
 }
@@ -22,6 +22,7 @@ export function tstState(id: string, over: Partial<chat.State> = {}): chat.State
     Usage: { PaidTurns: 0, Models: [] },
     Revert: null,
     Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Progress: null },
+    SandboxReady: false,
     Seq: 0,
     ...over,
   };
