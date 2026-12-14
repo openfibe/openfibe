@@ -160,3 +160,32 @@ test("the neighbour that becomes active brings back its remembered tab", async (
   const tab = await screen.findByRole("tab", { name: /second/ });
   await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
 });
+
+// Прогон кончился, пока открыт вопрос: отказ остановить его — не ошибка.
+test("a run that ended while the question was open does not block closing", async () => {
+  const b = await mount([p, q], "/q", ["s1", "s2", "s3"], true);
+  await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Close a working project" });
+  const ended = tstState("s2", {
+    Session: tstSession("s2", "second", "/q"),
+    Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [run("finished")], Progress: null } as never,
+  });
+  const open = b.chat.Open as ReturnType<typeof vi.fn>;
+  const before = open.getMockImplementation() as (id: string) => Promise<unknown>;
+  open.mockImplementation(async (id: string) => (id === "s2" ? ended : before(id)));
+  (b.chat.StopSwarm as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("swarm run 7 is finished, there is nothing to stop"));
+  await userEvent.click(within(ask).getByRole("button", { name: "Stop and close" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "q" })).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(b.chat.Stop).toHaveBeenCalledWith("s1");
+});
+
+test("a run still going whose stop fails keeps the project open", async () => {
+  const b = await mount([p, q], "/q", ["s1", "s2", "s3"], true);
+  (b.chat.StopSwarm as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stop run: boom"));
+  await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Close a working project" });
+  await userEvent.click(within(ask).getByRole("button", { name: "Stop and close" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("stop run: boom");
+  expect(screen.getByRole("button", { name: "q" })).toBeTruthy();
+});
