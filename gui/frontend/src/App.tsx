@@ -156,6 +156,19 @@ export function App() {
     model.showProject(root);
   };
 
+  // stopRun останавливает прогон; отказ остановить прогон, который уже кончился
+  // (пока был открыт вопрос), — не ошибка: проверяется по свежему состоянию.
+  const stopRun = async (id: string, runID: number) => {
+    try {
+      await backend.chat.StopSwarm(id, runID);
+    } catch (err) {
+      const st = await backend.chat.Open(id).catch(() => null);
+      const r = st?.Swarm?.Runs?.find((x) => x.ID === runID);
+      if (r && r.State !== "queued" && r.State !== "running") return;
+      throw err;
+    }
+  };
+
   // closeProject закрывает проект root (спека «Закрытие проекта»): stop — сначала
   // остановить ходы и прогоны его вкладок; ошибка остановки ничего не закрывает.
   // workspace пишется до закрытия вкладок: иначе эффект «проект следует за
@@ -169,7 +182,7 @@ export function App() {
       for (const id of ids) {
         if (model.running(id)) calls.push(backend.chat.Stop(id));
         for (const r of liveRuns(model, id))
-          calls.push(backend.chat.StopSwarm(id, r.ID));
+          calls.push(stopRun(id, r.ID));
       }
       try {
         await Promise.all(calls);
