@@ -230,6 +230,35 @@ profiles:
     images: false
 ```
 
+The chat orchestrator can search the web through its model's own service and read pages
+by address. Search is on for Claude profiles (Claude's built-in WebSearch) and for
+`kind: api` profiles with format `anthropic` at `api.anthropic.com` (the server tool
+`web_search`, at most 5 searches per request; Anthropic bills searches on top of tokens).
+Another Anthropic-format service turns it on with `web_search: true`; `web_search: false`
+turns it off anywhere. A `local_stand` profile, the `openai` format and a `cli_template`
+with a program other than `claude` have no search, and the config refuses
+`web_search: true` there. The context details show the number of searches by model.
+
+```yaml
+profiles:
+  glm:
+    kind: api
+    base_url: https://api.z.ai/api/anthropic
+    model: glm-5
+    web_search: true
+```
+
+Any chat model, the local stand included, reads a page with `web_fetch`: HTML comes back
+as text in UTF-8, plain text and JSON as they are, an image as an image, and other types
+(PDF too) as an error. A read takes at most 30 seconds, 5 redirects and 5 MB, and a text
+longer than 30,000 characters comes in parts. Addresses of this machine and of the local
+network (loopback, private, link-local and the like, IPv4 and IPv6) are refused on every
+connection, redirects included, and no proxy is used. An address from your messages, from a
+tool result or from a search is read at once; an address the model put together itself
+waits for your decision — once, always for that site until the app closes, or reject with a
+reason — so the model cannot carry repository data out in an address. The swarm and the
+search subagents have no network tools.
+
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
 `cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
