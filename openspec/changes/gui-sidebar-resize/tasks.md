@@ -11,4 +11,4 @@
 
 ## 3. Проверка
 
-- [ ] 3.1 Гейт: `scripts/check-gui.sh`, `go build ./... && go vet ./... && go test -count=1 ./...`, `openspec validate --strict` обоих change'ей
+- [x] 3.1 Гейт: `scripts/check-gui.sh`, `go build ./... && go vet ./... && go test -count=1 ./...`, `openspec validate --strict` обоих change'ей
