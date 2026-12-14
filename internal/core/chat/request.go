@@ -42,6 +42,7 @@ func systemPrompt(m turnModel) string {
 	if m.mode == ModePlan {
 		out += planPrompt
 	}
+	out += webPrompt(m)
 	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
 		out += paidReadingPrompt
 	}
@@ -188,6 +189,11 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 	var role string
 	var results, rest []json.RawMessage // блоки собираемого сообщения
 	var open []string                   // вызовы последнего ответа без результата
+	contents := make([]json.RawMessage, len(msgs))
+	for i, m := range msgs {
+		contents[i] = m.Content
+	}
+	found := searchResults(contents) // для поиска другой модели (chat-web §5)
 	flush := func() {
 		if role == "user" {
 			for _, id := range open {
@@ -214,6 +220,14 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			}
 			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
 				continue
+			}
+			// Блоки поиска понимает только модель, которая их получила: другой — текст.
+			if m.Role == "assistant" && m.Model != model {
+				var keep bool
+				if b, keep = plainSearch(b, x.Type, found); !keep {
+					continue
+				}
+				x.Type = blockType(b)
 			}
 			kept, kinds = append(kept, b), append(kinds, x)
 		}

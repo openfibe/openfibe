@@ -216,8 +216,14 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	if model == "" {
 		model = "sonnet"
 	}
-	args := []string{"-p", "--model", model, "--tools", "", "--mcp-config", mcpFile, "--strict-mcp-config",
-		"--setting-sources", "", "--allowedTools", claudePrefix + "*", "--system-prompt", system,
+	// Из встроенных инструментов claude — только поиск, если он есть у профиля: страницы
+	// он читает через web_fetch с согласием (chat-web §6).
+	builtin, allowed := "", claudePrefix+"*"
+	if searches(r.model.profile) {
+		builtin, allowed = "WebSearch", allowed+" WebSearch"
+	}
+	args := []string{"-p", "--model", model, "--tools", builtin, "--mcp-config", mcpFile, "--strict-mcp-config",
+		"--setting-sources", "", "--allowedTools", allowed, "--system-prompt", system,
 		"--output-format", "stream-json", "--include-partial-messages", "--verbose"}
 	if streamInput {
 		args = append(args, "--input-format", "stream-json")
@@ -458,7 +464,7 @@ func (r *turnRun) specs() []tools.Spec {
 	if r.model.scout.name != "" {
 		specs = append(specs, exploreSpec)
 	}
-	specs = append(specs, askUserSpec)
+	specs = append(specs, webFetchSpec, askUserSpec)
 	if r.model.swarm == "" {
 		specs = append(specs, startSwarmSpec)
 	}

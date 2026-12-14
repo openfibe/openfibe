@@ -17,6 +17,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 )
 
+var clOff = false
+
 // clEnv — диалог, который ведёт поддельный claude.
 type clEnv struct {
 	*chtEnv
@@ -48,6 +50,8 @@ func clNew(t *testing.T, script fakeScript, options func(*chat.Options)) *clEnv 
 			"local":  {Kind: config.KindLocalStand, BaseURL: st.url, Model: "qwen-test"},
 			"opus":   {Kind: config.KindClaudeSub, Model: "opus", Lane: config.LanePaid},
 			"sonnet": {Kind: config.KindClaudeSub, Model: "sonnet", Lane: config.LanePaid},
+			// Claude с выключенным поиском (chat-web).
+			"nosearch": {Kind: config.KindClaudeSub, Model: "haiku", Lane: config.LanePaid, WebSearch: &clOff},
 			// Стенд не отвечает: модель недоступна.
 			"down": {Kind: config.KindLocalStand, BaseURL: "http://127.0.0.1:1"},
 		}}, nil
@@ -113,7 +117,7 @@ func TestClaudeTurn(t *testing.T) {
 		t.Fatalf("запусков %d", len(runs))
 	}
 	args := runs[0].Args
-	for _, want := range [][2]string{{"--model", "opus"}, {"--tools", ""}, {"--setting-sources", ""}, {"--output-format", "stream-json"}, {"--allowedTools", "mcp__fibe__*"}} {
+	for _, want := range [][2]string{{"--model", "opus"}, {"--tools", "WebSearch"}, {"--setting-sources", ""}, {"--output-format", "stream-json"}, {"--allowedTools", "mcp__fibe__* WebSearch"}} {
 		if got, ok := argOf(args, want[0]); !ok || got != want[1] {
 			t.Errorf("%s = %q, %v; нужно %q", want[0], got, ok, want[1])
 		}

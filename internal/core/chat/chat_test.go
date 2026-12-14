@@ -33,7 +33,9 @@ type chtRequest struct {
 		Content []json.RawMessage `json:"content"`
 	} `json:"messages"`
 	Tools []struct {
-		Name string `json:"name"`
+		Type    string `json:"type"`
+		Name    string `json:"name"`
+		MaxUses int    `json:"max_uses"`
 	} `json:"tools"`
 }
 
@@ -146,6 +148,7 @@ func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var x struct {
 			Type, ID, Name, Text, Thinking string
 			Input                          json.RawMessage
+			Citations                      []json.RawMessage
 		}
 		_ = json.Unmarshal([]byte(b), &x)
 		delta := func(kind, field, text string) {
@@ -155,15 +158,20 @@ func (st *chtStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch x.Type {
 		case "text":
 			send(`{"type":"content_block_start","index":%d,"content_block":{"type":"text","text":""}}`, i)
+			for _, c := range x.Citations { // ссылки на источники (chat-web)
+				send(`{"type":"content_block_delta","index":%d,"delta":{"type":"citations_delta","citation":%s}}`, i, c)
+			}
 			half := len([]rune(x.Text)) / 2
 			delta("text_delta", "text", string([]rune(x.Text)[:half]))
 			delta("text_delta", "text", string([]rune(x.Text)[half:]))
 		case "thinking":
 			send(`{"type":"content_block_start","index":%d,"content_block":{"type":"thinking","thinking":""}}`, i)
 			delta("thinking_delta", "thinking", x.Thinking)
-		case "tool_use":
-			send(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":%q,"name":%q,"input":{}}}`, i, x.ID, x.Name)
+		case "tool_use", "server_tool_use":
+			send(`{"type":"content_block_start","index":%d,"content_block":{"type":%q,"id":%q,"name":%q,"input":{}}}`, i, x.Type, x.ID, x.Name)
 			delta("input_json_delta", "partial_json", string(x.Input))
+		default: // web_search_tool_result и прочие — целиком в начале блока
+			send(`{"type":"content_block_start","index":%d,"content_block":%s}`, i, b)
 		}
 		if reply.hold == nil {
 			send(`{"type":"content_block_stop","index":%d}`, i)
@@ -419,7 +427,7 @@ func TestChatTaskWithoutQuestions(t *testing.T) {
 	for _, x := range reqs[0].Tools {
 		names = append(names, x.Name)
 	}
-	if want := "read_file write_file edit_file grep glob terminal explore ask_user"; strings.Join(names, " ") != want {
+	if want := "read_file write_file edit_file grep glob terminal explore web_fetch ask_user"; strings.Join(names, " ") != want {
 		t.Errorf("инструменты: %v", names)
 	}
 	if reqs[0].Model != "qwen-test" || reqs[0].System == "" {

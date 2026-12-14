@@ -148,7 +148,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, offset int) (Page, e
 	if int64(len(data)) > f.maxBytes {
 		return Page{}, fmt.Errorf("read %s: the page is larger than %s", rawURL, sizeText(f.maxBytes))
 	}
-	page := Page{URL: resp.Request.URL.String(), Offset: offset}
+	final := *resp.Request.URL
+	final.Fragment, final.RawFragment = "", "" // якорь на сервер не уходит
+	page := Page{URL: final.String(), Offset: offset}
 	if resp.StatusCode >= 400 {
 		return Page{}, fmt.Errorf("read %s: the server returned %s: %s", rawURL, resp.Status, preview(data))
 	}
@@ -214,7 +216,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, offset int) (Page, e
 // и подсказка о следующей части.
 func (p Page) Render() string {
 	if p.Image != nil {
-		return fmt.Sprintf("%s (%s image)", p.URL, p.ContentType)
+		return fmt.Sprintf("%s: %s image", p.URL, p.ContentType) // до ": " — имя картинки в истории
 	}
 	if p.Total == 0 {
 		return p.URL + ": the page is empty"

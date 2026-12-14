@@ -23,6 +23,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/webfetch"
 )
 
 // Режимы диалога: Plan — только чтение и вопросы.
@@ -66,6 +67,8 @@ type Options struct {
 	Claude string
 	// Keys — ключи моделей по API (kind api, chat-any-model); nil — ключей нет.
 	Keys secrets.Store
+	// Fetcher — чтение страниц web_fetch (chat-web); nil — webfetch.New с пределами по умолчанию.
+	Fetcher WebFetcher
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -192,6 +195,7 @@ type dialog struct {
 	lastQueued int64
 	partial    []native.StreamEvent
 	always     map[string]bool // команды, разрешённые до закрытия приложения
+	sites      map[string]bool // сайты web_fetch, разрешённые до закрытия приложения (chat-web)
 	decisions  map[int64]chan Decision
 	main       AgentState   // оркестратор; Context считает Open
 	agents     []AgentState // работающие субагенты
@@ -214,6 +218,9 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	if opts.Explorer == nil {
 		opts.Explorer = native.New(native.Options{})
+	}
+	if opts.Fetcher == nil {
+		opts.Fetcher = webfetch.New(webfetch.Options{})
 	}
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
@@ -291,7 +298,7 @@ func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &dialog{id: id, always: map[string]bool{}, decisions: map[int64]chan Decision{}, sets: map[string]*tools.Set{}}
+	d := &dialog{id: id, always: map[string]bool{}, sites: map[string]bool{}, decisions: map[int64]chan Decision{}, sets: map[string]*tools.Set{}}
 	// Идущий после запуска ход ждёт ответа человека: остальные закрыл Recover.
 	if n := len(turns); n > 0 && turns[n-1].State == history.TurnRunning {
 		d.turn = turns[n-1].Number

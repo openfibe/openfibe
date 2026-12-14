@@ -46,6 +46,17 @@ type fakeCall struct {
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input"`
+	// Builtin — встроенный инструмент claude (WebSearch): без MCP, результат — Result.
+	Builtin bool   `json:"builtin,omitempty"`
+	Result  string `json:"result,omitempty"`
+}
+
+// fakeToolName — имя вызова в потоке: инструменты fibe — с приставкой MCP.
+func fakeToolName(c fakeCall) string {
+	if c.Builtin {
+		return c.Name
+	}
+	return "mcp__fibe__" + c.Name
 }
 
 // fakeScript — сценарий: n-й запуск играет Runs[n]; NoResume — запуск с --resume
@@ -166,8 +177,8 @@ func fakeClaude(dir string) int {
 			select {} // снимет сервис
 		}
 		for _, c := range st.Calls {
-			emit(`{"type":"stream_event","event":{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":%q,"name":"mcp__fibe__%s","input":{}}}}`, i, c.ID, c.Name)
-			blocks = append(blocks, fmt.Sprintf(`{"type":"tool_use","id":%q,"name":"mcp__fibe__%s","input":%s,"caller":{"type":"direct"}}`, c.ID, c.Name, c.Input))
+			emit(`{"type":"stream_event","event":{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":%q,"name":%q,"input":{}}}}`, i, c.ID, fakeToolName(c))
+			blocks = append(blocks, fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":%s,"caller":{"type":"direct"}}`, c.ID, fakeToolName(c), c.Input))
 			i++
 		}
 		// Как у claude: ответ целиком — до конца потока и до вызовов.
@@ -192,6 +203,10 @@ func fakeClaude(dir string) int {
 		}
 		var results []string
 		for _, c := range st.Calls {
+			if c.Builtin {
+				results = append(results, fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"content":%q}`, c.ID, c.Result))
+				continue
+			}
 			text, isErr, err := mcp.call(c)
 			if err != nil {
 				text, isErr = err.Error(), true

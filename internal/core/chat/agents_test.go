@@ -241,7 +241,7 @@ func TestChatExploreReadsOnly(t *testing.T) {
 	if asked {
 		t.Error("субагент спросил пользователя")
 	}
-	for _, name := range []string{`"name":"write_file"`, `"name":"explore"`, `"name":"ask_user"`} {
+	for _, name := range []string{`"name":"write_file"`, `"name":"explore"`, `"name":"ask_user"`, `"name":"web_fetch"`, `"name":"web_search"`} {
 		if i := strings.Index(bodies[0], name); i >= 0 {
 			t.Errorf("субагенту объявлен инструмент %s", name)
 		}

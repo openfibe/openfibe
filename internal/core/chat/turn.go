@@ -67,6 +67,7 @@ type turnRun struct {
 	cl     *claudeRun // запуск claude; nil — ход ведёт локальная модель
 	manual bool       // сжатие по кнопке (Compact), а не внутри хода
 	images *bool      // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
+	paused bool       // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
 }
 
 // model читает диалог и его профиль модели.
@@ -316,7 +317,7 @@ func (r *turnRun) loop() (history.TurnState, string) {
 		if r.ctx.Err() != nil {
 			return history.TurnStopped, errStopped.Error()
 		}
-		if msgs[len(msgs)-1].Role == "assistant" {
+		if msgs[len(msgs)-1].Role == "assistant" && !r.paused {
 			return history.TurnDone, ""
 		}
 		if r.steps(msgs) >= r.s.opts.MaxSteps {
@@ -341,6 +342,7 @@ func (r *turnRun) steps(msgs []history.Message) int {
 
 // ask запрашивает один ответ модели и записывает его; непустое состояние кончает ход.
 func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
+	r.paused = false
 	request, err := r.request(msgs)
 	if err != nil && r.ctx.Err() == nil {
 		return history.TurnFailed, err.Error()
@@ -354,6 +356,7 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		}
 		return r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
 			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: full, Tools: specs,
+			WebSearch: searches(r.model.profile),
 		}), r.delta)
 	}
 	reply, err := send(request)
@@ -383,6 +386,8 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 	if reply.StopReason == "max_tokens" && len(callsOf(reply.Content)) == 0 {
 		return history.TurnFailed, "model reply was cut off by the output limit"
 	}
+	// Сервис прервал долгий поиск: ход продолжает запросом без нового сообщения (chat-web §4).
+	r.paused = reply.StopReason == "pause_turn"
 	return "", ""
 }
 
@@ -470,6 +475,8 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 			break
 		}
 		return r.explore(c.Input), false
+	case "web_fetch":
+		return r.webFetch(c.Input), false
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":
@@ -578,7 +585,7 @@ func (s *Service) resolve(d *dialog, id int64, answer any) error {
 	return nil
 }
 
-// Decide отвечает на карточку команды.
+// Decide отвечает на карточку команды или чтения страницы (chat-web).
 func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decision) error {
 	d, err := s.lock(ctx, id)
 	if err != nil {
@@ -586,18 +593,27 @@ func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decisio
 	}
 	defer d.mu.Unlock()
 	p, err := s.openCard(ctx, d, card, history.PendingCommand)
-	if err != nil {
-		return err
-	}
-	var c CommandCard
-	if err := json.Unmarshal(p.Payload, &c); err != nil {
-		return fmt.Errorf("read command card: %w", err)
-	}
-	if err := s.resolve(d, card, dec); err != nil {
-		return err
-	}
-	if dec.Allow && dec.Always {
-		d.always[c.Command] = true
+	if errors.Is(err, history.ErrNotFound) {
+		if p, err = s.openCard(ctx, d, card, history.PendingFetch); err == nil {
+			err = s.decideFetch(d, p, dec)
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		if err != nil {
+			return err
+		}
+		var c CommandCard
+		if err := json.Unmarshal(p.Payload, &c); err != nil {
+			return fmt.Errorf("read command card: %w", err)
+		}
+		if err := s.resolve(d, card, dec); err != nil {
+			return err
+		}
+		if dec.Allow && dec.Always {
+			d.always[c.Command] = true
+		}
 	}
 	if answer := d.decisions[card]; answer != nil {
 		delete(d.decisions, card)

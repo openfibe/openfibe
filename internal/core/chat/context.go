@@ -379,6 +379,11 @@ func contentTexts(content json.RawMessage) []string {
 // transcript — диалог простым текстом: сводке не нужны блоки инструментов.
 func transcript(msgs []native.Message) string {
 	var b strings.Builder
+	contents := make([]json.RawMessage, len(msgs))
+	for i, m := range msgs {
+		contents[i] = m.Content
+	}
+	found := searchResults(contents)
 	for _, m := range msgs {
 		raw, _ := blocksOf(m.Content)
 		for _, x := range raw {
@@ -394,6 +399,10 @@ func transcript(msgs []native.Message) string {
 				fmt.Fprintf(&b, "%s: %s\n\n", strings.ToUpper(m.Role), v.Text)
 			case "tool_use":
 				fmt.Fprintf(&b, "TOOL CALL %s %s\n\n", v.Name, v.Input)
+			case "server_tool_use": // поиск пересказу — текстом (chat-web §5)
+				var s searchBlock
+				_ = json.Unmarshal(x, &s)
+				fmt.Fprintf(&b, "%s: %s\n\n", strings.ToUpper(m.Role), searchLine(s, found))
 			case "image":
 				fmt.Fprintf(&b, "%s: %s\n\n", strings.ToUpper(m.Role), imageMark(x))
 			case "tool_result":
