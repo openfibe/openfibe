@@ -53,6 +53,8 @@ func NoteFor(ev chat.Event) (Note, bool) {
 			n.Body = "A command is waiting for your decision"
 		case history.PendingSwarm:
 			n.Body = "A swarm run is waiting for your confirmation"
+		case history.PendingFetch: // адрес в текст не идёт: в нём может быть что угодно
+			n.Body = "Reading a web page is waiting for your decision"
 		default:
 			return Note{}, false
 		}

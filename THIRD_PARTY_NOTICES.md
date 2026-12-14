@@ -15,7 +15,9 @@ directory with it.
 | `github.com/mattn/go-isatty` | v0.0.24 | MIT | [LICENSE](third_party/licenses/github.com/mattn/go-isatty/) |
 | `github.com/ncruces/go-strftime` | v1.1.0 | MIT | [LICENSE](third_party/licenses/github.com/ncruces/go-strftime/) |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | [LICENSE](third_party/licenses/github.com/remyoudompheng/bigfft/) |
-| `golang.org/x/sys` | v0.49.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/sys/) |
+| `golang.org/x/net` | v0.65.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/net/) |
+| `golang.org/x/sys` | v0.51.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/sys/) |
+| `golang.org/x/text` | v0.45.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/text/) |
 | `gopkg.in/yaml.v3` | v3.0.1 | MIT AND Apache-2.0 | [LICENSE, NOTICE](third_party/licenses/gopkg.in/yaml.v3/) |
 | `modernc.org/libc` | v1.80.1 | BSD-3-Clause | [AUTHORS, LICENSE, LICENSE-3RD-PARTY.md](third_party/licenses/modernc.org/libc/) |
 | `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | [AUTHORS, LICENSE](third_party/licenses/modernc.org/mathutil/) |

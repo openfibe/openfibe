@@ -66,7 +66,9 @@ type Profile struct {
 	// Format — формат API профиля kind api; у прочих видов не задаётся.
 	Format string `yaml:"format,omitempty" json:"format,omitempty"`
 	// Images — принимает ли модель картинки на вход (chat-images); nil — по виду профиля и стенду.
-	Images        *bool                 `yaml:"images,omitempty" json:"images,omitempty"`
+	Images *bool `yaml:"images,omitempty" json:"images,omitempty"`
+	// WebSearch — поиск через сервис модели (chat-web); nil — по виду профиля и адресу.
+	WebSearch     *bool                 `yaml:"web_search,omitempty" json:"web_search,omitempty"`
 	ContextWindow int                   `yaml:"context_window,omitempty" json:"context_window,omitempty"`
 	OptimalJobs   int                   `yaml:"optimal_jobs,omitempty" json:"optimal_jobs,omitempty"`
 	TimeoutMin    int                   `yaml:"timeout_min,omitempty" json:"timeout_min,omitempty"`
@@ -327,6 +329,10 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 		}
 		if runsClaude && prof.Lane == LaneFree {
 			return nil, fmt.Errorf("profile %s: kind %q runs the claude CLI on your paid account, lane must be paid", name, prof.Kind)
+		}
+		// Поиск есть только у Claude и у API формата anthropic (chat-web, design §1).
+		if prof.WebSearch != nil && *prof.WebSearch && !runsClaude && (prof.Kind != KindAPI || prof.Format != FormatAnthropic) {
+			return nil, fmt.Errorf("profile %s: web_search is available only for Claude and kind api with format anthropic", name)
 		}
 		cfg.Profiles[name] = prof
 	}

@@ -9,9 +9,10 @@ import { tstSession, tstState, tstTurn } from "../test/state";
 import { Composer } from "./Composer";
 
 const MODELS: chat.ModelChoice[] = [
-  { Name: "local", Paid: false, Claude: false, Unavailable: "" },
-  { Name: "opus", Paid: true, Claude: true, Unavailable: "claude is not installed or not on PATH" },
-  { Name: "payloc", Paid: true, Claude: false, Unavailable: "" },
+  { Name: "local", Paid: false, Claude: false, WebSearch: false, Unavailable: "" },
+  { Name: "opus", Paid: true, Claude: true, WebSearch: true, Unavailable: "claude is not installed or not on PATH" },
+  { Name: "payloc", Paid: true, Claude: false, WebSearch: false, Unavailable: "" },
+  { Name: "haiku-api", Paid: true, Claude: false, WebSearch: true, Unavailable: "" },
 ];
 const CEILINGS = { cheap: 1, balanced: 5, quality: 8 };
 
@@ -87,6 +88,34 @@ test("a paid model is marked paid near the field", async () => {
   expect(screen.queryByText("paid")).toBeNull();
   rerender(view({}, { Model: "payloc" }));
   expect(screen.getByText("paid")).toBeTruthy();
+});
+
+// desktop-app «Модель с поиском» (chat-web).
+test("a model with web search is marked search in the list and near the field", async () => {
+  const { rerender } = show(view());
+  await screen.findByRole("option", { name: /haiku-api \(paid, search\)/ });
+  expect(screen.getByRole("option", { name: /^local$/ })).toBeTruthy();
+  expect(screen.queryByText("search")).toBeNull();
+  rerender(view({}, { Model: "haiku-api" }));
+  expect(screen.getByText("search")).toBeTruthy();
+});
+
+// chat-sessions «Число поисков» (chat-web): число поисков рядом с токенами модели.
+test("context details show web searches by model", async () => {
+  show(view({
+    Usage: { PaidTurns: 1, Models: [
+      { Model: "haiku-api", Paid: true, Turns: 1, InputTokens: 900, OutputTokens: 30, Searches: 3 },
+      { Model: "opus", Paid: true, Turns: 1, InputTokens: 10, OutputTokens: 5, Searches: 1 },
+      { Model: "local", Paid: false, Turns: 1, InputTokens: 10, OutputTokens: 5, Searches: 0 },
+    ] },
+  }));
+  await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));
+  const rows = within(screen.getByRole("list", { name: "Tokens by model" })).getAllByRole("listitem").map((li) => li.textContent);
+  expect(rows).toEqual([
+    "haiku-api paid: 900 in / 30 out, 3 web searches",
+    "opus paid: 10 in / 5 out, 1 web search",
+    "local: 10 in / 5 out",
+  ]);
 });
 
 test("the model list marks unavailable models and switches the model", async () => {
@@ -242,8 +271,8 @@ test("context details show paid turns and tokens by model", async () => {
   show(view({
     Agents: [{ ID: 0, Model: "opus", Paid: true } as never],
     Usage: { PaidTurns: 2, Models: [
-      { Model: "local", Paid: false, Turns: 3, InputTokens: 51000, OutputTokens: 2100 },
-      { Model: "opus", Paid: true, Turns: 2, InputTokens: 246, OutputTokens: 18 },
+      { Model: "local", Paid: false, Turns: 3, InputTokens: 51000, OutputTokens: 2100, Searches: 0 },
+      { Model: "opus", Paid: true, Turns: 2, InputTokens: 246, OutputTokens: 18, Searches: 0 },
     ] },
   }));
   await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));

@@ -240,6 +240,11 @@ export interface Profile {
      * Images — принимает ли модель картинки на вход (chat-images); nil — по виду профиля и стенду.
      */
     "images"?: boolean | null;
+
+    /**
+     * WebSearch — поиск через сервис модели (chat-web); nil — по виду профиля и адресу.
+     */
+    "web_search"?: boolean | null;
     "context_window"?: number;
     "optimal_jobs"?: number;
     "timeout_min"?: number;

@@ -43,9 +43,9 @@ func TestModelChoices(t *testing.T) {
 		{Name: "api", Paid: true, Unavailable: "the profile has no base_url or model"},
 		{Name: "local"},
 		{Name: "nourl", Unavailable: "the profile has no base_url"},
-		{Name: "opus", Paid: true, Claude: true},
+		{Name: "opus", Paid: true, Claude: true, WebSearch: true},
 		{Name: "payloc", Paid: true},
-		{Name: "tmpl", Paid: true, Claude: true, Unavailable: chat.ClaudeMissing},
+		{Name: "tmpl", Paid: true, Claude: true, WebSearch: true, Unavailable: chat.ClaudeMissing},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("модели:\n got %+v\nwant %+v", got, want)

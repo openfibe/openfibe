@@ -38,10 +38,10 @@ available from their authors at the versions listed.
 | `github.com/yuin/goldmark/v2` | v2.1.17 | MIT | [LICENSE](third_party/licenses/go/github.com/yuin/goldmark/v2/) |
 | `golang.org/x/exp` | v0.0.0-20261120182113-8801fbdfac81 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/exp/) |
 | `golang.org/x/image` | v0.48.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/image/) |
-| `golang.org/x/net` | v0.64.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/net/) |
+| `golang.org/x/net` | v0.65.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/net/) |
 | `golang.org/x/sys` | v0.51.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/sys/) |
-| `golang.org/x/term` | v0.48.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/term/) |
-| `golang.org/x/text` | v0.44.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/text/) |
+| `golang.org/x/term` | v0.49.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/term/) |
+| `golang.org/x/text` | v0.45.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/text/) |
 | `golang.org/x/xerrors` | v0.0.0-20240903120638-7835f813f4da | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/go/golang.org/x/xerrors/) |
 | `gopkg.in/yaml.v3` | v3.0.1 | Apache-2.0 AND MIT | [LICENSE, NOTICE](third_party/licenses/go/gopkg.in/yaml.v3/) |
 | `modernc.org/libc` | v1.80.1 | BSD-3-Clause | [AUTHORS, LICENSE, LICENSE-3RD-PARTY.md](third_party/licenses/go/modernc.org/libc/) |

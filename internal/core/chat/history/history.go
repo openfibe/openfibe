@@ -102,6 +102,8 @@ const (
 	PendingQuestion PendingKind = "question"
 	PendingCommand  PendingKind = "command"
 	PendingSwarm    PendingKind = "swarm"
+	// PendingFetch — чтение страницы по адресу, составленному моделью (chat-web).
+	PendingFetch PendingKind = "fetch"
 )
 
 // Pending — карточка, ждущая человека.
@@ -857,7 +859,7 @@ func (s *Store) Messages(ctx context.Context, sessionID string) ([]Message, erro
 // AddPending записывает карточку, ждущую человека.
 func (s *Store) AddPending(ctx context.Context, p Pending) (Pending, error) {
 	switch p.Kind {
-	case PendingQuestion, PendingCommand, PendingSwarm:
+	case PendingQuestion, PendingCommand, PendingSwarm, PendingFetch:
 	default:
 		return Pending{}, fmt.Errorf("add pending card: unexpected kind %q", p.Kind)
 	}

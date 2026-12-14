@@ -83,6 +83,11 @@ export enum PendingKind {
     PendingQuestion = "question",
     PendingCommand = "command",
     PendingSwarm = "swarm",
+
+    /**
+     * PendingFetch — чтение страницы по адресу, составленному моделью (chat-web).
+     */
+    PendingFetch = "fetch",
 };
 
 /**

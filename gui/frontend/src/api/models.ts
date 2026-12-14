@@ -80,6 +80,13 @@ export interface CommandPayload {
   secrets: string[] | null;
 }
 
+// FetchPayload — карточка чтения страницы по адресу, составленному моделью (chat-web).
+export interface FetchPayload {
+  tool_use_id: string;
+  url: string;
+  site: string;
+}
+
 export interface SwarmPayload {
   tool_use_id: string;
   run: number;

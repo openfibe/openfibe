@@ -8,6 +8,7 @@ import { SwarmCard, type OpenRun } from "../swarm/SwarmCard";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ImageStrip } from "./ChatImage";
 import { ToolCall } from "./ToolCall";
+import { Sources, WebSearch } from "./WebSearch";
 
 // NEAR_BOTTOM — насколько выше конца ещё считается «внизу», пикселей.
 const NEAR_BOTTOM = 40;
@@ -105,8 +106,11 @@ function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: Sessio
       return (
         <div className={`msg assistant${it.streaming ? " streaming" : ""}`}>
           <Markdown text={it.text} onOpenFile={onOpenFile} />
+          {it.sources && <Sources sources={it.sources} />}
         </div>
       );
+    case "search":
+      return <WebSearch item={it} />;
     case "thinking":
       return (
         <details className="thinking">

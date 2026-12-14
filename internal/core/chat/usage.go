@@ -20,6 +20,7 @@ type ModelUsage struct {
 	Turns        int // ходы и сжатия по кнопке
 	InputTokens  int // вход вместе с кэшем
 	OutputTokens int
+	Searches     int // поиски через сервис модели (chat-web), с убранными откатом
 }
 
 // usageOf считает расход по ходам, сообщениям, сжатиям и субагентам.
@@ -59,6 +60,7 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 			x := model(m.Model)
 			x.InputTokens += m.InputTokens + m.CachedTokens
 			x.OutputTokens += m.OutputTokens
+			x.Searches += searchCount(m.Content)
 		}
 	}
 	for _, c := range comps {

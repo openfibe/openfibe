@@ -21,7 +21,9 @@ license_of() {
 	github.com/mattn/go-isatty) echo "MIT" ;;
 	github.com/ncruces/go-strftime) echo "MIT" ;;
 	github.com/remyoudompheng/bigfft) echo "BSD-3-Clause" ;;
+	golang.org/x/net) echo "BSD-3-Clause" ;;
 	golang.org/x/sys) echo "BSD-3-Clause" ;;
+	golang.org/x/text) echo "BSD-3-Clause" ;;
 	gopkg.in/yaml.v3) echo "MIT AND Apache-2.0" ;;
 	modernc.org/libc) echo "BSD-3-Clause" ;;
 	modernc.org/mathutil) echo "BSD-3-Clause" ;;
