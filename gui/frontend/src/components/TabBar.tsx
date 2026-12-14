@@ -2,7 +2,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
 
-const STATUS_TEXT: Record<TabStatus, string> = {
+export const STATUS_TEXT: Record<TabStatus, string> = {
   idle: "",
   running: "working",
   waiting: "waiting for you",

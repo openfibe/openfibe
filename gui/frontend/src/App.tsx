@@ -1,15 +1,25 @@
 // Окно приложения: проекты, вкладки диалогов, история, экран окружения.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useBackend } from "./api/backend";
 import type { app } from "./api/models";
-import { TabsModel } from "./chat/tabs";
+import { projectStatus, TabsModel } from "./chat/tabs";
 import { EnvScreen } from "./components/EnvScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
-import { AGENTS_PANEL, AgentsPanel, workingAgents } from "./components/AgentsPanel";
+import {
+  AGENTS_PANEL,
+  AgentsPanel,
+  workingAgents,
+} from "./components/AgentsPanel";
 import { applyTheme, parseTheme, THEME } from "./theme";
 import { FONT_SIZE, parseFontSize, usePref } from "./prefs";
 import { FileTree } from "./files/FileTree";
@@ -22,7 +32,11 @@ import { RunsPanel } from "./runs/RunsPanel";
 import { RunView } from "./runs/RunView";
 import { JournalView } from "./runs/JournalView";
 
-type Pane = { kind: "file"; at: OpenAt } | { kind: "diff"; file: chat.FileDiff } | { kind: "run"; id: string; show?: string; nonce: number } | { kind: "journal" };
+type Pane =
+  | { kind: "file"; at: OpenAt }
+  | { kind: "diff"; file: chat.FileDiff }
+  | { kind: "run"; id: string; show?: string; nonce: number }
+  | { kind: "journal" };
 import { focusWaiting, isMac, shortcut } from "./shortcuts";
 
 // WORKSPACE — ключ состояния окна с открытыми проектами.
@@ -31,6 +45,14 @@ export const WORKSPACE = "workspace";
 interface Workspace {
   projects: app.Project[];
   active: string;
+}
+
+// liveRuns — прогоны роя диалога, которые ещё не кончились: их отменяет
+// «Stop and close» при закрытии проекта.
+function liveRuns(model: TabsModel, id: string) {
+  return (model.view(id)?.swarm.Runs ?? []).filter(
+    (r) => r.State === "queued" || r.State === "running",
+  );
 }
 
 export function App() {
@@ -45,10 +67,14 @@ export function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const [error, setError] = useState("");
   const [agentsOpen, setAgentsOpen] = useState(true);
-  const [side, setSide] = useState<"history" | "files" | "search" | "changes" | "runs">("history");
+  const [side, setSide] = useState<
+    "history" | "files" | "search" | "changes" | "runs"
+  >("history");
   // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
   const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState(false);
+  // closing — проект, о закрытии которого спрашивают (в нём идёт работа).
+  const [closing, setClosing] = useState("");
   const nonce = useRef(0);
   // Всё, что показывается в диалоге или в его правой колонке, возвращает к диалогу.
   const toChat = () => setScreen("chat");
@@ -59,7 +85,9 @@ export function App() {
   // Диф, ставший не нужным (null), закрывается, только если он и показан.
   const openDiff = (f: chat.FileDiff | null) => {
     if (f) toChat();
-    setPane((p) => (f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p));
+    setPane((p) =>
+      f ? { kind: "diff", file: f } : p?.kind === "diff" ? null : p,
+    );
   };
   const closePane = () => setPane(null);
   // Прогон открывается заново на каждый щелчок: show выбирает кандидата снова.
@@ -71,7 +99,9 @@ export function App() {
   useEffect(() => {
     void backend.app
       .UIState(WORKSPACE)
-      .then((raw) => setWs((raw as Workspace | null) ?? { projects: [], active: "" }))
+      .then((raw) =>
+        setWs((raw as Workspace | null) ?? { projects: [], active: "" }),
+      )
       .catch(() => setWs({ projects: [], active: "" }));
     void model.restore().catch((err) => setError(String(err)));
     // Щелчок по системному уведомлению открывает вкладку его диалога.
@@ -104,9 +134,69 @@ export function App() {
     document.documentElement.style.fontSize = `${fontSize}px`;
   }, [fontSize]);
 
+  // wsRef — последнее состояние для закрытия проекта после ожидания остановок.
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
   const save = (next: Workspace) => {
+    wsRef.current = next;
     setWs(next);
     void backend.app.SetUIState(WORKSPACE, next);
+  };
+  // showProject делает проект активным вместе с его запомненной вкладкой;
+  // открытый заново (add) встаёт в полосу справа. Одна дорога для выбора,
+  // открытия и недавних проектов: иначе центр показал бы диалог прежнего.
+  const showProject = (root: string, add?: app.Project) => {
+    const cur = wsRef.current;
+    if (!cur) return;
+    const projects =
+      add && !cur.projects.some((x) => x.Root === add.Root)
+        ? [...cur.projects, add]
+        : cur.projects;
+    save({ projects, active: root });
+    model.showProject(root);
+  };
+
+  // closeProject закрывает проект root (спека «Закрытие проекта»): stop — сначала
+  // остановить ходы и прогоны его вкладок; ошибка остановки ничего не закрывает.
+  // workspace пишется до закрытия вкладок: иначе эффект «проект следует за
+  // вкладкой» вернул бы закрываемый проект в полосу. Закрыт активный — активным
+  // становится сосед по полосе со своей вкладкой («Активный проект после закрытия»).
+  const closeProject = async (root: string, stop: boolean) => {
+    setClosing("");
+    const ids = model.inProject(root);
+    if (stop) {
+      const calls: Promise<unknown>[] = [];
+      for (const id of ids) {
+        if (model.running(id)) calls.push(backend.chat.Stop(id));
+        for (const r of liveRuns(model, id))
+          calls.push(backend.chat.StopSwarm(id, r.ID));
+      }
+      try {
+        await Promise.all(calls);
+      } catch (err) {
+        setError(String(err));
+        return;
+      }
+    }
+    const cur = wsRef.current;
+    if (!cur) return;
+    const at = cur.projects.findIndex((p) => p.Root === root);
+    const rest = cur.projects.filter((p) => p.Root !== root);
+    const active =
+      cur.active !== root
+        ? cur.active
+        : (rest[at]?.Root ?? rest[at - 1]?.Root ?? "");
+    save({ projects: rest, active });
+    for (const id of ids) await model.close(id, false);
+    if (cur.active === root) model.showProject(active);
+  };
+  const requestCloseProject = (root: string) => {
+    setError("");
+    const working = model
+      .inProject(root)
+      .some((id) => model.running(id) || liveRuns(model, id).length > 0);
+    if (working) setClosing(root);
+    else void closeProject(root, false);
   };
 
   // Активный проект следует за активной вкладкой.
@@ -114,7 +204,9 @@ export function App() {
   const tabRepo = activeTab?.view?.session.Repo ?? "";
   useEffect(() => {
     if (!ws || !tabRepo || ws.active === tabRepo) return;
-    const projects = ws.projects.some((p) => p.Root === tabRepo) ? ws.projects : [...ws.projects, { Root: tabRepo, Name: baseName(tabRepo) }];
+    const projects = ws.projects.some((p) => p.Root === tabRepo)
+      ? ws.projects
+      : [...ws.projects, { Root: tabRepo, Name: baseName(tabRepo) }];
     save({ projects, active: tabRepo });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabRepo]);
@@ -140,6 +232,8 @@ export function App() {
 
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
+  // Полоса вкладок — только вкладки активного проекта (desktop-app «Вкладки проекта»).
+  const visible = tabs.tabs.filter((t) => t.view?.session.Repo === ws.active);
 
   const newChat = async () => {
     if (!project) return;
@@ -153,12 +247,13 @@ export function App() {
   };
 
   // Число работающих агентов — на кнопке скрытой панели.
-  const agentsHidden = !agentsOpen && activeTab?.view ? workingAgents(activeTab.view) : 0;
+  const agentsHidden =
+    !agentsOpen && activeTab?.view ? workingAgents(activeTab.view) : 0;
 
   keys.current = (e) => {
     const s = shortcut(e, isMac());
     if (!s) return;
-    const ids = tabs.tabs.map((t) => t.id);
+    const ids = visible.map((t) => t.id);
     const at = ids.indexOf(tabs.active);
     e.preventDefault();
     switch (s.kind) {
@@ -180,11 +275,19 @@ export function App() {
       case "prev":
         if (ids.length > 0) {
           toChat();
-          model.activate(ids[(at + (s.kind === "next" ? 1 : ids.length - 1) + ids.length) % ids.length]);
+          model.activate(
+            ids[
+              (at + (s.kind === "next" ? 1 : ids.length - 1) + ids.length) %
+                ids.length
+            ],
+          );
         }
         break;
       case "stop":
-        if (tabs.active && model.running(tabs.active)) void backend.chat.Stop(tabs.active).catch((err) => setError(String(err)));
+        if (tabs.active && model.running(tabs.active))
+          void backend.chat
+            .Stop(tabs.active)
+            .catch((err) => setError(String(err)));
         break;
       case "waiting":
         focusWaiting();
@@ -202,33 +305,34 @@ export function App() {
         <ProjectBar
           open={ws.projects}
           active={ws.active}
-          onOpen={(p) =>
-            save({ projects: ws.projects.some((x) => x.Root === p.Root) ? ws.projects : [...ws.projects, p], active: p.Root })
-          }
-          onSelect={(root) => save({ ...ws, active: root })}
+          onOpen={(p) => showProject(p.Root, p)}
+          onSelect={(root) => showProject(root)}
+          onClose={requestCloseProject}
+          status={(root) => projectStatus(tabs.tabs, root)}
         />
         {screenKind !== "chat" && (
-          <button type="button" className="back" onClick={() => setScreen("chat")}>
+          <button
+            type="button"
+            className="back"
+            onClick={() => setScreen("chat")}
+          >
             ← Back to chats
           </button>
         )}
-        <TabBar
-          ref={bar}
-          tabs={tabs.tabs}
-          active={tabs.active}
-          running={(id) => model.running(id)}
-          onActivate={(id) => {
-            toChat();
-            model.activate(id);
-          }}
-          onClose={(id, stop) => void model.close(id, stop).catch((err) => setError(String(err)))}
-          onNew={() => void newChat()}
-        />
         <div className="title-actions">
-          <button type="button" className="find" disabled={!project} onClick={() => setQuick(true)}>
+          <button
+            type="button"
+            className="find"
+            disabled={!project}
+            onClick={() => setQuick(true)}
+          >
             Find file <kbd>{isMac() ? "⌘P" : "Ctrl+P"}</kbd>
           </button>
-          <button type="button" aria-pressed={showEnv} onClick={() => setScreen(showEnv ? "chat" : "env")}>
+          <button
+            type="button"
+            aria-pressed={showEnv}
+            onClick={() => setScreen(showEnv ? "chat" : "env")}
+          >
             Environment
           </button>
           <button
@@ -257,21 +361,78 @@ export function App() {
                 strokeWidth="1.2"
                 strokeLinejoin="round"
               />
-              <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              <circle
+                cx="8"
+                cy="8"
+                r="2.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.2"
+              />
             </svg>
           </button>
         </div>
       </header>
+      {/* Вторая строка заголовка: вкладки активного проекта. */}
+      <div className="tabsrow">
+        <TabBar
+          ref={bar}
+          tabs={visible}
+          active={tabs.active}
+          running={(id) => model.running(id)}
+          onActivate={(id) => {
+            toChat();
+            model.activate(id);
+          }}
+          onClose={(id, stop) =>
+            void model.close(id, stop).catch((err) => setError(String(err)))
+          }
+          onNew={() => void newChat()}
+        />
+      </div>
+      {closing && (
+        <CloseProjectDialog
+          name={
+            ws.projects.find((p) => p.Root === closing)?.Name ??
+            baseName(closing)
+          }
+          chats={
+            model
+              .inProject(closing)
+              .filter(
+                (id) => model.running(id) || liveRuns(model, id).length > 0,
+              ).length
+          }
+          onStop={() => void closeProject(closing, true)}
+          onKeep={() => void closeProject(closing, false)}
+          onCancel={() => setClosing("")}
+        />
+      )}
       {(error || tabs.error) && <p role="alert">{error || tabs.error}</p>}
       <div className="body">
         {project && !showSettings && (
           <aside className="sidebar">
             <nav className="side-tabs">
-              {(["history", "files", "search", "changes", "runs"] as const).map((v) => (
-                <button key={v} type="button" aria-pressed={side === v} onClick={() => setSide(v)}>
-                  {{ history: "History", files: "Files", search: "Search", changes: "Changes", runs: "Runs" }[v]}
-                </button>
-              ))}
+              {(["history", "files", "search", "changes", "runs"] as const).map(
+                (v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={side === v}
+                    onClick={() => setSide(v)}
+                  >
+                    {
+                      {
+                        history: "History",
+                        files: "Files",
+                        search: "Search",
+                        changes: "Changes",
+                        runs: "Runs",
+                      }[v]
+                    }
+                  </button>
+                ),
+              )}
             </nav>
             {side === "history" && (
               <HistoryPanel
@@ -284,13 +445,29 @@ export function App() {
                 onDeleted={(id) => model.forget(id)}
               />
             )}
-            {side === "files" && <FileTree key={project.Root} repo={project.Root} onOpen={(p) => openFile(p)} />}
-            {side === "search" && <SearchPanel key={project.Root} repo={project.Root} onOpen={openFile} />}
+            {side === "files" && (
+              <FileTree
+                key={project.Root}
+                repo={project.Root}
+                onOpen={(p) => openFile(p)}
+              />
+            )}
+            {side === "search" && (
+              <SearchPanel
+                key={project.Root}
+                repo={project.Root}
+                onOpen={openFile}
+              />
+            )}
             {side === "changes" && (
               <ChangesPanel
                 key={project.Root}
                 repo={project.Root}
-                chat={activeTab?.view?.session.Repo === project.Root ? activeTab.id : null}
+                chat={
+                  activeTab?.view?.session.Repo === project.Root
+                    ? activeTab.id
+                    : null
+                }
                 selected={pane?.kind === "diff" ? pane.file.Path : null}
                 onSelect={openDiff}
               />
@@ -315,22 +492,97 @@ export function App() {
           ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView view={activeTab.view} onFork={(id) => model.open(id)} onOpenFile={openFile} onOpenRun={openRun} />
+            <ChatView
+              view={activeTab.view}
+              onFork={(id) => model.open(id)}
+              onOpenFile={openFile}
+              onOpenRun={openRun}
+            />
           ) : (
-            <p className="empty">Open a chat from the history or start a new one with +.</p>
+            <p className="empty">
+              Open a chat from the history or start a new one with +.
+            </p>
           )}
         </div>
-        {project && screenKind === "chat" && (pane || (agentsOpen && activeTab?.view)) && (
-          <div className="right">
-            {pane?.kind === "file" && <Viewer repo={project.Root} at={pane.at} onClose={closePane} onOpenFile={openFile} />}
-            {pane?.kind === "diff" && <DiffPane file={pane.file} onOpenFile={openFile} onClose={closePane} />}
-            {pane?.kind === "run" && <RunView key={pane.nonce} repo={project.Root} id={pane.id} show={pane.show} onClose={closePane} />}
-            {pane?.kind === "journal" && <JournalView repo={project.Root} onClose={closePane} />}
-            {agentsOpen && activeTab?.view && <AgentsPanel key={activeTab.id} view={activeTab.view} />}
-          </div>
-        )}
+        {project &&
+          screenKind === "chat" &&
+          (pane || (agentsOpen && activeTab?.view)) && (
+            <div className="right">
+              {pane?.kind === "file" && (
+                <Viewer
+                  repo={project.Root}
+                  at={pane.at}
+                  onClose={closePane}
+                  onOpenFile={openFile}
+                />
+              )}
+              {pane?.kind === "diff" && (
+                <DiffPane
+                  file={pane.file}
+                  onOpenFile={openFile}
+                  onClose={closePane}
+                />
+              )}
+              {pane?.kind === "run" && (
+                <RunView
+                  key={pane.nonce}
+                  repo={project.Root}
+                  id={pane.id}
+                  show={pane.show}
+                  onClose={closePane}
+                />
+              )}
+              {pane?.kind === "journal" && (
+                <JournalView repo={project.Root} onClose={closePane} />
+              )}
+              {agentsOpen && activeTab?.view && (
+                <AgentsPanel key={activeTab.id} view={activeTab.view} />
+              )}
+            </div>
+          )}
       </div>
-      {quick && project && <QuickOpen repo={project.Root} onOpen={(p) => openFile(p)} onClose={() => setQuick(false)} />}
+      {quick && project && (
+        <QuickOpen
+          repo={project.Root}
+          onOpen={(p) => openFile(p)}
+          onClose={() => setQuick(false)}
+        />
+      )}
     </main>
+  );
+}
+
+// CloseProjectDialog — вопрос при закрытии проекта, в вкладках которого идёт
+// работа: тот же выбор, что у вкладки с идущим ходом.
+function CloseProjectDialog(props: {
+  name: string;
+  chats: number;
+  onStop(): void;
+  onKeep(): void;
+  onCancel(): void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Close a working project"
+      className="dialog"
+    >
+      <p>
+        “{props.name}” still has work going on
+        {props.chats > 0
+          ? `: ${props.chats} ${props.chats === 1 ? "chat" : "chats"}`
+          : ""}
+        . Stop it or keep it running in the background?
+      </p>
+      <button type="button" onClick={props.onStop}>
+        Stop and close
+      </button>
+      <button type="button" autoFocus onClick={props.onKeep}>
+        Keep them running
+      </button>
+      <button type="button" onClick={props.onCancel}>
+        Cancel
+      </button>
+    </div>
   );
 }

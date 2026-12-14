@@ -30,7 +30,7 @@ test("tabs come back after a restart in the same order with the same active one"
   first.model.activate("b");
   const saved = first.setUI.mock.calls.at(-1)!;
   expect(saved[0]).toBe(TABS);
-  expect(saved[1]).toEqual({ open: ["d", "a", "b", "c"], active: "b" });
+  expect(saved[1]).toEqual({ open: ["d", "a", "b", "c"], active: "b", last: {} });
   first.model.dispose();
 
   const second = setup(saved[1], states);
@@ -101,4 +101,68 @@ test("a deleted event closes the tab", async () => {
   await flush();
   backend.emit({ SessionID: "a", Seq: 1, Kind: "deleted" });
   expect(model.snapshot().tabs).toEqual([]);
+});
+
+// desktop-app «Вкладки проекта»: у каждого проекта своя активная вкладка.
+function inRepo(id: string, repo: string) {
+  return tstState(id, { Session: { ...tstState(id).Session, Repo: repo } });
+}
+const projectStates = { a1: inRepo("a1", "/a"), a2: inRepo("a2", "/a"), b1: inRepo("b1", "/b") };
+
+test("a project shows its remembered tab, else its first, else none", async () => {
+  const { model } = setup({ open: [], active: "" }, projectStates);
+  await model.restore();
+  for (const id of ["a1", "b1", "a2"]) model.open(id);
+  await flush();
+  model.activate("a2");
+  model.showProject("/b");
+  expect(model.snapshot().active).toBe("b1");
+  model.showProject("/a");
+  expect(model.snapshot().active).toBe("a2");
+  model.showProject("/c");
+  expect(model.snapshot().active).toBe("");
+  expect(model.inProject("/a")).toEqual(["a1", "a2"]);
+});
+
+test("closing the active tab picks a neighbour of the same project, else none", async () => {
+  const { model } = setup({ open: [], active: "" }, projectStates);
+  await model.restore();
+  for (const id of ["a1", "b1", "a2"]) model.open(id);
+  await flush();
+  model.activate("a2");
+  await model.close("a2");
+  expect(model.snapshot().active).toBe("a1");
+  await model.close("a1");
+  expect(model.snapshot().active).toBe("");
+  expect(model.snapshot().tabs.map((t) => t.id)).toEqual(["b1"]);
+});
+
+test("remembered tabs of projects survive a restart", async () => {
+  const { model } = setup({ open: ["a1", "a2", "b1"], active: "b1", last: { "/a": "a2", "/b": "b1" } }, projectStates);
+  await model.restore();
+  await flush();
+  expect(model.snapshot().active).toBe("b1");
+  model.showProject("/a");
+  expect(model.snapshot().active).toBe("a2");
+});
+
+test("the neighbour that replaced a closed tab is what the project remembers", async () => {
+  const states = { ...projectStates, a3: inRepo("a3", "/a") };
+  const { model } = setup({ open: [], active: "" }, states);
+  await model.restore();
+  for (const id of ["a1", "a2", "a3", "b1"]) model.open(id);
+  await flush();
+  model.activate("a2");
+  await model.close("a2");
+  expect(model.snapshot().active).toBe("a3");
+  model.showProject("/b");
+  model.showProject("/a");
+  expect(model.snapshot().active).toBe("a3");
+});
+
+test("a restart keeps no active tab when none was active", async () => {
+  const { model } = setup({ open: ["a1", "b1"], active: "", last: {} }, projectStates);
+  await model.restore();
+  await flush();
+  expect(model.snapshot().active).toBe("");
 });
