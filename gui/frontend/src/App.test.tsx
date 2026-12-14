@@ -328,3 +328,17 @@ test("the font size is applied and a theme change applies at once", async () => 
   await act(() => savePref(backend, "theme", "dark"));
   expect(document.documentElement.dataset.theme).toBe("dark");
 });
+
+// Сценарий 7.3: название, которое диалог получает после первого ответа, сразу видно в истории.
+test("a chat renamed by its first reply shows the new title in the history", async () => {
+  const { tstSession } = await import("./test/state");
+  let title = "";
+  const list = vi.fn(async () => [{ ...tstSession("s1", title, "/p") }]);
+  const { backend } = await withTabs({}, {}, {}, { List: list });
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "Clamp question" })).toBeNull();
+  title = "Clamp question";
+  const { act } = await import("@testing-library/react");
+  act(() => backend.emit({ SessionID: "s1", Seq: 1, Kind: "session", Session: { ...tstSession("s1", title, "/p") } } as never));
+  expect(await screen.findByRole("button", { name: "Clamp question" })).toBeTruthy();
+});

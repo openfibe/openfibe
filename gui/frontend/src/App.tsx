@@ -484,7 +484,7 @@ export function App() {
             {side === "history" && (
               <HistoryPanel
                 repo={project.Root}
-                version={historyVersion + tabs.tabs.length}
+                version={`${historyVersion}|${tabs.tabs.map((t) => `${t.id}:${t.view?.session.Title ?? ""}`).join(",")}`}
                 onOpen={(id) => {
                   toChat();
                   model.open(id);

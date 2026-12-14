@@ -109,6 +109,8 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
         const t = ev.Turn;
         next.turns = upsert(v.turns, t, (x) => x.Number === t.Number);
         if (t.State !== "running") next.partial = [];
+        // Ядро запечатывает законченный откат в начале хода (SealReverts) без своего события.
+        if (t.State === "running" && v.revert?.State === "done") next.revert = { ...v.revert, State: "sealed" as history.RevertState };
       }
       break;
     case "message":

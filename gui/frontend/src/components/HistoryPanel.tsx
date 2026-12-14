@@ -6,8 +6,9 @@ import type { history } from "../api/models";
 
 export interface HistoryPanelProps {
   repo: string;
-  // version — меняется, когда список мог измениться (новый диалог, событие).
-  version?: number;
+  // version — меняется, когда список мог измениться (новый диалог, закрытая вкладка,
+  // новое название открытого диалога).
+  version?: number | string;
   onOpen(id: string): void;
   onDeleted(id: string): void;
 }

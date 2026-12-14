@@ -230,3 +230,17 @@ test("the last actions of run agents survive a snapshot reload", async () => {
   expect(core.openCalls).toBe(2);
   expect(sync.current()!.recent["candidate:0"]).toEqual(["read_file a.go"]);
 });
+
+// Сценарий 7.3: ядро запечатывает откат в начале следующего хода (turn.go, SealReverts),
+// отдельного события об этом нет — плашка «можно отменить» уходит по событию хода.
+test("a new turn seals the finished revert, an unfinished one stays", () => {
+  const core = new FakeCore();
+  const rev = { ID: 1, SessionID: "s1", Message: 3, Kind: "all", Before: "", After: "", Paths: [], State: "done", CreatedAt: "" } as history.Revert;
+  const turn = { SessionID: "s1", Number: 2, State: "running", Reason: "", StartedAt: "", EndedAt: "" } as history.Turn;
+  let v: SessionView = { ...fromState(core.state("s1")), revert: rev };
+  v = applyEvent(v, { SessionID: "s1", Seq: v.seq + 1, Kind: "turn", Turn: turn }).view;
+  expect(v.revert?.State).toBe("sealed");
+  let w: SessionView = { ...fromState(core.state("s1")), revert: { ...rev, State: "applying" as history.RevertState } };
+  w = applyEvent(w, { SessionID: "s1", Seq: w.seq + 1, Kind: "turn", Turn: turn }).view;
+  expect(w.revert?.State).toBe("applying");
+});
