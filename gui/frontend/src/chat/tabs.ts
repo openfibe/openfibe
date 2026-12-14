@@ -98,9 +98,11 @@ export class TabsModel {
     for (const id of saved.open ?? []) this.attach(id);
     for (const [root, id] of Object.entries(saved.last ?? {}))
       this.last.set(root, id);
-    this.active = this.order.includes(saved.active)
-      ? saved.active
-      : (this.order[0] ?? "");
+    // Пустая активная — окно стояло в проекте без вкладок: так и остаётся.
+    this.active =
+      saved.active === "" || this.order.includes(saved.active)
+        ? saved.active
+        : (this.order[0] ?? "");
     this.changed(false);
   }
 
@@ -217,7 +219,10 @@ export class TabsModel {
     this.views.delete(id);
     this.seen.delete(id);
     this.order = rest;
-    if (this.active) this.markSeen(this.active);
+    if (this.active) {
+      this.remember(this.active);
+      this.markSeen(this.active);
+    }
   }
 
   private repoOf(id: string): string | undefined {

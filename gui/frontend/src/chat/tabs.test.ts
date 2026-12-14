@@ -145,3 +145,24 @@ test("remembered tabs of projects survive a restart", async () => {
   model.showProject("/a");
   expect(model.snapshot().active).toBe("a2");
 });
+
+test("the neighbour that replaced a closed tab is what the project remembers", async () => {
+  const states = { ...projectStates, a3: inRepo("a3", "/a") };
+  const { model } = setup({ open: [], active: "" }, states);
+  await model.restore();
+  for (const id of ["a1", "a2", "a3", "b1"]) model.open(id);
+  await flush();
+  model.activate("a2");
+  await model.close("a2");
+  expect(model.snapshot().active).toBe("a3");
+  model.showProject("/b");
+  model.showProject("/a");
+  expect(model.snapshot().active).toBe("a3");
+});
+
+test("a restart keeps no active tab when none was active", async () => {
+  const { model } = setup({ open: ["a1", "b1"], active: "", last: {} }, projectStates);
+  await model.restore();
+  await flush();
+  expect(model.snapshot().active).toBe("");
+});

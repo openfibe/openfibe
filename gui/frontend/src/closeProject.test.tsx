@@ -148,3 +148,15 @@ test("closing the shown project makes the strip neighbour active, not another pr
   await userEvent.click(screen.getByRole("button", { name: "p" }));
   expect((await screen.findByRole("tab", { name: /third/ })).getAttribute("aria-selected")).toBe("true");
 });
+
+test("the neighbour that becomes active brings back its remembered tab", async () => {
+  await mount([p, q], "/p", ["s3", "s1", "s2"]);
+  await userEvent.click(screen.getByRole("button", { name: "q" }));
+  await userEvent.click(await screen.findByRole("tab", { name: /second/ }));
+  await userEvent.click(screen.getByRole("button", { name: "p" }));
+  await waitFor(() => expect(tabNames().join()).toMatch(/third/));
+  await userEvent.click(screen.getByRole("button", { name: "Close project p" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "q" }).getAttribute("aria-pressed")).toBe("true"));
+  const tab = await screen.findByRole("tab", { name: /second/ });
+  await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
+});

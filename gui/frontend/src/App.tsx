@@ -142,10 +142,17 @@ export function App() {
     setWs(next);
     void backend.app.SetUIState(WORKSPACE, next);
   };
-  // showProject делает проект активным вместе с его запомненной вкладкой.
-  const showProject = (root: string) => {
-    if (!wsRef.current) return;
-    save({ ...wsRef.current, active: root });
+  // showProject делает проект активным вместе с его запомненной вкладкой;
+  // открытый заново (add) встаёт в полосу справа. Одна дорога для выбора,
+  // открытия и недавних проектов: иначе центр показал бы диалог прежнего.
+  const showProject = (root: string, add?: app.Project) => {
+    const cur = wsRef.current;
+    if (!cur) return;
+    const projects =
+      add && !cur.projects.some((x) => x.Root === add.Root)
+        ? [...cur.projects, add]
+        : cur.projects;
+    save({ projects, active: root });
     model.showProject(root);
   };
 
@@ -298,15 +305,8 @@ export function App() {
         <ProjectBar
           open={ws.projects}
           active={ws.active}
-          onOpen={(p) =>
-            save({
-              projects: ws.projects.some((x) => x.Root === p.Root)
-                ? ws.projects
-                : [...ws.projects, p],
-              active: p.Root,
-            })
-          }
-          onSelect={showProject}
+          onOpen={(p) => showProject(p.Root, p)}
+          onSelect={(root) => showProject(root)}
           onClose={requestCloseProject}
           status={(root) => projectStatus(tabs.tabs, root)}
         />

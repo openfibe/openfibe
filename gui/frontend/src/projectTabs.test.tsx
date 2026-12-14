@@ -20,6 +20,7 @@ async function mount(opts: {
   waitingB?: boolean;
   failedB2?: boolean;
   projects?: (typeof A)[];
+  recent?: (typeof A)[];
 }) {
   const pending = [{ ID: 3, SessionID: "b1", Turn: 1, Kind: "question", Payload: {}, CreatedAt: "" }];
   const states: Record<string, unknown> = {
@@ -33,7 +34,11 @@ async function mount(opts: {
     tabs: { open: ["a1", "b1", "a2", "b2"], active: opts.tabActive, last: opts.last },
   };
   const backend = fakeBackend({
-    app: { UIState: vi.fn(async (k: string) => ui[k] ?? null), RecentProjects: vi.fn().mockResolvedValue([]) },
+    app: {
+      UIState: vi.fn(async (k: string) => ui[k] ?? null),
+      RecentProjects: vi.fn().mockResolvedValue(opts.recent ?? []),
+      OpenProject: vi.fn(async (dir: string) => (opts.recent ?? []).find((p) => p.Root === dir)),
+    },
     chat: { Open: vi.fn(async (id: string) => states[id]), ActionDiffs: vi.fn().mockResolvedValue([]), Models: vi.fn().mockResolvedValue([]) },
   });
   render(
@@ -41,7 +46,11 @@ async function mount(opts: {
       <App />
     </BackendContext.Provider>,
   );
-  await screen.findByRole("tab", { name: new RegExp(titles[opts.tabActive]) });
+  if (opts.tabActive) await screen.findByRole("tab", { name: new RegExp(titles[opts.tabActive]) });
+  else {
+    await waitFor(() => expect(backend.chat.Open).toHaveBeenCalledTimes(4));
+    await act(async () => {});
+  }
   return backend;
 }
 
@@ -121,4 +130,31 @@ test("the tab strip is its own row under the projects", async () => {
   expect(header.contains(strip)).toBe(false);
   expect(header.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(header.contains(screen.getByRole("navigation", { name: "Projects" }))).toBe(true);
+});
+
+const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
+const savedTabs = (b: ReturnType<typeof fakeBackend>) =>
+  (b.app.SetUIState as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0] === "tabs").at(-1)?.[1];
+
+test("opening a new project shows its empty strip, not the previous project's chat", async () => {
+  const backend = await mount({ active: "/a", tabActive: "a1", recent: [C] });
+  const recent = await screen.findByRole("combobox", { name: "Recent projects" });
+  await userEvent.selectOptions(recent, "/c");
+  await waitFor(() => expect(pressed("c")).toBe("true"));
+  await waitFor(() => expect(screen.queryAllByRole("tab")).toEqual([]));
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  const before = savedTabs(backend);
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", metaKey: mac, ctrlKey: !mac }));
+  });
+  await act(async () => {});
+  expect(savedTabs(backend)).toEqual(before);
+  expect(screen.queryByRole("button", { name: "c" })).toBeTruthy();
+});
+
+test("a restart in a project without tabs stays in it", async () => {
+  await mount({ active: "/c", tabActive: "", projects: [A, B, C] });
+  expect(pressed("c")).toBe("true");
+  expect(screen.queryAllByRole("tab")).toEqual([]);
 });
