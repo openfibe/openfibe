@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -487,8 +488,14 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 	if c.modCache != "" {
 		out = append(out, "-v", c.modCache+":/go/pkg/mod:ro")
 	}
+	if c.readOnly {
+		// Песочница диалога не пишет в общий кэш сборки: ему верят сборки и гейт
+		// роя, а команда здесь идёт без вопроса. Свой кэш — в памяти на время команды.
+		out = append(out, "--tmpfs", "/gocache:rw,exec,mode=1777,size=4g")
+	} else {
+		out = append(out, "-v", c.buildCache+":/gocache")
+	}
 	out = append(out,
-		"-v", c.buildCache+":/gocache",
 		// Окружение хоста не передаётся: только перечисленные переменные.
 		"-e", "HOME=/tmp",
 		"-e", "GOCACHE=/gocache",
@@ -593,9 +600,17 @@ func (c *Container) runReadOnly(ctx context.Context, dir, name string, args []st
 	}
 	var masks []string
 	for _, h := range c.hide {
+		// Заглушка ложится только внутрь смонтированной копии: путь снаружи
+		// значит, что секреты искали не там, и закрыть их нечем.
+		if rel, err := filepath.Rel(dir, h); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return proc.Result{}, fmt.Errorf("sandbox: secret path %s is outside the mounted directory %s", h, dir)
+		}
 		fi, err := os.Lstat(h)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue // путь исчез — закрывать нечего
+		}
+		if err != nil {
+			return proc.Result{}, fmt.Errorf("sandbox: check secret path: %w", err)
 		}
 		src := file
 		if fi.IsDir() {

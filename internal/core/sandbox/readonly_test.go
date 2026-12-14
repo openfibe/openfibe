@@ -85,6 +85,16 @@ func TestReadOnlyArgs(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, ".env")); string(got) != "KEY=1" {
 		t.Errorf(".env изменился: %q", got)
 	}
+	// Общий кэш сборки не монтируется: команда без вопроса не пишет в кэш,
+	// которому верят сборки роя; свой кэш — в памяти на время команды.
+	for _, v := range vols {
+		if strings.HasPrefix(v, c.buildCache) {
+			t.Errorf("общий кэш сборки смонтирован: %s", v)
+		}
+	}
+	if tmpfs := sbxValues(args, "--tmpfs"); len(tmpfs) != 1 || !strings.HasPrefix(tmpfs[0], "/gocache:") {
+		t.Errorf("кэш сборки в памяти: %v", tmpfs)
+	}
 	// Записи .git отдельно не монтируются: копия и так только на чтение.
 	for _, v := range vols {
 		if strings.Contains(v, ".git") {
@@ -115,5 +125,49 @@ func TestReadOnlyRuntimeError(t *testing.T) {
 	_, err := c.ReadOnly(hide).Run(context.Background(), dir, "sh", "-c", "true")
 	if !errors.Is(err, ErrRuntime) || !strings.Contains(err.Error(), "docker") {
 		t.Errorf("ошибка: %v", err)
+	}
+}
+
+// Путь заглушки вне смонтированного каталога: секрет закрыть нечем — отказ без запуска.
+func TestReadOnlyHideOutsideDir(t *testing.T) {
+	stub := &sbxStub{}
+	c, dir, _ := roSetup(t, stub)
+	other := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(other, []byte("KEY=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.ReadOnly([]string{other}).Run(context.Background(), dir, "sh", "-c", "cat .env")
+	if err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Errorf("ошибка: %v", err)
+	}
+	if n := len(stub.snapshot()); n != 0 {
+		t.Errorf("контейнер запущен %d раз", n)
+	}
+}
+
+// Заглушку не проверить (нет прав на каталог) — отказ, а не запуск без неё.
+func TestReadOnlyHideUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root читает любой каталог")
+	}
+	stub := &sbxStub{}
+	c, dir, hide := roSetup(t, stub)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, ".env"), []byte("KEY=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	hide = append(hide, filepath.Join(locked, ".env"))
+	if _, err := c.ReadOnly(hide).Run(context.Background(), dir, "sh", "-c", "true"); err == nil {
+		t.Error("ошибки нет")
+	}
+	if n := len(stub.snapshot()); n != 0 {
+		t.Errorf("контейнер запущен %d раз", n)
 	}
 }

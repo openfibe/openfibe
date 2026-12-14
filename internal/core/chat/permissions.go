@@ -108,7 +108,7 @@ func (r *turnRun) commandSandbox() (sandbox.Env, string) {
 	if !ok {
 		return nil, prefix + "the sandbox has no read-only variant"
 	}
-	hide, err := secretPaths(r.model.repo)
+	hide, err := secretPaths(r.model.repo, maxSecretScan)
 	if err != nil {
 		return nil, prefix + err.Error()
 	}
@@ -116,19 +116,25 @@ func (r *turnRun) commandSandbox() (sandbox.Env, string) {
 }
 
 // secretPaths — файлы и каталоги секретов рабочей копии по перечню
-// инструментов, кроме .git; найденный каталог не обходится дальше.
-func secretPaths(root string) ([]string, error) {
+// инструментов, кроме .git; найденный каталог не обходится дальше. Обход идёт
+// от настоящего каталога, как его монтирует песочница: корень-ссылку WalkDir
+// не раскрывает, и секреты остались бы открытыми. Больше limit записей — отказ.
+func secretPaths(root string, limit int) ([]string, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("look for secret files: %w", err)
+	}
 	var out []string
 	n := 0
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if p == root {
 			return nil
 		}
-		if n++; n > maxSecretScan {
-			return fmt.Errorf("the working copy has more than %d files and directories, too many to hide secrets", maxSecretScan)
+		if n++; n > limit {
+			return fmt.Errorf("the working copy has more than %d files and directories, too many to hide secrets", limit)
 		}
 		if d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir

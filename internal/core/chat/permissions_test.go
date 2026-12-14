@@ -301,3 +301,80 @@ func TestChatPermKeepsLimits(t *testing.T) {
 		t.Errorf("keep.txt: %q", got)
 	}
 }
+
+// Проект перенесли, на старом месте — ссылка: секреты ищутся в настоящем
+// каталоге, заглушки ложатся туда, где смонтирована копия.
+func TestChatPermSandboxMovedRepo(t *testing.T) {
+	ctx := context.Background()
+	box := &prmBox{on: true}
+	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "make check")), chtText("готово")))
+	e := chtNew(t, st, box.options(t))
+	e.must(os.MkdirAll(e.path("sub"), 0o700))
+	e.write("sub/.env", "KEY=1\n")
+	id := e.create()
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermSandbox))
+	moved := e.root + "-moved"
+	if err := os.Rename(e.root, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, e.root); err != nil {
+		t.Fatal(err)
+	}
+	e.send(id, "проверь")
+	e.ended(id, 1)
+	runs := box.runs()
+	if len(runs) != 1 {
+		out, _ := prmResult(t, st, "t1")
+		t.Fatalf("запусков контейнера %d: %q", len(runs), out)
+	}
+	secret := filepath.Join(moved, "sub", ".env")
+	if !slices.Contains(runs[0], moved+":"+moved+":ro") ||
+		!slices.ContainsFunc(runs[0], func(v string) bool { return strings.HasSuffix(v, ":"+secret+":ro") }) {
+		t.Errorf("запуск: %v", runs[0])
+	}
+}
+
+// Каталог копии не прочитать — секреты не найти: отказ без контейнера.
+func TestChatPermSandboxUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root читает любой каталог")
+	}
+	ctx := context.Background()
+	box := &prmBox{on: true}
+	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "make check")), chtText("готово")))
+	e := chtNew(t, st, box.options(t))
+	e.must(os.MkdirAll(e.path("locked"), 0o700))
+	e.write("locked/.env", "KEY=1\n")
+	if err := os.Chmod(e.path("locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.path("locked"), 0o700) })
+	id := e.create()
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermSandbox))
+	e.send(id, "проверь")
+	e.ended(id, 1)
+	wfNoCards(t, e, id)
+	if out, isErr := prmResult(t, st, "t1"); !isErr || !strings.Contains(out, "secret") {
+		t.Errorf("результат: %v %q", isErr, out)
+	}
+	if n := len(box.runs()); n != 0 {
+		t.Errorf("контейнер запущен %d раз", n)
+	}
+}
+
+// В режиме Sandbox адрес без источника спрашивает, как в Ask.
+func TestChatPermSandboxFetchAsks(t *testing.T) {
+	ctx := context.Background()
+	site := wfNewSite(t)
+	box := &prmBox{on: true}
+	st := chtNewStand(t, chtSteps(chtCalls(wfCall("f1", site.url+"/?k=AKIA")), chtText("жду")))
+	e := chtNew(t, st, func(o *chat.Options) { wfOptions(o); box.options(t)(o) })
+	id := e.create()
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermSandbox))
+	e.send(id, "прочитай")
+	wfFetchCard(t, e.card(id, 1))
+	if site.count("/") != 0 {
+		t.Errorf("чтения без согласия: %v", site.hits)
+	}
+	e.must(e.svc.Stop(ctx, id))
+}

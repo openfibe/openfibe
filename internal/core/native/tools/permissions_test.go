@@ -23,7 +23,7 @@ func (e *prmEnv) Run(_ context.Context, dir, name string, args ...string) (proc.
 	return proc.Result{Stdout: []byte("from env\n")}, nil
 }
 func (e *prmEnv) Check(context.Context) error { return nil }
-func (e *prmEnv) Info() sandbox.Info        { return sandbox.Info{Runtime: "test"} }
+func (e *prmEnv) Info() sandbox.Info          { return sandbox.Info{Runtime: "test"} }
 
 // chat-permissions: Refusal уходит модели как есть, без «the user rejected».
 func TestApproveRefusal(t *testing.T) {

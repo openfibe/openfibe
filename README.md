@@ -275,7 +275,9 @@ address with no source in the chat.
 - **Sandbox** runs such a command without asking in a throwaway container from the
   `sandbox` section of the global config: no network, none of your environment, the working
   copy read-only, and secret files (the same list the file tools refuse) replaced with empty
-  ones. A command that has to write fails there. Addresses are handled as in Ask. The mode
+  ones. A command that has to write fails there. The build cache lives in the container's
+  memory and goes away with it; the host module cache is mounted read-only, so the model can
+  read the dependency sources downloaded there. Addresses are handled as in Ask. The mode
   is offered only when the `sandbox` section is set.
 
 No mode skips the swarm confirmation, the model's questions to you, the limits of Plan,
