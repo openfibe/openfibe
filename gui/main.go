@@ -25,6 +25,9 @@ import (
 var assets embed.FS
 
 func main() {
+	if appVersion(os.Args[1:], version, os.Stdout) {
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "fibe-gui: %v\n", err)
 		os.Exit(1)
