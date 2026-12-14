@@ -119,6 +119,88 @@ directory and ignores the repository address that git passes in the environment 
 `GIT_INDEX_FILE` and similar), so neither the swarm nor your tests touch your index. A
 repository that is set only through `GIT_DIR`, without a `.git`, is not supported.
 
+## Desktop app
+
+OpenFibe also comes as a desktop app. It is a window over the same core as `fibe`: you chat
+with an orchestrator model (the local one, `claude` or a model behind a service API), and it
+reads and edits the project and starts the swarm; it asks before it runs a command unless you
+allowed it. The app also shows files, diffs and runs, rolls back the chat's edits and has a
+settings screen. It reads the same profiles and writes the same run journal as `fibe`. The app
+is a separate download: `fibe` works without it.
+
+Releases since `v0.3.0` have an app archive for each platform next to the `fibe` ones, with
+the sums in the same `checksums.txt`:
+
+```sh
+version=0.3.0 platform=darwin_arm64
+url=https://github.com/openfibe/openfibe/releases/download/v$version
+curl -fLO "$url/fibe-app_${version}_$platform.tar.gz"
+curl -fLO "$url/checksums.txt"
+shasum -a 256 --ignore-missing -c checksums.txt
+tar -xzf "fibe-app_${version}_$platform.tar.gz"
+```
+
+**macOS 13 or newer.** The archive has `OpenFibe.app`. The app is signed ad hoc and not
+notarized, so macOS refuses to open it after a download with a browser. Remove the quarantine
+flag, move the app to `Applications` (in place of an older copy, if there is one) and start it:
+
+```sh
+xattr -dr com.apple.quarantine "fibe-app_${version}_$platform/OpenFibe.app"
+rm -rf /Applications/OpenFibe.app
+mv "fibe-app_${version}_$platform/OpenFibe.app" /Applications/
+open /Applications/OpenFibe.app
+```
+
+**Linux** (`linux_amd64` or `linux_arm64`) needs glibc 2.39 or newer, GTK 4 and
+WebKitGTK 6.0. That means Ubuntu 24.04, Debian 13 or Fedora 40 and newer. On Debian and Ubuntu,
+install the libraries with:
+
+```sh
+sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
+```
+
+On Fedora, use `sudo dnf install gtk4 webkitgtk6.0`. Then check the binary and move it to a
+directory on your `PATH`:
+
+```sh
+"fibe-app_${version}_$platform/fibe-app" --version
+mkdir -p ~/.local/bin
+mv "fibe-app_${version}_$platform/fibe-app" ~/.local/bin/
+```
+
+Start it with `fibe-app`. The app finds `git`, `claude` and your toolchains the same way your
+login shell does, so it needs nothing beyond what `fibe` needs.
+
+**The app's data.** The app keeps the following; `fibe` uses none of it.
+
+| What | Where |
+|---|---|
+| Chat history | `~/.local/share/fibe/sessions.db` (`FIBE_SESSIONS` overrides it) |
+| Snapshots for rollback | `~/.local/share/fibe/snapshots/` (`FIBE_SNAPSHOTS`) |
+| App settings | `~/.config/fibe/app.yaml` |
+| API keys | macOS: keychain items named `OpenFibe API key`; Linux: `~/.config/fibe/api-keys.yaml` |
+| Web view cache | macOS: `~/Library/WebKit/dev.openfibe.app`, `~/Library/Caches/dev.openfibe.app`; Linux: `~/.local/share/fibe-app`, `~/.cache/fibe-app` |
+| Notification settings (Linux) | `~/.config/OpenFibe` |
+
+To delete the app and its data, quit it first. On macOS:
+
+```sh
+rm -rf /Applications/OpenFibe.app ~/.local/share/fibe/snapshots ~/.config/fibe/app.yaml
+rm -f ~/.local/share/fibe/sessions.db ~/.local/share/fibe/sessions.db-journal
+rm -rf ~/Library/WebKit/dev.openfibe.app ~/Library/Caches/dev.openfibe.app
+while security delete-generic-password -s "OpenFibe API key" >/dev/null 2>&1; do :; done
+```
+
+On Linux:
+
+```sh
+rm -rf ~/.local/bin/fibe-app ~/.local/share/fibe/snapshots ~/.config/fibe/app.yaml ~/.config/fibe/api-keys.yaml
+rm -f ~/.local/share/fibe/sessions.db ~/.local/share/fibe/sessions.db-journal
+rm -rf ~/.local/share/fibe-app ~/.cache/fibe-app ~/.config/OpenFibe
+```
+
+`profiles.yaml` and the run journal `~/.local/share/fibe/journal.db` belong to `fibe` and stay.
+
 ## Commands
 
 | Command | What it does |
@@ -681,6 +763,12 @@ with no network and no access to your secrets.
 - All logic lives in `internal/core`; `cmd/fibe` is a thin shell. Rules are in
   [AGENTS.md](AGENTS.md).
 - Behaviour is described by the specifications in [openspec/specs/](openspec/specs/).
+- The desktop app is the separate Go module [gui/](gui/) (Wails, cgo, a React frontend). Check
+  it with `scripts/check-gui.sh` (needs Node.js); `scripts/build-app.sh <version> <directory>`
+  builds the app archive for the platform it runs on.
+- A release: the `release` workflow builds and checks every platform but `darwin/arm64` and
+  creates a draft; `scripts/release-mac-arm64.sh <version>` on a Mac with Apple silicon builds
+  and checks `darwin/arm64`, uploads it and publishes the draft.
 
 ## License
 
@@ -692,3 +780,7 @@ The `fibe` binary also contains third-party code (the Go runtime, `modernc.org/s
 [third_party/licenses/](third_party/licenses/). If you distribute a binary, ship both
 with it. After changing dependencies, regenerate them with
 `scripts/third-party-notices.sh`.
+
+The desktop app has its own list, [gui/THIRD_PARTY_NOTICES.md](gui/THIRD_PARTY_NOTICES.md), with
+the license texts in [gui/third_party/licenses/](gui/third_party/licenses/); every app archive
+carries both.
