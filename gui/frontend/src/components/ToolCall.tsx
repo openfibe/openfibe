@@ -1,11 +1,12 @@
 // Вызов инструмента в ленте: свёрнут; правка — с дифом, команда — с кодом
 // выхода и выводом.
-import type { CommandPayload, QuestionPayload } from "../api/models";
+import type { CommandPayload, FetchPayload, QuestionPayload } from "../api/models";
 import { useChatActions } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import { commandOutput, editDiff, toolTarget } from "../feed/items";
 import { ImageStrip } from "./ChatImage";
 import { DiffView } from "./DiffView";
+import { FetchCard } from "./FetchCard";
 import type { OpenFile } from "./Markdown";
 import { PermissionCard } from "./PermissionCard";
 import { AnsweredCard, QuestionCard, parseGiven } from "./QuestionCard";
@@ -46,7 +47,7 @@ export function ToolCall({ item, onOpenFile, session = "" }: { item: ToolItem; o
   const failed = item.result?.isError || (cmd?.code ?? 0) !== 0;
   return (
     <div className={`tool${failed ? " failed" : ""}`}>
-      <details open={(edits && shown.length > 0) || item.card?.Kind === "command"}>
+      <details open={(edits && shown.length > 0) || item.card?.Kind === "command" || item.card?.Kind === "fetch"}>
         <summary>
           <span className="tool-name">{item.name}</span>{" "}
           {target &&
@@ -74,6 +75,9 @@ export function ToolCall({ item, onOpenFile, session = "" }: { item: ToolItem; o
         {cmd && <pre className="output">{cmd.output || "(no output)"}</pre>}
         {item.card?.Kind === "command" && (
           <PermissionCard card={item.card.ID} command={item.card.Payload as unknown as CommandPayload} onDecide={actions.decide} />
+        )}
+        {item.card?.Kind === "fetch" && (
+          <FetchCard card={item.card.ID} fetch={item.card.Payload as unknown as FetchPayload} onDecide={actions.decide} />
         )}
         {!cmd && item.result && (!edits || item.result.isError) && <pre className="output">{item.result.text}</pre>}
         {item.result?.images && <ImageStrip session={session} images={item.result.images} />}

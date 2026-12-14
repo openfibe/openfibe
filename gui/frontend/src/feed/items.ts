@@ -16,9 +16,23 @@ export interface FeedImage {
   name: string;
 }
 
+// SearchResult — найденная страница поиска через сервис модели (chat-web).
+export interface SearchResult {
+  title: string;
+  url: string;
+  pageAge?: string;
+}
+
+// Source — источник ответа из ссылок текста.
+export interface Source {
+  title: string;
+  url: string;
+}
+
 export type FeedItem =
   | { kind: "user"; key: string; message: number; text: string; images?: FeedImage[] }
-  | { kind: "text"; key: string; text: string; streaming?: boolean }
+  | { kind: "text"; key: string; text: string; streaming?: boolean; sources?: Source[] }
+  | { kind: "search"; key: string; query: string; results: SearchResult[]; error?: string; streaming?: boolean }
   | { kind: "thinking"; key: string; text: string; streaming?: boolean }
   | {
       kind: "tool";
@@ -45,6 +59,36 @@ interface Block {
   content?: unknown;
   is_error?: boolean;
   image?: string;
+  citations?: { url?: string; title?: string }[];
+}
+
+// Найденное поиском: список страниц или ошибка сервиса.
+interface Found {
+  results: SearchResult[];
+  error?: string;
+}
+
+function foundOf(content: unknown): Found {
+  if (Array.isArray(content)) {
+    const results = (content as { type?: string; url?: string; title?: string; page_age?: string }[])
+      .filter((r) => r.type === "web_search_result" && r.url)
+      .map((r) => ({ title: r.title || r.url!, url: r.url!, ...(r.page_age && { pageAge: r.page_age }) }));
+    return { results };
+  }
+  const err = content as { error_code?: string } | null;
+  return { results: [], error: err?.error_code || "unknown error" };
+}
+
+// sourcesOf — источники текста без повторов адреса.
+function sourcesOf(b: Block): Source[] {
+  const seen = new Set<string>();
+  const out: Source[] = [];
+  for (const c of b.citations ?? []) {
+    if (!c.url || seen.has(c.url)) continue;
+    seen.add(c.url);
+    out.push({ title: c.title || c.url, url: c.url });
+  }
+  return out;
 }
 
 function blocks(content: unknown): Block[] {
@@ -80,6 +124,13 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
       }
     }
   }
+  const found = new Map<string, Found>();
+  for (const m of shown) {
+    if (m.Role !== "assistant") continue;
+    for (const b of blocks(m.Content)) {
+      if (b.type === "web_search_tool_result" && b.tool_use_id) found.set(b.tool_use_id, foundOf(b.content));
+    }
+  }
   const cards = new Map<string, history.Pending>();
   for (const p of v.pending) {
     const id = (p.Payload as { tool_use_id?: string } | null)?.tool_use_id;
@@ -95,7 +146,7 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
   for (const m of shown) {
     const at = when(m.CreatedAt);
     for (; next < runs.length && runs[next].at < at; next++) out.push(runItem(runs[next].run));
-    out.push(...messageItems(m, results, diffs));
+    out.push(...messageItems(m, results, diffs, found));
   }
   for (; next < runs.length; next++) out.push(runItem(runs[next].run));
   const placed = new Set<number>();
@@ -109,6 +160,7 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     const key = `partial-${p.Index}-${p.Kind}`;
     if (p.Kind === "text") out.push({ kind: "text", key, text: p.Text, streaming: true });
     else if (p.Kind === "thinking") out.push({ kind: "thinking", key, text: p.Text, streaming: true });
+    else if (p.Kind === "tool_start" && p.ToolName === "web_search") out.push({ kind: "search", key, query: "", results: [], streaming: true });
     else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
   }
   // Карточка без своего вызова в ленте (например, карточка прогона с кнопки).
@@ -125,7 +177,12 @@ function when(t: string): number {
   return Number.isNaN(ms) ? Infinity : ms;
 }
 
-function messageItems(m: history.Message, results: Map<string, ToolResult>, diffs: Map<string, chat.ActionDiff>): FeedItem[] {
+function messageItems(
+  m: history.Message,
+  results: Map<string, ToolResult>,
+  diffs: Map<string, chat.ActionDiff>,
+  found: Map<string, Found>,
+): FeedItem[] {
   const out: FeedItem[] = [];
   blocks(m.Content).forEach((b, i) => {
     const key = `${m.ID}-${i}`;
@@ -139,8 +196,14 @@ function messageItems(m: history.Message, results: Map<string, ToolResult>, diff
       }
       return;
     }
-    if (b.type === "text" && b.text) out.push({ kind: "text", key, text: b.text });
-    else if (b.type === "thinking") out.push({ kind: "thinking", key, text: b.thinking ?? "" });
+    if (b.type === "text" && b.text) {
+      const sources = sourcesOf(b);
+      out.push({ kind: "text", key, text: b.text, ...(sources.length > 0 && { sources }) });
+    } else if (b.type === "server_tool_use" && b.name === "web_search" && b.id) {
+      const f = found.get(b.id);
+      const query = String((b.input as { query?: unknown } | undefined)?.query ?? "");
+      out.push({ kind: "search", key, query, results: f?.results ?? [], ...(f?.error && { error: f.error }) });
+    } else if (b.type === "thinking") out.push({ kind: "thinking", key, text: b.thinking ?? "" });
     else if (b.type === "tool_use" && b.id) {
       out.push({
         kind: "tool",
@@ -177,7 +240,7 @@ export function editDiff(input: Record<string, unknown>): chat.FileDiff | null {
 
 // toolTarget — над чем работает вызов: путь, команда, шаблон.
 export function toolTarget(name: string, input: Record<string, unknown>): string {
-  for (const k of ["path", "command", "pattern", "task", "result"]) {
+  for (const k of ["path", "command", "pattern", "task", "result", "url"]) {
     if (typeof input[k] === "string") return input[k] as string;
   }
   return name === "ask_user" ? "a question" : "";

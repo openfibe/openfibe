@@ -196,7 +196,7 @@ test("a usage event replaces the dialog usage", () => {
   const core = new FakeCore();
   let v = fromState(core.state("s1"));
   expect(v.usage).toEqual({ PaidTurns: 0, Models: [] });
-  const u = { PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9 }] };
+  const u = { PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9, Searches: 0 }] };
   const r = applyEvent(v, { SessionID: "s1", Seq: 1, Kind: "usage", Usage: u });
   expect(r.reload).toBe(false);
   v = r.view;

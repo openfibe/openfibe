@@ -308,6 +308,39 @@ button.link:hover:not(:disabled) {
   border-color: var(--danger-border);
   color: var(--danger);
 }
+/* Поиск через сервис модели и источники ответа (chat-web). */
+.search-mark {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.846rem;
+  font-weight: 500;
+  line-height: 1.385rem;
+}
+.search-results,
+.sources ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.search-results li,
+.sources li {
+  overflow-wrap: anywhere;
+}
+.page-age {
+  color: var(--muted-2);
+  font-size: 0.846rem;
+}
+.sources {
+  margin-top: 6px;
+  font-size: 0.923rem;
+}
+.sources-title {
+  color: var(--muted);
+  font-weight: 600;
+}
 .segmented {
   display: inline-flex;
   padding: 2px;

@@ -81,12 +81,13 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
             {models.map((m) => (
               <option key={m.Name} value={m.Name} disabled={!!m.Unavailable} title={m.Unavailable || undefined}>
                 {m.Name}
-                {m.Paid ? " (paid)" : ""}
+                {modelMarks(m)}
                 {m.Unavailable ? ` — ${m.Unavailable}` : ""}
               </option>
             ))}
           </select>
           {paid && <span className="paid">paid</span>}
+          {chosen?.WebSearch && <span className="search-mark">search</span>}
         </label>
         <div role="radiogroup" aria-label="Swarm price" className="segmented">
           {SLIDERS.map((s) => {
@@ -111,6 +112,12 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
       )}
     </div>
   );
+}
+
+// modelMarks — пометки модели в списке: платная, с поиском (chat-web).
+function modelMarks(m: chat.ModelChoice): string {
+  const marks = [m.Paid && "paid", m.WebSearch && "search"].filter(Boolean);
+  return marks.length > 0 ? ` (${marks.join(", ")})` : "";
 }
 
 function ContextMeter({ view, running, onError }: { view: SessionView; running: boolean; onError: (e: unknown) => void }) {
@@ -159,6 +166,7 @@ function ContextMeter({ view, running, onError }: { view: SessionView; running: 
                     </>
                   )}
                   : {formatTokens(m.InputTokens)} in / {formatTokens(m.OutputTokens)} out
+                  {m.Searches > 0 && `, ${m.Searches} web ${m.Searches === 1 ? "search" : "searches"}`}
                 </li>
               ))}
             </ul>

@@ -212,6 +212,11 @@ export interface ModelChoice {
     "Claude": boolean;
 
     /**
+     * поиск через сервис модели (chat-web)
+     */
+    "WebSearch": boolean;
+
+    /**
      * "" — можно выбрать; иначе причина
      */
     "Unavailable": string;
@@ -234,6 +239,11 @@ export interface ModelUsage {
      */
     "InputTokens": number;
     "OutputTokens": number;
+
+    /**
+     * поиски через сервис модели (chat-web), с убранными откатом
+     */
+    "Searches": number;
 }
 
 /**
