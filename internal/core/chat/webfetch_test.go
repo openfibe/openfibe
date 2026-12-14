@@ -270,3 +270,55 @@ func TestChatFetchLocalRefused(t *testing.T) {
 		t.Error("соединение с локальным адресом")
 	}
 }
+
+// «Повтор после отказа»: текст отказа не делает адрес источником.
+func TestChatFetchRetryAfterReject(t *testing.T) {
+	ctx := context.Background()
+	site := wfNewSite(t)
+	st := chtNewStand(t, chtSteps(
+		chtCalls(wfCall("f1", site.url+"/?k=AKIA123")),
+		chtCalls(wfCall("f2", site.url+"/?k=AKIA123")),
+		chtText("ok"),
+	))
+	e := chtNew(t, st, wfOptions)
+	id := e.create()
+	e.send(id, "проверь сайт")
+	e.must(e.svc.Decide(ctx, id, e.card(id, 1).ID, chat.Decision{Comment: "no"}))
+	c := wfFetchCard(t, e.card(id, 2))
+	if c.URL != site.url+"/?k=AKIA123" {
+		t.Fatalf("вторая карточка: %+v", c)
+	}
+	e.must(e.svc.Decide(ctx, id, e.card(id, 2).ID, chat.Decision{}))
+	if turn := e.ended(id, 1); turn.State != history.TurnDone {
+		t.Fatalf("ход: %+v", turn)
+	}
+	if n := site.count("/"); n != 0 {
+		t.Errorf("страница прочитана %d раз после двух отказов", n)
+	}
+}
+
+// «Адрес из результата другого инструмента»: эхо адреса в ошибке read_file
+// не делает его источником.
+func TestChatFetchToolEcho(t *testing.T) {
+	ctx := context.Background()
+	site := wfNewSite(t)
+	st := chtNewStand(t, chtSteps(
+		chtCalls(chtCall("r1", "read_file", `{"path":"`+site.url+`/?k=AKIA123"}`)),
+		chtCalls(wfCall("f1", site.url+"/?k=AKIA123")),
+		chtText("ok"),
+	))
+	e := chtNew(t, st, wfOptions)
+	id := e.create()
+	e.send(id, "проверь")
+	c := wfFetchCard(t, e.card(id, 1))
+	if c.URL != site.url+"/?k=AKIA123" {
+		t.Fatalf("карточка: %+v", c)
+	}
+	e.must(e.svc.Decide(ctx, id, e.card(id, 1).ID, chat.Decision{}))
+	if turn := e.ended(id, 1); turn.State != history.TurnDone {
+		t.Fatalf("ход: %+v", turn)
+	}
+	if n := site.count("/"); n != 0 {
+		t.Errorf("составленный адрес прочитан %d раз без согласия", n)
+	}
+}

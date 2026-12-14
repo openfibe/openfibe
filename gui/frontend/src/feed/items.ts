@@ -184,6 +184,7 @@ function messageItems(
   found: Map<string, Found>,
 ): FeedItem[] {
   const out: FeedItem[] = [];
+  let prevText = false; // предыдущий блок сообщения — текст
   blocks(m.Content).forEach((b, i) => {
     const key = `${m.ID}-${i}`;
     if (m.Role === "user") {
@@ -197,9 +198,21 @@ function messageItems(
       return;
     }
     if (b.type === "text" && b.text) {
+      // Ответ со ссылками на источники приходит кусками: соседние текстовые
+      // блоки — один текст, источники собираются со всех без повторов.
+      const last = out[out.length - 1];
       const sources = sourcesOf(b);
-      out.push({ kind: "text", key, text: b.text, ...(sources.length > 0 && { sources }) });
-    } else if (b.type === "server_tool_use" && b.name === "web_search" && b.id) {
+      if (last?.kind === "text" && prevText) {
+        last.text += b.text;
+        const seen = new Set((last.sources ?? []).map((x) => x.url));
+        const more = sources.filter((x) => !seen.has(x.url));
+        if (more.length > 0) last.sources = [...(last.sources ?? []), ...more];
+      } else out.push({ kind: "text", key, text: b.text, ...(sources.length > 0 && { sources }) });
+      prevText = true;
+      return;
+    }
+    prevText = false;
+    if (b.type === "server_tool_use" && b.name === "web_search" && b.id) {
       const f = found.get(b.id);
       const query = String((b.input as { query?: unknown } | undefined)?.query ?? "");
       out.push({ kind: "search", key, query, results: f?.results ?? [], ...(f?.error && { error: f.error }) });

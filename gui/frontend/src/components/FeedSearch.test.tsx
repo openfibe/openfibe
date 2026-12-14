@@ -80,6 +80,19 @@ test("the answer lists its sources once each", async () => {
   expect(open).toHaveBeenCalledWith("https://go.dev/doc/go1.30");
 });
 
+test("an answer split into cited pieces is one message with all its sources", () => {
+  const pieces = [
+    { type: "text", text: "Per the notes, " },
+    { type: "text", text: "Go 1.30 adds generic methods", citations: cited.citations },
+    { type: "text", text: " and more." },
+  ];
+  show([msg(2, "assistant", [use, found, ...pieces])]);
+  expect(screen.getAllByRole("list", { name: "Sources" })).toHaveLength(1);
+  expect(screen.getByText("Per the notes, Go 1.30 adds generic methods and more.")).toBeTruthy();
+  const v = fromState(tstState("s", { Messages: [msg(2, "assistant", [...pieces, use, found, { type: "text", text: "Later." }])] }));
+  expect(feedItems(v).filter((it) => it.kind === "text")).toHaveLength(2);
+});
+
 test("a search being made streams as a running search", () => {
   const v = fromState(
     tstState("s", { Partial: [{ Kind: "tool_start", Index: 0, Text: "", ToolID: "s9", ToolName: "web_search" } as native.StreamEvent] }),

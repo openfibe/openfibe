@@ -254,10 +254,13 @@ as text in UTF-8, plain text and JSON as they are, an image as an image, and oth
 longer than 30,000 characters comes in parts. Addresses of this machine and of the local
 network (loopback, private, link-local and the like, IPv4 and IPv6) are refused on every
 connection, redirects included, and no proxy is used. An address from your messages, from a
-tool result or from a search is read at once; an address the model put together itself
-waits for your decision — once, always for that site until the app closes, or reject with a
-reason — so the model cannot carry repository data out in an address. The swarm and the
-search subagents do not get `web_fetch` or web search.
+search or from a page already read with `web_fetch` is read at once. Any other address —
+one the model put together, or found in a file, a command output or another tool result —
+waits for your decision: once, always for that site until the app closes, or reject with a
+reason. This keeps the model from carrying repository data out in an address. It covers
+`web_fetch` only: in Build mode, commands from the allowed list run without asking and can
+reach the network themselves. The swarm and the search subagents do not get `web_fetch` or
+web search.
 
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with

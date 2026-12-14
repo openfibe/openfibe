@@ -31,7 +31,7 @@ var webFetchSpec = tools.Spec{
 	Name: "web_fetch",
 	Description: "Read a web page by its http or https address. HTML comes back as plain text with link addresses, text and JSON as they are, an image as an image. " +
 		"A long page comes in parts: call again with the offset from the hint at the end of the result. " +
-		"Addresses of this machine and the local network are refused. An address that did not come from the user, a tool result or a web search waits for the user's approval.",
+		"Addresses of this machine and the local network are refused. An address that did not come from the user, a web search or a page already read with web_fetch waits for the user's approval.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"the http or https address"},` +
 		`"offset":{"type":"integer","description":"the character to start from; 0 by default"}},"required":["url"]}`),
 }
@@ -102,8 +102,10 @@ func (r *turnRun) fetchAllowed(raw string) (tools.Result, bool) {
 // urlPattern — адрес в тексте; края уточняет trimURL.
 var urlPattern = regexp.MustCompile("(?i)https?://[^\\s<>\"'`]+")
 
-// webSources — нормализованные адреса, которые пришли не от модели: из текста
-// пользователя, результатов инструментов, найденного поиском и ссылок на источники.
+// webSources — нормализованные адреса, которые модель не могла подложить: из
+// текста пользователя, найденного поиском, ссылок на источники и страниц,
+// прочитанных web_fetch. Остальные результаты инструментов и ошибки — не
+// источник: модель кладёт туда что хочет (эхо входа, файл, команда).
 func webSources(msgs []history.Message) map[string]bool {
 	out := map[string]bool{}
 	add := func(raw string) {
@@ -116,32 +118,53 @@ func webSources(msgs []history.Message) map[string]bool {
 			add(trimURL(u))
 		}
 	}
+	type block struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		ToolUseID string          `json:"tool_use_id"`
+		IsError   bool            `json:"is_error"`
+		Text      string          `json:"text"`
+		Content   json.RawMessage `json:"content"`
+		Citations []struct {
+			URL string `json:"url"`
+		} `json:"citations"`
+	}
+	var all [][]block
+	names := map[string]string{} // id вызова → имя инструмента
 	for _, m := range msgs {
 		raw, err := blocksOf(m.Content)
 		if err != nil {
+			all = append(all, nil)
 			continue
 		}
+		var bs []block
 		for _, b := range raw {
-			var x struct {
-				Type      string          `json:"type"`
-				Text      string          `json:"text"`
-				Content   json.RawMessage `json:"content"`
-				Citations []struct {
-					URL string `json:"url"`
-				} `json:"citations"`
-			}
+			var x block
 			if json.Unmarshal(b, &x) != nil {
 				continue
 			}
+			if m.Role == "assistant" && x.Type == "tool_use" {
+				names[x.ID] = x.Name
+			}
+			bs = append(bs, x)
+		}
+		all = append(all, bs)
+	}
+	for i, m := range msgs {
+		for _, x := range all[i] {
 			switch {
 			case m.Role == "user" && x.Type == "text":
 				addText(x.Text)
-			case m.Role == "user" && x.Type == "tool_result":
-				var s string
-				if json.Unmarshal(x.Content, &s) == nil {
-					addText(s)
-				} else {
-					addText(strings.Join(contentTexts(x.Content), "\n"))
+			case m.Role == "user" && x.Type == "tool_result" && !x.IsError:
+				text := toolResultText(x.Content)
+				switch names[x.ToolUseID] {
+				case webFetchSpec.Name:
+					addText(text)
+				case "WebSearch":
+					for _, u := range searchLinks(text) {
+						add(u)
+					}
 				}
 			case m.Role == "assistant" && x.Type == "web_search_tool_result":
 				var found []struct {
@@ -157,6 +180,37 @@ func webSources(msgs []history.Message) map[string]bool {
 					add(c.URL)
 				}
 			}
+		}
+	}
+	return out
+}
+
+// toolResultText — текст результата инструмента: строка или текстовые блоки.
+func toolResultText(content json.RawMessage) string {
+	var s string
+	if json.Unmarshal(content, &s) == nil {
+		return s
+	}
+	return strings.Join(contentTexts(content), "\n")
+}
+
+// searchLinks — адреса из списка «Links: [...]» результата WebSearch Claude.
+// Строка запроса и пересказ рядом — текст, на который влияет модель, они не в счёт.
+func searchLinks(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Links:")
+		if !ok {
+			continue
+		}
+		var links []struct {
+			URL string `json:"url"`
+		}
+		if json.NewDecoder(strings.NewReader(rest)).Decode(&links) != nil {
+			continue
+		}
+		for _, l := range links {
+			out = append(out, l.URL)
 		}
 	}
 	return out

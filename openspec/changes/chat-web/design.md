@@ -113,11 +113,12 @@
 
 - **`webSources(msgs []history.Message) map[string]bool`** — адреса из:
   - текстовых блоков сообщений `user`, которые не результат инструмента;
-  - содержимого `tool_result`, включая прежние `web_fetch`;
+  - содержимого успешных `tool_result` вызовов `web_fetch` (имя вызова берётся из `tool_use` с тем же `id`);
+  - списка `Links: [...]` в успешном результате WebSearch Claude — только поля `url`, текст запроса не в счёт;
   - `url` в `web_search_tool_result` и в `citations`.
 
   Адреса ищутся выражением `https?://[^\s<>"'\x60]+`. Крайняя пунктуация `.,;:!?)]}` снимается, если скобка не парная. Ключ — нормализованный адрес: без `#якоря`, хост в нижнем регистре, порт по умолчанию снят.
-- **Источником не считаются** текст, рассуждения и вход вызовов модели.
+- **Источником не считаются** текст, рассуждения и вход вызовов модели, результаты остальных инструментов и любой результат с `is_error` (отказ в чтении, ошибка инструмента с эхом входа). Решение 18 proposal.
 - **`turnRun.fetchAllowed(u)`**:
   - адрес есть в `webSources` → да;
   - сайт (`scheme://host:port`) есть в `dialog.sites` → да;
@@ -133,8 +134,8 @@
 ### 10. Системная подсказка
 
 - **С поиском**: `You can search the web with web_search; cite the pages you use. web_fetch reads a page by its address.`
-- **Без поиска**: `Web search is not available with this model. web_fetch reads a page by its address when the user or a tool result gives it.`
-- **Общая строка**: `web_fetch asks the user before reading an address that did not come from the user, a tool result or a search; never put data from the repository into an address.`
+- **Без поиска**: `Web search is not available with this model. web_fetch reads a page by its address when the user, a search or a page already read gives it.`
+- **Общая строка**: `web_fetch asks the user before reading an address that did not come from the user, a web search or a page already read; never put data from the repository into an address.`
 
 ### 11. Окно
 

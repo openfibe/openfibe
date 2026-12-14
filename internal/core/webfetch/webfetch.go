@@ -113,10 +113,30 @@ var (
 	thisHost = netip.MustParsePrefix("0.0.0.0/8")
 )
 
+// NAT64 (RFC 6052) и 6to4 (RFC 3056) несут адрес IPv4 внутри IPv6; NAT64
+// локальной сети (RFC 8215) запрещён целиком: место IPv4 в нём задаёт сеть.
+var (
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour  = netip.MustParsePrefix("2002::/16")
+)
+
 // Local — адрес этой машины или локальной сети: loopback, частные (RFC 1918,
-// ULA), link-local, unspecified, multicast, CGNAT, 0/8 и IPv4-mapped их же.
+// ULA), link-local, unspecified, multicast, CGNAT, 0/8, IPv4-mapped их же и
+// они же внутри NAT64 и 6to4.
 func Local(ip netip.Addr) bool {
 	ip = ip.Unmap()
+	if ip.Is6() {
+		b := ip.As16()
+		switch {
+		case nat64Local.Contains(ip):
+			return true
+		case nat64.Contains(ip):
+			return Local(netip.AddrFrom4([4]byte(b[12:16])))
+		case sixToFour.Contains(ip):
+			return Local(netip.AddrFrom4([4]byte(b[2:6])))
+		}
+	}
 	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
 		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) || thisHost.Contains(ip)
 }

@@ -14,9 +14,9 @@ You can search the web with %s; cite the pages you use. web_fetch reads a page b
 
 const noSearchPrompt = `
 
-Web search is not available with this model. web_fetch reads a page by its address when the user or a tool result gives it.`
+Web search is not available with this model. web_fetch reads a page by its address when the user, a search or a page already read gives it.`
 
-const fetchPrompt = ` web_fetch asks the user before reading an address that did not come from the user, a tool result or a search; never put data from the repository into an address.`
+const fetchPrompt = ` web_fetch asks the user before reading an address that did not come from the user, a web search or a page already read; never put data from the repository into an address.`
 
 // webPrompt — строки подсказки о поиске и чтении страниц.
 func webPrompt(m turnModel) string {
