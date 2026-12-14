@@ -1,5 +1,5 @@
 // desktop-app «Левая панель»: ширина из ui_state, прижатая к пределам окна, и её запись.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { BackendContext } from "./api/backend";
 import { App, WORKSPACE } from "./App";
@@ -45,8 +45,8 @@ test("a changed width is saved, a drag only when released", async () => {
   fireEvent.keyDown(edge, { key: "ArrowRight" });
   await waitFor(() => expect(aside.style.flexBasis).toBe("256px"));
   expect(saved(backend)).toEqual([256]);
-  fireEvent.pointerDown(edge, { clientX: 256, pointerId: 1, button: 0 });
-  fireEvent.pointerMove(edge, { clientX: 356, pointerId: 1 });
+  fireEvent.pointerDown(edge, { clientX: 256, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 356, pointerId: 1, buttons: 1 });
   await waitFor(() => expect(aside.style.flexBasis).toBe("356px"));
   expect(saved(backend)).toEqual([256]);
   fireEvent.pointerUp(edge, { clientX: 356, pointerId: 1 });
@@ -58,5 +58,34 @@ test("a saved width that is not a number opens the default width", async () => {
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1600);
   const { aside } = await mount("wide");
   await waitFor(() => expect(aside.style.flexBasis).toBe("240px"));
+  vi.restoreAllMocks();
+});
+
+test("a click on the edge in a narrowed window keeps the saved width", async () => {
+  let win = 1000;
+  vi.spyOn(window, "innerWidth", "get").mockImplementation(() => win);
+  const { backend, edge, aside } = await mount(580);
+  await waitFor(() => expect(aside.style.flexBasis).toBe("500px"));
+  fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 500, pointerId: 1, button: 0, buttons: 0 });
+  win = 1600;
+  act(() => {
+    window.dispatchEvent(new Event("resize"));
+  });
+  await waitFor(() => expect(aside.style.flexBasis).toBe("580px"));
+  expect(saved(backend)).toEqual([]);
+  vi.restoreAllMocks();
+});
+
+test("an interrupted drag returns the panel to its width", async () => {
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(1600);
+  const { backend, edge, aside } = await mount(300);
+  await waitFor(() => expect(aside.style.flexBasis).toBe("300px"));
+  fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1, button: 0, buttons: 1 });
+  fireEvent.pointerMove(edge, { clientX: 400, pointerId: 1, buttons: 1 });
+  await waitFor(() => expect(aside.style.flexBasis).toBe("400px"));
+  fireEvent.pointerCancel(edge, { pointerId: 1 });
+  await waitFor(() => expect(aside.style.flexBasis).toBe("300px"));
+  expect(saved(backend)).toEqual([]);
   vi.restoreAllMocks();
 });
