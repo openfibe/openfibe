@@ -27,6 +27,9 @@ type AppSettings struct {
 	SnapshotDays int `yaml:"snapshot_days,omitempty"`
 	// NewChatMode — режим новых диалогов: build (по умолчанию) или plan.
 	NewChatMode string `yaml:"new_chat_mode,omitempty"`
+	// NewChatPermissions — режим разрешений новых диалогов: ask (по умолчанию),
+	// allow, deny, sandbox (chat-permissions).
+	NewChatPermissions string `yaml:"new_chat_permissions,omitempty"`
 	// SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
 	SwarmSandbox bool `yaml:"swarm_sandbox,omitempty"`
 }
@@ -72,6 +75,11 @@ func (s AppSettings) check() error {
 	}
 	if s.NewChatMode != "" && s.NewChatMode != "build" && s.NewChatMode != "plan" {
 		return fmt.Errorf("new_chat_mode: unknown mode %q (allowed: build, plan)", s.NewChatMode)
+	}
+	switch s.NewChatPermissions {
+	case "", "ask", "allow", "deny", "sandbox":
+	default:
+		return fmt.Errorf("new_chat_permissions: unknown permission mode %q (allowed: ask, allow, deny, sandbox)", s.NewChatPermissions)
 	}
 	for _, c := range s.AllowedCommands {
 		if strings.TrimSpace(c) == "" {

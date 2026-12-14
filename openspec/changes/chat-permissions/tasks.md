@@ -1,7 +1,7 @@
 ## 1. Хранение и настройка
 
-- [ ] 1.1 Тесты `history`: миграция 7 → 8 (старый диалог получает `ask`), `permissions` сохраняется при создании, обновлении и ответвлении; тест `config`: `new_chat_permissions` с четырьмя значениями и отказ неизвестного
-- [ ] 1.2 Колонка `permissions` (схема 8), `history.Session.Permissions`, `config.AppSettings.NewChatPermissions` с проверкой
+- [x] 1.1 Тесты `history`: миграция 7 → 8 (старый диалог получает `ask`), `permissions` сохраняется при создании, обновлении и ответвлении; тест `config`: `new_chat_permissions` с четырьмя значениями и отказ неизвестного
+- [x] 1.2 Колонка `permissions` (схема 8), `history.Session.Permissions`, `config.AppSettings.NewChatPermissions` с проверкой
 
 ## 2. Решения по режиму (`tools`, `chat`)
 

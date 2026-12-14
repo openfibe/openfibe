@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 7 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images
+const SchemaVersion = 8 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -43,16 +43,19 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Session — диалог.
 type Session struct {
-	ID        string
-	Repo      string
-	Title     string
-	Model     string
-	Mode      string
-	Slider    string
-	Draft     string
-	ParentID  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID    string
+	Repo  string
+	Title string
+	Model string
+	Mode  string
+	// Permissions — режим разрешений: ask, allow, deny, sandbox (chat-permissions);
+	// пусто при создании — ask.
+	Permissions string
+	Slider      string
+	Draft       string
+	ParentID    string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // TurnState — состояние хода.
@@ -317,6 +320,8 @@ CREATE TABLE IF NOT EXISTS images (
 	data BLOB NOT NULL,
 	PRIMARY KEY (session_id, id)
 );
+`, `
+ALTER TABLE sessions ADD COLUMN permissions TEXT NOT NULL DEFAULT 'ask';
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -542,6 +547,9 @@ func (s *Store) newSession(in Session) (Session, error) {
 	}
 	in.ID = hex.EncodeToString(raw)
 	in.Title = strings.TrimSpace(in.Title)
+	if in.Permissions == "" {
+		in.Permissions = "ask"
+	}
 	in.CreatedAt = s.stamp()
 	in.UpdatedAt = in.CreatedAt
 	return in, nil
@@ -551,20 +559,20 @@ func insertSession(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, in Session) error {
 	_, err := db.ExecContext(ctx, `INSERT INTO sessions
-		(id, repo, title, title_search, model, mode, slider, draft, parent_id, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		in.ID, in.Repo, in.Title, strings.ToLower(in.Title), in.Model, in.Mode, in.Slider, in.Draft, in.ParentID,
+		(id, repo, title, title_search, model, mode, permissions, slider, draft, parent_id, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, in.Repo, in.Title, strings.ToLower(in.Title), in.Model, in.Mode, in.Permissions, in.Slider, in.Draft, in.ParentID,
 		formatTime(in.CreatedAt), formatTime(in.UpdatedAt))
 	return err
 }
 
 // selectSessions — запрос диалогов; к нему дописываются условие и порядок.
-const selectSessions = `SELECT id, repo, title, model, mode, slider, draft, parent_id, created_at, updated_at FROM sessions s `
+const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at FROM sessions s `
 
 func scanSession(scan func(...any) error) (Session, error) {
 	var x Session
 	var created, updated string
-	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Slider, &x.Draft, &x.ParentID, &created, &updated)
+	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated)
 	if err != nil {
 		return Session{}, err
 	}
@@ -620,15 +628,17 @@ func collect[T any](ctx context.Context, db *sql.DB, what string, scan func(func
 	return out, nil
 }
 
-// UpdateSession записывает название, модель, режим, ползунок и черновик;
-// место в списке не меняется. Пустое название оставляет прежнее.
+// UpdateSession записывает название, модель, режим, режим разрешений, ползунок и
+// черновик; место в списке не меняется. Пустые название и режим разрешений
+// оставляют прежние.
 func (s *Store) UpdateSession(ctx context.Context, in Session) error {
 	title := strings.TrimSpace(in.Title)
 	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
 		title = CASE WHEN ?1 = '' THEN title ELSE ?1 END,
 		title_search = CASE WHEN ?1 = '' THEN title_search ELSE ?2 END,
-		model = ?3, mode = ?4, slider = ?5, draft = ?6 WHERE id = ?7`,
-		title, strings.ToLower(title), in.Model, in.Mode, in.Slider, in.Draft, in.ID)
+		model = ?3, mode = ?4, slider = ?5, draft = ?6,
+		permissions = CASE WHEN ?8 = '' THEN permissions ELSE ?8 END WHERE id = ?7`,
+		title, strings.ToLower(title), in.Model, in.Mode, in.Slider, in.Draft, in.ID, in.Permissions)
 	if err := affected(res, err, ErrNotFound); err != nil {
 		return fmt.Errorf("update chat session %q: %w", in.ID, err)
 	}
