@@ -111,3 +111,23 @@ test("cancel keeps the project and its tabs", async () => {
   expect(b.chat.Stop).not.toHaveBeenCalled();
   expect(b.chat.StopSwarm).not.toHaveBeenCalled();
 });
+
+test("closing an inactive project keeps the active project and tab", async () => {
+  const b = await mount([p, q], "/p", ["s3", "s1"]);
+  await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
+  await waitFor(() => expect(tabNames().join()).not.toMatch(/first/));
+  expect(screen.getByRole("button", { name: "p" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent).toMatch(/third/);
+  expect(lastWorkspace(b)).toEqual({ projects: [p], active: "/p" });
+});
+
+test("a failed stop closes nothing and shows the reason", async () => {
+  const b = await mount([p, q], "/q", ["s1", "s2", "s3"], true);
+  (b.chat.Stop as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stop turn: boom"));
+  await userEvent.click(screen.getByRole("button", { name: "Close project q" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Close a working project" });
+  await userEvent.click(within(ask).getByRole("button", { name: "Stop and close" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("stop turn: boom");
+  expect(tabNames().join()).toMatch(/first.*second.*third/);
+  expect(screen.getByRole("button", { name: "q" })).toBeTruthy();
+});

@@ -471,7 +471,8 @@ button.link:hover:not(:disabled) {
   gap: 4px;
   align-items: center;
 }
-.projects > button {
+.projects > button,
+.project > button[aria-pressed] {
   max-width: 160px;
   overflow: hidden;
   color: var(--muted);
@@ -480,9 +481,28 @@ button.link:hover:not(:disabled) {
 .projects > button:not([aria-pressed]) {
   border-color: transparent;
 }
-.projects > button[aria-pressed="true"] {
+.project > button[aria-pressed="true"] {
   color: var(--fg);
   font-weight: 600;
+}
+/* Открытый проект с крестиком закрытия, как у вкладки: виден у активного и под курсором. */
+.project {
+  display: flex;
+  align-items: center;
+}
+.project > .close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--muted-2);
+  opacity: 0;
+}
+.project:hover > .close,
+.project > button[aria-pressed="true"] + .close,
+.project > .close:focus-visible {
+  opacity: 1;
 }
 .projects select {
   width: 90px;

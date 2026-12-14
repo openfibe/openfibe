@@ -33,6 +33,12 @@ interface Workspace {
   active: string;
 }
 
+// liveRuns — прогоны роя диалога, которые ещё не кончились: их отменяет
+// «Stop and close» при закрытии проекта.
+function liveRuns(model: TabsModel, id: string) {
+  return (model.view(id)?.swarm.Runs ?? []).filter((r) => r.State === "queued" || r.State === "running");
+}
+
 export function App() {
   const backend = useBackend();
   const model = useMemo(() => new TabsModel(backend), [backend]);
@@ -49,6 +55,8 @@ export function App() {
   // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
   const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState(false);
+  // closing — проект, о закрытии которого спрашивают (в нём идёт работа).
+  const [closing, setClosing] = useState("");
   const nonce = useRef(0);
   // Всё, что показывается в диалоге или в его правой колонке, возвращает к диалогу.
   const toChat = () => setScreen("chat");
@@ -105,8 +113,47 @@ export function App() {
   }, [fontSize]);
 
   const save = (next: Workspace) => {
+    wsRef.current = next;
     setWs(next);
     void backend.app.SetUIState(WORKSPACE, next);
+  };
+  // wsRef — последнее состояние для закрытия проекта после ожидания остановок.
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
+
+  // closeProject закрывает проект root (спека «Закрытие проекта»): stop — сначала
+  // остановить ходы и прогоны его вкладок; ошибка остановки ничего не закрывает.
+  // workspace пишется до закрытия вкладок: иначе эффект «проект следует за
+  // вкладкой» вернул бы закрываемый проект в полосу.
+  const closeProject = async (root: string, stop: boolean) => {
+    setClosing("");
+    const ids = model.inProject(root);
+    if (stop) {
+      const calls: Promise<unknown>[] = [];
+      for (const id of ids) {
+        if (model.running(id)) calls.push(backend.chat.Stop(id));
+        for (const r of liveRuns(model, id)) calls.push(backend.chat.StopSwarm(id, r.ID));
+      }
+      try {
+        await Promise.all(calls);
+      } catch (err) {
+        setError(String(err));
+        return;
+      }
+    }
+    const cur = wsRef.current;
+    if (!cur) return;
+    const at = cur.projects.findIndex((p) => p.Root === root);
+    const rest = cur.projects.filter((p) => p.Root !== root);
+    const active = cur.active !== root ? cur.active : (rest[at]?.Root ?? rest[at - 1]?.Root ?? "");
+    save({ projects: rest, active });
+    for (const id of ids) await model.close(id, false);
+  };
+  const requestCloseProject = (root: string) => {
+    setError("");
+    const working = model.inProject(root).some((id) => model.running(id) || liveRuns(model, id).length > 0);
+    if (working) setClosing(root);
+    else void closeProject(root, false);
   };
 
   // Активный проект следует за активной вкладкой.
@@ -206,6 +253,7 @@ export function App() {
             save({ projects: ws.projects.some((x) => x.Root === p.Root) ? ws.projects : [...ws.projects, p], active: p.Root })
           }
           onSelect={(root) => save({ ...ws, active: root })}
+          onClose={requestCloseProject}
         />
         {screenKind !== "chat" && (
           <button type="button" className="back" onClick={() => setScreen("chat")}>
@@ -262,6 +310,15 @@ export function App() {
           </button>
         </div>
       </header>
+      {closing && (
+        <CloseProjectDialog
+          name={ws.projects.find((p) => p.Root === closing)?.Name ?? baseName(closing)}
+          chats={model.inProject(closing).filter((id) => model.running(id) || liveRuns(model, id).length > 0).length}
+          onStop={() => void closeProject(closing, true)}
+          onKeep={() => void closeProject(closing, false)}
+          onCancel={() => setClosing("")}
+        />
+      )}
       {(error || tabs.error) && <p role="alert">{error || tabs.error}</p>}
       <div className="body">
         {project && !showSettings && (
@@ -332,5 +389,27 @@ export function App() {
       </div>
       {quick && project && <QuickOpen repo={project.Root} onOpen={(p) => openFile(p)} onClose={() => setQuick(false)} />}
     </main>
+  );
+}
+
+// CloseProjectDialog — вопрос при закрытии проекта, в вкладках которого идёт
+// работа: тот же выбор, что у вкладки с идущим ходом.
+function CloseProjectDialog(props: { name: string; chats: number; onStop(): void; onKeep(): void; onCancel(): void }) {
+  return (
+    <div role="alertdialog" aria-label="Close a working project" className="dialog">
+      <p>
+        “{props.name}” still has work going on: {props.chats} {props.chats === 1 ? "chat" : "chats"}. Stop it or keep it running in the
+        background?
+      </p>
+      <button type="button" onClick={props.onStop}>
+        Stop and close
+      </button>
+      <button type="button" autoFocus onClick={props.onKeep}>
+        Keep them running
+      </button>
+      <button type="button" onClick={props.onCancel}>
+        Cancel
+      </button>
+    </div>
   );
 }

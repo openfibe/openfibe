@@ -103,6 +103,17 @@ export class TabsModel {
     return !!v && lastTurn(v)?.State === "running";
   }
 
+  // inProject — вкладки диалогов проекта root; вкладка без загруженного
+  // диалога проекта не знает и сюда не попадает.
+  inProject(root: string): string[] {
+    return this.order.filter((id) => this.views.get(id)?.session.Repo === root);
+  }
+
+  // view — состояние диалога вкладки; null — ещё не загружено.
+  view(id: string): SessionView | null {
+    return this.views.get(id) ?? null;
+  }
+
   // close закрывает вкладку; stop — остановить идущий ход. Диалог не удаляется.
   async close(id: string, stop = false): Promise<void> {
     if (stop) await this.backend.chat.Stop(id);

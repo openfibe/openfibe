@@ -8,9 +8,11 @@ export interface ProjectBarProps {
   active: string;
   onOpen(p: app.Project): void;
   onSelect(root: string): void;
+  // onClose закрывает открытый проект (спека «Закрытие проекта»).
+  onClose?(root: string): void;
 }
 
-export function ProjectBar({ open, active, onOpen, onSelect }: ProjectBarProps) {
+export function ProjectBar({ open, active, onOpen, onSelect, onClose }: ProjectBarProps) {
   const backend = useBackend();
   const [recent, setRecent] = useState<app.Project[]>([]);
   const [error, setError] = useState("");
@@ -40,9 +42,16 @@ export function ProjectBar({ open, active, onOpen, onSelect }: ProjectBarProps) 
   return (
     <nav aria-label="Projects" className="projects">
       {open.map((p) => (
-        <button key={p.Root} type="button" aria-pressed={p.Root === active} title={p.Root} onClick={() => onSelect(p.Root)}>
-          {p.Name}
-        </button>
+        <span key={p.Root} className="project">
+          <button type="button" aria-pressed={p.Root === active} title={p.Root} onClick={() => onSelect(p.Root)}>
+            {p.Name}
+          </button>
+          {onClose && (
+            <button type="button" className="close" aria-label={`Close project ${p.Name}`} title={`Close ${p.Name}`} onClick={() => onClose(p.Root)}>
+              ×
+            </button>
+          )}
+        </span>
       ))}
       <button type="button" onClick={() => void pick()}>
         Open project…
