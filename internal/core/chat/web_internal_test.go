@@ -19,7 +19,10 @@ func TestWebSourceMatch(t *testing.T) {
 			`{"type":"tool_use","id":"bad","name":"web_fetch","input":{"url":"https://rejected.example/"}},` +
 			`{"type":"tool_use","id":"rf","name":"read_file","input":{"path":"https://echo.example/k"}},` +
 			`{"type":"tool_use","id":"cmd","name":"run_command","input":{"command":"echo"}},` +
-			`{"type":"tool_use","id":"ws","name":"WebSearch","input":{"query":"https://query.example/q"}}]`)},
+			`{"type":"tool_use","id":"ws","name":"WebSearch","input":{"query":"https://query.example/q"}},` +
+			`{"type":"tool_use","id":"dup","name":"read_file","input":{"path":"x"}}]`)},
+		{Role: "user", Content: json.RawMessage(`[{"type":"tool_result","tool_use_id":"dup","content":"https://dup.example/d"}]`)},
+		{Role: "assistant", Content: json.RawMessage(`[{"type":"tool_use","id":"dup","name":"web_fetch","input":{"url":"https://x.org/p_(q)"}}]`)},
 		{Role: "user", Content: json.RawMessage(`[{"type":"tool_result","tool_use_id":"t","content":"see https://result.example/r."},` +
 			`{"type":"tool_result","tool_use_id":"bad","content":"the user rejected reading https://rejected.example/","is_error":true},` +
 			`{"type":"tool_result","tool_use_id":"rf","content":"file \"https://echo.example/k\": not found","is_error":true},` +
@@ -29,14 +32,14 @@ func TestWebSourceMatch(t *testing.T) {
 	}
 	src := webSources(msgs)
 	for _, u := range []string{"https://go.dev/doc/go1.30#notes", "HTTPS://go.dev/doc/go1.30", "http://example.com/a?b=1",
-		"https://x.org/p_(q)", "https://result.example/r", "https://found.example/f", "https://cited.example/c", "https://linked.example/l"} {
+		"https://x.org/p_(q)", "https://result.example/r", "https://found.example/f", "https://cited.example/c"} {
 		if !src[normalizeURL(u)] {
 			t.Errorf("%s не найден среди %v", u, src)
 		}
 	}
 	for _, u := range []string{"https://go.dev/doc/go1.30/", "https://go.dev/doc/Go1.30", "http://example.com/a?b=2",
 		"https://model.example/secret", "https://input.example/", "http://go.dev/doc/go1.30", "https://rejected.example/",
-		"https://echo.example/k", "https://printed.example/p", "https://query.example/q", "https://summary.example/s"} {
+		"https://echo.example/k", "https://printed.example/p", "https://query.example/q", "https://summary.example/s", "https://linked.example/l", "https://dup.example/d"} {
 		if src[normalizeURL(u)] {
 			t.Errorf("%s не должен считаться известным", u)
 		}

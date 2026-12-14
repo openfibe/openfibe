@@ -84,10 +84,13 @@ test("an answer split into cited pieces is one message with all its sources", ()
   const pieces = [
     { type: "text", text: "Per the notes, " },
     { type: "text", text: "Go 1.30 adds generic methods", citations: cited.citations },
-    { type: "text", text: " and more." },
+    { type: "text", text: "" },
+    { type: "text", text: " and more.", citations: [{ type: "web_search_result_location", url: "https://pkg.go.dev/std", title: "Standard library", cited_text: "d" }] },
   ];
   show([msg(2, "assistant", [use, found, ...pieces])]);
-  expect(screen.getAllByRole("list", { name: "Sources" })).toHaveLength(1);
+  const lists = screen.getAllByRole("list", { name: "Sources" });
+  expect(lists).toHaveLength(1);
+  expect(within(lists[0]).getAllByRole("link").map((a) => a.textContent)).toEqual(["Go 1.30 Release Notes", "Go 1.30 is released", "Standard library"]);
   expect(screen.getByText("Per the notes, Go 1.30 adds generic methods and more.")).toBeTruthy();
   const v = fromState(tstState("s", { Messages: [msg(2, "assistant", [...pieces, use, found, { type: "text", text: "Later." }])] }));
   expect(feedItems(v).filter((it) => it.kind === "text")).toHaveLength(2);

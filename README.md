@@ -253,9 +253,10 @@ as text in UTF-8, plain text and JSON as they are, an image as an image, and oth
 (PDF too) as an error. A read takes at most 30 seconds, 5 redirects and 5 MB, and a text
 longer than 30,000 characters comes in parts. Addresses of this machine and of the local
 network (loopback, private, link-local and the like, IPv4 and IPv6) are refused on every
-connection, redirects included, and no proxy is used. An address from your messages, from a
-search or from a page already read with `web_fetch` is read at once. Any other address —
-one the model put together, or found in a file, a command output or another tool result —
+connection, redirects included, and no proxy is used. An address from your messages, from the
+service's own search results or from a page already read with `web_fetch` is read at once.
+Any other address — one the model put together, or found in a file, a command output, Claude's
+WebSearch or another tool result —
 waits for your decision: once, always for that site until the app closes, or reject with a
 reason. This keeps the model from carrying repository data out in an address. It covers
 `web_fetch` only: in Build mode, commands from the allowed list run without asking and can

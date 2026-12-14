@@ -145,6 +145,10 @@ func webSources(msgs []history.Message) map[string]bool {
 				continue
 			}
 			if m.Role == "assistant" && x.Type == "tool_use" {
+				// Один id у двух разных вызовов — ни один не считается web_fetch.
+				if prev, ok := names[x.ID]; ok && prev != x.Name {
+					x.Name = "\x00"
+				}
 				names[x.ID] = x.Name
 			}
 			bs = append(bs, x)
@@ -158,13 +162,10 @@ func webSources(msgs []history.Message) map[string]bool {
 				addText(x.Text)
 			case m.Role == "user" && x.Type == "tool_result" && !x.IsError:
 				text := toolResultText(x.Content)
-				switch names[x.ToolUseID] {
-				case webFetchSpec.Name:
+				// Только web_fetch: у WebSearch Claude в тексте результата есть запрос
+				// модели и пересказ, строку «Links:» модель может подделать.
+				if names[x.ToolUseID] == webFetchSpec.Name {
 					addText(text)
-				case "WebSearch":
-					for _, u := range searchLinks(text) {
-						add(u)
-					}
 				}
 			case m.Role == "assistant" && x.Type == "web_search_tool_result":
 				var found []struct {
@@ -192,28 +193,6 @@ func toolResultText(content json.RawMessage) string {
 		return s
 	}
 	return strings.Join(contentTexts(content), "\n")
-}
-
-// searchLinks — адреса из списка «Links: [...]» результата WebSearch Claude.
-// Строка запроса и пересказ рядом — текст, на который влияет модель, они не в счёт.
-func searchLinks(text string) []string {
-	var out []string
-	for _, line := range strings.Split(text, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Links:")
-		if !ok {
-			continue
-		}
-		var links []struct {
-			URL string `json:"url"`
-		}
-		if json.NewDecoder(strings.NewReader(rest)).Decode(&links) != nil {
-			continue
-		}
-		for _, l := range links {
-			out = append(out, l.URL)
-		}
-	}
-	return out
 }
 
 // trimURL снимает пунктуацию, окружающую адрес в тексте: точку и запятую в конце

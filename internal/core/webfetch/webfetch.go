@@ -125,7 +125,7 @@ var (
 // ULA), link-local, unspecified, multicast, CGNAT, 0/8, IPv4-mapped их же и
 // они же внутри NAT64 и 6to4.
 func Local(ip netip.Addr) bool {
-	ip = ip.Unmap()
+	ip = ip.Unmap().WithZone("") // с зоной Prefix.Contains всегда false
 	if ip.Is6() {
 		b := ip.As16()
 		switch {

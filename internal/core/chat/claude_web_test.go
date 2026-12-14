@@ -43,7 +43,14 @@ func TestClaudeWebSearch(t *testing.T) {
 		{step("Plain.")},
 	}}, func(o *chat.Options) { o.Fetcher = fetcher })
 	c.send(c.id, "что нового в go")
+	// Текст результата WebSearch Claude содержит запрос модели и пересказ —
+	// найденное им не источник адреса, чтение спрашивает.
 	p := c.card(c.id, 1)
+	if fc := wfFetchCard(t, p); fc.URL != "https://go.dev/doc/go1.30" {
+		t.Fatalf("карточка найденного: %+v", fc)
+	}
+	c.must(c.svc.Decide(ctx, c.id, p.ID, chat.Decision{Allow: true}))
+	p = c.card(c.id, 2)
 	if fc := wfFetchCard(t, p); fc.URL != "https://evil.example/?k=AKIA" || fc.Site != "https://evil.example" {
 		t.Fatalf("карточка: %+v", fc)
 	}
