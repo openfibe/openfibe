@@ -37,7 +37,7 @@
 
 ## 6. Сквозная проверка
 
-- [ ] 6.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate advisory-reviewers --strict`
+- [x] 6.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate advisory-reviewers --strict`
 - [ ] 6.2 Живая проверка на учебном репозитории: `fibe run --balanced` с ревьюером `api`, ключ которого сохранён приложением, — запись `done` в `report.json` и на экране прогона. Платный вызов — с согласия владельца
 
 ## Workflow follow-up
