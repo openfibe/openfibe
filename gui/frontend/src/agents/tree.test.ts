@@ -181,3 +181,17 @@ test("a reviewer names the model of its start until its result names another", (
   expect(row([])).toMatchObject({ model: "stand-default", paid: true });
   expect(row([reviewDone(1, 5, { model: "glm-5", lane: "free" })])).toMatchObject({ model: "glm-5", paid: false });
 });
+
+test("each test author attempt shows only its own progress", () => {
+  const local = progress("test_author", 1, { Tool: "edit_file", Target: "a_test.go", ContextUsed: 30000, Window: 40000, InputTokens: 900, OutputTokens: 90 });
+  const steps = [stage("test_author", 0, "qwen"), stage("test_author", 10, "opus", true)];
+  const rows = (agents: run.Event[], more: run.Event[] = []) => runNodes(runView("running", [...steps, ...more], agents))[0].rows;
+  // Платная попытка хода не сообщает: чужого действия, контекста и токенов в её строке нет.
+  expect(rows([local])[1]).toMatchObject({ model: "opus", state: "running", action: "", tokens: null, condensations: null });
+  expect(rows([local])[1].context).toEqual(rows([])[1].context);
+  expect(rows([local], [stage("swarm", 20)])[1].tokens).toBeNull();
+  // И наоборот: ход второй попытки не достаётся первой.
+  const second = { ...local, Index: 2 } as run.Event;
+  expect(rows([second])[0].tokens).toBeNull();
+  expect(rows([second])[1]).toMatchObject({ action: "edit_file a_test.go", tokens: { input: 900, output: 90 } });
+});
