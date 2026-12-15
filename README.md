@@ -44,7 +44,8 @@ It is a single static Go binary: no daemon, no external runtime.
 - The local lane has two executors:
   - `native` (default) — a built-in agent loop; candidates need no external CLI;
   - `cli` — candidates run through `claude -p --bare`, so the same CLI is needed. Set
-    `executor: cli` in the profile to use it.
+    `executor: cli` in the profile to use it; a local profile with its own `program` uses it
+    by default.
 
   On the reference set of 12 tasks both executors produced the same result
   (`experiment/results/bench-v1b/`, measured with the earlier Russian prompts).

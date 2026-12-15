@@ -8,7 +8,7 @@
 - **THEN** загрузка MUST пройти, а `Profile.Executor` MUST быть `native`
 
 #### Scenario: Локальный профиль без поля
-- **WHEN** профиль с `kind: local_stand` не задаёт `executor`
+- **WHEN** профиль с `kind: local_stand` не задаёт ни `executor`, ни `program`
 - **THEN** его исполнителем MUST быть `native`, а поле профиля MUST остаться пустым
 
 #### Scenario: Локальный профиль на cli
@@ -55,7 +55,7 @@
 - **THEN** проверка `cli:claude` MUST быть успешной (`OK`), её текст MUST содержать `not needed`, а отчёт в целом MUST быть успешным
 
 #### Scenario: Режим cheap без claude и без поля executor
-- **WHEN** `claude` нет в `PATH`, профиль `default_local` с `kind: local_stand` не задаёт `executor`, и диагностика запущена с `--cheap`
+- **WHEN** `claude` нет в `PATH`, профиль `default_local` с `kind: local_stand` не задаёт ни `executor`, ни `program`, и диагностика запущена с `--cheap`
 - **THEN** проверка `cli:claude` MUST быть успешной с текстом `not needed`
 
 #### Scenario: Без флага claude обязателен

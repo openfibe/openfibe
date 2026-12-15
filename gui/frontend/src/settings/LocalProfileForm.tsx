@@ -210,7 +210,7 @@ export function LocalProfileForm({
               <label>
                 Executor{" "}
                 <select value={d.executor} onChange={put("executor")}>
-                  <option value="">Default (Native loop)</option>
+                  <option value="">{profile?.program ? "Default (Claude Code)" : "Default (Native loop)"}</option>
                   <option value="native">Native loop</option>
                   <option value="cli">Claude Code</option>
                 </select>
