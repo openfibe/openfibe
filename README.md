@@ -393,6 +393,21 @@ reason. This keeps the model from carrying repository data out in an address. It
 reach the network themselves. The swarm and the search subagents do not get `web_fetch` or
 web search.
 
+When a paid model leads the chat, the app checks that its free helpers work: the project
+search on your local model and the swarm. If one does not, a warning above the composer says
+which, why and what to do, because the paid model then does that work itself:
+
+- the local model server does not answer: start it and press **Check again**;
+- `default_local` names a profile that does not exist or cannot search: fix it in the
+  settings. Meanwhile the search uses your only local profile, if there is exactly one; the
+  swarm does not switch by itself;
+- the swarm cannot run in this project or its profile is missing: the warning names the
+  reason.
+
+The check runs when a chat opens, at the start and the end of a turn and after you change the
+model, mode or price. It only asks the server for its list of models. **Hide** silences the
+current causes in this project until they change or the app restarts.
+
 Next to Build and Plan, each chat has a permission mode. It decides what a command card or
 a page card would otherwise ask you about: a command outside the allowed lists, and an
 address with no source in the chat.

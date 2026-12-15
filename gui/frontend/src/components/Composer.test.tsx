@@ -74,6 +74,14 @@ test("the price switch moves at once and shows the ceilings", async () => {
   act(() => done());
 });
 
+// Снимок роя приходит только при открытии диалога: после смены цены он держит прежнюю.
+test("the price switch stays where the core confirmed it", async () => {
+  const { rerender } = show(view(), backend({ SetSlider: vi.fn().mockResolvedValue(undefined) }));
+  await userEvent.click(screen.getByRole("radio", { name: /Cheap/ }));
+  rerender(view({}, { Slider: "cheap" }));
+  expect((screen.getByRole("radio", { name: /Cheap/ }) as HTMLInputElement).checked).toBe(true);
+});
+
 test("a refused switch returns to the old position with the reason", async () => {
   show(view(), backend({ SetSlider: vi.fn().mockRejectedValue(new Error("set swarm slider: mode is broken")) }));
   await userEvent.click(screen.getByRole("radio", { name: /Power/ }));

@@ -106,6 +106,11 @@ func (a *ChatAPI) Models(ctx context.Context, repo string) ([]chat.ModelChoice, 
 	return a.svc.Models(ctx, repo)
 }
 
+// Helpers — готовность поиска и роя диалога: предупреждение над полем ввода.
+func (a *ChatAPI) Helpers(ctx context.Context, id string) (chat.Helpers, error) {
+	return a.svc.Helpers(ctx, id)
+}
+
 // Skills — скиллы для подсказки после «/».
 func (a *ChatAPI) Skills(ctx context.Context, repo string) ([]chat.SkillChoice, error) {
 	return a.svc.Skills(ctx, repo)

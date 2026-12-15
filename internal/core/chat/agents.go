@@ -73,13 +73,27 @@ type scout struct {
 	slots   chan struct{} // заполняет openScout
 }
 
-// scoutOf берёт субагентам default_local, какой бы ни была модель оркестратора.
+// scoutOf берёт субагентам default_local, какой бы ни была модель оркестратора, а без
+// годного default_local — единственный годный профиль конфига (warn-unavailable-helpers).
 func scoutOf(cfg *config.Config) scout {
-	p := cfg.Profiles[cfg.DefaultLocal]
-	if p.Kind != config.KindLocalStand || strings.TrimSpace(p.BaseURL) == "" {
+	if p := cfg.Profiles[cfg.DefaultLocal]; canScout(p) {
+		return scout{name: cfg.DefaultLocal, profile: p}
+	}
+	var found []string
+	for name, p := range cfg.Profiles {
+		if canScout(p) {
+			found = append(found, name)
+		}
+	}
+	if len(found) != 1 {
 		return scout{}
 	}
-	return scout{name: cfg.DefaultLocal, profile: p}
+	return scout{name: found[0], profile: cfg.Profiles[found[0]]}
+}
+
+// canScout — на профиле могут работать субагенты поиска: бесплатный стенд с адресом.
+func canScout(p config.Profile) bool {
+	return p.Kind == config.KindLocalStand && p.Lane != config.LanePaid && strings.TrimSpace(p.BaseURL) != ""
 }
 
 // openScout узнаёт модель стенда и места на нём. Это делается при поручении, а не

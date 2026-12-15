@@ -247,7 +247,7 @@ func TestSwarmToolchainProposalMaven(t *testing.T) {
 	if _, ok := props["toolchain"]; !ok || !slices.Contains(required, "toolchain") || !slices.Contains(required, "task") {
 		t.Errorf("схема start_swarm: %v %v", props, required)
 	}
-	chtContains(t, "описание start_swarm", desc, "CI", "Makefile", "README", "manifest", "clean commit", "every test file", "serial", "Docker", "commands", "env", "offline")
+	chtContains(t, "описание start_swarm", desc, "CI", "Makefile", "README", "manifest", "clean commit", "every test file", "serial", "Docker", "commands", "env", "offline", "check does not get env", "without a shell", "repeat it in env")
 }
 
 // Сценарий «Проект с набором»: набор, переданный в проекте с go.mod, — ошибка с названием

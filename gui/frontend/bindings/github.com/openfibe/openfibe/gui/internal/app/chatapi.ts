@@ -87,6 +87,13 @@ export function Fork(id: string, message: number): $CancellablePromise<history$0
 }
 
 /**
+ * Helpers — готовность поиска и роя диалога: предупреждение над полем ввода.
+ */
+export function Helpers(id: string): $CancellablePromise<chat$0.Helpers> {
+    return $Call.ByID(294502506, id);
+}
+
+/**
  * Image — картинка диалога по ссылке из истории.
  */
 export function Image(id: string, image: string): $CancellablePromise<chat$0.ImageData> {
