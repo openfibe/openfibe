@@ -174,6 +174,11 @@ const (
 	structuredOutputReminder        = "Answer by calling the structured_output tool."
 )
 
+// longCheckNote — проверка проекта не уложится в срок команды terminal: её незачем
+// запускать и держать ею очередь (prefer-swarm-for-code).
+const longCheckNote = "Long check: the full check of the project took %s before your work, and a terminal command is stopped after %s. " +
+	"Do not run the whole check or the whole test suite, it would be cut off: the gate runs it after you finish. Run only the tests of your change."
+
 // Run ведёт диалог с моделью профиля и исполняет инструменты до итога.
 // Сбой модели возвращается итогом с IsError и нулевой ошибкой.
 func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -243,6 +248,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 	if req.SystemAppend != "" {
 		system += "\n\n" + req.SystemAppend
+	}
+	if limit := set.TerminalTimeout(); req.CheckDuration >= limit {
+		system += "\n\n" + fmt.Sprintf(longCheckNote, req.CheckDuration.Round(time.Second), limit)
 	}
 
 	toolSpecs := make([]tools.Spec, 0, len(set.Specs())+2)

@@ -487,6 +487,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if !keepBase {
 		_ = preWS.Cleanup(context.Background())
 	}
+	// checkDur — самая долгая проверка базы: с тестами автора она может упасть на сборке сразу.
+	checkDur := baseRes.Duration
 
 	if err := interruptCheck(ctx); err != nil {
 		return nil, err
@@ -584,6 +586,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.TestAuthor.Attempts = append(report.TestAuthor.Attempts, a)
 			if a.Accepted {
 				accepted = true
+				checkDur = max(checkDur, a.GateDuration)
 				frozenSHA = a.CommitSHA
 				report.FrozenSHA = frozenSHA
 				report.TestAuthor.Files = a.Files
@@ -660,6 +663,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		Skills:           spec.skillCatalog,
 		Sandbox:          spec.Sandbox,
 		Toolchain:        tc,
+		CheckDuration:    checkDur,
 		OnCandidateStart: em.candStart,
 		OnCandidateGate:  em.candGate,
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },

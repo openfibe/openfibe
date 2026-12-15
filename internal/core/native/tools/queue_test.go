@@ -94,3 +94,16 @@ func TestTerminalQueueCancelled(t *testing.T) {
 		t.Error("отмена заразила набор")
 	}
 }
+
+// prefer-swarm-for-code, сценарий «Новый тест кандидата»: запись — начало команды.
+func TestTerminalCommandPrefixRunsAnyTest(t *testing.T) {
+	s := queueSet(t, &toolchain.Toolchain{Name: "custom", Commands: []string{"echo test"}}, nil, 0)
+	if res := queueRun(s, "echo test T=NewNameTest"); res.IsError || !strings.Contains(res.Content, "test T=NewNameTest") {
+		t.Errorf("запуск нового теста: %+v", res)
+	}
+	for _, spec := range s.Specs() {
+		if spec.Name == "terminal" && !strings.Contains(spec.Description, "`echo test` (each may be followed by arguments, such as the name of one test)") {
+			t.Errorf("описание terminal: %s", spec.Description)
+		}
+	}
+}

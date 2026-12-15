@@ -203,7 +203,7 @@ func New(opts Options) (*Set, error) {
 		}
 		if len(extra) > 0 {
 			s.allow = append(slices.Clone(writeModeWhitelist), extra...)
-			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "`."
+			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "` (each may be followed by arguments, such as the name of one test)."
 		}
 		// env — только своим командам: у go он мог бы перекрыть офлайн-окружение.
 		if len(tc.Env) > 0 && len(extra) > 0 {
@@ -231,6 +231,9 @@ func New(opts Options) (*Set, error) {
 	}
 	return s, nil
 }
+
+// TerminalTimeout — действующий срок одной команды terminal.
+func (s *Set) TerminalTimeout() time.Duration { return s.terminalTimeout }
 
 // projectCommands — команды, которые встают в очередь: команды набора, а у go —
 // сама go; gofmt машину не занимает (спека project-toolchain «Команды проекта по одной»).
@@ -1021,7 +1024,7 @@ func toolchainTerminalDescription(cmds []string) string {
 		quoted = append(quoted, "`"+c+"`")
 	}
 	return "Run one command in the working copy root with a time limit; the command runs without a shell: quotes, `$` and `*` patterns are not supported, composition (;, &&, |, >) is forbidden, commands come from an allow list; paths in arguments must stay inside the working copy, secret files are unavailable; " +
-		"the project commands are " + strings.Join(quoted, ", ") + ", the package manager works without network access, installing packages is unavailable; `rm` deletes only files you created with write_file."
+		"the project commands are " + strings.Join(quoted, ", ") + " (each may be followed by arguments, such as the name of one test), the package manager works without network access, installing packages is unavailable; `rm` deletes only files you created with write_file."
 }
 
 // AllowList возвращает копию белого списка terminal для режима.

@@ -2,15 +2,18 @@ package chat_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 )
 
@@ -259,10 +262,13 @@ func TestDeletePruneFails(t *testing.T) {
 }
 
 // Диалог, оживший, пока уборка ждала замка рабочей копии, своих снимков не теряет.
+// Порядок держат сигналы, а не время: команда занимает замок, пока тест её не отпустит.
 func TestCleanupSkipsRevived(t *testing.T) {
+	signals := t.TempDir()
+	started, release := filepath.Join(signals, "started"), filepath.Join(signals, "release")
 	e, _ := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
-		chtCalls(chtTerminal("t1", "sleep 1 && touch done.txt")), chtText("команда"),
+		chtCalls(chtTerminal("t1", fmt.Sprintf("touch '%s' && until [ -e '%s' ]; do sleep 0.02; done && touch done.txt", started, release))), chtText("команда"),
 	)
 	ctx := context.Background()
 	e.clock = func() time.Time { return time.Now().Add(-chat.SnapshotRetention - time.Hour) }
@@ -270,17 +276,46 @@ func TestCleanupSkipsRevived(t *testing.T) {
 	old := e.create()
 	rvtTurn(e, old, 1, "давно", 0)
 	e.clock = nil
+	// Срок хранения уборка читает сразу после списка диалогов.
+	var cleaning atomic.Bool
+	listed := make(chan struct{}, 1)
+	e.options = func(o *chat.Options) {
+		o.App = func() (config.AppSettings, error) {
+			if cleaning.Load() {
+				select {
+				case listed <- struct{}{}:
+				default:
+				}
+			}
+			return config.AppSettings{}, nil
+		}
+	}
 	e.restart()
 	busy := e.create()
 	e.send(busy, "команда")
 	p := e.card(busy, 1)
 	e.must(e.svc.Decide(ctx, busy, p.ID, chat.Decision{Allow: true}))
+	defer os.WriteFile(release, nil, 0o644) // при провале теста команда не остаётся ждать
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("команда не началась")
+		}
+	}
+	cleaning.Store(true)
 	done := make(chan error, 1)
 	go func() { done <- e.svc.Cleanup(ctx) }()
-	time.Sleep(200 * time.Millisecond) // уборка составила список и ждёт замка
+	select {
+	case <-listed:
+	case err := <-done:
+		t.Fatalf("уборка не дождалась замка: %v", err)
+	}
 	if _, err := e.svc.Revert(ctx, old, rvtUser(e, old, 0), history.RevertDialog, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	e.must(os.WriteFile(release, nil, 0o644))
 	e.must(<-done)
 	if refs := rtnRefs(e); !rtnHasPrefix(refs, old) {
 		t.Errorf("снимки ожившего диалога убраны: %v", refs)

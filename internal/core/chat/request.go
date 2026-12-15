@@ -36,6 +36,19 @@ const paidReadingPrompt = `
 
 Reading costs: your own reading is paid, while the explore subagents run on a free local model and send back only their answers. When you need more than a couple of files or commands to learn something — getting to know the project, finding where something lives, reading several files — give it to explore and work from its answers. Read a file yourself when you are about to edit it or need its exact text.`
 
+// paidCodePrompt — платному оркестратору, которому объявлен рой: код с проверяемым
+// результатом предлагать рою (prefer-swarm-for-code, design §1).
+const paidCodePrompt = `
+
+Writing costs: your own code is paid, while most of the swarm's code is written on a local model and the project's tests check it. When the task changes behavior that a test can check, propose it with start_swarm, even if the code is small; this comes before doing the task to the end yourself. Do it yourself only when:
+- the edit changes one or two existing lines and you already know the place; a new function, method or branch is not such an edit, however short;
+- no test can check it: texts, settings, comments;
+- the task is only about tests;
+- existing tests must change together with the behavior: the swarm keeps them frozen, so no candidate could pass;
+- it continues uncommitted changes: the swarm starts from the last commit and does not see them;
+- the user or the repository instructions ask you to do it here;
+- the user declined the swarm for this task, or start_swarm returned an error that a corrected call cannot fix.`
+
 // systemPrompt — промпт режима, каталог скиллов и правила репозитория.
 func systemPrompt(m turnModel) string {
 	out := basePrompt
@@ -45,6 +58,9 @@ func systemPrompt(m turnModel) string {
 	out += webPrompt(m)
 	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
 		out += paidReadingPrompt
+	}
+	if m.profile.Lane == config.LanePaid && m.swarm == "" {
+		out += paidCodePrompt
 	}
 	if len(m.skills) > 0 {
 		out += native.SkillCatalogSection(m.skills)
