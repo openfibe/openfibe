@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,7 +62,8 @@ func userAgentToken(s string) bool {
 // ключ отвергнут; 403 — текст сервиса; прочее и сбой сети — недоступность.
 // Путь адреса не /inference/go/ или ключ пуст — nil без запроса. Ключ не входит
 // в текст ошибки никогда, в том числе если сервис повторил его в теле.
-func CheckKey(ctx context.Context, client *http.Client, baseURL, key, version string) error {
+func CheckKey(ctx context.Context, client *http.Client, baseURL, key, version string) (err error) {
+	defer func() { err = hideKey(err, key) }()
 	if key == "" || !isOpenCode(baseURL) {
 		return nil
 	}
@@ -91,13 +93,9 @@ func CheckKey(ctx context.Context, client *http.Client, baseURL, key, version st
 	case http.StatusUnauthorized:
 		return fmt.Errorf("the service https://%s rejected the API key", openCodeHost)
 	case http.StatusForbidden:
-		m := statusError(resp.StatusCode, data)
-		m.Message = redactKey(m.Message, key)
-		return m
+		return statusError(resp.StatusCode, data, key)
 	default:
-		e := statusError(resp.StatusCode, data)
-		e.Message = redactKey(e.Message, key)
-		return fmt.Errorf("the service https://%s is unavailable: %w", openCodeHost, e)
+		return fmt.Errorf("the service https://%s is unavailable: %w", openCodeHost, statusError(resp.StatusCode, data, key))
 	}
 }
 
@@ -107,4 +105,30 @@ func redactKey(s, key string) string {
 		return strings.ReplaceAll(s, key, "[redacted]")
 	}
 	return s
+}
+
+// keylessError — ошибка с вырезанным ключом; причина остаётся доступной errors.Is и errors.As.
+type keylessError struct {
+	cause error
+	text  string
+}
+
+func (e *keylessError) Error() string { return e.text }
+func (e *keylessError) Unwrap() error { return e.cause }
+
+// hideKey убирает ключ из ошибки запроса: сервис может повторить его в тексте
+// отказа, в событии потока или в адресе перенаправления.
+func hideKey(err error, key string) error {
+	if err == nil || key == "" {
+		return err
+	}
+	// Отказ модели читают и по полям.
+	var m *ModelError
+	if errors.As(err, &m) {
+		m.Type, m.Message = redactKey(m.Type, key), redactKey(m.Message, key)
+	}
+	if text := err.Error(); strings.Contains(text, key) {
+		return &keylessError{cause: err, text: redactKey(text, key)}
+	}
+	return err
 }

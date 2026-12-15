@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/secrets"
 )
 
@@ -177,4 +178,21 @@ func TestOCGoChatVersion(t *testing.T) {
 		n.mu.Unlock()
 	}
 	t.Fatal("no request to the model")
+}
+
+// Версия приложения доходит до запроса ревьюера в рое.
+func TestOCGoSwarmVersion(t *testing.T) {
+	n := &ocNet{}
+	old := http.DefaultTransport
+	http.DefaultTransport = n
+	t.Cleanup(func() { http.DefaultTransport = old })
+	_, core := ocSettings(t, n)
+	_, _ = swarmExecutor(core.Paths).Run(context.Background(), executor.ExecRequest{
+		WorkDir: t.TempDir(), Prompt: "p", Mode: executor.ModeReadOnly, Timeout: 5 * time.Second,
+		Profile: config.Profile{Name: "go", Kind: config.KindAPI, Lane: config.LanePaid, Model: "glm-5.3",
+			Format: config.FormatAnthropic, BaseURL: ocBase},
+	})
+	if len(n.agents) != 1 || n.agents[0] != "openfibe/0.3.0" {
+		t.Fatalf("User-Agent %q", n.agents)
+	}
 }

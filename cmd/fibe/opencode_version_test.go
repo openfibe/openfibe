@@ -1,29 +1,35 @@
 package main
 
 import (
-	"bytes"
-	"io"
-	"strings"
+	"context"
+	"errors"
+	"net/http"
 	"testing"
+	"time"
 
-	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 )
 
-// «Передача версии»: имя клиента строится из той же версии, что и fibe version.
-func TestOCGoVersionShared(t *testing.T) {
-	var out bytes.Buffer
-	if code := cmdVersion(nil, &out, io.Discard); code != 0 {
-		t.Fatalf("код %d", code)
-	}
-	v := buildVersion()
-	if v == "" || !strings.Contains(out.String(), v) {
-		t.Fatalf("версия вывода %q, buildVersion() %q", out.String(), v)
-	}
-	want := "openfibe/dev"
-	if v != "(devel)" {
-		want = "openfibe/" + strings.TrimPrefix(v, "v")
-	}
-	if ua := native.UserAgent(v); ua != want {
-		t.Fatalf("UserAgent(%q) = %q, ожидалось %q", v, ua, want)
+// ocAgent подменяет общий транспорт: записывает имя клиента и рвёт запрос.
+type ocAgent struct{ agent string }
+
+func (tr *ocAgent) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.agent = r.Header.Get("User-Agent")
+	return nil, errors.New("no network in tests")
+}
+
+// «Выпущенная версия»: исполнитель команд fibe называет сервису версию программы.
+func TestOCGoSwarmExecutorVersion(t *testing.T) {
+	tr, old := &ocAgent{}, http.DefaultTransport
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = old }()
+	_, _ = swarmExecutor(nil, "v0.3.0").Run(context.Background(), executor.ExecRequest{
+		WorkDir: t.TempDir(), Prompt: "p", Mode: executor.ModeReadOnly, Timeout: 200 * time.Millisecond,
+		Profile: config.Profile{Name: "g", Kind: config.KindAPI, Lane: config.LaneFree, Model: "glm-5.3",
+			Format: config.FormatAnthropic, BaseURL: "https://opencode.ai/inference/go/anthropic"},
+	})
+	if tr.agent != "openfibe/0.3.0" {
+		t.Fatalf("User-Agent %q", tr.agent)
 	}
 }

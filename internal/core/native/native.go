@@ -312,12 +312,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	var apiKey string
 	// redact вырезает ключ из текста итога: сервис может повторить его в теле отказа
 	// (advisory-reviewers §4). Ключ — печатный ASCII без экранирования, замена по подстроке точна.
-	redact := func(s string) string {
-		if apiKey != "" {
-			return strings.ReplaceAll(s, apiKey, "[redacted]")
-		}
-		return s
-	}
+	redact := func(s string) string { return redactKey(s, apiKey) }
 
 	// buildResult собирает итог с транскриптом (дизайн §8).
 	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {

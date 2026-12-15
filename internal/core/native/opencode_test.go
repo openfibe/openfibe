@@ -147,7 +147,7 @@ func TestOCGoOtherService(t *testing.T) {
 	}
 	for _, c := range cases {
 		tr := &ocTransport{}
-		sess, ua := "sess-1", "openfibe/test"
+		sess, ua := "sess-1", "v0.3.0"
 		req := native.StreamRequest{BaseURL: c.base, Model: "m", Format: config.FormatAnthropic,
 			Session: sess, MaxTokens: 100}
 		cl := native.NewStreamClient(native.StreamOptions{HTTPClient: ocClient(tr),
@@ -295,7 +295,7 @@ func TestOCGoCheckKeyRejected(t *testing.T) {
 	const key = "sk-secret-oc"
 	tr := &ocTransport{statuses: []int{http.StatusUnauthorized},
 		bodies: []string{`{"error":{"message":"bad token ` + key + `"}}`}}
-	err := native.CheckKey(t.Context(), ocClient(tr), ocGoBase, key, "openfibe/dev")
+	err := native.CheckKey(t.Context(), ocClient(tr), ocGoBase, key, "")
 	if err == nil || !strings.Contains(err.Error(), "the service https://opencode.ai rejected the API key") {
 		t.Fatalf("ошибка %v", err)
 	}
@@ -374,6 +374,9 @@ func TestOCGoCheckKeyServiceUnavailable(t *testing.T) {
 	if err := native.CheckKey(t.Context(), ocClient(tr3), ocGoBase, key, ""); err == nil {
 		t.Fatal("перенаправление принято")
 	}
+	if tr3.count() != 1 {
+		t.Fatalf("запросов %d: ключ ушёл по перенаправлению", tr3.count())
+	}
 }
 
 // «Другой адрес OpenCode»: оплата с баланса (/inference/anthropic) проверку не проходит.
@@ -384,5 +387,47 @@ func TestOCGoCheckKeyOtherOpenCodeAddress(t *testing.T) {
 	}
 	if tr.count() != 0 {
 		t.Fatalf("запросов %d", tr.count())
+	}
+}
+
+// Ключ, повторённый сервисом, не попадает в текст ошибки ни на одном пути: в теле
+// отказа, на границе обрезки длинного тела, в адресе перенаправления, в событии потока.
+func TestOCGoKeyNotInErrors(t *testing.T) {
+	const key = "sk-secret-oc-0123456789"
+	long := strings.Repeat("x", 490) + key
+	streamErr := "data: {\"type\":\"error\",\"error\":{\"type\":\"e\",\"message\":\"bad " + key + "\"}}\n\n"
+	oaiErr := "data: {\"error\":{\"type\":\"e\",\"message\":\"bad " + key + "\"}}\n\n"
+	send := func(format string) func(*ocTransport) error {
+		return func(tr *ocTransport) error {
+			c := native.NewStreamClient(native.StreamOptions{HTTPClient: ocClient(tr), RetryDelays: []time.Duration{}})
+			_, err := c.Send(t.Context(), native.StreamRequest{BaseURL: ocGoBase, Model: "m", MaxTokens: 10, Session: "s",
+				Format: format, APIKey: key, Messages: []native.Message{{Role: "user", Content: []byte(`"hi"`)}}}, nil)
+			return err
+		}
+	}
+	list := func(tr *ocTransport) error {
+		_, err := native.ListModels(t.Context(), ocClient(tr), ocGoBase, "anthropic", key)
+		return err
+	}
+	check := func(tr *ocTransport) error {
+		return native.CheckKey(t.Context(), ocClient(tr), ocGoBase, key, "")
+	}
+	for name, call := range map[string]func(*ocTransport) error{"ход": send("anthropic"), "ход openai": send("openai"), "список": list, "проверка": check} {
+		for kind, tr := range map[string]*ocTransport{
+			"тело json":       {statuses: []int{403}, bodies: []string{`{"error":{"message":"bad ` + key + `"}}`}},
+			"длинное тело":    {statuses: []int{403}, bodies: []string{long}},
+			"перенаправление": {redirect: "https://evil.example.com/?k=" + key},
+		} {
+			err := call(tr)
+			// Часть ключа на границе обрезки — тоже утечка.
+			if err == nil || strings.Contains(err.Error(), key[:8]) {
+				t.Errorf("%s, %s: %v", name, kind, err)
+			}
+		}
+	}
+	for format, body := range map[string]string{"anthropic": streamErr, "openai": oaiErr} {
+		if err := send(format)(&ocTransport{bodies: []string{body}}); err == nil || strings.Contains(err.Error(), key[:8]) {
+			t.Errorf("событие потока %s: %v", format, err)
+		}
 	}
 }

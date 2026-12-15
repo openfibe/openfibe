@@ -179,6 +179,7 @@ type readFunc func(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, e
 func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, error) {
 	for attempt := 0; ; attempt++ {
 		reply, retryable, err := c.attempt(ctx, endpoint, req, body, read, onEvent)
+		err = hideKey(err, req.APIKey)
 		if err == nil {
 			return reply, nil
 		}
@@ -221,14 +222,17 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
-		return StreamReply{}, retryable, statusError(resp.StatusCode, data)
+		return StreamReply{}, retryable, statusError(resp.StatusCode, data, req.APIKey)
 	}
 	return read(resp.Body, onEvent)
 }
 
 // statusError разбирает тело отказа: {"error":{…}} или, как у Gemini, массив
 // таких объектов; тело без известной формы идёт в текст как есть.
-func statusError(status int, data []byte) *ModelError {
+// Ключ key из тела вырезается.
+func statusError(status int, data []byte, key string) *ModelError {
+	// До обрезки длинного тела: иначе на её границе осталась бы часть ключа.
+	data = []byte(redactKey(string(data), key))
 	type apiError struct {
 		Error struct {
 			Type    string `json:"type"`

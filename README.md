@@ -319,7 +319,7 @@ profiles:
 - Write the base family name (`glm`, `kimi`, `qwen`), not the variant from the service's list
   (`qwen-max`). The swarm compares these names to keep a model from checking the code of its
   own family.
-- Requests to `opencode.ai` carry a random session number and the name `openfibe/<version>`:
+- Model requests to `opencode.ai` carry a random session number and the name `openfibe/<version>`:
   the service requires both. No other service gets them.
 - The code the model reads goes to OpenCode and to the provider of the chosen model. The service
   says that its `contributor` models are trained on requests: do not use them with private code.

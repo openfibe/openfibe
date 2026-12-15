@@ -448,7 +448,8 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 
 // ListModels — модели сервиса по ключу (design §3): GET <base>/v1/models у
 // anthropic, <base>/models у openai. Платного вызова нет; ключ в текст ошибки не идёт.
-func ListModels(ctx context.Context, client *http.Client, baseURL, format, key string) ([]string, error) {
+func ListModels(ctx context.Context, client *http.Client, baseURL, format, key string) (_ []string, err error) {
+	defer func() { err = hideKey(err, key) }()
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -475,7 +476,7 @@ func ListModels(ctx context.Context, client *http.Client, baseURL, format, key s
 		return nil, fmt.Errorf("list models: read the answer of %s: %w", base, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("list models: the service %s returned %v", base, statusError(resp.StatusCode, data))
+		return nil, fmt.Errorf("list models: the service %s returned %v", base, statusError(resp.StatusCode, data, key))
 	}
 	var body struct {
 		Data []struct {
