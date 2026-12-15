@@ -368,7 +368,7 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 			return err
 		}
 		if head != run.Base {
-			run.Base, run.Dirty, run.Trial = head, dirty, nil
+			run.Base, run.Dirty, run.Trial, run.Error = head, dirty, nil, ""
 			return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, run))
 		}
 		// Предложенный набор: пользователь мог его править, набор мог появиться.
@@ -378,7 +378,7 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 			}
 		}
 	}
-	run.State, run.QueuedAt = history.RunQueued, time.Now().UTC()
+	run.State, run.QueuedAt, run.Error = history.RunQueued, time.Now().UTC(), ""
 	if err := s.saveRun(ctx, d, run); err != nil {
 		return err
 	}

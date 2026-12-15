@@ -110,9 +110,18 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
       setBusy(false);
     }
   };
+  // Задача и цена пишутся перед любым запуском: прогон идёт с тем, что на карточке.
+  const saveEdits = async () => {
+    if (task !== run.Task || slider !== run.Slider) await backend.chat.EditSwarm(id, run.ID, task, slider);
+  };
+  const accept = () =>
+    act(async () => {
+      await saveEdits();
+      await backend.chat.AcceptSwarmToolchain(id, run.ID);
+    });
   const start = () =>
     act(async () => {
-      if (task !== run.Task || slider !== run.Slider) await backend.chat.EditSwarm(id, run.ID, task, slider);
+      await saveEdits();
       if (p && tcDirty) await backend.chat.EditSwarmToolchain(id, run.ID, toolchainOf(draft));
       await backend.chat.ConfirmSwarm(id, run.ID);
     });
@@ -181,6 +190,8 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
         />
       )}
       {p?.Trial && <TrialResult trial={p.Trial} />}
+      {/* Почему прогон вернулся из очереди или с пробы. */}
+      {run.Error && <p className="notice">{run.Error}</p>}
       {unavailable && <p className="notice">The swarm is unavailable: {unavailable}</p>}
       {error && (
         <p role="alert" className="error">
@@ -192,7 +203,7 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
           {p ? "Try and run" : "Start swarm"}
         </button>
         {p?.CanAccept && !tcDirty && (
-          <button type="button" disabled={busy} onClick={() => void act(() => backend.chat.AcceptSwarmToolchain(id, run.ID))}>
+          <button type="button" disabled={busy || !task.trim()} onClick={() => void accept()}>
             Use anyway
           </button>
         )}

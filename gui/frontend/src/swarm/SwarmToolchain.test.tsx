@@ -235,3 +235,22 @@ test("while the toolchain is tried the card says so and the run can be stopped",
   await act(async () => fireEvent.click(within(c).getByRole("button", { name: "Stop run" })));
   expect(StopSwarm).toHaveBeenCalledWith("s", 4);
 });
+
+test("Use anyway keeps the task and the price edited on the card and needs a task", async () => {
+  const order: string[] = [];
+  const EditSwarm = vi.fn(async () => void order.push("edit"));
+  const AcceptSwarmToolchain = vi.fn(async () => void order.push("accept"));
+  show(mkRun(), mkProposal({ Trial: { step: "check", command: "make check", exit_code: 1, output: "FAIL" }, CanAccept: true }), { chat: { EditSwarm, AcceptSwarmToolchain } });
+  await act(async () => fireEvent.click(screen.getByRole("radio", { name: /Cheap/ })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Use anyway" })));
+  expect(EditSwarm).toHaveBeenCalledWith("s", 4, mkRun().Task, "cheap");
+  expect(order).toEqual(["edit", "accept"]);
+  fireEvent.change(within(card()).getByRole("textbox", { name: /task/i }), { target: { value: " " } });
+  expect((screen.getByRole("button", { name: "Use anyway" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+// «Набор появился, пока карточка ждала»: предложение стёрто, причина — на карточке.
+test("a run that came back to the card says why", () => {
+  show(mkRun({ Error: "the project has toolchain go (config) now; the proposed toolchain was dropped" }), null);
+  expect(within(card()).getByText(/the proposed toolchain was dropped/)).toBeTruthy();
+});

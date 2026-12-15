@@ -189,6 +189,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		}
 		if head != r.Base {
 			r.State, r.QueuedAt, r.Base, r.Dirty = history.RunProposed, time.Time{}, head, dirty
+			r.Error = ErrBaseMoved.Error()
 			return r, run.DoSpec{}, nil, s.saveRun(ctx, d, r)
 		}
 		r.TaskID = fmt.Sprintf("t-%s-r%d", time.Now().Format("20060102-150405"), r.ID)
@@ -332,20 +333,32 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if err != nil {
 		return
 	}
-	r.Noted = true
-	err = s.saveRun(ctx, d, r)
+	r, ok := s.setNoted(ctx, d, r.ID, true)
 	d.mu.Unlock()
-	if err != nil {
+	if !ok {
 		return
 	}
 	if err := s.begin(ctx, r.SessionID, &Queued{Text: resultText(r)}); err != nil {
 		if d, lErr := s.lock(ctx, r.SessionID); lErr == nil {
-			r.Noted = false
-			_ = s.saveRun(ctx, d, r) // не ушло — уйдёт со следующим ходом
-			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
+			if _, ok := s.setNoted(ctx, d, r.ID, false); ok { // не ушло — уйдёт со следующим ходом
+				s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
+			}
 			d.mu.Unlock()
 		}
 	}
+}
+
+// setNoted меняет отметку «итог передан» у прогона, перечитав его: прогон, вернувшийся
+// на карточку после пробы, пользователь правит и решает, пока итог уходит модели.
+// false — сообщать больше нечего: отметка уже такая, прогон ушёл дальше или не записан;
+// d.mu взят.
+func (s *Service) setNoted(ctx context.Context, d *dialog, id int64, noted bool) (history.Run, bool) {
+	r, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil || r.Noted == noted || !(ended(r.State) || trialFailedRun(r)) {
+		return r, false
+	}
+	r.Noted = noted
+	return r, s.saveRun(ctx, d, r) == nil
 }
 
 func ptr[T any](v T) *T { return &v }

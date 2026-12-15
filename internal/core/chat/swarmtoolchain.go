@@ -253,7 +253,7 @@ func (s *Service) EditSwarmToolchain(ctx context.Context, id string, runID int64
 	if err != nil {
 		return fmt.Errorf("edit swarm toolchain: %w", err)
 	}
-	r.Toolchain, r.Trial = raw, nil
+	r.Toolchain, r.Trial, r.Error = raw, nil, ""
 	return s.saveRun(ctx, d, r)
 }
 
@@ -280,7 +280,7 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 	if head, dirty, err := projectBase(ctx, x.Repo); err != nil {
 		return err
 	} else if head != r.Base {
-		r.Base, r.Dirty, r.Trial = head, dirty, nil
+		r.Base, r.Dirty, r.Trial, r.Error = head, dirty, nil, ""
 		return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, r))
 	}
 	if err := s.checkToolchain(ctx, d, &r, x.Repo); err != nil {
@@ -330,7 +330,7 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		if err != nil {
 			r.Error = err.Error()
 		} else {
-			r.Base, r.Dirty, r.Trial = head, dirty, nil
+			r.Base, r.Dirty, r.Trial, r.Error = head, dirty, nil, ErrBaseMoved.Error()
 		}
 		_ = s.saveRun(ctx, d, r)
 		d.mu.Unlock()
