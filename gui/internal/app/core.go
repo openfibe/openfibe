@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -40,6 +41,9 @@ type Core struct {
 	Keys    secrets.Store // ключи моделей по API
 	Journal string        // путь журнала прогонов
 	Paths   Paths         // пути данных, все заполнены (кроме журнала без дома)
+
+	// configMu — записи конфига по очереди: общий замок экрана настроек и сохранения набора роя.
+	configMu sync.Mutex
 
 	cleanupDone chan struct{}
 	cleanupErr  error
@@ -81,6 +85,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		return nil, fmt.Errorf("open chat history: %w", err)
 	}
 	journal := store.New(p.Journal)
+	c := &Core{Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
 	svc, err := chat.New(ctx, chat.Options{
 		Store:  st,
 		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
@@ -96,8 +101,9 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		SkillRoots: func(repo string) []skills.Root {
 			return skills.DefaultRoots(p.Home, repo)
 		},
-		Keys:  p.Keys,
-		Swarm: run.NewEngine(swarmExecutor(p), nil).WithJournal(journal),
+		Keys:          p.Keys,
+		SaveToolchain: c.SaveToolchain,
+		Swarm:         run.NewEngine(swarmExecutor(p), nil).WithJournal(journal),
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
 			if err != nil {
@@ -113,7 +119,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
 	}
-	c := &Core{Chat: svc, Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
+	c.Chat = svc
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
 	c.stopCleanup = cancel

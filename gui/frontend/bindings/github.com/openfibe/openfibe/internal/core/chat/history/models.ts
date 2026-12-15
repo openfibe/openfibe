@@ -193,6 +193,16 @@ export interface Run {
      * незакоммиченные файлы на момент предложения
      */
     "Dirty": string[] | null;
+
+    /**
+     * Toolchain — предложенный набор (JSON); пусто — набор не предлагался.
+     */
+    "Toolchain": json$0.RawMessage;
+
+    /**
+     * Trial — итог неудачной пробы (JSON); пусто — пробы не было или она зелёная.
+     */
+    "Trial": json$0.RawMessage;
     "State": RunState;
 
     /**
@@ -245,6 +255,11 @@ export enum RunState {
      * подтверждён, ждёт очереди
      */
     RunQueued = "queued",
+
+    /**
+     * идёт проба предложенного набора
+     */
+    RunTrying = "trying",
 
     /**
      * идёт

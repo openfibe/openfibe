@@ -13,6 +13,9 @@ import * as run$0 from "../run/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as snapshot$0 from "../snapshot/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as toolchain$0 from "../toolchain/models.js";
 
 /**
  * ActionDiff — изменение рабочей копии одним действием диалога, для ленты
@@ -385,6 +388,39 @@ export interface State {
 }
 
 /**
+ * SwarmProposal — данные карточки прогона с предложенным набором; считаются от базы прогона.
+ */
+export interface SwarmProposal {
+    "Toolchain": SwarmToolchain;
+
+    /**
+     * Gate — действующая команда проверки; GateFromConfig — она из gate_cmd конфига.
+     */
+    "Gate": string;
+    "GateFromConfig": boolean;
+    "Tests": toolchain$0.PatternCount[] | null;
+    "TestFiles": number;
+
+    /**
+     * Unprotected — файлы, похожие на тесты, но вне шаблонов; Sample — до пяти путей.
+     */
+    "Unprotected": number;
+    "UnprotectedSample": string[] | null;
+
+    /**
+     * OpenNetwork — прогон пойдёт без песочницы: сеть командам кандидата не закрыта.
+     */
+    "OpenNetwork": boolean;
+    "Trial": SwarmTrial | null;
+    "CanAccept": boolean;
+
+    /**
+     * Error — причина отказа: набор не проходит правила предложения.
+     */
+    "Error": string;
+}
+
+/**
  * SwarmState — переключатель и прогоны диалога.
  */
 export interface SwarmState {
@@ -396,15 +432,58 @@ export interface SwarmState {
     "Ceilings": { [_ in string]?: number } | null;
 
     /**
-     * Unavailable — почему рой не запустить; "" — можно.
+     * Unavailable — почему рой не запустить кнопкой; "" — можно. В проекте без набора
+     * причина остаётся, хотя оркестратор может предложить рой вместе с набором.
      */
     "Unavailable": string;
     "Runs": history$0.Run[] | null;
 
     /**
+     * Proposals — данные карточек прогонов с предложенным набором (proposed, trying) по номеру прогона.
+     */
+    "Proposals": { [_ in `${number}`]?: SwarmProposal } | null;
+
+    /**
      * Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
      */
     "Progress": RunProgress | null;
+}
+
+/**
+ * SwarmToolchain — предложенный набор: параметр toolchain у start_swarm; name
+ * ставит приложение (custom).
+ */
+export interface SwarmToolchain {
+    "name"?: string;
+    "check"?: string;
+    "tests"?: string[] | null;
+    "setup"?: string;
+    "deps"?: string[] | null;
+    "commands"?: string[] | null;
+    "env"?: string[] | null;
+    "test_hint"?: string;
+
+    /**
+     * Serial — кандидаты роя идут по одному (проверка делит общий ресурс, например Docker).
+     */
+    "serial"?: boolean;
+
+    /**
+     * GateTimeoutMin — срок подготовки и проверки; 0 — как у прогона.
+     */
+    "gate_timeout_min"?: number;
+}
+
+/**
+ * SwarmTrial — неудачная проба набора; Error — проба не состоялась.
+ */
+export interface SwarmTrial {
+    "step"?: string;
+    "command"?: string;
+    "exit_code"?: number;
+    "timed_out"?: boolean;
+    "output"?: string;
+    "error"?: string;
 }
 
 /**

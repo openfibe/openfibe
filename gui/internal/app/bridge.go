@@ -159,6 +159,14 @@ func (a *ChatAPI) EditSwarm(ctx context.Context, id string, runID int64, task, s
 	return a.svc.EditSwarm(ctx, id, runID, task, slider)
 }
 
+func (a *ChatAPI) EditSwarmToolchain(ctx context.Context, id string, runID int64, tc chat.SwarmToolchain) error {
+	return a.svc.EditSwarmToolchain(ctx, id, runID, tc)
+}
+
+func (a *ChatAPI) AcceptSwarmToolchain(ctx context.Context, id string, runID int64) error {
+	return a.svc.AcceptSwarmToolchain(ctx, id, runID)
+}
+
 func (a *ChatAPI) ConfirmSwarm(ctx context.Context, id string, runID int64) error {
 	return a.svc.ConfirmSwarm(ctx, id, runID)
 }

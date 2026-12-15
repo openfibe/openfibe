@@ -24,6 +24,9 @@ export type {
     RunProgress,
     SkillChoice,
     State,
+    SwarmProposal,
     SwarmState,
+    SwarmToolchain,
+    SwarmTrial,
     Usage
 } from "./models.js";
