@@ -64,6 +64,24 @@ test.each<[string, chat.Helpers, string, boolean]>([
     true,
   ],
   [
+    "битый default_local, есть запасной, рой недоступен в проекте",
+    helpers({ DefaultLocal: "basalt", DefaultProblem: "missing", Swarm: PROJECT }),
+    "The swarm is not available: no toolchain. default_local names basalt, but there is no such profile. Project search uses stand instead. The swarm cannot start.",
+    true,
+  ],
+  [
+    "битый default_local, есть запасной, стенд роя не отвечает",
+    helpers({ DefaultLocal: "basalt", DefaultProblem: "missing", Swarm: { ...dead, Profile: "other", Address: "http://dead" } }),
+    "The local model server http://dead does not answer. Start it, then check again. default_local names basalt, but there is no such profile. Project search uses stand instead. The swarm cannot start.",
+    true,
+  ],
+  [
+    "негодный default_local, есть запасной, нет профиля роя",
+    helpers({ DefaultLocal: "opus", DefaultProblem: "unusable", Swarm: { Profile: "gone", Address: "", Problem: "missing" } }),
+    "The swarm needs the profile gone, but there is no such profile. default_local names opus, which is not a free local model server with an address. Project search uses stand instead. The swarm cannot start.",
+    true,
+  ],
+  [
     "битый default_local, запасного нет",
     helpers({ DefaultLocal: "basalt", DefaultProblem: "missing", Explore: { Profile: "", Address: "", Problem: "not_chosen" }, Swarm: { Profile: "basalt", Address: "", Problem: "missing" } }),
     "default_local names basalt, but there is no such profile. There is no single local profile to use instead. The paid model reads the project itself and the swarm cannot start.",

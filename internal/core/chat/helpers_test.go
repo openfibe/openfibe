@@ -230,6 +230,7 @@ func TestExploreProfile(t *testing.T) {
 	}{
 		{"запасной", "basalt", []string{"stand"}, "stand"},
 		{"годных несколько", "basalt", []string{"a", "b"}, ""},
+		{"единственный другой — платный", "basalt", []string{"paid"}, ""},
 		{"исправный default_local", "b", []string{"a", "b"}, "b"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -243,6 +244,9 @@ func TestExploreProfile(t *testing.T) {
 			for _, n := range tt.names {
 				p := hlpLocal(st.url)
 				p.Model = n
+				if n == "paid" {
+					p.Lane = config.LanePaid
+				}
 				cfg.Profiles[n] = p
 			}
 			file := e.path(".fibe/profiles.yaml")

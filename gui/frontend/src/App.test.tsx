@@ -277,6 +277,24 @@ test("the settings screen opens from the header for the active project", async (
   expect(screen.getByRole("tab", { name: /first/ })).toBeTruthy();
 });
 
+// warn-unavailable-helpers «Настройки исправлены»: из предупреждения — в настройки, после них проверка заново.
+test("the helpers warning opens the settings and is gone once they are fixed", async () => {
+  const ok = { Profile: "stand", Address: "http://s", Problem: "", Detail: "" };
+  let helpers = { DefaultLocal: "basalt", DefaultProblem: "missing", Explore: ok, Swarm: { Profile: "basalt", Address: "", Problem: "missing", Detail: "" } };
+  const { tstSession } = await import("./test/state");
+  await withTabs({}, { Session: { ...tstSession("s1", "first", "/p"), Model: "opus" }, Turns: [] }, {}, {
+    Models: vi.fn().mockResolvedValue([{ Name: "opus", Paid: true }]),
+    Helpers: vi.fn(async () => helpers),
+  });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  await userEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
+  expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+  helpers = { DefaultLocal: "stand", DefaultProblem: "", Explore: ok, Swarm: ok };
+  await userEvent.click(screen.getByRole("button", { name: "← Back to chats" }));
+  await screen.findByRole("combobox", { name: "Message" });
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Helpers unavailable" })).toBeNull());
+});
+
 // add-gui 5.10: из настроек и окружения в диалог возвращает «Back to chats» и
 // щелчок по вкладке; поиск файла открывается кнопкой в заголовке.
 test("back to chats, a tab click and find file in the title bar", async () => {

@@ -66,8 +66,9 @@ export function warningOf(h: chat.Helpers): Warning | null {
   const causes: Cause[] = explore ? [explore] : [];
   if (swarm && swarm.key !== explore?.key) causes.push(swarm);
   const texts = causes.flatMap((c) => c.texts);
-  const broken = ["missing", "unusable"].includes(h.DefaultProblem);
-  if (broken && !h.Explore.Problem) texts.push(`Project search uses ${h.Explore.Profile} instead.`);
+  // Запасной профиль заменяет default_local, а не то, чего не хватило рою.
+  const spare = ["missing", "unusable"].includes(h.DefaultProblem) && !h.Explore.Problem;
+  if (spare) texts.push(defaultText(h), `Project search uses ${h.Explore.Profile} instead.`);
   texts.push(
     explore && swarm
       ? "The paid model reads the project itself and the swarm cannot start."
@@ -78,7 +79,7 @@ export function warningOf(h: chat.Helpers): Warning | null {
   return {
     causes,
     text: [...new Set(texts)].join(" "),
-    settings: [h.Explore.Problem, h.Swarm.Problem].some((p) => SETTINGS.includes(p)),
+    settings: spare || [h.Explore.Problem, h.Swarm.Problem].some((p) => SETTINGS.includes(p)),
   };
 }
 

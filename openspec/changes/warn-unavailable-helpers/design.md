@@ -73,13 +73,13 @@ type Helpers struct {
 | `unusable` у роя | The swarm profile `<p>` has no server address. |
 | `config`, `project` | `Detail` |
 
-Если поиск взял запасной профиль при `DefaultProblem` `missing` или `unusable`, следом: «Project search uses `<y>` instead.»
+Если поиск взял запасной профиль при `DefaultProblem` `missing` или `unusable`, следом, если ещё не названо, — что не так с `default_local`, и «Project search uses `<y>` instead.»: рой бывает неготов по другой причине, и без этого запасной профиль читался бы заменой не тому.
 
 Предупреждение есть, когда у поиска или роя есть причина, кроме `unset`. Одного `DefaultProblem` мало: в Plan с запасным профилем ничего не сломано.
 
 Следствие, одно: неготов поиск — «The paid model reads the project itself.», неготов рой — «The swarm cannot start.», оба — «The paid model reads the project itself and the swarm cannot start.»
 
-Кнопки: «Check again», «Hide», а для `missing`, `unusable`, `not_chosen` — «Open Settings».
+Кнопки: «Check again», «Hide», а для `missing`, `unusable`, `not_chosen` и при запасном профиле поиска — «Open Settings».
 
 Запрос уходит по состоянию из события `session`, а не по клику: ядро читает режим, модель и переключатель само и до записи увидело бы прежние. Запросы нумеруются, применяется ответ только последнего.
 
