@@ -4,7 +4,7 @@ import { BackendContext } from "../api/backend";
 import type { history, run } from "../api/models";
 import { fromState, type SessionView } from "../chat/session";
 import { fakeBackend } from "../test/fakeBackend";
-import { at, candDone, candStart, progress, stage } from "../test/runs";
+import { at, candDone, candGate, candStart, progress, stage } from "../test/runs";
 import { flush, tstState } from "../test/state";
 import { SwarmCard } from "./SwarmCard";
 
@@ -175,6 +175,15 @@ test("a running run shows the step, each candidate's lens, state and context, pa
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a running run shows which candidate checks and which one waits", () => {
+  const r = mkRun({ State: "running", TaskID: "t1", StartedAt: at(0) });
+  const steps = [stage("swarm", 0), candStart(1, "minimal", 1), candStart(2, "robust", 1), candGate(1, 5), candGate(2, 9, true)];
+  show(r, { view: mkView(r, steps, [progress("candidate", 1, { Tool: "terminal", Target: "ls" })]) });
+  const rows = within(screen.getByRole("list", { name: "Candidates of swarm run 4" })).getAllByRole("listitem");
+  expect(rows[0].textContent).toContain("running the check");
+  expect(rows[1].textContent).toContain("waiting to run the check");
 });
 
 test("a running run without paid calls yet shows zero against the ceiling", () => {

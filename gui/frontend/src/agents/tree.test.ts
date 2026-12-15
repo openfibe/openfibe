@@ -1,6 +1,6 @@
 import type { history, run } from "../api/models";
 import { applyEvent, fromState } from "../chat/session";
-import { at, candDone, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
+import { at, candDone, candGate, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
 import { tstState } from "../test/state";
 import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
 
@@ -194,4 +194,23 @@ test("each test author attempt shows only its own progress", () => {
   const second = { ...local, Index: 2 } as run.Event;
   expect(rows([second])[0].tokens).toBeNull();
   expect(rows([second])[1]).toMatchObject({ action: "edit_file a_test.go", tokens: { input: 900, output: 90 } });
+});
+
+// serial-commands, desktop-app «Ожидание очереди кандидатом».
+test("a candidate names its wait for a command, for the check, and the running check", () => {
+  const row = (steps: run.Event[], agents: run.Event[]) => {
+    const a = runNodes(runView("running", [stage("swarm", 0), candStart(2, "contract", 1), ...steps], agents))[0].rows[0];
+    return [a.action, a.queue];
+  };
+  const command = (Waiting: boolean) => progress("candidate", 2, { Tool: "terminal", Target: "make check", Waiting });
+  expect(row([], [command(true)])).toEqual(["waiting for its turn: make check", "waiting for its turn: make check"]);
+  expect(row([], [command(false)])).toEqual(["terminal make check", ""]);
+  // Гейт новее хода агента; событие другого кандидата строку не меняет.
+  expect(row([candGate(2, 5, true)], [command(false)])).toEqual(["waiting to run the check", "waiting to run the check"]);
+  expect(row([candGate(2, 5, true), candGate(1, 6)], [])[0]).toBe("waiting to run the check");
+  expect(row([candGate(2, 5, true), candGate(2, 9)], [command(false)])).toEqual(["running the check", "running the check"]);
+  expect(row([candGate(2, 5), candDone(2, 9, {})], [command(false)])).toEqual(["", ""]);
+  // Прогон остановлен до итога: кандидат больше ничего не ждёт.
+  const stopped = runNodes(runView("stopped", [stage("swarm", 0), candStart(2, "contract", 1), candGate(2, 5, true)], []))[0].rows[0];
+  expect([stopped.state, stopped.action, stopped.queue]).toEqual(["stopped", "", ""]);
 });

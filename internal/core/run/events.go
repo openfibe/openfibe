@@ -17,8 +17,11 @@ type EventKind string
 const (
 	EventStageStart     EventKind = "stage_start"
 	EventCandidateStart EventKind = "candidate_start"
-	EventCandidateDone  EventKind = "candidate_done"
-	EventTaskDone       EventKind = "task_done"
+	// EventCandidateGate — гейт кандидата роя начался или, при Waiting, ждёт очереди
+	// команд проекта (serial-commands).
+	EventCandidateGate EventKind = "candidate_gate"
+	EventCandidateDone EventKind = "candidate_done"
+	EventTaskDone      EventKind = "task_done"
 	// EventAgentProgress — ход агента прогона: ответ модели или начало
 	// инструмента (add-gui, spec cli-run «Событие хода агента прогона»).
 	EventAgentProgress EventKind = "agent_progress"
@@ -76,6 +79,7 @@ type Event struct {
 	Index     int                    // для candidate_*
 	Lens      swarm.Lens             // для candidate_*
 	Candidate *swarm.CandidateResult // для candidate_done
+	Waiting   bool                   // для candidate_gate: гейт ещё ждёт очереди
 	Status    Status                 // для task_done
 	Reason    string                 // для task_done: причина JUDGE_UNAVAILABLE / ошибки
 	// Role и Progress — для agent_progress; Index — номер кандидата
@@ -172,6 +176,10 @@ func modelOf(prof config.Profile) string {
 
 func (em *emitter) candStart(index int, lens swarm.Lens, prof config.Profile) {
 	em.emit(Event{Kind: EventCandidateStart, Index: index, Lens: lens, Model: modelOf(prof), Paid: prof.Lane == config.LanePaid})
+}
+
+func (em *emitter) candGate(index int, lens swarm.Lens, waiting bool) {
+	em.emit(Event{Kind: EventCandidateGate, Index: index, Lens: lens, Waiting: waiting})
 }
 
 func (em *emitter) candDone(c swarm.CandidateResult) {

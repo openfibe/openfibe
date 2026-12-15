@@ -108,7 +108,7 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
               {field("env")}
               {field("test_hint")}
               <label>
-                <input type="checkbox" checked={!!draft.serial} onChange={(e) => setDraft({ ...draft, serial: e.target.checked ? "true" : "" })} /> Candidates run one at a time
+                <input type="checkbox" checked={!!draft.serial} onChange={(e) => setDraft({ ...draft, serial: e.target.checked ? "true" : "" })} /> Project commands run one at a time
               </label>
             </>
           )}

@@ -66,7 +66,7 @@ test("the card shows every command of the toolchain in full, the patterns with t
   expect(field("Candidate command environment").value).toBe("MAVEN_OPTS=-o");
   expect(field("Test hint for models").value).toBe("JUnit 5");
   expect((within(c).getByRole("spinbutton", { name: "Time limit, minutes" }) as HTMLInputElement).value).toBe("20");
-  expect((within(c).getByRole("checkbox", { name: "Candidates run one at a time" }) as HTMLInputElement).checked).toBe(true);
+  expect((within(c).getByRole("checkbox", { name: "Project commands run one at a time" }) as HTMLInputElement).checked).toBe(true);
   const counts = within(c).getByRole("list", { name: "Test files by pattern" });
   expect(within(counts).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["src/test/** · 12 files", "e2e/**/*Test.java · 1 file"]);
   expect(within(c).getByRole("button", { name: "Try and run" })).toBeTruthy();
@@ -109,7 +109,7 @@ test("edited fields go through EditSwarmToolchain as one value, then ConfirmSwar
   fireEvent.change(field("Setup command"), { target: { value: "" } });
   fireEvent.change(field("Dependency directories"), { target: { value: "" } });
   fireEvent.change(field("Candidate command environment"), { target: { value: "A=1\nB=2" } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Candidates run one at a time" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Project commands run one at a time" }));
   fireEvent.change(screen.getByRole("spinbutton", { name: "Time limit, minutes" }), { target: { value: "" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try and run" })));
   expect(EditSwarmToolchain).toHaveBeenCalledTimes(1);

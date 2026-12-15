@@ -101,6 +101,10 @@ type Options struct {
 	// записи его commands дополняют список, а go и gofmt остаются только у go;
 	// env набора добавляется к его командам. nil — набор go.
 	Toolchain *toolchain.Toolchain
+	// Queue занимает очередь команд проекта перед командой набора в terminal и
+	// возвращает её освобождение (serial-commands); срок команды идёт после
+	// ожидания. nil — очереди нет.
+	Queue func(ctx context.Context) (release func(), err error)
 }
 
 // ApprovalRequest — команда, ждущая решения человека.
@@ -154,6 +158,9 @@ type Set struct {
 	created map[string]bool
 	// images — read_file отдаёт картинки картинками (Options.Images).
 	images bool
+	// queue и queued — очередь команд проекта и сами эти команды (Options.Queue).
+	queue  func(ctx context.Context) (release func(), err error)
+	queued []string
 }
 
 // New создаёт набор инструментов. Root — существующий каталог; корень хранится
@@ -213,6 +220,9 @@ func New(opts Options) (*Set, error) {
 		}
 		s.termDesc = desc + " Project commands (`" + strings.Join(tc.Commands, "`, `") + "`) run in the project directory " + tc.Dir + "/; paths in their arguments are relative to it."
 	}
+	if opts.Queue != nil {
+		s.queue, s.queued = opts.Queue, projectCommands(opts.Toolchain)
+	}
 	if s.terminalTimeout <= 0 {
 		s.terminalTimeout = defaultTerminalTimeout
 	}
@@ -220,6 +230,23 @@ func New(opts Options) (*Set, error) {
 		s.maxOutput = defaultMaxOutput
 	}
 	return s, nil
+}
+
+// projectCommands — команды, которые встают в очередь: команды набора, а у go —
+// сама go; gofmt машину не занимает (спека project-toolchain «Команды проекта по одной»).
+func projectCommands(tc *toolchain.Toolchain) []string {
+	var out []string
+	if tc == nil || tc.Name == "go" {
+		out = append(out, "go")
+	}
+	if tc != nil {
+		for _, c := range tc.Commands {
+			if strings.Fields(c)[0] != "gofmt" {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }
 
 // --- схемы и описания инструментов ---------------------------------------------
@@ -1241,6 +1268,13 @@ const projectShell = `cd -- "$1" && shift && exec "$@"`
 func (s *Set) runListed(ctx context.Context, words []string) Result {
 	args := searchArgs(words)
 	inProject := s.inProject(words)
+	if s.queue != nil && commandAllowed(words, s.queued) {
+		release, err := s.queue(ctx)
+		if err != nil {
+			return errRes(fmt.Errorf("wait for other project commands: %w", err))
+		}
+		defer release()
+	}
 	tctx, cancel := context.WithTimeout(ctx, s.terminalTimeout)
 	defer cancel()
 	// Исполнение без шелла: слова становятся аргументами программы напрямую,

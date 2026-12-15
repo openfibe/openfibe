@@ -15,6 +15,9 @@ export function stageUsage(name: string, s: number, input: number, output: numbe
 export function candStart(i: number, lens: string, s: number, model = "", paid = false): run.Event {
   return { Kind: "candidate_start", Index: i, Lens: lens, Time: at(s), Model: model, Paid: paid } as unknown as run.Event;
 }
+export function candGate(i: number, s: number, waiting = false): run.Event {
+  return { Kind: "candidate_gate", Index: i, Time: at(s), Waiting: waiting } as unknown as run.Event;
+}
 export function candDone(i: number, s: number, c: Record<string, unknown>): run.Event {
   return { Kind: "candidate_done", Index: i, Time: at(s), Candidate: { gate_passed: true, timed_out: false, input_tokens: 0, output_tokens: 0, model: "qwen", lane: "free", ...c } } as unknown as run.Event;
 }

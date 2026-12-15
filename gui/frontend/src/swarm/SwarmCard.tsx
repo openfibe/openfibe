@@ -325,6 +325,7 @@ function Running({ run, view }: { run: history.Run; view: SessionView }) {
               <span className="agent-label">{a.label}</span>
               {a.lens && <span className="agent-title"> {a.lens}</span>}
               <span className="agent-state"> {STATE_TEXT[a.state]}</span>
+              {a.queue && <span className="agent-action"> {a.queue}</span>}
               {a.context.known && <span className="agent-context"> {a.context.label}</span>}
               {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
               {a.gate && <span className="agent-gate"> {a.gate}</span>}
@@ -565,7 +566,7 @@ function ToolchainEditor({ run, p, draft, dirty, onChange }: { run: history.Run;
       </div>
       <label className="tc-serial">
         <input type="checkbox" checked={draft.serial} onChange={(e) => onChange({ ...draft, serial: e.target.checked })} />
-        Candidates run one at a time
+        Project commands run one at a time
       </label>
       {p.Unprotected > 0 && (
         <div className="warning">

@@ -20,6 +20,11 @@ export interface AgentProgress {
     "Target": string;
 
     /**
+     * команда ждёт очереди команд проекта
+     */
+    "Waiting": boolean;
+
+    /**
      * вход последнего ответа вместе с кэшем и его выход
      */
     "ContextUsed": number;

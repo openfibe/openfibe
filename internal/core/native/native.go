@@ -209,7 +209,12 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 
 	// Среда запроса уходит в инструменты: terminal исполняется в ней (design add-sandbox §7).
-	set, err := tools.New(tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout, Sandbox: req.Sandbox, Toolchain: req.Toolchain})
+	var waitTurn func(ctx context.Context) (func(), error)
+	opts := tools.Options{Root: req.WorkDir, Mode: req.Mode, TerminalTimeout: e.terminalTimeout, Sandbox: req.Sandbox, Toolchain: req.Toolchain}
+	if req.Queue != nil {
+		opts.Queue = func(ctx context.Context) (func(), error) { return waitTurn(ctx) }
+	}
+	set, err := tools.New(opts)
 	if err != nil {
 		return executor.ExecResult{}, fmt.Errorf("native executor: tool set: %w", err)
 	}
@@ -219,11 +224,13 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	if timeout <= 0 && req.Profile.TimeoutMin > 0 {
 		timeout = time.Duration(req.Profile.TimeoutMin) * time.Minute
 	}
+	// Ожидание очереди команд проекта в срок не входит (serial-commands, design §3).
 	runCtx := ctx
-	var cancel context.CancelFunc
+	var limit *workLimit
 	if timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
+		limit = newWorkLimit(ctx, timeout)
+		defer limit.stop()
+		runCtx = limit
 	}
 
 	system := systemPrompt
@@ -306,6 +313,27 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		p.ContextUsed, p.Window = contextUsed, cmp.Or(max(req.Profile.ContextWindow, 0), defaultContextWindow)
 		p.InputTokens, p.OutputTokens, p.Condensations = inputTokens, outputTokens, condensations
 		req.OnProgress(p)
+	}
+
+	// waitTurn ждёт очереди команд проекта для инструмента current: срок агента
+	// на это время стоит, а о начале и конце ожидания сообщает ход.
+	var current executor.AgentProgress
+	waitTurn = func(ctx context.Context) (func(), error) {
+		waited := false
+		release, err := req.Queue.Acquire(ctx, func() {
+			waited = true
+			limit.pause()
+			p := current
+			p.Waiting = true
+			progress(p)
+		})
+		if waited {
+			limit.resume()
+			if err == nil {
+				progress(current)
+			}
+		}
+		return release, err
 	}
 
 	// apiKey — ключ профиля api; пуст у стенда и бесплатного профиля без ключа.
@@ -469,7 +497,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		if len(toolUses) > 0 {
 			results := make([]toolResultBlock, 0, len(toolUses))
 			for _, tu := range toolUses {
-				progress(executor.AgentProgress{Tool: tu.Name, Target: ToolTarget(tu.Input)})
+				current = executor.AgentProgress{Tool: tu.Name, Target: ToolTarget(tu.Input)}
+				progress(current)
 				switch {
 				case hasSchema && tu.Name == "structured_output":
 					input, problem := checkStructuredInput(tu.Input, required)
