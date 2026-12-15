@@ -33,7 +33,7 @@
 - `validateModes` проверяет список по спеке `run-modes`. Семейства сравниваются после `TrimSpace` и `ToLower`, как в `swarm.ValidateCrossFamily`. Предел — `maxReviewers = 3`.
 - `checkAPIRoles` не меняется: `reviewers` в его списке ролей нет. Текст ошибки «it can only lead a chat» становится «it can only lead a chat or review».
 - `Config.Uses` называет `modes.<режим>.reviewers`.
-- `Mode` со срезом перестаёт быть сравнимым через `==`. Сейчас `Mode` целиком нигде так не сравнивается, `bench compare` сравнивает поля.
+- `Mode` со срезом перестаёт быть сравнимым через `==`. Так его сравнивал один тест, `TestBenchRecordsMode`: там `!=` заменён на `reflect.DeepEqual`, проверка та же. `bench compare` сравнивает поля.
 
 ### 2. Пакет `internal/core/review`
 

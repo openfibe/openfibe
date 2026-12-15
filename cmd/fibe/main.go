@@ -401,7 +401,7 @@ func cmdRun(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
+	eng := newEngine()
 	rep, err := eng.RunTask(ctx, run.RunSpec{
 		TaskID:           *taskID,
 		RepoRoot:         absRepo,
@@ -496,7 +496,7 @@ func cmdSelect(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
+	eng := newEngine()
 	rep, err := eng.SelectTask(ctx, run.SelectSpec{
 		RepoRoot:     absRepo,
 		TaskID:       id,
@@ -622,6 +622,9 @@ func printRunSummary(rep *run.RunReport) {
 	}
 	if rep.AdvisoryCritic != "" {
 		fmt.Printf("Advisory critic (no veto): %s\n", rep.AdvisoryCritic)
+	}
+	for _, note := range reviewNotes(rep) {
+		fmt.Println(note)
 	}
 	if rep.Branch != "" {
 		fmt.Printf("Branch: %s (commits: %d) | Paid calls: %d | Artifacts: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)

@@ -196,7 +196,7 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 		f := false
 		keepProbes = &f
 	}
-	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
+	eng := newEngine()
 	rep, err := eng.DoTask(ctx, run.DoSpec{
 		PlanSpec: run.PlanSpec{
 			TaskID:       *taskID,

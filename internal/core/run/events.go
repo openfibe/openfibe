@@ -32,6 +32,8 @@ const (
 	RoleCandidate  AgentRole = "candidate"
 	RoleRepair     AgentRole = "repair"
 	RoleEscalate   AgentRole = "escalate"
+	// RoleReviewer — ревьюер-советник; Index — его номер в списке режима, с 1.
+	RoleReviewer AgentRole = "reviewer"
 )
 
 // Stage — шаг прогона, о начале которого сообщает stage_start.
@@ -48,6 +50,8 @@ const (
 	StageRepair     Stage = "repair"
 	StageEscalate   Stage = "escalate"
 	StageBranch     Stage = "branch"
+	// StageReview — ревьюеры-советники читают патч победителя (advisory-reviewers).
+	StageReview Stage = "review"
 )
 
 // Event — типизированное событие прогресса прогона задачи.

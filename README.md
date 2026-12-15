@@ -227,9 +227,23 @@ only if it passes the gate and no local candidate is accepted, and no judge revi
 including `--cheap`. The numbers above are the defaults; the `modes` section of the
 shared config changes them (see “Configuration”). `-n` and `--probes` still win over it.
 
+**Advisory reviewers** (off by default): up to three profiles in `modes.balanced.reviewers`
+or `modes.quality.reviewers` read the winning patch after the branch `fibe/<id>` is built.
+They work in parallel, read-only, each in its own copy of the base commit, and have no veto:
+the status, the winner and the branch stay as they are. A reviewer of the author's family is
+skipped. Paid reviewers spend what is left of `max_paid_calls` in the order of the list; when
+nothing is left, the rest are skipped. A reviewer can be a profile of `kind: api` (GLM, Gemini
+and others); its key is the one saved in the desktop app's settings. Set `context_window` in
+such a profile, otherwise a long review may fail when the service's window is full. The
+answers are in `reviews` of `report.json` (`state`: `done`, `failed`, `timed_out`, `skipped`
+or `interrupted`) and in the summary. `fibe select` calls the reviewers too,
+`fibe bench` never does.
+
 **Statuses and exit codes of `fibe run`:** `READY_FOR_REVIEW` and
 `READY_FOR_REVIEW_UNJUDGED` — 0; `NEEDS_HUMAN` and errors — 1; `JUDGE_UNAVAILABLE` — 3
-(the choice can be repeated with `fibe select`); `INTERRUPTED` — 130.
+(the choice can be repeated with `fibe select`); `INTERRUPTED` — 130. If you interrupt the
+run while advisory reviewers work, the exit code is 130 too, but the branch is ready and the
+status stays `READY_FOR_REVIEW`.
 
 If a run is interrupted after a paid candidate or the escalation has already answered,
 its patch is not lost: it is saved as `cN.patch` (or `escalate.patch`) in
@@ -631,7 +645,9 @@ the read-only forms through by itself and rejects `--output` (checked with versi
 - **Code and task text go to the paid model** whenever the paid lane is used: the judge,
   the probe author, the test author (as a fallback, or always with `--quality`), the
   planner, escalation, the paid candidate of
-  `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there. The local
+  `--quality`, and `fibe select`. Only `fibe run --cheap` sends nothing there. **Advisory
+  reviewers** send the task text, the winning patch and the files they read to the service of
+  their own profile, which may be a third one (`base_url` of a `kind: api` profile). The local
   lane of the `cli` executor sends its requests to the `base_url` of its profile: `fibe`
   overrides the address, the models, the credentials and the cloud provider switches
   (`CLAUDE_CODE_USE_BEDROCK` and the like) from your shell and from `claude` settings files.
