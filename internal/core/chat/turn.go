@@ -47,7 +47,9 @@ type turnModel struct {
 	rules   string // AGENTS.md
 	scout   scout  // кому поручать поиск
 	swarm   string // почему рой не предложить; "" — start_swarm объявлен
-	key     string // ключ API профиля kind api; в историю и события не попадает
+	// swarmToolchain — start_swarm объявлен вторым видом: у проекта нет набора, и оркестратор предлагает его.
+	swarmToolchain bool
+	key            string // ключ API профиля kind api; в историю и события не попадает
 	// session — номер разговора: ID диалога; заголовком уходит только адресу OpenCode (opencode-go, design §2).
 	session string
 }
@@ -128,7 +130,10 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	m.scout = scoutOf(cfg)
 	m.swarm = "start_swarm is not available in Plan mode: the user has to switch the chat to Build"
 	if m.mode != ModePlan {
-		m.swarm = s.swarmUnavailable(ctx, x.Repo)
+		var propose bool
+		if m.swarm, propose = s.swarmUnavailable(ctx, x.Repo); propose {
+			m.swarm, m.swarmToolchain = "", true
+		}
 	}
 	m.window = s.window(ctx, p)
 	return m, nil
