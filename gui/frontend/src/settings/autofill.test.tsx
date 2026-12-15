@@ -276,3 +276,32 @@ test("the toolchain is chosen by hand only when it is not found or already set",
   show({}, second);
   expect((await details()).open).toBe(true);
 });
+
+test("only Podman is installed: an image chosen from the list brings the runtime", async () => {
+  const { save } = show({ SandboxOptions: found({ Runtimes: ["podman"], Runtime: "podman", Image: "" }) });
+  await userEvent.selectOptions(await (await swarm()).findByLabelText("Image"), "postgres:16");
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["sandbox", "image"], "postgres:16"), set(["sandbox", "runtime"], "podman")]);
+});
+
+test("only Podman is installed: turning the sandbox on adds the runtime to the user's image", async () => {
+  const { save, saveApp } = show({ SandboxOptions: found({ Runtimes: ["podman"], Runtime: "podman" }) }, settings({ global: { Values: { sandbox: { image: "mine:1" } } } }));
+  await userEvent.click((await swarm()).getByLabelText(SWITCH));
+  await waitFor(() => expect(saveApp).toHaveBeenCalledWith("", [set(["swarm_sandbox"], true)]));
+  expect(save.mock.calls).toEqual([["/r", false, "gv", [set(["sandbox", "runtime"], "podman")]]]);
+});
+
+test("editing: a window changed by hand does not keep the family of another model", async () => {
+  const models = vi.fn().mockResolvedValueOnce([q4, glm]).mockRejectedValue(new Error("down"));
+  const { save } = show({ ServerModels: models, ModelFamily: vi.fn(async (m: string) => (m === "m" ? "qwen" : m.split("-")[0])) });
+  const form = await edit("stand");
+  await waitFor(() => expect(form.getByLabelText("Model").tagName).toBe("SELECT"));
+  await userEvent.selectOptions(form.getByLabelText("Model"), "zai/glm-5");
+  await userEvent.clear(form.getByLabelText("Context window"));
+  await userEvent.type(form.getByLabelText("Context window"), "64000");
+  await userEvent.type(form.getByLabelText("Server address"), "5");
+  await userEvent.clear(form.getByLabelText("Model"));
+  await userEvent.type(form.getByLabelText("Model"), "kimi-k3");
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  const edits = save.mock.calls[0]?.[3] as { Key: string[]; Value: unknown }[];
+  expect(Object.fromEntries(edits.map((e) => [e.Key[2], e.Value]))).toEqual({ base_url: "http://s:80045", model: "kimi-k3", family: "kimi", context_window: 64000 });
+});

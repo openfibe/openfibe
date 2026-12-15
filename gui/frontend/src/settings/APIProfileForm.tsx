@@ -57,10 +57,10 @@ export function APIProfileForm({
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState("");
   const [named, setNamed] = useState(false); // имя правил пользователь
-  const [own, setOwn] = useState(false); // семейство или окно правил пользователь
+  const [own, setOwn] = useState({ family: false, context_window: false }); // что пользователь правил сам
   const turn = useRef(0); // номер запроса списка: ответ прежнего сервиса отбрасывается
   const put = (k: keyof Draft) => (e: { target: { value: string } }) => {
-    if (k === "family" || k === "context_window") setOwn(true);
+    if (k === "family" || k === "context_window") setOwn((x) => ({ ...x, [k]: true }));
     setD((x) => ({ ...x, [k]: e.target.value }));
   };
   const site = origin(d.base_url);
@@ -77,7 +77,7 @@ export function APIProfileForm({
     setFailed(false);
     setError("");
     if (profile) return;
-    setOwn(false);
+    setOwn({ family: false, context_window: false });
     setD((x) => ({ ...x, model: "", family: "", context_window: "", name: named ? x.name : "" }));
   };
 
@@ -149,6 +149,7 @@ export function APIProfileForm({
 
   const choose = (id: string) => {
     const m = served?.find((x) => x.ID === id);
+    if (m) setOwn({ family: false, context_window: false });
     setD((x) => ({
       ...x,
       model: id,
@@ -156,7 +157,7 @@ export function APIProfileForm({
       // Вписанной модели подставленное по прежней не подходит; своё остаётся.
       ...(m
         ? { family: service?.family || m.Family, context_window: m.ContextWindow > 0 ? String(m.ContextWindow) : "" }
-        : !own && { family: orig.family, context_window: orig.context_window }),
+        : { ...(!own.family && { family: orig.family }), ...(!own.context_window && { context_window: orig.context_window }) }),
     }));
   };
 

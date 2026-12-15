@@ -39,7 +39,7 @@ func TestImagesFailure(t *testing.T) {
 
 // Сценарии «Образ уже скачан» и «Подходящего образа нет».
 func TestSuggest(t *testing.T) {
-	images := []string{"my/golang-tools:1", "acme/golang:9", "postgres:16", "docker.io/library/golang:1.27", "golang:1.26", "node:24", "localhost:5000/rust:1"}
+	images := []string{"my/golang-tools:1", "acme/golang:9", "postgres:16", "docker.io/library/golang:1.27", "golang:1.26", "node:24", "python:3.12", "localhost:5000/rust:1"}
 	for name, want := range map[string]string{
 		"go": "docker.io/library/golang:1.27", "node": "node:24", "rust": "", "python": "", "custom": "", "": "",
 	} {

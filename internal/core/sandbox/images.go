@@ -9,13 +9,12 @@ import (
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
 
-// official — официальный образ набора инструментов и метка для скачивания; ""
-// — стандартный образ не годится: в python нет pytest (settings-autofill, решение 2).
+// official — официальный образ набора инструментов и метка для скачивания. Python
+// здесь нет: в его образе нет pytest (settings-autofill, решение 2).
 var official = map[string]struct{ repo, tag string }{
-	"go":     {"golang", "1"},
-	"node":   {"node", "lts"},
-	"python": {"python", ""},
-	"rust":   {"rust", "1"},
+	"go":   {"golang", "1"},
+	"node": {"node", "lts"},
+	"rust": {"rust", "1"},
 }
 
 // Images — образы, уже скачанные программой runtime, в её порядке (новые первыми).
@@ -64,8 +63,8 @@ func Suggest(toolchain string, images []string) string {
 
 // PullCommand — команда, которой скачать образ набора toolchain; "" — предложить нечего.
 func PullCommand(runtime, toolchain string) string {
-	o := official[toolchain]
-	if o.tag == "" {
+	o, ok := official[toolchain]
+	if !ok {
 		return ""
 	}
 	return runtime + " pull " + o.repo + ":" + o.tag

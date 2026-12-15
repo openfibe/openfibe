@@ -21,8 +21,9 @@
 
 ### 4. Песочница
 - `sandbox.Images(ctx, runtime, exec)` — `<runtime> image ls --format '{{.Repository}}:{{.Tag}}'`, без `<none>`, без повторов, в порядке программы (новые первыми).
-- `sandbox.Suggest(toolchain, images)` — первый образ с именем репозитория `golang`, `node`, `python` или `rust`. Имя сравнивается без реестра: `docker.io/library/golang` (Podman) подходит, `my/golang-tools` — нет.
+- `sandbox.Suggest(toolchain, images)` — первый образ с именем репозитория `golang`, `node` или `rust`; для Python образ не предлагается (proposal, решение 2). Имя сравнивается без реестра: `docker.io/library/golang` (Podman) подходит, `my/golang-tools` — нет.
 - `SettingsAPI.SandboxOptions(repo)` возвращает `{Runtimes, Runtime, Images, Image, Pull, Problem}` со сроком 5 с. Отдельно от `Load`: тот зовётся после каждой записи, а программа контейнеров может отвечать долго. У нескольких подпроектов разных языков образ не предлагается.
+- Без `sandbox.runtime` ядро берёт `docker`. Поэтому вместе с образом, подобранным или выбранным из списка, пишется и программа, если найден не `docker`. Если свой образ уже задан, при включении дописывается только она.
 - Запись идёт до включения: сначала образ в общий конфиг, затем `swarm_sandbox` или `new_chat_permissions` в `app.yaml`. Если первая запись не удалась, второй нет.
 
 ### 5. Гейт

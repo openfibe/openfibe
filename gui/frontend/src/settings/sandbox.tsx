@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
-import { errText, setKey, type Edit } from "./SettingsScreen";
+import { delKey, errText, setKey, type Edit } from "./SettingsScreen";
 
 export type Sandbox = {
   options: app.SandboxOptions | null; // null — программа контейнеров ещё не ответила
   // prepare записывает найденный образ, если своего нет; false — запись не удалась.
   prepare: () => Promise<boolean>;
+  // choose записывает выбранный образ; "" — убирает.
+  choose: (image: string) => Promise<boolean>;
 };
 
 export function useSandbox(repo: string, s: app.Settings | null, saveGlobal: (edits: Edit[]) => Promise<boolean>): Sandbox {
@@ -33,17 +35,18 @@ export function useSandbox(repo: string, s: app.Settings | null, saveGlobal: (ed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, repo, s]);
 
+  const own = s?.Config.Global.Values?.sandbox;
+  // runtimeEdit — без ключа runtime fibe берёт docker: другую найденную программу надо записать.
+  const runtimeEdit = (o: app.SandboxOptions | null): Edit[] => (!own?.runtime && o?.Runtime && o.Runtime !== "docker" ? [setKey(["sandbox", "runtime"], o.Runtime)] : []);
   const prepare = async () => {
-    const own = s?.Config.Global.Values?.sandbox;
-    if (own?.image) return true;
     const o = options ?? (await ask());
-    if (!o?.Image) return true; // включить можно, о нехватке образа скажет SandboxProblem
-    const edits = [setKey(["sandbox", "image"], o.Image)];
-    // Без ключа runtime fibe берёт docker.
-    if (!own?.runtime && o.Runtime !== "docker") edits.push(setKey(["sandbox", "runtime"], o.Runtime));
-    return saveGlobal(edits);
+    const image = own?.image || o?.Image;
+    if (!image) return true; // включить можно, о нехватке образа скажет SandboxProblem
+    const edits = [...(own?.image ? [] : [setKey(["sandbox", "image"], image)]), ...runtimeEdit(o)];
+    return edits.length === 0 || saveGlobal(edits);
   };
-  return { options, prepare };
+  const choose = (image: string) => saveGlobal(image ? [setKey(["sandbox", "image"], image), ...runtimeEdit(options)] : [delKey(["sandbox", "image"])]);
+  return { options, prepare, choose };
 }
 
 // SandboxProblem — почему включённая песочница без образа не заработает и что сделать.

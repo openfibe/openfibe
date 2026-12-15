@@ -43,21 +43,22 @@ export function LocalProfileForm({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const [named, setNamed] = useState(false); // имя правил пользователь
-  const [own, setOwn] = useState(false); // семейство или окно правил пользователь
+  const [own, setOwn] = useState({ family: false, context_window: false }); // что пользователь правил сам
   const turn = useRef(0); // номер запроса списка: ответ прежнего адреса отбрасывается
   const put = (k: keyof Draft) => (e: { target: { value: string } }) => {
-    if (k === "family" || k === "context_window") setOwn(true);
+    if (k === "family" || k === "context_window") setOwn((x) => ({ ...x, [k]: true }));
     setD((x) => ({ ...x, [k]: e.target.value }));
   };
 
   const choose = (id: string, list = served) => {
     const m = list?.find((x) => x.ID === id);
+    if (m) setOwn({ family: false, context_window: false });
     setD((x) => ({
       ...x,
       model: id,
       name: named ? x.name : autoName(id, profiles),
       // Вписанной модели подставленное по прежней не подходит; своё остаётся.
-      ...(m ? { family: m.Family, context_window: num(m.ContextWindow) } : !own && { family: orig.family, context_window: orig.context_window }),
+      ...(m ? { family: m.Family, context_window: num(m.ContextWindow) } : { ...(!own.family && { family: orig.family }), ...(!own.context_window && { context_window: orig.context_window }) }),
     }));
   };
 
@@ -96,7 +97,7 @@ export function LocalProfileForm({
     setManual(false);
     setAsking(false);
     setError("");
-    if (!profile) setOwn(false);
+    if (!profile) setOwn({ family: false, context_window: false });
     const base_url = e.target.value;
     setD((x) => (profile ? { ...x, base_url } : { ...x, base_url, model: "", family: "", context_window: "", name: named ? x.name : "" }));
   };

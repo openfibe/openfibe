@@ -103,7 +103,7 @@ export function SwarmSection({ s, sandbox, saveApp, saveGlobal }: { s: app.Setti
       {(image || images.length > 0) && (
         <label>
           Image{" "}
-          <select value={image} onChange={(e) => void saveGlobal([e.target.value ? setKey(["sandbox", "image"], e.target.value) : delKey(["sandbox", "image"])])}>
+          <select value={image} onChange={(e) => void sandbox.choose(e.target.value)}>
             <option value="">{on ? "Not set" : "Picked when the sandbox is turned on"}</option>
             {image && !images.includes(image) && <option value={image}>{o && !o.Problem ? `${image} (not downloaded)` : image}</option>}
             {images.map((i) => (
