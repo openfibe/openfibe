@@ -42,7 +42,6 @@ func TestCheckDurationReachesCandidates(t *testing.T) {
 
 // Сценарий «Отклонённая попытка автора тестов»: её долгий гейт — не длительность проверки.
 func TestCheckDurationSkipsRejectedAttempt(t *testing.T) {
-	const slow = 4 * time.Second
 	ex := &taRecorder{ta: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		body := taRedTest
 		if req.Profile.Lane != config.LanePaid { // зелёный и долгий: задачу не воспроизводит
@@ -54,10 +53,12 @@ func TestCheckDurationSkipsRejectedAttempt(t *testing.T) {
 	if err != nil || rep.TestAuthor == nil || len(rep.TestAuthor.Attempts) != 2 || !rep.TestAuthor.Attempts[1].Accepted {
 		t.Fatalf("RunTask: %v, %+v", err, rep)
 	}
+	// Отклонённый гейт дольше базы на сон теста; сама база под нагрузкой бывает любой.
+	rejected := rep.TestAuthor.Attempts[0].GateDuration
 	n := 0
 	for _, r := range ex.reqs {
 		if r.Mode == executor.ModeImplement {
-			if n++; r.CheckDuration == 0 || r.CheckDuration >= slow {
+			if n++; r.CheckDuration == 0 || r.CheckDuration >= rejected {
 				t.Errorf("длительность проверки %s", r.CheckDuration)
 			}
 		}

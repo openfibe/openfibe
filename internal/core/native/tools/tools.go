@@ -203,7 +203,7 @@ func New(opts Options) (*Set, error) {
 		}
 		if len(extra) > 0 {
 			s.allow = append(slices.Clone(writeModeWhitelist), extra...)
-			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "`."
+			s.termDesc = descriptions["terminal"] + " Project commands: `" + strings.Join(extra, "`, `") + "` (each may be followed by arguments, such as the name of one test)."
 		}
 		// env — только своим командам: у go он мог бы перекрыть офлайн-окружение.
 		if len(tc.Env) > 0 && len(extra) > 0 {
