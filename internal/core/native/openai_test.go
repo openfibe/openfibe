@@ -222,7 +222,7 @@ func TestListModels(t *testing.T) {
 	}))
 	defer srv.Close()
 	ms, err := ListModels(context.Background(), nil, srv.URL+"/api/v1", "openai", "sk-x")
-	if err != nil || !reflect.DeepEqual(ms, []string{"m1", "m2"}) {
+	if err != nil || len(ms) != 2 || ms[0].ID != "m1" || ms[1].ID != "m2" {
 		t.Fatalf("openai: %v %v", ms, err)
 	}
 	if _, err := ListModels(context.Background(), nil, srv.URL+"/anthropic", "anthropic", "sk-y"); err != nil {

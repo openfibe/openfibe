@@ -62,7 +62,7 @@ function reviewerProblems(list: string[], profiles: Profiles, local: string): st
     const p = profiles[r];
     const fam = family(r);
     if (!p) out.push(`Reviewer ${r} is not configured: untick it.`);
-    else if (!fam) out.push(`Reviewer ${r} has no family: set it in the profile.`);
+    else if (!fam) out.push(`Reviewer ${r} has no family: open it in Models and press Save.`);
     else if (fam === family(local)) out.push(`Reviewer ${r} is of the candidates' family ${p.family}: choose another family.`);
     else if (seen.has(fam)) out.push(`Reviewers ${seen.get(fam)} and ${r} are of the same family ${p.family}: keep one.`);
     else seen.set(fam, r);

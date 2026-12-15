@@ -302,23 +302,35 @@ belongs to the service address (scheme, host and port) and is sent only there. T
 screen offers ready services: Anthropic, Z.ai, DeepSeek, Moonshot, OpenAI, Google Gemini,
 OpenRouter and OpenCode Go.
 
+To add such a model in the app, open Settings → Models → `Add API model`, choose the service,
+paste the key and press `Show models`, then pick a model from the list. The app fills in the
+profile name, the family and the context window; they can be changed under `Advanced`. For the
+next model of the same service the list opens at once.
+
+A local model needs only the server address: `Add local model`, the address, `Show models`,
+the model. The name, the family and the context window come from the server's answer. Raise
+`Parallel jobs` under `Advanced` if the server handles several requests at once: without it
+the swarm runs candidates one by one. For Claude, `Add Claude model` asks only which model to
+use. The first local model and the first Claude model become the defaults.
+
+The family is the base name of the model line (`glm`, `kimi`, `qwen`), without the variant. The
+swarm compares these names to keep a model from checking the code of its own family.
+
 An OpenCode Go subscription gives models of several families with one key. Create the key in
-the OpenCode console (Account → Personal API keys), choose `OpenCode Go` as the service in the
-app's settings and paste it there. `Ask the service` and `Check` test the key and the
-subscription without calling a model. The profile looks like this:
+the OpenCode console (Account → Personal API keys) and choose `OpenCode Go` as the service.
+`Show models` and `Check` test the key and the subscription without calling a model. The
+profile looks like this:
 
 ```yaml
 profiles:
-  go-kimi:
+  kimi-k3:
     kind: api
     base_url: https://opencode.ai/inference/go/anthropic
     model: kimi-k3
     family: kimi
+    context_window: 1048576
 ```
 
-- Write the base family name (`glm`, `kimi`, `qwen`), not the variant from the service's list
-  (`qwen-max`). The swarm compares these names to keep a model from checking the code of its
-  own family.
 - Model requests to `opencode.ai` carry a random session number and the name `openfibe/<version>`:
   the service requires both. No other service gets them.
 - The code the model reads goes to OpenCode and to the provider of the chosen model. The service
@@ -728,6 +740,10 @@ sandbox:
   runtime: docker        # docker | podman, default docker
   image: golang:1.27     # must already be pulled; fibe never pulls
 ```
+
+The desktop app fills this section in when you turn the sandbox on in Settings → Swarm runs: it
+takes the installed runtime and a downloaded image for the project's language, or shows the
+command that downloads one.
 
 Run `fibe doctor --sandbox` first: it checks the image and runs the gate in the container.
 The gate runs in a temporary working copy of `HEAD` (created under `.fibe/wt/` and removed

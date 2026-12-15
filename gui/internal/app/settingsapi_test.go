@@ -225,7 +225,7 @@ func TestSettingsCheck(t *testing.T) {
 	api, global, repo := setEnv(t)
 	ctx := context.Background()
 	models, err := api.ServerModels(ctx, srv.URL)
-	if err != nil || strings.Join(models, ",") != "m,x" {
+	if err != nil || len(models) != 2 || models[0].ID != "m" || models[1].ID != "x" {
 		t.Fatalf("модели сервера: %v %v", models, err)
 	}
 	cfg := strings.ReplaceAll(read(t, config.GlobalPath(global)), "http://127.0.0.1:1", srv.URL)

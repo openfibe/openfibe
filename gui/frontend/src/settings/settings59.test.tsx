@@ -73,25 +73,6 @@ test("removing one of several commands keeps the rest", async () => {
   expect(saveApp).toHaveBeenCalledWith("", [set(["allowed_commands"], ["b"])]);
 });
 
-test("the swarm sandbox: switch, runtime, image and probes", async () => {
-  const saveApp = vi.fn().mockResolvedValue(undefined);
-  const save = vi.fn().mockResolvedValue(undefined);
-  const s = settings({ app: { SwarmSandbox: true }, global: { Values: { keep_probes: true, sandbox: { runtime: "podman" } } } });
-  show({ Load: vi.fn().mockResolvedValue(s), SaveApp: saveApp, Save: save });
-  const swarm = await screen.findByRole("region", { name: "Swarm runs" });
-  expect(within(swarm).getByText("Set an image: without it swarm runs from chats cannot start.")).toBeTruthy();
-  expect((within(swarm).getByLabelText("Container runtime") as HTMLSelectElement).value).toBe("podman");
-  await userEvent.selectOptions(within(swarm).getByLabelText("Container runtime"), "docker");
-  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["sandbox", "runtime"], "docker")]);
-  await userEvent.type(within(swarm).getByLabelText("Image"), "golang:1.27");
-  await userEvent.click(within(swarm).getByRole("button", { name: "Save image" }));
-  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["sandbox", "image"], "golang:1.27")]);
-  await userEvent.click(within(swarm).getByLabelText("Run chat swarm runs in a sandbox"));
-  expect(saveApp).toHaveBeenLastCalledWith("", [del(["swarm_sandbox"])]);
-  await userEvent.click(within(swarm).getByLabelText("Keep passing probes as a second commit"));
-  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["keep_probes"], false)]);
-});
-
 // Ревью этапа 5: незаданный keep_probes fibe считает включённым (ShouldKeepProbes).
 test("probes are kept unless the config says otherwise", async () => {
   const save = vi.fn().mockResolvedValue(undefined);
@@ -113,28 +94,13 @@ test("probes switched off in the config are shown off", async () => {
   expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [set(["keep_probes"], true)]);
 });
 
-test("turning the sandbox on and clearing the image", async () => {
-  const saveApp = vi.fn().mockResolvedValue(undefined);
-  const save = vi.fn().mockResolvedValue(undefined);
-  show({ Load: vi.fn().mockResolvedValue(settings({ global: { Values: { sandbox: { image: "img" } } } })), SaveApp: saveApp, Save: save });
-  const swarm = await screen.findByRole("region", { name: "Swarm runs" });
-  expect(within(swarm).queryByText(/Set an image/)).toBeNull();
-  expect((within(swarm).getByLabelText("Container runtime") as HTMLSelectElement).value).toBe("docker");
-  expect((within(swarm).getByRole("button", { name: "Save image" }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.click(within(swarm).getByLabelText("Run chat swarm runs in a sandbox"));
-  expect(saveApp).toHaveBeenLastCalledWith("", [set(["swarm_sandbox"], true)]);
-  await userEvent.clear(within(swarm).getByLabelText("Image"));
-  await userEvent.click(within(swarm).getByRole("button", { name: "Save image" }));
-  expect(save).toHaveBeenLastCalledWith("/r", false, "gv", [del(["sandbox", "image"])]);
-});
-
 // Сценарий «Команда гейта проекта»: пишется в .fibe/profiles.yaml проекта.
 test("the project gate goes to the project file", async () => {
   const save = vi.fn().mockResolvedValue(undefined);
   const s = settings({ repo: { File: { Path: R, Data: null, Version: "rv" }, Values: { gate_timeout_min: 10 } }, effective: { gate_cmd: "make check" }, source: { gate_cmd: G } });
   show({ Load: vi.fn().mockResolvedValue(s), Save: save });
   const proj = await screen.findByRole("region", { name: "Project" });
-  expect(within(proj).getByText(`Written to ${R}; fibe run in the terminal uses it too.`)).toBeTruthy();
+  expect(within(proj).getByText(`Written to ${R}; fibe run in the terminal uses it too. An empty field uses the value shown in it.`)).toBeTruthy();
   const cmd = within(proj).getByLabelText("Gate command") as HTMLInputElement;
   expect(cmd.placeholder).toBe("make check");
   const saveBtn = within(proj).getByRole("button", { name: "Save project gate" }) as HTMLButtonElement;
