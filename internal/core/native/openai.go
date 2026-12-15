@@ -3,6 +3,7 @@ package native
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/openfibe/openfibe/internal/core/config"
 )
 
 // Формат openai (Chat Completions) для диалога (chat-any-model, design §3):
@@ -448,7 +451,8 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 
 // ListModels — модели сервиса по ключу (design §3): GET <base>/v1/models у
 // anthropic, <base>/models у openai. Платного вызова нет; ключ в текст ошибки не идёт.
-func ListModels(ctx context.Context, client *http.Client, baseURL, format, key string) (_ []string, err error) {
+// У OpenCode Go список берётся полный (opencode-go, design §6).
+func ListModels(ctx context.Context, client *http.Client, baseURL, format, key string) (_ []ServiceModel, err error) {
 	defer func() { err = hideKey(err, key) }()
 	if client == nil {
 		client = http.DefaultClient
@@ -460,6 +464,10 @@ func ListModels(ctx context.Context, client *http.Client, baseURL, format, key s
 	endpoint := base + "/v1/models"
 	if format == formatOpenAI {
 		endpoint = base + "/models"
+	}
+	goPlan := isOpenCodeGo(base)
+	if goPlan {
+		endpoint = openCodeGoURL + "v1/models"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -479,18 +487,62 @@ func ListModels(ctx context.Context, client *http.Client, baseURL, format, key s
 		return nil, fmt.Errorf("list models: the service %s returned %v", base, statusError(resp.StatusCode, data, key))
 	}
 	var body struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return nil, fmt.Errorf("list models: parse the answer of %s: %w", base, err)
 	}
-	var out []string
-	for _, m := range body.Data {
-		if id := strings.TrimSpace(m.ID); id != "" {
-			out = append(out, id)
+	var out []ServiceModel
+	for _, raw := range body.Data {
+		// Поле чужого типа не должно отнять весь список: остальные поля разбираются.
+		var m listedModel
+		_ = json.Unmarshal(raw, &m)
+		id := strings.TrimSpace(m.ID)
+		// Вид модели значит «ведёт диалог» только у OpenCode: у Anthropic там всегда model.
+		if id == "" || (goPlan && m.Type != "" && m.Type != "chat") {
+			continue
 		}
+		out = append(out, ServiceModel{ID: id, Name: cmp.Or(m.DisplayName, m.Name, id), Family: config.FamilyOf(id), ContextWindow: m.window()})
 	}
 	return out, nil
+}
+
+// ServiceModel — модель из списка сервиса.
+type ServiceModel struct {
+	ID            string
+	Name          string // название для людей; без него — ID
+	Family        string // config.FamilyOf
+	ContextWindow int    // 0 — сервис не сообщил
+}
+
+// listedModel — запись списка моделей; окно у каждого сервиса в своём поле.
+type listedModel struct {
+	ID             string `json:"id"`
+	Type           string `json:"type"`
+	DisplayName    string `json:"display_name"`
+	Name           string `json:"name"`
+	ContextLength  int    `json:"context_length"`   // OpenRouter
+	MaxInputTokens int    `json:"max_input_tokens"` // Anthropic
+	ContextWindow  int    `json:"context_window"`
+	MaxModelLen    int    `json:"max_model_len"` // vLLM
+	Limit          struct {
+		Context int `json:"context"`
+		Input   int `json:"input"`
+	} `json:"limit"` // OpenCode
+	Meta struct {
+		NCtx int `json:"n_ctx"`
+	} `json:"meta"` // llama.cpp
+}
+
+func (m listedModel) window() int {
+	limit := m.Limit.Context
+	if m.Limit.Input > 0 && (limit <= 0 || m.Limit.Input < limit) {
+		limit = m.Limit.Input
+	}
+	for _, n := range []int{limit, m.ContextLength, m.MaxInputTokens, m.ContextWindow, m.MaxModelLen, m.Meta.NCtx} {
+		if n > 0 {
+			return n
+		}
+	}
+	return 0
 }

@@ -16,6 +16,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as native$0 from "../../../internal/core/native/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as skills$0 from "../../../internal/core/skills/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -90,6 +93,21 @@ export function Load(repo: string): $CancellablePromise<$models.Settings> {
 }
 
 /**
+ * ModelFamily — семейство модели, которую пользователь вписал сам.
+ */
+export function ModelFamily(model: string): $CancellablePromise<string> {
+    return $Call.ByID(3665326167, model);
+}
+
+/**
+ * SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно
+ * от Load: программа контейнеров может отвечать долго.
+ */
+export function SandboxOptions(repo: string): $CancellablePromise<$models.SandboxOptions> {
+    return $Call.ByID(3088403501, repo);
+}
+
+/**
  * Save правит слой конфига (repoLayer — .fibe/profiles.yaml проекта), если его
  * версия — base. Устаревшая версия — ошибка config.ErrChanged.
  */
@@ -105,9 +123,10 @@ export function SaveApp(base: string, edits: config$0.Edit[] | null): $Cancellab
 }
 
 /**
- * ServerModels — модели, которые называет локальный сервер по адресу baseURL.
+ * ServerModels — модели, которые называет локальный сервер по адресу baseURL, с
+ * семейством и окном. Ключ локальному серверу не отправляется.
  */
-export function ServerModels(baseURL: string): $CancellablePromise<string[] | null> {
+export function ServerModels(baseURL: string): $CancellablePromise<native$0.ServiceModel[] | null> {
     return $Call.ByID(4101210587, baseURL);
 }
 
@@ -115,7 +134,7 @@ export function ServerModels(baseURL: string): $CancellablePromise<string[] | nu
  * ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова;
  * у OpenCode Go сначала проверяется ключ: список там открыт всем (opencode-go, design §5).
  */
-export function ServiceModels(baseURL: string, format: string): $CancellablePromise<string[] | null> {
+export function ServiceModels(baseURL: string, format: string): $CancellablePromise<native$0.ServiceModel[] | null> {
     return $Call.ByID(1303639287, baseURL, format);
 }
 

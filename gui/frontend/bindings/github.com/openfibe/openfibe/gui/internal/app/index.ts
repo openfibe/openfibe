@@ -24,5 +24,6 @@ export type {
     JournalSummary,
     PathResult,
     Project,
+    SandboxOptions,
     Settings
 } from "./models.js";
