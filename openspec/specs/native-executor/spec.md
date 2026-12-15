@@ -319,11 +319,11 @@ TBD - created by archiving change add-native-tools. Update Purpose after archive
 - **THEN** `Run` MUST вернуть ошибку, и сервер MUST NOT получить ни одного запроса
 
 ### Requirement: Выбор исполнителя по профилю
-Ядро по умолчанию SHALL передавать запрос `NativeExecutor`, если `Profile.Executor` равен `native` или профиль — `kind: api`, и `CLIExecutor` — если у профиля другого вида поле пусто или равно `cli`. Неподключённый (nil) выбранный исполнитель SHALL давать ошибку, а не панику.
+Ядро по умолчанию SHALL передавать запрос `NativeExecutor`, если исполнитель профиля — `native` (явно или по умолчанию) или профиль — `kind: api`, и `CLIExecutor` — в остальных случаях. Неподключённый (nil) выбранный исполнитель SHALL давать ошибку, а не панику.
 
 #### Scenario: Маршрутизация
-- **WHEN** `Dispatch` получает запрос с `Profile.Executor: native`, затем запрос с пустым `Profile.Executor`
-- **THEN** первый MUST уйти в исполнитель `Native`, второй — в `CLI`
+- **WHEN** `Dispatch` получает запрос профиля `local_stand` с пустым `Profile.Executor`, затем с `executor: cli`, затем профиля `claude_sub` с пустым полем
+- **THEN** первый MUST уйти в исполнитель `Native`, второй и третий — в `CLI`
 
 #### Scenario: Исполнитель не подключён
 - **WHEN** `Dispatch` без `Native` получает запрос с `Profile.Executor: native`

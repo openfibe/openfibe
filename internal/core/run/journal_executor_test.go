@@ -53,7 +53,7 @@ func jeRunWithExecutor(t *testing.T, executorField string) (*RunReport, *recJour
 }
 
 func TestCandidateExecutorInReport(t *testing.T) {
-	for _, tc := range []struct{ field, want string }{{"", "cli"}, {"native", "native"}} {
+	for _, tc := range []struct{ field, want string }{{"", "native"}, {"cli", "cli"}, {"native", "native"}} {
 		rep, rj := jeRunWithExecutor(t, tc.field)
 		m := readReportMap(t, rep.RunDir)
 		cands, _ := m["candidates"].([]any)

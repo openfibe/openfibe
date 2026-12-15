@@ -76,6 +76,7 @@ test("the only model of the server is chosen at once; Advanced is written when c
   await userEvent.type(form.getByLabelText("Context window"), "0");
   expect(form.getByText("Context window must be a positive whole number.")).toBeTruthy();
   await userEvent.type(form.getByLabelText("Context window"), "{Backspace}64000");
+  expect((form.getByLabelText("Executor") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("Default (Native loop)");
   await userEvent.selectOptions(form.getByLabelText("Executor"), "native");
   await userEvent.click(form.getByRole("button", { name: "Save" }));
   expect(save.mock.calls[0]?.[3][0].Value).toEqual({ kind: "local_stand", lane: "free", base_url: "http://lab:1", model: "zai/glm-5", family: "glm", context_window: 64000, optimal_jobs: 2, executor: "native" });
@@ -304,4 +305,10 @@ test("editing: a window changed by hand does not keep the family of another mode
   await userEvent.click(form.getByRole("button", { name: "Save" }));
   const edits = save.mock.calls[0]?.[3] as { Key: string[]; Value: unknown }[];
   expect(Object.fromEntries(edits.map((e) => [e.Key[2], e.Value]))).toEqual({ base_url: "http://s:80045", model: "kimi-k3", family: "kimi", context_window: 64000 });
+});
+
+test("a local profile with its own program keeps Claude Code as the default executor", async () => {
+  show({}, settings({ effective: { profiles: { ...profiles, tool: { name: "tool", kind: "local_stand", family: "qwen", lane: "free", base_url: "http://lab:1", program: "/opt/agent", model: "qwen3" } } }, source: { "profiles.tool": "/h/.config/fibe/profiles.yaml" } }));
+  const form = await edit("tool");
+  expect((form.getByLabelText("Executor") as HTMLSelectElement).options[0]?.textContent).toBe("Default (Claude Code)");
 });

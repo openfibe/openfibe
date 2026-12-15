@@ -210,9 +210,9 @@ export function LocalProfileForm({
               <label>
                 Executor{" "}
                 <select value={d.executor} onChange={put("executor")}>
-                  <option value="">Default (Claude Code)</option>
-                  <option value="cli">Claude Code</option>
+                  <option value="">{profile?.program ? "Default (Claude Code)" : "Default (Native loop)"}</option>
                   <option value="native">Native loop</option>
+                  <option value="cli">Claude Code</option>
                 </select>
               </label>
               <p className="muted">Models of one family do not check each other's code. Raise parallel jobs if the server handles several requests at once.</p>

@@ -37,6 +37,21 @@ const (
 	ExecutorNative = "native"
 )
 
+// ExecutorName — действительный исполнитель профиля: поле executor, а пустое — native
+// у локального профиля и cli у остальных. Своя программа (program) без поля — cli:
+// native её не запустил бы. Профиль api всегда идёт через native.
+func (p Profile) ExecutorName() string {
+	switch {
+	case p.Kind == KindAPI:
+		return ExecutorNative
+	case p.Executor != "":
+		return p.Executor
+	case p.Kind == KindLocalStand && p.Program == "":
+		return ExecutorNative
+	}
+	return ExecutorCLI
+}
+
 // Lane разделяет бесплатную локальную и платную/подписочную полосы.
 type Lane string
 

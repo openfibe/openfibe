@@ -61,6 +61,7 @@ keep_probes: true
 profiles:
   basalt:
     kind: local_stand
+    executor: cli             # native (default) | cli
     family: qwen
     lane: free
     base_url: http://127.0.0.1:8004

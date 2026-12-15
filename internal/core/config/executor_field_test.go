@@ -39,3 +39,35 @@ func TestProfileExecutorNativeNotLocal(t *testing.T) {
 		t.Fatalf("ожидалась ошибка с именем профиля, получено %v", err)
 	}
 }
+
+// Спека stand-profiles «Поле профиля `executor`»: пустое поле — native у локального
+// профиля и cli у остальных; само поле загрузка не заполняет.
+func TestProfileExecutorDefault(t *testing.T) {
+	for _, tc := range []struct{ kind, field, want string }{
+		{"local_stand", "", ExecutorNative},
+		{"local_stand\n    program: /opt/agent", "", ExecutorCLI},
+		{"cli_template", "", ExecutorCLI},
+		{"local_stand", "cli", ExecutorCLI},
+		{"local_stand", "native", ExecutorNative},
+		{"claude_sub", "", ExecutorCLI},
+	} {
+		y := "profiles:\n  p:\n    kind: " + tc.kind + "\n    family: qwen\n"
+		if tc.field != "" {
+			y += "    executor: " + tc.field + "\n"
+		}
+		cfg, err := loadGlobal(t, y)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		p := cfg.Profiles["p"]
+		if p.Executor != tc.field || p.ExecutorName() != tc.want {
+			t.Errorf("%+v: поле %q, исполнитель %q", tc, p.Executor, p.ExecutorName())
+		}
+	}
+	if got := (Profile{Kind: KindAPI}).ExecutorName(); got != ExecutorNative {
+		t.Errorf("api: %q", got)
+	}
+	if got := (Profile{}).ExecutorName(); got != ExecutorCLI {
+		t.Errorf("без вида: %q", got)
+	}
+}

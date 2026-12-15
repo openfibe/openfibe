@@ -23,7 +23,7 @@ export interface CandidateResult {
     "lane": config$0.Lane;
 
     /**
-     * Executor — исполнитель кандидата: profile.Executor, при пустом — config.ExecutorCLI.
+     * Executor — действительный исполнитель кандидата (config.Profile.ExecutorName).
      */
     "executor": string;
     "gate_passed": boolean;

@@ -78,11 +78,10 @@ func TestDoctorNativeWithoutClaudeNeedsFlag(t *testing.T) {
 
 func TestDoctorCheapCLIExecutorStillNeedsClaude(t *testing.T) {
 	dcPath(t, "git", "go")
-	noLocal := testConfig()
+	noLocal := dcConfig(config.ExecutorCLI) // берётся первый бесплатный профиль
 	noLocal.DefaultLocal = ""
 	cases := map[string]*config.Config{
 		"cli явно":          dcConfig(config.ExecutorCLI),
-		"cli по умолчанию":  dcConfig(""),
 		"нет default_local": noLocal,
 		"нет конфигурации":  nil,
 		"профиль не найден": {DefaultLocal: "нет-такого", Profiles: map[string]config.Profile{}},
@@ -135,5 +134,13 @@ func TestDoctorCheapKeepsGitAndGoRequired(t *testing.T) {
 	}
 	if rep.OK {
 		t.Fatal("отчёт без git и go не может быть успешным")
+	}
+}
+
+// Сценарий «Режим cheap без claude и без поля executor».
+func TestDoctorCheapDefaultExecutorNeedsNoClaude(t *testing.T) {
+	dcPath(t, "git", "go")
+	if c := dcClaude(t, dcDoctor(dcConfig(""), true)); !c.OK || !strings.Contains(c.Details, "not needed") {
+		t.Fatalf("исполнитель по умолчанию: %+v", c)
 	}
 }

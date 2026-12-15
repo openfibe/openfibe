@@ -72,15 +72,6 @@ func LensInstruction(l Lens) string {
 	}
 }
 
-// candidateExecutor возвращает исполнителя кандидата: Executor профиля,
-// при пустом — CLI (add-journal-executor, design §1).
-func candidateExecutor(profile config.Profile) string {
-	if profile.Executor == "" {
-		return config.ExecutorCLI
-	}
-	return profile.Executor
-}
-
 // ValidateCrossFamily проверяет универсальный инвариант: проверяющая роль
 // не может принадлежать тому же модельному семейству, что автор кода.
 func ValidateCrossFamily(authorFamily, checkerFamily, checkerRole string) error {
@@ -108,7 +99,7 @@ type CandidateResult struct {
 	Model       string      `json:"model"`
 	Family      string      `json:"family"`
 	Lane        config.Lane `json:"lane"`
-	// Executor — исполнитель кандидата: profile.Executor, при пустом — config.ExecutorCLI.
+	// Executor — действительный исполнитель кандидата (config.Profile.ExecutorName).
 	Executor   string        `json:"executor"`
 	GatePassed bool          `json:"gate_passed"`
 	DQ         gate.DQReason `json:"dq,omitempty"`
@@ -299,7 +290,7 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				// Следующий начинает после итога этого кандидата, а не раньше.
 				defer opts.turn.leave()
 				// Команды cli системе не видны: он держит очередь всю работу.
-				if candidateExecutor(s.profile) == config.ExecutorCLI {
+				if s.profile.ExecutorName() == config.ExecutorCLI {
 					if err := opts.turn.take(ctx, nil); err != nil {
 						fail(err)
 						return
@@ -438,7 +429,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 				Model:       profile.Model,
 				Family:      profile.Family,
 				Lane:        profile.Lane,
-				Executor:    candidateExecutor(profile),
+				Executor:    profile.ExecutorName(),
 				DQ:          gate.DQSandboxTainted,
 				GateOutput:  err.Error(),
 			}, nil
@@ -453,7 +444,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Model:         profile.Model,
 		Family:        profile.Family,
 		Lane:          profile.Lane,
-		Executor:      candidateExecutor(profile),
+		Executor:      profile.ExecutorName(),
 		TimedOut:      execRes.TimedOut,
 		ExitCode:      execRes.ExitCode,
 		Duration:      execRes.Duration,

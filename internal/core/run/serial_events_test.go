@@ -15,12 +15,13 @@ func seRun(t *testing.T, id string, serial bool, native bool) []Event {
 	rec := &eventRecorder{}
 	spec := uxSpec(initDemoRepo(t), id)
 	spec.Config.Toolchain = &config.ToolchainConfig{Name: "go", Serial: serial}
-	if native {
-		for name, p := range spec.Config.Profiles {
-			if p.Lane != config.LanePaid {
+	for name, p := range spec.Config.Profiles {
+		if p.Lane != config.LanePaid {
+			p.Executor = config.ExecutorCLI
+			if native {
 				p.Executor = config.ExecutorNative
-				spec.Config.Profiles[name] = p
 			}
+			spec.Config.Profiles[name] = p
 		}
 	}
 	spec.OnEvent = rec.handle

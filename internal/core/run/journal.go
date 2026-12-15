@@ -143,11 +143,3 @@ func (e *Engine) recordJournal(ctx context.Context, rep *RunReport, repoRoot str
 		rep.JournalError = uErr.Error()
 	}
 }
-
-// localExecutorOf — исполнитель локального профиля: Executor профиля, при пустом — cli.
-func localExecutorOf(p config.Profile) string {
-	if p.Executor == "" {
-		return config.ExecutorCLI
-	}
-	return p.Executor
-}

@@ -510,7 +510,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		SetupSec:        setupDur.Seconds(),
 		BaseCheckOutput: baseCheckOutput(spec, baseRes, pErr),
 		Stand:           probeRes,
-		LocalExecutor:   localExecutorOf(localProf),
+		LocalExecutor:   localProf.ExecutorName(),
 		Skills:          spec.appliedSkills,
 		SkillWarnings:   spec.skillWarnings,
 		RunDir:          filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID),
@@ -1058,8 +1058,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	}
 
 	cfg := opts.Config
-	// claude нужен, только пока локальный профиль не на встроенном исполнителе;
-	// пустой Executor — это cli.
+	// claude нужен, только пока локальный профиль не на встроенном исполнителе.
 	// Локальный профиль — режима, который проверяется: cheap с --cheap,
 	// иначе balanced (spec run-modes «Диагностика cheap»).
 	slider := SliderBalanced
@@ -1070,7 +1069,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	if m, err := cfg.Mode(string(slider)); err == nil && cfg != nil {
 		localName = m.Local
 	}
-	native := cfg != nil && cfg.Profiles[localName].Executor == config.ExecutorNative
+	native := cfg != nil && cfg.Profiles[localName].ExecutorName() == config.ExecutorNative
 	// Набор инструментов проекта (swarm-any-language): программа набора вместо
 	// обязательного go; без каталога репозитория (или вне git) — прежняя проверка go.
 	// Несколько подпроектов (swarm-subprojects) — набор есть у каждого:

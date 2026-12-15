@@ -21,23 +21,25 @@ func TestDispatchByProfile(t *testing.T) {
 	cli, nat := &namedExec{name: "cli"}, &namedExec{name: "native"}
 	d := Dispatch{CLI: cli, Native: nat}
 	cases := []struct {
+		kind     config.Kind
 		executor string
 		want     string
 	}{
-		{"native", "native"},
-		{"", "cli"},
-		{"cli", "cli"},
+		{config.KindLocalStand, "native", "native"},
+		{config.KindLocalStand, "", "native"},
+		{config.KindLocalStand, "cli", "cli"},
+		{config.KindClaudeSub, "", "cli"},
 	}
 	for _, c := range cases {
-		res, err := d.Run(context.Background(), ExecRequest{Profile: config.Profile{Executor: c.executor}})
+		res, err := d.Run(context.Background(), ExecRequest{Profile: config.Profile{Kind: c.kind, Executor: c.executor}})
 		if err != nil {
 			t.Fatalf("executor %q: %v", c.executor, err)
 		}
 		if res.ResultText != c.want {
-			t.Fatalf("executor %q ушёл в %q, ожидался %q", c.executor, res.ResultText, c.want)
+			t.Fatalf("%s, executor %q ушёл в %q, ожидался %q", c.kind, c.executor, res.ResultText, c.want)
 		}
 	}
-	if cli.calls != 2 || nat.calls != 1 {
+	if cli.calls != 2 || nat.calls != 2 {
 		t.Fatalf("вызовы: cli %d, native %d", cli.calls, nat.calls)
 	}
 }
