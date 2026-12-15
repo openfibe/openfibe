@@ -46,7 +46,7 @@ func TestSwarmSpecAboutTests(t *testing.T) {
 		if strings.Contains(desc, "a lot of code") {
 			t.Errorf("%s: рой только для больших задач", name)
 		}
-		for _, part := range []string{"a test can check", "examples of input and result", "a separate agent writes the tests", "existing tests are frozen", "do not ask to write or change tests", "do not name the commands"} {
+		for _, part := range []string{"a test can check", "examples of input and result", "a separate agent writes the tests", "existing tests are frozen", "do not ask to write or change tests, do not say where or how to write them", "do not name the commands"} {
 			if !strings.Contains(desc, part) {
 				t.Errorf("%s: нет %q", name, part)
 			}

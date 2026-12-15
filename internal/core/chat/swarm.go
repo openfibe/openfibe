@@ -50,7 +50,7 @@ var startSwarmSpec = tools.Spec{
 		"a gate and a judge pick the winner, and the result lands on a branch. Use it for a self-contained " +
 		"change of behavior that a test can check. In the task describe the behavior with examples of input and result: " +
 		"a separate agent writes the tests from it before the candidates start, and the existing tests are frozen, " +
-		"so do not ask to write or change tests and do not name the commands that check the result. The user sees the task and confirms or declines it; the turn waits for the decision. " +
+		"so do not ask to write or change tests, do not say where or how to write them and do not name the commands that check the result. The user sees the task and confirms or declines it; the turn waits for the decision. " +
 		"The run itself goes in the background and its result comes in a later message.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 		`"task":{"type":"string","description":"the task for the swarm, complete and self-contained: the swarm does not see this chat"},` +
