@@ -186,7 +186,9 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
       }
       const agent = STAGE_AGENT[s.Stage];
       if (!agent) return;
-      const prog = agent.role ? last(agent.role) : undefined;
+      // У автора тестов Index хода — номер попытки, а каждая попытка — свой шаг.
+      const attempt = s.Stage === "test_author" ? stages.slice(0, i + 1).filter((x) => x.Stage === s.Stage).length : undefined;
+      const prog = agent.role ? last(agent.role, attempt) : undefined;
       // События этой строки — до начала следующего шага: judge бывает дважды.
       const from = steps.indexOf(s);
       const own = steps.slice(from + 1, stages[i + 1] ? steps.indexOf(stages[i + 1]) : undefined);

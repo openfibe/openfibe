@@ -155,6 +155,9 @@ func TestAdvRevTwoReviewersReadWinner(t *testing.T) {
 	for _, ev := range rec.events {
 		if ev.Kind == EventReviewStart {
 			started = append(started, ev.Reviewer)
+			if want := modelOf(spec.Config.Profiles[ev.Reviewer]); ev.Model != want || !ev.Paid {
+				t.Errorf("review_start %s: модель %q, платный %v; ожидали %q", ev.Reviewer, ev.Model, ev.Paid, want)
+			}
 		}
 		if ev.Kind == EventReviewDone {
 			done[ev.Index] = ev.Review.Profile + ":" + string(ev.Review.State)
