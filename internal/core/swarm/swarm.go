@@ -159,8 +159,12 @@ type BestOfNOptions struct {
 	// Sandbox — среда исполнения кода кандидата и гейта (design add-sandbox §6);
 	// nil — машина пользователя. Repair и эскалация получают её через Base.
 	Sandbox sandbox.Env
-	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
+	// OnCandidateStart вызывается, когда кандидат реально стартует: после захвата слота
+	// семафора, а у cli при serial — и очереди команд проекта.
 	OnCandidateStart func(index int, lens Lens, profile config.Profile)
+	// OnCandidateGate — гейт кандидата роя начался или, при waiting, ждёт очереди
+	// команд проекта (serial-commands); у repair и эскалации не вызывается.
+	OnCandidateGate func(index int, lens Lens, waiting bool)
 	// OnCandidateDone вызывается после runOne без ошибки.
 	OnCandidateDone func(CandidateResult)
 	// OnProgress получает ход агента кандидата (а через Base — repair и
@@ -169,6 +173,41 @@ type BestOfNOptions struct {
 	// Toolchain — набор инструментов проекта: правило о замороженных тестах;
 	// nil — набор go (swarm-any-language).
 	Toolchain *toolchain.Toolchain
+	// turn — место кандидата в очереди команд проекта; nil — очереди нет.
+	turn *turn
+}
+
+// turn — место одного кандидата в очереди команд проекта (serial-commands): занятое
+// под гейт или, у cli, под всю работу держится до итога кандидата.
+type turn struct {
+	queue   *executor.Queue
+	release func() // не nil — занято
+}
+
+func (t *turn) take(ctx context.Context, onWait func()) error {
+	if t == nil || t.release != nil {
+		return nil
+	}
+	release, err := t.queue.Acquire(ctx, onWait)
+	if err != nil {
+		return err
+	}
+	t.release = release
+	return nil
+}
+
+// agentQueue — очередь для команд агента; кандидат, который её уже держит, ждал бы себя.
+func (t *turn) agentQueue() *executor.Queue {
+	if t == nil || t.release != nil {
+		return nil
+	}
+	return t.queue
+}
+
+func (t *turn) leave() {
+	if t != nil && t.release != nil {
+		t.release()
+	}
 }
 
 // Runner оркестрирует параллельный прогон кандидатов в изолированных рабочих копиях.
@@ -188,10 +227,13 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 	if opts.N <= 0 {
 		return nil, fmt.Errorf("number of candidates N must be > 0, got %d", opts.N)
 	}
-	// serial набора важнее optimal_jobs: одно место на всех кандидатов, включая платного.
-	serial := opts.Toolchain != nil && opts.Toolchain.Serial
+	// serial ограничивает команды проекта, а не кандидатов (serial-commands).
+	var queue *executor.Queue
+	if opts.Toolchain != nil && opts.Toolchain.Serial {
+		queue = &executor.Queue{}
+	}
 	maxJobs := opts.OptimalJobs
-	if maxJobs <= 0 || serial {
+	if maxJobs <= 0 {
 		maxJobs = 1
 	}
 
@@ -226,24 +268,40 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	var firstErr error
+	fail := func(err error) {
+		errMu.Lock()
+		defer errMu.Unlock()
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 
 	for idx, sp := range specs {
 		wg.Add(1)
 		go func(pos int, s jobSpec) {
 			defer wg.Done()
 			// Локальные слоты ограничиваем по optimal_jobs; платный кандидат идёт вне
-			// локального GPU-слота, кроме набора с serial: место держится до конца гейта.
-			if s.profile.Lane != config.LanePaid || serial {
+			// локального GPU-слота.
+			if s.profile.Lane != config.LanePaid {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				// Кандидат, дождавшийся слота уже после отмены, не стартует: следов не оставляет.
 				if ctx.Err() != nil {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = ctx.Err()
-					}
-					errMu.Unlock()
+					fail(ctx.Err())
 					return
+				}
+			}
+			opts := opts
+			if queue != nil {
+				opts.turn = &turn{queue: queue}
+				// Следующий начинает после итога этого кандидата, а не раньше.
+				defer opts.turn.leave()
+				// Команды cli системе не видны: он держит очередь всю работу.
+				if candidateExecutor(s.profile) == config.ExecutorCLI {
+					if err := opts.turn.take(ctx, nil); err != nil {
+						fail(err)
+						return
+					}
 				}
 			}
 			if opts.OnCandidateStart != nil {
@@ -256,11 +314,7 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				opts.OnCandidateDone(res)
 			}
 			if err != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = err
-				}
-				errMu.Unlock()
+				fail(err)
 				// Кандидат с прерванным гейтом стоит денег: оплаченный патч
 				// сохраняется в результаты даже при ошибке роя (итог не сообщается).
 				if res.GateInterrupted {
@@ -293,6 +347,7 @@ func (r *Runner) RunRepair(ctx context.Context, opts RepairOptions) (CandidateRe
 	if idx <= 0 {
 		idx = opts.Base.N + 10
 	}
+	opts.Base.OnCandidateGate = nil
 	return r.runOne(ctx, opts.Base, idx, "repair1", LensContract, opts.Base.LocalProfile, opts.SeedPatch, opts.Feedback)
 }
 
@@ -312,6 +367,7 @@ func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (Candida
 	if idx <= 0 {
 		idx = opts.Base.N + 20
 	}
+	opts.Base.OnCandidateGate = nil
 	return r.runOne(ctx, opts.Base, idx, "escalate", LensContract, opts.PaidProfile, "", opts.Feedback)
 }
 
@@ -363,6 +419,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		Sandbox:      opts.Sandbox,
 		OnProgress:   onProgress,
 		Toolchain:    opts.Toolchain,
+		Queue:        opts.turn.agentQueue(),
 	})
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация
@@ -454,7 +511,17 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		return cand, nil
 	}
 
-	gRes, err := gate.RunIn(ctx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
+	onGate := func(waiting bool) {
+		if opts.OnCandidateGate != nil {
+			opts.OnCandidateGate(index, lens, waiting)
+		}
+	}
+	var gRes gate.Result
+	err = opts.turn.take(ctx, func() { onGate(true) })
+	if err == nil {
+		onGate(false)
+		gRes, err = gate.RunIn(ctx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
+	}
 	if err != nil {
 		// Заражение копии гейтом — так же дисквалификация кандидата, а не ошибка роя
 		// (design add-sandbox §13): git в этой копии на машине не запускается.

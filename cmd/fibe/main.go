@@ -80,6 +80,12 @@ func formatEvent(ev run.Event) string {
 		return fmt.Sprintf("[%s] step: %s", ts, ev.Stage)
 	case run.EventCandidateStart:
 		return fmt.Sprintf("[%s] c%d [%s] start", ts, ev.Index, ev.Lens)
+	case run.EventCandidateGate:
+		state := "started"
+		if ev.Waiting {
+			state = "waiting"
+		}
+		return fmt.Sprintf("[%s] c%d [%s] check: %s", ts, ev.Index, ev.Lens, state)
 	case run.EventCandidateDone:
 		if ev.Candidate == nil {
 			return fmt.Sprintf("[%s] c%d [%s] result: no data", ts, ev.Index, ev.Lens)

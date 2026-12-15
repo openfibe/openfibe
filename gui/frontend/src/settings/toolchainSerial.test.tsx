@@ -33,7 +33,7 @@ test("the serial flag is written with the toolchain and shown for a saved one", 
   await userEvent.selectOptions(within(sec).getByLabelText("Toolchain"), "custom");
   await userEvent.type(within(sec).getByLabelText("Check command"), "make check");
   await userEvent.type(within(sec).getByLabelText("Test file patterns"), "src/test/**");
-  const box = within(sec).getByRole("checkbox", { name: "Candidates run one at a time" }) as HTMLInputElement;
+  const box = within(sec).getByRole("checkbox", { name: "Project commands run one at a time" }) as HTMLInputElement;
   expect(box.checked).toBe(false);
   await userEvent.click(box);
   await userEvent.click(within(sec).getByRole("button", { name: "Save toolchain" }));
@@ -43,7 +43,7 @@ test("the serial flag is written with the toolchain and shown for a saved one", 
 test("a saved serial toolchain shows the flag checked; without it the key has no serial", async () => {
   show(settings({ repo: { File: { Path: R, Data: null, Version: "rv" }, Values: { toolchain: { name: "go", serial: true } } } }));
   const sec = await screen.findByRole("region", { name: "Toolchain" });
-  expect((within(sec).getByRole("checkbox", { name: "Candidates run one at a time" }) as HTMLInputElement).checked).toBe(true);
+  expect((within(sec).getByRole("checkbox", { name: "Project commands run one at a time" }) as HTMLInputElement).checked).toBe(true);
   expect(toolchainOf({ name: "go", check: "", setup: "", test_hint: "", tests: "", deps: "", commands: "", env: "", serial: "" })).toEqual({ name: "go" });
 });
 

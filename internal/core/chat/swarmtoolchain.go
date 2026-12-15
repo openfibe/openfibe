@@ -155,7 +155,7 @@ var startSwarmToolchainSpec = tools.Spec{
 		"because the app runs it on the last commit before anything else and the swarm does not start if it fails. " +
 		"tests are glob patterns of the test files (* inside a path segment, ** for any depth, paths from the repository root); " +
 		"they must cover every test file of the project, because a file outside the patterns is not protected from the candidates. " +
-		"Set serial to true when the check takes a shared resource such as Docker, so that the candidates run one at a time. " +
+		"Set serial to true when the check takes a shared resource such as Docker, so that the project commands (the check and commands) run one at a time; the candidates still write code at the same time. " +
 		"commands lists the commands a candidate may run to check its work (for example the check command itself and the formatter). " +
 		"env lists KEY=value pairs for those commands: use it for the offline mode of the package manager. " +
 		"check does not get env: a variable the tests need goes into the check command itself, as KEY=value before it. " +
@@ -173,7 +173,7 @@ var startSwarmToolchainSpec = tools.Spec{
 		`"commands":{"type":"array","items":{"type":"string"},"description":"optional: commands a candidate may run to check its work"},` +
 		`"env":{"type":"array","items":{"type":"string"},"description":"optional: KEY=value for those commands, such as the offline mode of the package manager"},` +
 		`"test_hint":{"type":"string","description":"optional: one sentence on how tests are written in this project"},` +
-		`"serial":{"type":"boolean","description":"optional: candidates run one at a time, the check takes a shared resource such as Docker"},` +
+		`"serial":{"type":"boolean","description":"optional: project commands run one at a time, because the check takes a shared resource such as Docker"},` +
 		`"gate_timeout_min":{"type":"integer","description":"optional: minutes allowed for setup and the check"}},` +
 		`"required":["check","tests"]}},"required":["task","toolchain"]}`),
 }

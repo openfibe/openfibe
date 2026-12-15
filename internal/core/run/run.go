@@ -661,6 +661,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		Sandbox:          spec.Sandbox,
 		Toolchain:        tc,
 		OnCandidateStart: em.candStart,
+		OnCandidateGate:  em.candGate,
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 		OnProgress:       em.progress(RoleCandidate),
 	}

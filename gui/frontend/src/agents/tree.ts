@@ -15,6 +15,7 @@ export interface AgentRow {
   model: string; // "" — неизвестна
   paid: boolean;
   action: string; // текущее действие; "" — нет
+  queue?: string; // кандидат ждёт очереди команд проекта или проверяется; "" — нет
   context: ContextInfo;
   condensations: number | null;
   tokens: { input: number; output: number } | null;
@@ -98,6 +99,7 @@ const REVIEW_STATE: Record<string, RowState> = { done: "done", skipped: "stopped
 function action(p: run.Event | undefined): string {
   const pr = p?.Progress;
   if (!pr?.Tool) return "";
+  if (pr.Waiting) return `waiting for its turn: ${pr.Target || pr.Tool}`;
   return pr.Target ? `${pr.Tool} ${pr.Target}` : pr.Tool;
 }
 
@@ -140,6 +142,9 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
           const done = steps.find((x) => x.Kind === "candidate_done" && x.Index === c.Index);
           const res = done?.Candidate;
           const prog = last("candidate", c.Index);
+          // Гейт идёт после работы агента, поэтому его событие новее хода.
+          const check = steps.filter((x) => x.Kind === "candidate_gate" && x.Index === c.Index).at(-1);
+          const queue = res ? "" : check ? (check.Waiting ? "waiting to run the check" : "running the check") : prog?.Progress?.Waiting ? action(prog) : "";
           rows.push({
             key: `run:${r.ID}:candidate:${c.Index}`,
             label: `Candidate ${c.Index}`,
@@ -148,7 +153,8 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             state: res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",
             model: res?.model || c.Model,
             paid: res?.lane ? res.lane === "paid" : c.Paid,
-            action: res ? "" : action(prog),
+            action: res ? "" : queue || action(prog),
+            queue,
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
             tokens: res ? { input: res.input_tokens, output: res.output_tokens } : progressTokens(prog),

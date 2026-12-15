@@ -15,7 +15,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
-// Change swarm-unknown-toolchain 1.2, спека swarm-execution «Кандидаты по одному».
+// Change swarm-unknown-toolchain 1.2 и serial-commands 1.2, спека project-toolchain
+// «Команды проекта по одной». Профиль без executor — cli: очередь держит кандидат целиком.
 
 // serialRun гонит рой и возвращает журнал событий: «start» — кандидат начался,
 // «gate» — его гейт выполнился.

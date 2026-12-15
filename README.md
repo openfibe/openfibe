@@ -511,12 +511,14 @@ Every field except `name` is optional for a built-in toolchain and replaces its 
 `custom` describes any other language and needs `check` and `tests`. `test_hint` is the line
 the test author and the candidates read about the test framework.
 
-**Candidates one at a time.** When the check of a project uses a shared resource (Docker
-containers on fixed ports, a single database), parallel candidates break each other's runs.
-Set `serial: true`, and the swarm runs one candidate at a time, with its gate, whatever
-`optimal_jobs` says; the paid candidate of `--quality` waits for the local ones too. The
-field works with `custom` and with the built-in toolchains and costs time, so set it only
-where it is needed:
+**Project commands one at a time.** When the check of a project uses a shared resource
+(Docker containers on fixed ports, a single database), parallel checks break each other.
+Set `serial: true`, and the swarm runs one project command at a time: the gates of the
+candidates and the toolchain commands they start themselves wait in one queue. The
+candidates still write code at the same time, as `optimal_jobs` allows. A candidate of the
+`cli` executor (the paid one of `--quality` too) holds the queue for its whole work, because
+OpenFibe does not see its commands. The field works with `custom` and with the built-in
+toolchains and costs time, so set it only where it is needed:
 
 ```yaml
 toolchain:

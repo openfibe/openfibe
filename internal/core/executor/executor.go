@@ -59,12 +59,16 @@ type ExecRequest struct {
 	// Toolchain — набор инструментов проекта: команды и окружение terminal
 	// встроенного исполнителя (swarm-any-language); nil — набор go.
 	Toolchain *toolchain.Toolchain
+	// Queue — очередь команд проекта (serial-commands): NativeExecutor ждёт её
+	// перед командой набора в terminal; nil — очереди нет.
+	Queue *Queue
 }
 
 // AgentProgress — шаг агента: начало инструмента или, при пустом Tool, ответ модели.
 type AgentProgress struct {
 	Tool          string
 	Target        string // путь, шаблон или команда
+	Waiting       bool   // команда ждёт очереди команд проекта
 	ContextUsed   int    // вход последнего ответа вместе с кэшем и его выход
 	Window        int
 	InputTokens   int // за весь запуск

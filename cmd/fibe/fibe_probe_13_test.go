@@ -18,6 +18,8 @@ func TestProbe13EventAndHintMessages(t *testing.T) {
 	}{
 		{run.Event{Time: ts, Kind: run.EventStageStart, Stage: "judge"}, "[21:05:07] step: judge"},
 		{run.Event{Time: ts, Kind: run.EventCandidateStart, Index: 3, Lens: swarm.LensContract}, "[21:05:07] c3 [contract] start"},
+		{run.Event{Time: ts, Kind: run.EventCandidateGate, Index: 2, Lens: swarm.LensContract, Waiting: true}, "[21:05:07] c2 [contract] check: waiting"},
+		{run.Event{Time: ts, Kind: run.EventCandidateGate, Index: 2, Lens: swarm.LensContract}, "[21:05:07] c2 [contract] check: started"},
 		{run.Event{Time: ts, Kind: run.EventCandidateDone, Index: 1, Lens: swarm.LensContract}, "[21:05:07] c1 [contract] result: no data"},
 		{run.Event{Time: ts, Kind: run.EventTaskDone, Status: run.StatusJudgeUnavailable, Reason: "  a\nb  "}, "[21:05:07] task finished: JUDGE_UNAVAILABLE: a b"},
 	}

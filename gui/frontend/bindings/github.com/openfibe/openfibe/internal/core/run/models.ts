@@ -82,6 +82,11 @@ export interface Event {
     "Candidate": swarm$0.CandidateResult | null;
 
     /**
+     * для candidate_gate: гейт ещё ждёт очереди
+     */
+    "Waiting": boolean;
+
+    /**
      * для task_done
      */
     "Status": Status;
@@ -138,6 +143,12 @@ export enum EventKind {
 
     EventStageStart = "stage_start",
     EventCandidateStart = "candidate_start",
+
+    /**
+     * EventCandidateGate — гейт кандидата роя начался или, при Waiting, ждёт очереди
+     * команд проекта (serial-commands).
+     */
+    EventCandidateGate = "candidate_gate",
     EventCandidateDone = "candidate_done",
     EventTaskDone = "task_done",
 
