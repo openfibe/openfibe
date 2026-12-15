@@ -14,7 +14,7 @@
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate warn-unavailable-helpers --strict`
+- [x] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate warn-unavailable-helpers --strict`
 - [x] 3.2 Живая проверка в окне: стенд выключен — предупреждение есть; включён и нажата «Check again» — исчезло; итог записан в change
 
 ### Итог живой проверки (2026-12-15, сборка `d97b848`, настоящее окно, отдельные базы диалогов и журнала)
