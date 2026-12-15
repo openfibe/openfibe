@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
@@ -132,11 +131,8 @@ func (c *Core) Close() error {
 	return errors.Join(c.Chat.Close(), c.Store.Close())
 }
 
-// DefaultKeys — хранилище ключей API системы goos (chat-any-model, design §2):
-// связка ключей на macOS, файл api-keys.yaml с правами 0600 в каталоге конфига — на прочих.
+// DefaultKeys — хранилище ключей API системы goos; переехало в secrets.Default
+// (advisory-reviewers §4), обёртка оставлена по прежним вызовам приложения.
 func DefaultKeys(goos, globalDir string) secrets.Store {
-	if goos == "darwin" {
-		return secrets.Keychain{Program: "/usr/bin/security"}
-	}
-	return secrets.File{Path: filepath.Join(globalDir, "api-keys.yaml")}
+	return secrets.Default(goos, globalDir)
 }

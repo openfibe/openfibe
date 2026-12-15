@@ -3,38 +3,19 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/secrets"
 )
 
 // Модель по API (chat-any-model, design §4).
 
 // apiKey — ключ профиля kind api из хранилища; второй результат — почему профиль
-// не ведёт диалог. Бесплатному профилю (свой сервер) ключ не обязателен.
+// не ведёт диалог. Правило «платный без ключа — причина, бесплатный — без ключа»
+// живёт в secrets.ProfileKey (advisory-reviewers §4), им пользуются и нативный исполнитель.
 func (s *Service) apiKey(ctx context.Context, p config.Profile) (string, string) {
-	if strings.TrimSpace(p.BaseURL) == "" || strings.TrimSpace(p.Model) == "" {
-		return "", "the profile has no base_url or model"
-	}
-	origin, err := config.Origin(p.BaseURL)
-	if err != nil {
-		return "", "the profile base_url: " + err.Error()
-	}
-	if s.opts.Keys != nil {
-		key, ok, err := s.opts.Keys.Get(ctx, origin)
-		if err != nil {
-			return "", err.Error()
-		}
-		if ok {
-			return key, ""
-		}
-	}
-	if p.Lane == config.LanePaid {
-		return "", fmt.Sprintf("no API key is saved for %s; add it in Settings → Models", origin)
-	}
-	return "", ""
+	return secrets.ProfileKey(ctx, s.opts.Keys, p)
 }
 
 // stream дополняет запрос адресом, моделью, форматом и ключом профиля.
