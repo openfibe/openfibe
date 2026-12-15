@@ -379,8 +379,12 @@ the app's orchestrator (`orchestrator`). Without the section the modes are as be
 2 / 3 / 3 candidates and `fibe do` ceilings of 1 / 5 / 8 paid calls. The section works only
 in the shared config, and `fibe` refuses a mode whose candidates are paid or of the paid
 profile's family, an unknown profile, a number out of range or a parameter the mode does
-not have. `report.json` and `bench.json` record the parameters in effect, and
-`fibe bench compare` warns when they differ.
+not have. The `reviewers` list (only for `balanced` and `quality`) names one to
+three profiles that read the winning patch afterwards; paid reviewers spend the
+mode's `max_paid_calls` budget and go last. A `fibe` older than `reviewers`
+refuses a config that sets it; one that does not know `modes` at all reads it
+with the previous mode values. `report.json` and `bench.json` record the
+parameters in effect, and `fibe bench compare` warns when they differ.
 
 Skills in the Agent Skills format (`SKILL.md`) are looked up in `~/.claude/skills`,
 `<repository>/.agents/skills` and `<repository>/.claude/skills`. Candidate lenses and
