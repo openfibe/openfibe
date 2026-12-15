@@ -158,7 +158,8 @@ var startSwarmToolchainSpec = tools.Spec{
 		"Set serial to true when the check takes a shared resource such as Docker, so that the project commands (the check and commands) run one at a time; the candidates still write code at the same time. " +
 		"commands lists the commands a candidate may run to check its work. An entry allows every command that starts with its words: " +
 		"`make test` allows `make test T=AnyTest`, so write the command that runs one test without a test name, and the formatter if there is one. " +
-		"Leave the full check out: the gate runs it for every candidate, and a candidate's command has a time limit of a few minutes. " +
+		"If one test is run by the check's own command with an argument (`./mvnw -B test -Dtest=AnyTest`), list that command (`./mvnw -B test`). " +
+		"Leave a separate command of the full check out: the gate runs it for every candidate, and a candidate's command has a time limit of a few minutes. " +
 		"env lists KEY=value pairs for those commands: use it for the offline mode of the package manager. " +
 		"check does not get env: a variable the tests need goes into the check command itself, as KEY=value before it. " +
 		"commands run without a shell: list them without KEY=value, and if the check needs a variable, repeat it in env. " +

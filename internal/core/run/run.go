@@ -584,9 +584,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				break
 			}
 			report.TestAuthor.Attempts = append(report.TestAuthor.Attempts, a)
-			checkDur = max(checkDur, a.GateDuration)
 			if a.Accepted {
 				accepted = true
+				checkDur = max(checkDur, a.GateDuration)
 				frozenSHA = a.CommitSHA
 				report.FrozenSHA = frozenSHA
 				report.TestAuthor.Files = a.Files

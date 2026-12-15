@@ -1024,7 +1024,7 @@ func toolchainTerminalDescription(cmds []string) string {
 		quoted = append(quoted, "`"+c+"`")
 	}
 	return "Run one command in the working copy root with a time limit; the command runs without a shell: quotes, `$` and `*` patterns are not supported, composition (;, &&, |, >) is forbidden, commands come from an allow list; paths in arguments must stay inside the working copy, secret files are unavailable; " +
-		"the project commands are " + strings.Join(quoted, ", ") + ", the package manager works without network access, installing packages is unavailable; `rm` deletes only files you created with write_file."
+		"the project commands are " + strings.Join(quoted, ", ") + " (each may be followed by arguments, such as the name of one test), the package manager works without network access, installing packages is unavailable; `rm` deletes only files you created with write_file."
 }
 
 // AllowList возвращает копию белого списка terminal для режима.

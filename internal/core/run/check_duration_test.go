@@ -2,9 +2,12 @@ package run
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 )
 
@@ -34,5 +37,32 @@ func TestCheckDurationReachesCandidates(t *testing.T) {
 	}
 	if n != 4 { // два кандидата, дожим, эскалация
 		t.Errorf("исполнителей с правкой %d", n)
+	}
+}
+
+// Сценарий «Отклонённая попытка автора тестов»: её долгий гейт — не длительность проверки.
+func TestCheckDurationSkipsRejectedAttempt(t *testing.T) {
+	const slow = 4 * time.Second
+	ex := &taRecorder{ta: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		body := taRedTest
+		if req.Profile.Lane != config.LanePaid { // зелёный и долгий: задачу не воспроизводит
+			body = "package demo\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestSlow(t *testing.T) { time.Sleep(4 * time.Second) }\n"
+		}
+		return executor.ExecResult{}, os.WriteFile(filepath.Join(req.WorkDir, taTestFile), []byte(body), 0o644)
+	}}
+	rep, err := NewEngine(ex, uxProber()).RunTask(context.Background(), taSpec(initDemoRepo(t), "check-rej", SliderBalanced))
+	if err != nil || rep.TestAuthor == nil || len(rep.TestAuthor.Attempts) != 2 || !rep.TestAuthor.Attempts[1].Accepted {
+		t.Fatalf("RunTask: %v, %+v", err, rep)
+	}
+	n := 0
+	for _, r := range ex.reqs {
+		if r.Mode == executor.ModeImplement {
+			if n++; r.CheckDuration == 0 || r.CheckDuration >= slow {
+				t.Errorf("длительность проверки %s", r.CheckDuration)
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("кандидатов нет")
 	}
 }

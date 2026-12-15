@@ -15,20 +15,20 @@
 
 Текст (английский, уходит модели):
 
-> Writing costs: your own code is paid, while most of the swarm's code is written on a local model and the project's tests check it. When the task changes behavior that a test can check, propose it with start_swarm, even if the code is small; this comes before doing the task to the end yourself. Do it yourself only when: the edit is a couple of lines and you already know the place; no test can check it (texts, settings, comments); the task is only about tests; it continues uncommitted changes, because the swarm starts from the last commit; the user or the repository instructions ask you to do it here; or the user declined the swarm for this task or the run could not start.
+> Writing costs: your own code is paid, while most of the swarm's code is written on a local model and the project's tests check it. When the task changes behavior that a test can check, propose it with start_swarm, even if the code is small; this comes before doing the task to the end yourself. Do it yourself only when: the edit is a couple of lines and you already know the place; no test can check it (texts, settings, comments); the task is only about tests; existing tests must change together with the behavior, because the swarm keeps them frozen; it continues uncommitted changes, because the swarm starts from the last commit; the user or the repository instructions ask you to do it here; or the user declined the swarm for this task or start_swarm returned an error.
 
-Готовность стенда в условие не входит: её проверка — запрос к сети на каждом ходе. О неотвечающем стенде пользователя предупреждает полоса над полем ввода (`warn-unavailable-helpers`), а незапустившийся прогон — повод сделать самой.
+Готовность стенда в условие не входит: её проверка — запрос к сети на каждом ходе. О неотвечающем стенде пользователя предупреждает полоса над полем ввода (`warn-unavailable-helpers`), а прогон, который не начался после подтверждения, ждёт пользователя на карточке: модель за него не берётся, иначе работа сделалась бы дважды.
 
 ### 2. Описания `start_swarm`
 Общая часть (`startSwarmSpec.Description`) меняется одна, вторая собирается из неё. Правило о тестах — там же, а не в промпте: оно нужно и бесплатному оркестратору.
 
 ### 3. `commands`
-Сопоставление по словам остаётся (`commandAllowed`): запись `make test` разрешает `make test T=…`. Для Maven это `./mvnw -B test`: параметр `-Dtest=…` — одно слово, записать его началом нельзя. Такая запись пускает и весь набор тестов; от этого удерживает текст из п. 4.
+Сопоставление по словам остаётся (`commandAllowed`): запись `make test` разрешает `make test T=…`. Для Maven это `./mvnw -B test` — та же команда, что и полная проверка, поэтому описание прямо разрешает такую запись: иначе модель могла бы не вписать ничего. Параметр `-Dtest=…` — одно слово, записать его началом нельзя. Такая запись пускает и весь набор тестов; от этого удерживает текст из п. 4.
 
 Набор с перечисленными именами тестов, уже сохранённый в проекте, сам не меняется: его правят в настройках, раздел «Toolchain».
 
 ### 4. Долгая проверка
-`run` берёт наибольшую длительность гейта на базе до кандидатов (предполётный и после автора тестов) и отдаёт её рою (каждый прогон меряет свою базу заново), рой — в `ExecRequest.CheckDuration`. Текст добавляет `native`: только он знает свой срок команды. У `cli` свои инструменты и сроки, ему поле ничего не меняет.
+`run` берёт наибольшую длительность гейта на базе до кандидатов (предполётный и с принятыми тестами автора) и отдаёт её рою (каждый прогон меряет свою базу заново), рой — в `ExecRequest.CheckDuration`. Текст добавляет `native`: только он знает свой срок команды. У `cli` свои инструменты и сроки, ему поле ничего не меняет.
 
 ### 5. Отклонено
 - Запретить кандидату команду, равную `check`: в живом наборе `check` и `commands` записаны по-разному (`./mvnw -B test` и `make check`), сравнение их не узнает; а у быстрой проверки запрет вреден.

@@ -44,9 +44,10 @@ Writing costs: your own code is paid, while most of the swarm's code is written 
 - the edit is a couple of lines and you already know the place;
 - no test can check it: texts, settings, comments;
 - the task is only about tests;
+- existing tests must change together with the behavior: the swarm keeps them frozen, so no candidate could pass;
 - it continues uncommitted changes: the swarm starts from the last commit and does not see them;
 - the user or the repository instructions ask you to do it here;
-- the user declined the swarm for this task, or the run could not start.`
+- the user declined the swarm for this task, or start_swarm returned an error.`
 
 // systemPrompt — промпт режима, каталог скиллов и правила репозитория.
 func systemPrompt(m turnModel) string {
