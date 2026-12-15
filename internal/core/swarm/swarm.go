@@ -160,7 +160,7 @@ type BestOfNOptions struct {
 	// nil — машина пользователя. Repair и эскалация получают её через Base.
 	Sandbox sandbox.Env
 	// OnCandidateStart вызывается, когда кандидат реально стартует (после захвата слота семафора).
-	OnCandidateStart func(index int, lens Lens)
+	OnCandidateStart func(index int, lens Lens, profile config.Profile)
 	// OnCandidateDone вызывается после runOne без ошибки.
 	OnCandidateDone func(CandidateResult)
 	// OnProgress получает ход агента кандидата (а через Base — repair и
@@ -247,7 +247,7 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				}
 			}
 			if opts.OnCandidateStart != nil {
-				opts.OnCandidateStart(s.index, s.lens)
+				opts.OnCandidateStart(s.index, s.lens, s.profile)
 			}
 			res, err := r.runOne(ctx, opts, s.index, s.name, s.lens, s.profile, "")
 			// Итог сообщается только завершившемуся кандидату: при системной

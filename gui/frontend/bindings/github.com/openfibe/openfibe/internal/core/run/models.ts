@@ -62,7 +62,7 @@ export interface Event {
     "Kind": EventKind;
 
     /**
-     * для stage_start
+     * для stage_start и stage_usage
      */
     "Stage": Stage;
 
@@ -97,6 +97,19 @@ export interface Event {
      */
     "Role": AgentRole;
     "Progress": executor$0.AgentProgress | null;
+
+    /**
+     * Model и Paid — модель и платность агента: для stage_start шага одного агента,
+     * candidate_start и review_start. Профиль без модели называется своим именем.
+     */
+    "Model": string;
+    "Paid": boolean;
+
+    /**
+     * InputTokens, OutputTokens — для stage_usage.
+     */
+    "InputTokens": number;
+    "OutputTokens": number;
 
     /**
      * PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
@@ -139,6 +152,12 @@ export enum EventKind {
      * планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
      */
     EventPaidCall = "paid_call",
+
+    /**
+     * EventStageUsage — токены агента шага Stage (сумма попыток) после его ответа;
+     * без токенов события нет (agent-models).
+     */
+    EventStageUsage = "stage_usage",
 
     /**
      * EventReviewStart — ревьюер-советник Reviewer ждёт допуска или работает: по

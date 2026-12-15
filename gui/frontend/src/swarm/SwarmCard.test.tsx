@@ -166,7 +166,8 @@ test("a running run shows the step, each candidate's lens, state and context, pa
     const rows = within(within(c).getByRole("list", { name: "Candidates of swarm run 4" })).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toMatch(/Candidate 1.*minimal.*working.*1,000 of 10,000 · 10%.*compacted 2×/);
-    expect(rows[1].textContent).toMatch(/Candidate 2.*robust.*failed.*context unknown/);
+    expect(rows[1].textContent).toMatch(/Candidate 2.*robust.*failed/);
+    expect(rows[1].textContent).not.toContain("context");
     act(() => void vi.advanceTimersByTime(2000));
     expect(within(c).getByText("1m 12s")).toBeTruthy();
     await act(async () => fireEvent.click(within(c).getByRole("button", { name: "Stop run" })));

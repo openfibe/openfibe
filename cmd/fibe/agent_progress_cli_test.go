@@ -16,6 +16,7 @@ func TestAgentProgressNotPrinted(t *testing.T) {
 	ts := time.Date(2026, 12, 12, 21, 5, 7, 0, time.Local)
 	print(run.Event{Time: ts, Kind: run.EventAgentProgress, Role: run.RoleCandidate, Index: 2, Progress: &executor.AgentProgress{Tool: "edit_file", Target: "a.go"}})
 	print(run.Event{Time: ts, Kind: run.EventAgentProgress, Role: run.RoleCandidate, Index: 2, Progress: &executor.AgentProgress{ContextUsed: 10, Window: 100}})
+	print(run.Event{Time: ts, Kind: run.EventStageUsage, Stage: run.StagePlan, InputTokens: 5, OutputTokens: 1})
 	if buf.Len() != 0 {
 		t.Fatalf("напечатано %q", buf.String())
 	}
