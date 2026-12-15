@@ -15,7 +15,7 @@ func TestExamplesLoad(t *testing.T) {
 		file     string
 		executor string // исполнитель локального профиля
 	}{
-		{"profiles.cli.yaml", ""},
+		{"profiles.cli.yaml", "cli"},
 		{"profiles.native.yaml", "native"},
 	}
 	for _, tc := range cases {

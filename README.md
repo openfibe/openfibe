@@ -42,8 +42,9 @@ It is a single static Go binary: no daemon, no external runtime.
 - **The paid lane** is the `claude` CLI with a subscription. The judge, the probe author,
   the planner and escalation go through it; the test author falls back to it.
 - The local lane has two executors:
-  - `cli` (default) — candidates run through `claude -p --bare`, so the same CLI is needed;
-  - `native` — a built-in agent loop; candidates need no external CLI.
+  - `native` (default) — a built-in agent loop; candidates need no external CLI;
+  - `cli` — candidates run through `claude -p --bare`, so the same CLI is needed. Set
+    `executor: cli` in the profile to use it.
 
   On the reference set of 12 tasks both executors produced the same result
   (`experiment/results/bench-v1b/`, measured with the earlier Russian prompts).

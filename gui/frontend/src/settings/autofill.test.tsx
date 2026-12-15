@@ -76,6 +76,7 @@ test("the only model of the server is chosen at once; Advanced is written when c
   await userEvent.type(form.getByLabelText("Context window"), "0");
   expect(form.getByText("Context window must be a positive whole number.")).toBeTruthy();
   await userEvent.type(form.getByLabelText("Context window"), "{Backspace}64000");
+  expect((form.getByLabelText("Executor") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("Default (Native loop)");
   await userEvent.selectOptions(form.getByLabelText("Executor"), "native");
   await userEvent.click(form.getByRole("button", { name: "Save" }));
   expect(save.mock.calls[0]?.[3][0].Value).toEqual({ kind: "local_stand", lane: "free", base_url: "http://lab:1", model: "zai/glm-5", family: "glm", context_window: 64000, optimal_jobs: 2, executor: "native" });

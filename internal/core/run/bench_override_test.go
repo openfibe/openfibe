@@ -89,7 +89,7 @@ func TestExecutorOverrideEmptyKeepsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunTask: %v", err)
 	}
-	if got := readReportMap(t, rep.RunDir)["local_executor"]; got != config.ExecutorCLI {
+	if got := readReportMap(t, rep.RunDir)["local_executor"]; got != config.ExecutorNative {
 		t.Fatalf("local_executor без переопределения = %v", got)
 	}
 }
