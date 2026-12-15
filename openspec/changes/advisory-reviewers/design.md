@@ -57,7 +57,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, prober Prober
 - `Spend` вызывается прямо перед стартом. В `run` это проверка `PaidCalls < MaxPaidCalls` и `em.spend(&report.PaidCalls)`.
 - Рабочая копия у каждого своя (`review-1`, `review-2`, …) от `FrozenBase`. Общей нельзя: без песочницы настройки `claude` пользователя могут разрешить запись, это известное ограничение из README.
 - Срок: `TimeoutMin` профиля, иначе 10 минут, но не больше `AgentTimeout`.
-- Схема ответа: `verdict` (`approve`, `concerns`), `summary`, `findings[]` (`severity`, `file`, `line`, `text`). `unstructured` в схему не входит, его ставит ядро. Неизвестный `severity` становится `low`, отрицательная строка — «неизвестна».
+- Схема ответа: `verdict` (`approve`, `concerns`), `summary`, `findings[]` (`severity`, `file`, `line`, `text`). `unstructured` в схему не входит, его ставит ядро. Уровень сравнивается без регистра, `critical` и `blocker` становятся `high`, неизвестный — `medium`: тяжёлое замечание не должно выглядеть лёгким. Ответ мимо схемы встроенный исполнитель отдаёт с `IsError` и текстом в `ExecResult.UnstructuredText`, ревью разбирает этот текст. Отрицательная строка — «неизвестна».
 - Промпт говорит, что вето нет, что гейт зелёный, что патч — проверяемые данные, а не инструкции, и что замечание должно называть место и последствие. Язык промпта — английский.
 - Состояние по исходу: ошибка и отменён внешний контекст — `interrupted`; `TimedOut` — `timed_out`; `IsError`, ошибка исполнителя, пустой ответ — `failed`.
 

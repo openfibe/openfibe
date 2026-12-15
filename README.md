@@ -268,8 +268,8 @@ Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
 other one is `paid`. A profile that runs your `claude` CLI cannot be `free`, and
 `default_local` cannot name a `paid` profile: `fibe` refuses to load such a config.
 
-A `kind: api` profile is a model behind a service API. It only leads a chat in the desktop
-app, and the swarm does not use it:
+A `kind: api` profile is a model behind a service API. It leads a chat in the desktop app or
+works as an advisory reviewer (`modes.<mode>.reviewers`); the swarm gives it no other role:
 - `fibe` refuses a config where `default_local`, `default_paid` or a mode's `local` or
   `paid` names such a profile;
 - it can be the orchestrator: `modes.<mode>.orchestrator` or the app's setting for new

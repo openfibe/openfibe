@@ -372,3 +372,22 @@ func TestAPIProfileWriteModeRefused(t *testing.T) {
 		t.Fatalf("запросов к сервису %d", rec.count())
 	}
 }
+
+// Ключ, который модель повторила в ответе по схеме, вырезается и там.
+func TestAPIProfileKeyCutFromStructuredOutput(t *testing.T) {
+	const key = "sk-adv-structured"
+	var rec advRecord
+	srv := httptest.NewServer(rec.handler(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, advOAIToolCall("c", "structured_output", `{"verdict":"approve","summary":"found `+key+`"}`))
+	}))
+	defer srv.Close()
+	req := advAPIReq(t, advAPIProfile(srv, config.FormatOpenAI, config.LanePaid), executor.ModeReadOnly)
+	req.JSONSchema = advSchema
+	res, err := advAPIEx(advAPIStore(t, srv, key)).Run(t.Context(), req)
+	if err != nil || res.IsError {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if s := string(res.StructuredOutput); strings.Contains(s, key) || !strings.Contains(s, "found [redacted]") {
+		t.Fatalf("StructuredOutput: %s", s)
+	}
+}

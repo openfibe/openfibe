@@ -15,6 +15,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/review"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // arvExec — исполнитель прогона: ревьюеры (профили kind api) отдельно от остальных ролей.
@@ -390,5 +391,66 @@ func TestAdvRevDoneEventEarly(t *testing.T) {
 	}
 	if _, err := NewEngine(ex, uxProber()).RunTask(context.Background(), spec); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Песочница доходит до ревьюера: в run — средой, в select — запретом настроек
+// репозитория; без песочницы ни того ни другого. Изоляция и срок — из команды.
+func TestAdvRevSandboxReachesReviewer(t *testing.T) {
+	for _, boxed := range []bool{true, false} {
+		repoDir := initDemoRepo(t)
+		judge := false
+		ex := &arvExec{review: arvSays}
+		ex.rest = func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+			if isJudgeCall(req) && !judge {
+				return executor.ExecResult{IsError: true, ResultText: "limit"}, nil
+			}
+			return arvSwarm(ctx, req)
+		}
+		var env sandbox.Env
+		prepare := func(id string) RunSpec {
+			spec := arvSpec(repoDir, id, "glm")
+			if boxed {
+				env = &rsbxEnv{}
+				spec.GateCmd, spec.Sandbox = rsbxGateCmd, env
+			}
+			spec.AgentTimeout = 3 * time.Minute
+			return spec
+		}
+		// select по отчёту такого прогона.
+		spec := prepare("arv-box-sel")
+		rep, err := NewEngine(ex, uxProber()).RunTask(context.Background(), spec)
+		if err != nil || rep.Status != StatusJudgeUnavailable {
+			t.Fatalf("подготовка: %+v %v", rep, err)
+		}
+		judge = true
+		sel := selectSpec(repoDir, "arv-box-sel")
+		sel.Config, sel.AgentTimeout = spec.Config, 2*time.Minute
+		if _, err := NewEngine(ex, uxProber()).SelectTask(context.Background(), sel); err != nil {
+			t.Fatal(err)
+		}
+		// run целиком.
+		spec = prepare("arv-box-run")
+		spec.IsolatedSnapshot = true
+		isolated := false
+		ex.review = func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+			// У снимка свой каталог .git, у обычной рабочей копии .git — файл.
+			fi, err := os.Stat(filepath.Join(req.WorkDir, ".git"))
+			isolated = err == nil && fi.IsDir()
+			return arvConcerns(), nil
+		}
+		if _, err := NewEngine(ex, uxProber()).RunTask(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		if len(ex.asked) != 2 {
+			t.Fatalf("boxed=%v: вызовов ревьюера %d", boxed, len(ex.asked))
+		}
+		inSelect, inRun := ex.asked[0], ex.asked[1]
+		if inSelect.IgnoreRepoSettings != boxed || inSelect.Timeout != 2*time.Minute {
+			t.Errorf("boxed=%v, select: IgnoreRepoSettings=%v срок %s", boxed, inSelect.IgnoreRepoSettings, inSelect.Timeout)
+		}
+		if inRun.Sandbox != env || inRun.Timeout != 3*time.Minute || !isolated {
+			t.Errorf("boxed=%v, run: среда %v срок %s изоляция %v", boxed, inRun.Sandbox, inRun.Timeout, isolated)
+		}
 	}
 }

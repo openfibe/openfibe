@@ -177,6 +177,7 @@ function ModeCard({
               {profiles[n] ? label(profiles, n) : `${n} (missing)`}
             </label>
           ))}
+          {reviewers.length > 1 && <p className="muted">Order: {reviewers.join(", ")}</p>}
         </fieldset>
       )}
       {problems.map((p) => (

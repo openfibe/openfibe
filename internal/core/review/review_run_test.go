@@ -275,6 +275,9 @@ func TestReviewStandUnavailableFails(t *testing.T) {
 	if len(reviews) != 1 || reviews[0].State != StateFailed {
 		t.Fatalf("ожидали failed, получили %+v", reviews)
 	}
+	if reviews[0].Family != "llama" {
+		t.Errorf("семейство профиля потеряно: %+v", reviews[0])
+	}
 	if !strings.Contains(reviews[0].Reason, "unavailable") {
 		t.Errorf("причина должна нести текст отказа сервера: %q", reviews[0].Reason)
 	}
@@ -422,6 +425,9 @@ func TestReviewAlreadyCancelledContext(t *testing.T) {
 	for i, r := range reviews {
 		if r.State != StateInterrupted {
 			t.Errorf("запись %d: ожидали interrupted, получили %q", i, r.State)
+		}
+		if r.Family != opts.Reviewers[i].Family || r.Model != opts.Reviewers[i].Model {
+			t.Errorf("запись %d без семейства или модели: %+v", i, r)
 		}
 	}
 	if len(exec.requests()) != 0 || spends != 0 {
@@ -596,12 +602,12 @@ func TestReviewTimedOut(t *testing.T) {
 func TestReviewNormalizesFindings(t *testing.T) {
 	repo, base := rvInitRepo(t, false)
 	exec := &rvStubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
-		return executor.ExecResult{StructuredOutput: json.RawMessage(`{"verdict":"concerns","summary":"s","findings":[{"severity":"critical","file":"a.go","line":-3,"text":"t"}]}`)}, nil
+		return executor.ExecResult{StructuredOutput: json.RawMessage(`{"verdict":"concerns","summary":"s","findings":[{"severity":"critical","file":"a.go","line":-3,"text":"t"},{"severity":" High","text":"t"},{"severity":"odd","text":"t"}]}`)}, nil
 	}}
 	reviews := Run(context.Background(), repo, exec, nil, rvOpts(base,
 		rvProfile("glm", config.KindClaudeSub, "glm", config.LaneFree)))
 	f := reviews[0].Findings
-	if len(f) != 1 || f[0].Severity != "low" || f[0].Line != 0 {
+	if len(f) != 3 || f[0].Severity != "high" || f[0].Line != 0 || f[1].Severity != "high" || f[2].Severity != "medium" {
 		t.Fatalf("нормализация замечания неверна: %+v", f)
 	}
 }

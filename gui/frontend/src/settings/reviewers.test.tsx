@@ -39,6 +39,7 @@ test("ticked reviewers are saved in the order of ticking, the cost is said; Chea
   expect(save.disabled).toBe(true);
   await tick("glm (paid)");
   await tick("gemini (paid)");
+  expect(within(list).getByText("Order: glm, gemini")).toBeTruthy();
   await userEvent.click(save);
   expect(Save).toHaveBeenCalledWith("/r", false, "gv", [set(["modes", "balanced", "reviewers"], ["glm", "gemini"])]);
 });

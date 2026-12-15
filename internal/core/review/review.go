@@ -167,7 +167,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, prober Prober
 	}
 	var wg sync.WaitGroup
 	for i, prof := range opts.Reviewers {
-		reviews[i] = Review{Profile: prof.Name, Lane: prof.Lane}
+		reviews[i] = Review{Profile: prof.Name, Family: strings.TrimSpace(prof.Family), Model: prof.Model, Lane: prof.Lane}
 		ws := admit(ctx, repo, prober, &prof, &reviews[i], i+1, opts)
 		if ws == nil {
 			done(i)
@@ -271,6 +271,12 @@ func runReviewer(ctx context.Context, exec AgentExecutor, prof config.Profile, w
 	rec.OutputTokens = res.OutputTokens
 	rec.DurationSec = res.Duration.Seconds()
 
+	// Встроенный исполнитель называет ответ мимо схемы сбоем, но вызов оплачен и
+	// текст есть: он разбирается как обычный ответ.
+	if err == nil && res.IsError && strings.TrimSpace(res.UnstructuredText) != "" {
+		res = executor.ExecResult{ResultText: res.UnstructuredText}
+	}
+
 	// Сбой при отменённом контексте — прерывание; ответ, успевший прийти, остаётся.
 	if ctx.Err() != nil && (err != nil || res.IsError || res.TimedOut || res.ExitCode != 0) {
 		rec.State = StateInterrupted
@@ -309,11 +315,7 @@ func runReviewer(ctx context.Context, exec AgentExecutor, prof config.Profile, w
 		rec.Verdict = out.Verdict
 		rec.Summary = out.Summary
 		for _, f := range out.Findings {
-			switch f.Severity {
-			case SeverityHigh, SeverityMedium, SeverityLow:
-			default:
-				f.Severity = SeverityLow
-			}
+			f.Severity = severity(f.Severity)
 			if f.Line < 0 {
 				f.Line = 0
 			}
@@ -338,6 +340,18 @@ func runReviewer(ctx context.Context, exec AgentExecutor, prof config.Profile, w
 	rec.Verdict = VerdictUnstructured
 	rec.Summary = text
 	return rec
+}
+
+// severity приводит уровень к трём известным: самое тяжёлое замечание не должно
+// стать лёгким из-за чужого названия уровня.
+func severity(s string) string {
+	switch s = strings.ToLower(strings.TrimSpace(s)); s {
+	case SeverityHigh, SeverityMedium, SeverityLow:
+		return s
+	case "critical", "blocker":
+		return SeverityHigh
+	}
+	return SeverityMedium
 }
 
 // readAgentsMD читает правила репозитория из рабочей копии базы; нет файла — nil.

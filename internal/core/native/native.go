@@ -273,7 +273,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		inputTokens   int
 		outputTokens  int
 		reminded      bool
-		condensations int // число срабатываний порога сжатия (дизайн §2)
+		firstText     string // ответ текстом до напоминания о схеме
+		condensations int    // число срабатываний порога сжатия (дизайн §2)
 		// skillsInvoked — загруженные скиллы в порядке первого вызова;
 		// попадают в итог при любом исходе, включая сбой и срок.
 		skillsInvoked []string
@@ -324,6 +325,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			exitCode = -1
 		}
 		text = redact(text)
+		if structured != nil {
+			structured = json.RawMessage(redact(string(structured)))
+		}
 		raw, err := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: messages, ResultText: text, IsError: isError, Condensations: condensations})
 		if err != nil {
 			raw = nil
@@ -510,6 +514,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		if hasSchema && !reminded {
 			reminded = true
+			firstText = strings.TrimSpace(strings.Join(textParts, "\n"))
 			appendMessage(chatMessage{Role: "user", Content: stringContent(structuredOutputReminder)})
 			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
@@ -518,7 +523,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			continue
 		}
 		if hasSchema {
-			return buildResult("model did not return structured_output", true, false), nil
+			res := buildResult("model did not return structured_output", true, false)
+			res.UnstructuredText = redact(cmp.Or(strings.TrimSpace(strings.Join(textParts, "\n")), firstText))
+			return res, nil
 		}
 		return buildResult(strings.Join(textParts, "\n"), false, false), nil
 	}
