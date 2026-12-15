@@ -159,6 +159,7 @@ var startSwarmToolchainSpec = tools.Spec{
 		"commands lists the commands a candidate may run to check its work (for example the check command itself and the formatter). " +
 		"env lists KEY=value pairs for those commands: use it for the offline mode of the package manager. " +
 		"check does not get env: a variable the tests need goes into the check command itself, as KEY=value before it. " +
+		"commands run without a shell: list them without KEY=value, and if the check needs a variable, repeat it in env. " +
 		"setup prepares a fresh copy of the project (installs the dependencies); deps lists the directories it creates, they must be in .gitignore. " +
 		"The user sees every command in full and confirms or edits them before anything runs; after a green trial the toolchain is saved in the project.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
