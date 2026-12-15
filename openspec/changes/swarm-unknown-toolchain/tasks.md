@@ -28,5 +28,5 @@
 
 ## 5. Проверка целиком
 
-- [ ] 5.1 Гейт проекта: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate swarm-unknown-toolchain --strict`
+- [x] 5.1 Гейт проекта: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate swarm-unknown-toolchain --strict`
 - [ ] 5.2 Живая проверка в окне на копии Java-проекта с `pom.xml`: предложение оркестратора, проба, прогон на стенде, второй прогон без показа набора; итог записан в change
