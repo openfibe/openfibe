@@ -621,6 +621,9 @@ func TestSwarmToolchainTrialFailed(t *testing.T) {
 			// Оркестратор узнаёт причину по правилам итога прогона: сообщением «Swarm run N».
 			e.ended(id, 2)
 			chtContains(t, "сообщение оркестратору", st.all()[2].last(), fmt.Sprintf("Swarm run %d", r.ID), c.res.Output)
+			if msg := st.all()[2].last(); c.res.Step == run.TryStepDeps && strings.Contains(msg, "exited with code") {
+				t.Errorf("у шага deps нет команды и кода: %s", msg)
+			}
 			if !stlSettle(e, id, r.ID, "итог передан", func(r history.Run) bool { return r.Noted }).Noted {
 				t.Error("итог не отмечен переданным")
 			}

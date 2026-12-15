@@ -463,6 +463,8 @@ func trialText(r history.Run) string {
 	switch {
 	case tr.Error != "":
 		fmt.Fprintf(&b, " The trial could not be done: %s.", tr.Error)
+	case tr.Step == run.TryStepDeps: // команды и кода у шага нет, причина — в выводе
+		b.WriteString(" The dependency directories were refused before any command ran.")
 	case tr.TimedOut:
 		fmt.Fprintf(&b, " Step %s (%s) timed out.", tr.Step, tr.Command)
 	default:
