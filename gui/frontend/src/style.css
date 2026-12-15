@@ -1376,6 +1376,27 @@ code.wrap {
 .revert-outcome {
   font-size: 0.923rem;
 }
+/* Предупреждение о недоступных помощниках — над полем ввода. */
+.helpers-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  max-width: 760px;
+  box-sizing: border-box;
+  width: calc(100% - 64px);
+  margin: 0 auto 8px;
+  font-size: 0.923rem;
+}
+.helpers-notice p {
+  flex: 1 1 320px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.helpers-actions {
+  display: flex;
+  gap: 8px;
+}
 
 /* Поле ввода: текст сверху, управление снизу. */
 .chat > .error,

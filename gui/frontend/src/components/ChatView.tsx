@@ -17,11 +17,13 @@ export function ChatView({
   onOpenFile,
   onOpenRun,
   onFork,
+  onOpenSettings,
 }: {
   view: SessionView;
   onOpenFile?: OpenFile;
   onOpenRun?: OpenRun;
   onFork?: (id: string) => void;
+  onOpenSettings?: () => void;
 }) {
   const backend = useBackend();
   const id = view.session.ID;
@@ -81,7 +83,7 @@ export function ChatView({
       {revertAt !== null && <RevertDialog key={revertAt} view={view} message={revertAt} onClose={() => setRevertAt(null)} />}
       {/* Ключи соседей различны: одинаковый key у соседей оставлял в DOM старые копии плашки. */}
       <RevertBar key={`revert-bar:${id}`} view={view} locked={locked} />
-      <Composer key={`composer:${id}`} view={view} />
+      <Composer key={`composer:${id}`} view={view} onOpenSettings={onOpenSettings} />
     </section>
   );
 }

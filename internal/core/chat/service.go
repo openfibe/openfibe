@@ -73,6 +73,8 @@ type Options struct {
 	Keys secrets.Store
 	// Fetcher — чтение страниц web_fetch (chat-web); nil — webfetch.New с пределами по умолчанию.
 	Fetcher WebFetcher
+	// HelpersTimeout — срок проверки готовности поиска и роя (Helpers); 0 — 5 с.
+	HelpersTimeout time.Duration
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -225,6 +227,9 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	if opts.Explorer == nil {
 		opts.Explorer = native.New(native.Options{})
+	}
+	if opts.HelpersTimeout <= 0 {
+		opts.HelpersTimeout = defaultHelpersTimeout
 	}
 	if opts.Fetcher == nil {
 		opts.Fetcher = webfetch.New(webfetch.Options{})

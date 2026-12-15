@@ -64,7 +64,7 @@ type Helpers struct {
 
 | Когда | Текст |
 |---|---|
-| `unreachable` | The local model server `<address>` does not answer. |
+| `unreachable` | The local model server `<address>` does not answer. Start it, then check again. |
 | `missing`, профиль — `default_local`; `not_chosen` при `DefaultProblem` `missing` | default_local names `<x>`, but there is no such profile. |
 | `not_chosen` при `unusable` | default_local names `<x>`, which is not a free local model server with an address. |
 | `not_chosen` при `unset` | default_local is not set. |
@@ -82,6 +82,8 @@ type Helpers struct {
 Кнопки: «Check again», «Hide», а для `missing`, `unusable`, `not_chosen` — «Open Settings».
 
 Запрос уходит по состоянию из события `session`, а не по клику: ядро читает режим, модель и переключатель само и до записи увидело бы прежние. Запросы нумеруются, применяется ответ только последнего.
+
+У бесплатной модели запроса нет. Настройки закрывают диалог целиком, поэтому после них он запрашивает готовность как при открытии.
 
 Скрытое — в памяти окна: проект → набор ключей причин. Ключ: причина, профиль, адрес; `Detail` — только у `config` и `project`, где он и есть причина. У ключа записано, называл ли его поиск. Предупреждение видно, если среди причин ответа есть нескрытая. Ответ убирает из набора причины, которых в нём нет: в Build любые, в Plan — только названные поиском. Ошибка запроса и бесплатная модель набора не трогают.
 

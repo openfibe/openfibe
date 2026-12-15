@@ -172,6 +172,83 @@ export interface FileDiff {
 }
 
 /**
+ * Helper — готовность одного помощника. Detail — текст ошибки ядра.
+ */
+export interface Helper {
+    "Profile": string;
+
+    /**
+     * адрес стенда профиля
+     */
+    "Address": string;
+    "Problem": HelperProblem;
+    "Detail": string;
+}
+
+/**
+ * HelperProblem — почему помощник не готов; "" — готов.
+ */
+export enum HelperProblem {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * не настроен: в конфиге нет ни имени, ни профилей
+     */
+    HelperUnset = "unset",
+
+    /**
+     * default_local не годится, замены нет или их несколько
+     */
+    HelperNotChosen = "not_chosen",
+
+    /**
+     * профиля с таким именем нет
+     */
+    HelperMissing = "missing",
+
+    /**
+     * профиль — не бесплатный local_stand с адресом
+     */
+    HelperUnusable = "unusable",
+
+    /**
+     * стенд не отвечает
+     */
+    HelperUnreachable = "unreachable",
+
+    /**
+     * конфиг репозитория нельзя использовать (run.CheckRepoTrust)
+     */
+    HelperConfig = "config",
+
+    /**
+     * рой недоступен в проекте
+     */
+    HelperProject = "project",
+};
+
+/**
+ * Helpers — готовность поиска и роя диалога. DefaultProblem отдельно от Explore: поиск
+ * на запасном профиле готов, хотя default_local сломан.
+ */
+export interface Helpers {
+    /**
+     * как в конфиге
+     */
+    "DefaultLocal": string;
+    "DefaultProblem": HelperProblem;
+    "Explore": Helper;
+
+    /**
+     * в режиме Plan — всегда готов
+     */
+    "Swarm": Helper;
+}
+
+/**
  * ImageData — картинка по ссылке.
  */
 export interface ImageData {

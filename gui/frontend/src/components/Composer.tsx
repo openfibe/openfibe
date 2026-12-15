@@ -8,6 +8,7 @@ import { lastTurn } from "../chat/tabs";
 import { contextInfo, formatTokens } from "../chat/contextUse";
 import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
 import { SEND_KEY, parseSendKey, usePref } from "../prefs";
+import { HelpersNotice } from "./HelpersNotice";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
 
@@ -19,7 +20,7 @@ const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // NOT_AN_IMAGE — подсказка, когда перетащили не картинку.
 export const NOT_AN_IMAGE = "Only images can be attached; mention project files with @";
 
-export function Composer({ view, codec = canvasCodec }: { view: SessionView; codec?: Codec }) {
+export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: SessionView; codec?: Codec; onOpenSettings?: () => void }) {
   const backend = useBackend();
   const id = view.session.ID;
   const repo = view.session.Repo;
@@ -58,75 +59,78 @@ export function Composer({ view, codec = canvasCodec }: { view: SessionView; cod
   };
 
   return (
-    <div className="composer" aria-label="Message composer" role="group">
-      <div className="composer-bar">
-        <div role="radiogroup" aria-label="Mode" className="segmented">
-          {[
-            { value: "build", label: "Build" },
-            { value: "plan", label: "Plan" },
-          ].map((m) => (
-            <label key={m.value}>
-              <input
-                type="radio"
-                name={`mode-${id}`}
-                checked={view.session.Mode === m.value}
-                onChange={() => backend.chat.SetMode(id, m.value).catch(fail)}
-              />
-              {m.label}
-            </label>
-          ))}
-        </div>
-        <label className="permissions">
-          <span className="sr-only">Permissions</span>
-          <select aria-label="Permissions" value={perm} onChange={(e) => backend.chat.SetPermissions(id, e.target.value).catch(fail)}>
-            {PERMISSIONS.map((p) => {
-              const off = p.value === "sandbox" && !view.sandboxReady && perm !== "sandbox";
-              return (
-                <option key={p.value} value={p.value} disabled={off} title={off ? SANDBOX_MISSING : p.hint}>
-                  {p.label}
+    <>
+      <HelpersNotice view={view} paid={paid} onOpenSettings={onOpenSettings} />
+      <div className="composer" aria-label="Message composer" role="group">
+        <div className="composer-bar">
+          <div role="radiogroup" aria-label="Mode" className="segmented">
+            {[
+              { value: "build", label: "Build" },
+              { value: "plan", label: "Plan" },
+            ].map((m) => (
+              <label key={m.value}>
+                <input
+                  type="radio"
+                  name={`mode-${id}`}
+                  checked={view.session.Mode === m.value}
+                  onChange={() => backend.chat.SetMode(id, m.value).catch(fail)}
+                />
+                {m.label}
+              </label>
+            ))}
+          </div>
+          <label className="permissions">
+            <span className="sr-only">Permissions</span>
+            <select aria-label="Permissions" value={perm} onChange={(e) => backend.chat.SetPermissions(id, e.target.value).catch(fail)}>
+              {PERMISSIONS.map((p) => {
+                const off = p.value === "sandbox" && !view.sandboxReady && perm !== "sandbox";
+                return (
+                  <option key={p.value} value={p.value} disabled={off} title={off ? SANDBOX_MISSING : p.hint}>
+                    {p.label}
+                  </option>
+                );
+              })}
+            </select>
+            {perm !== "ask" && <span className={perm === "allow" ? "perm-mark danger" : "perm-mark"}>{PERMISSIONS.find((p) => p.value === perm)?.mark}</span>}
+          </label>
+          <label className="model">
+            <span className="sr-only">Model</span>
+            <select aria-label="Model" value={model} onChange={(e) => backend.chat.SetModel(id, e.target.value).catch(fail)}>
+              {!chosen && <option value={model}>{model || "No model"}</option>}
+              {models.map((m) => (
+                <option key={m.Name} value={m.Name} disabled={!!m.Unavailable} title={m.Unavailable || undefined}>
+                  {m.Name}
+                  {modelMarks(m)}
+                  {m.Unavailable ? ` — ${m.Unavailable}` : ""}
                 </option>
+              ))}
+            </select>
+            {paid && <span className="paid">paid</span>}
+            {chosen?.WebSearch && <span className="search-mark">search</span>}
+          </label>
+          <div role="radiogroup" aria-label="Swarm price" className="segmented">
+            {SLIDERS.map((s) => {
+              const cap = view.swarm.Ceilings?.[s.value];
+              return (
+                <label key={s.value} title={cap === undefined ? undefined : `At most ${paidCalls(cap)} per swarm run`}>
+                  <input type="radio" name={`slider-${id}`} checked={slider === s.value} onChange={() => pickSlider(s.value)} />
+                  {s.label}
+                  {cap !== undefined && <span className="cap"> ≤{cap} paid</span>}
+                </label>
               );
             })}
-          </select>
-          {perm !== "ask" && <span className={perm === "allow" ? "perm-mark danger" : "perm-mark"}>{PERMISSIONS.find((p) => p.value === perm)?.mark}</span>}
-        </label>
-        <label className="model">
-          <span className="sr-only">Model</span>
-          <select aria-label="Model" value={model} onChange={(e) => backend.chat.SetModel(id, e.target.value).catch(fail)}>
-            {!chosen && <option value={model}>{model || "No model"}</option>}
-            {models.map((m) => (
-              <option key={m.Name} value={m.Name} disabled={!!m.Unavailable} title={m.Unavailable || undefined}>
-                {m.Name}
-                {modelMarks(m)}
-                {m.Unavailable ? ` — ${m.Unavailable}` : ""}
-              </option>
-            ))}
-          </select>
-          {paid && <span className="paid">paid</span>}
-          {chosen?.WebSearch && <span className="search-mark">search</span>}
-        </label>
-        <div role="radiogroup" aria-label="Swarm price" className="segmented">
-          {SLIDERS.map((s) => {
-            const cap = view.swarm.Ceilings?.[s.value];
-            return (
-              <label key={s.value} title={cap === undefined ? undefined : `At most ${paidCalls(cap)} per swarm run`}>
-                <input type="radio" name={`slider-${id}`} checked={slider === s.value} onChange={() => pickSlider(s.value)} />
-                {s.label}
-                {cap !== undefined && <span className="cap"> ≤{cap} paid</span>}
-              </label>
-            );
-          })}
+          </div>
+          <ContextMeter view={view} running={running} onError={fail} />
         </div>
-        <ContextMeter view={view} running={running} onError={fail} />
+        <Queue view={view} onError={fail} />
+        <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} codec={codec} onError={fail} onSent={() => setError("")} />
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
       </div>
-      <Queue view={view} onError={fail} />
-      <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} codec={codec} onError={fail} onSent={() => setError("")} />
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-    </div>
+    </>
   );
 }
 

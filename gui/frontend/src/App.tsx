@@ -549,6 +549,7 @@ export function App() {
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
             <ChatView
+              onOpenSettings={() => setScreen("settings")}
               view={activeTab.view}
               onFork={(id) => model.open(id)}
               onOpenFile={openFile}
