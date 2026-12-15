@@ -23,7 +23,7 @@
 
 ### 2. Готовность — отдельный метод
 
-`(*Service).Helpers(ctx, id) (Helpers, error)`, а не поле `State`: `Open` не должен ждать сеть.
+`(*Service).Helpers(ctx, id) (Helpers, error)`, а не поле `State`: `Open` не должен ждать сеть. Замок диалога метод не берёт: иначе отправка сообщения ждала бы стенд.
 
 ```go
 type HelperProblem string // "" — готов
@@ -60,18 +60,22 @@ type Helpers struct {
 
 `HelpersNotice` в `Composer`, `role="status"`, класс `notice`. Видна только при платной модели (та же платность, что у пометки `paid`). Тексты английские, строит их окно. Метка `search` у моделей значит веб-поиск, поэтому здесь — «project search».
 
-Причина, по одному предложению на каждую разную:
+Причины — предложения; одинаковые предложения поиска и роя пишутся один раз:
 
-| Problem | Текст |
+| Когда | Текст |
 |---|---|
 | `unreachable` | The local model server `<address>` does not answer. |
-| `missing` | The config names the model `<profile>`, but there is no such profile. |
-| `unusable` | The profile `<profile>` is not a free local model server with an address. |
-| `not_chosen` | `default_local` не годится (его `missing` или `unusable`, для пустого — «default_local is not set»), and there is no single local profile to use instead. |
+| `missing`, профиль — `default_local`; `not_chosen` при `DefaultProblem` `missing` | default_local names `<x>`, but there is no such profile. |
+| `not_chosen` при `unusable` | default_local names `<x>`, which is not a free local model server with an address. |
+| `not_chosen` при `unset` | default_local is not set. |
+| `not_chosen`, следом за причиной | There is no single local profile to use instead. |
+| `missing`, другой профиль | The swarm needs the profile `<p>`, but there is no such profile. |
+| `unusable` у роя | The swarm profile `<p>` has no server address. |
 | `config`, `project` | `Detail` |
-| `unset` | ничего |
 
-Если поиск взял запасной профиль при `DefaultProblem` `missing` или `unusable`: «Project search uses `<y>` instead.» При пустом `default_local` об этом не говорится: ничего не сломано.
+Если поиск взял запасной профиль при `DefaultProblem` `missing` или `unusable`, следом: «Project search uses `<y>` instead.»
+
+Предупреждение есть, когда у поиска или роя есть причина, кроме `unset`. Одного `DefaultProblem` мало: в Plan с запасным профилем ничего не сломано.
 
 Следствие, одно: неготов поиск — «The paid model reads the project itself.», неготов рой — «The swarm cannot start.», оба — «The paid model reads the project itself and the swarm cannot start.»
 
@@ -79,7 +83,7 @@ type Helpers struct {
 
 Запрос уходит по состоянию из события `session`, а не по клику: ядро читает режим, модель и переключатель само и до записи увидело бы прежние. Запросы нумеруются, применяется ответ только последнего.
 
-Скрытое — в памяти окна: проект → ключ из причин, профилей и адресов; `Detail` входит в ключ только у `config` и `project`, где он и есть причина. Ключ стирает ответ без предупреждения. Ошибка запроса и бесплатная модель его не трогают.
+Скрытое — в памяти окна: проект → набор ключей причин. Ключ: причина, профиль, адрес; `Detail` — только у `config` и `project`, где он и есть причина. У ключа записано, называл ли его поиск. Предупреждение видно, если среди причин ответа есть нескрытая. Ответ убирает из набора причины, которых в нём нет: в Build любые, в Plan — только названные поиском. Ошибка запроса и бесплатная модель набора не трогают.
 
 ## Risks / Trade-offs
 
