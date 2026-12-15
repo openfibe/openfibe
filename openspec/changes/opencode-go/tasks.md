@@ -15,10 +15,10 @@
 
 ## 3. Настройки (`config`, `gui`)
 
-- [ ] 3.1 Тест и код строки OpenCode Go в `config.APIServices`. Проверка: `go test ./internal/core/config`
-- [ ] 3.2 Тесты и код `gui/internal/app`: версия в `Core`, `CheckKey` в `ServiceModels` и `checkAPI`, «Проверка профиля OpenCode Go», «Модели нет в списке»; запрос моделей без ключа показывает список. Проверка: `scripts/check-gui.sh`
-- [ ] 3.3 Тесты и код `APIProfileForm`: «Добавление модели», «Семейство не вписано», «Сервис со своим семейством», «Смена сервиса». Проверка: `scripts/check-gui.sh`
-- [ ] 3.4 README: OpenCode Go в списке сервисов, где взять ключ, пример профиля, подсказка о семействе, модели contributor обучаются на запросах. Проверка: адрес и формат примера совпадают с `config.APIServices`, `examples_test.go` зелёный
+- [x] 3.1 Тест и код строки OpenCode Go в `config.APIServices`. Проверка: `go test ./internal/core/config`
+- [x] 3.2 Тесты и код `gui/internal/app`: версия в `Core`, `CheckKey` в `ServiceModels` и `checkAPI`, «Проверка профиля OpenCode Go», «Модели нет в списке»; запрос моделей без ключа показывает список. Проверка: `scripts/check-gui.sh`
+- [x] 3.3 Тесты и код `APIProfileForm`: «Добавление модели», «Семейство не вписано», «Сервис со своим семейством», «Смена сервиса». Проверка: `scripts/check-gui.sh`
+- [x] 3.4 README: OpenCode Go в списке сервисов, где взять ключ, пример профиля, подсказка о семействе, модели contributor обучаются на запросах. Проверка: адрес и формат примера совпадают с `config.APIServices`, `examples_test.go` зелёный
 
 ## 4. Сквозная проверка
 

@@ -28,6 +28,8 @@ type Paths struct {
 	Snapshots string // "" — snapshot.DefaultRoot (FIBE_SNAPSHOTS)
 	// Keys — ключи моделей по API; nil — DefaultKeys для этой системы.
 	Keys secrets.Store
+	// Version — версия приложения для имени клиента у OpenCode (opencode-go, design §3).
+	Version string
 }
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
@@ -85,13 +87,13 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		Sandbox: func(cfg *config.Config) (sandbox.Env, error) {
 			return sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 		},
-		Client:       native.NewStreamClient(native.StreamOptions{}),
+		Client:       native.NewStreamClient(native.StreamOptions{Version: p.Version}),
 		SnapshotRoot: p.Snapshots,
 		SkillRoots: func(repo string) []skills.Root {
 			return skills.DefaultRoots(p.Home, repo)
 		},
 		Keys:  p.Keys,
-		Swarm: run.NewEngine(run.DefaultExecutor(p.Keys, native.UserAgent("")), nil).WithJournal(journal),
+		Swarm: run.NewEngine(run.DefaultExecutor(p.Keys, p.Version), nil).WithJournal(journal),
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
 			if err != nil {

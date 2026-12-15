@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/config"
-	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/secrets"
@@ -16,7 +15,7 @@ import (
 // того же хранилища, куда их сохраняет приложение (advisory-reviewers, design §4).
 func newEngine() *run.Engine {
 	keys := reviewerKeys(config.GlobalDir())
-	return run.NewEngine(run.DefaultExecutor(keys, native.UserAgent(buildVersion())), nil).WithJournal(openJournal())
+	return run.NewEngine(run.DefaultExecutor(keys, buildVersion()), nil).WithJournal(openJournal())
 }
 
 // reviewerKeys — хранилище ключей сервисов; без домашнего каталога ключей нет:

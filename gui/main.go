@@ -165,7 +165,7 @@ func run() (err error) {
 	if err := os.Setenv("PATH", path.Path); err != nil {
 		return fmt.Errorf("set PATH: %w", err)
 	}
-	core, err := app.Open(context.Background(), app.Paths{})
+	core, err := app.Open(context.Background(), app.Paths{Version: version})
 	if err != nil {
 		return err
 	}

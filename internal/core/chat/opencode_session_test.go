@@ -95,7 +95,7 @@ func ocEnv(t *testing.T, rt *ocRT) *chtEnv {
 	t.Helper()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtText("local"))), func(o *chat.Options) {
 		o.Client = native.NewStreamClient(native.StreamOptions{HTTPClient: &http.Client{Transport: rt},
-			RetryDelays: []time.Duration{}, UserAgent: "openfibe/test"})
+			RetryDelays: []time.Duration{}, Version: "openfibe/test"})
 	})
 	e.load = func(string) (*config.Config, error) {
 		return &config.Config{DefaultLocal: "local", Profiles: map[string]config.Profile{

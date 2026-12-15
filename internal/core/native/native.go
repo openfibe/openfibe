@@ -56,8 +56,8 @@ type Options struct {
 	TerminalTimeout time.Duration   // передаётся в tools.Options
 	// Keys — хранилище ключей профиля kind api; nil — ключей нет (advisory-reviewers §4).
 	Keys secrets.KeyGetter
-	// UserAgent — версия программы для имени клиента; пустая — openfibe/dev (opencode-go, design §3).
-	UserAgent string
+	// Version — версия программы для имени клиента; "" — openfibe/dev (opencode-go, design §3).
+	Version string
 }
 
 // Executor — нативный агентный цикл; состояние только для чтения после New.
@@ -94,7 +94,7 @@ func New(opts Options) *Executor {
 		e.retryDelays = defaultRetryDelays
 	}
 	// Профиль api идёт тем же клиентом и с теми же повторами, что и стенд.
-	e.stream = NewStreamClient(StreamOptions{HTTPClient: e.httpClient, RetryDelays: e.retryDelays, UserAgent: opts.UserAgent})
+	e.stream = NewStreamClient(StreamOptions{HTTPClient: e.httpClient, RetryDelays: e.retryDelays, Version: opts.Version})
 	return e
 }
 

@@ -174,10 +174,14 @@ func (a *SettingsAPI) DeleteAPIKey(baseURL string) error {
 	return nil
 }
 
-// ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова.
+// ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова;
+// у OpenCode Go сначала проверяется ключ: список там открыт всем (opencode-go, design §5).
 func (a *SettingsAPI) ServiceModels(ctx context.Context, baseURL, format string) ([]string, error) {
 	_, key, _, err := a.keyFor(ctx, baseURL)
 	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	if err := native.CheckKey(ctx, a.httpClient, baseURL, key, a.core.Paths.Version); err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
 	}
 	return native.ListModels(ctx, a.httpClient, baseURL, format, key)
@@ -194,6 +198,10 @@ func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Chec
 	}
 	if !ok && r.Paid {
 		r.Detail = "no API key is saved for " + origin
+		return r
+	}
+	if err := native.CheckKey(ctx, a.httpClient, p.BaseURL, key, a.core.Paths.Version); err != nil {
+		r.Detail = err.Error()
 		return r
 	}
 	models, err := native.ListModels(ctx, a.httpClient, p.BaseURL, p.FormatOf(), key)

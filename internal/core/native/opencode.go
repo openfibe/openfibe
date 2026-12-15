@@ -32,7 +32,7 @@ func isOpenCode(baseURL string) bool {
 	return u.Port() == "" || u.Port() == "443"
 }
 
-// UserAgent — имя клиента openfibe/<версия> с ведущей v, снятой. Пустая строка,
+// UserAgent — имя клиента openfibe/<версия> без ведущей v. Пустая строка,
 // (devel) и знаки, недопустимые в User-Agent, дают openfibe/dev.
 func UserAgent(version string) string {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
@@ -61,7 +61,7 @@ func userAgentToken(s string) bool {
 // ключ отвергнут; 403 — текст сервиса; прочее и сбой сети — недоступность.
 // Путь адреса не /inference/go/ или ключ пуст — nil без запроса. Ключ не входит
 // в текст ошибки никогда, в том числе если сервис повторил его в теле.
-func CheckKey(ctx context.Context, client *http.Client, baseURL, key, userAgent string) error {
+func CheckKey(ctx context.Context, client *http.Client, baseURL, key, version string) error {
 	if key == "" || !isOpenCode(baseURL) {
 		return nil
 	}
@@ -78,9 +78,7 @@ func CheckKey(ctx context.Context, client *http.Client, baseURL, key, userAgent 
 		return fmt.Errorf("check the API key: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
-	}
+	req.Header.Set("User-Agent", UserAgent(version))
 	resp, err := keyedClient(client, key).Do(req)
 	if err != nil {
 		return fmt.Errorf("the service https://%s is unavailable: %w", openCodeHost, err)

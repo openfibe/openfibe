@@ -108,7 +108,7 @@ func TestOCGoRetrySameSession(t *testing.T) {
 	for _, format := range []string{config.FormatAnthropic, config.FormatOpenAI} {
 		tr := &ocTransport{statuses: []int{http.StatusServiceUnavailable, 0}}
 		c := native.NewStreamClient(native.StreamOptions{HTTPClient: ocClient(tr),
-			RetryDelays: []time.Duration{time.Millisecond}, UserAgent: "v0.3.0"})
+			RetryDelays: []time.Duration{time.Millisecond}, Version: "v0.3.0"})
 		_, err := c.Send(t.Context(), native.StreamRequest{BaseURL: ocGoBase, Model: "glm-5.3",
 			Format: format, Session: "sess-1", MaxTokens: 100}, nil)
 		if err != nil {
@@ -151,7 +151,7 @@ func TestOCGoOtherService(t *testing.T) {
 		req := native.StreamRequest{BaseURL: c.base, Model: "m", Format: config.FormatAnthropic,
 			Session: sess, MaxTokens: 100}
 		cl := native.NewStreamClient(native.StreamOptions{HTTPClient: ocClient(tr),
-			RetryDelays: []time.Duration{time.Millisecond}, UserAgent: ua})
+			RetryDelays: []time.Duration{time.Millisecond}, Version: ua})
 		if _, err := cl.Send(t.Context(), req, nil); err != nil {
 			t.Fatalf("%s: ошибка Send: %v", c.base, err)
 		}
@@ -192,7 +192,7 @@ func TestOCGoReleasedVersion(t *testing.T) {
 	}
 	tr := &ocTransport{}
 	cl := native.NewStreamClient(native.StreamOptions{HTTPClient: ocClient(tr),
-		RetryDelays: []time.Duration{time.Millisecond}, UserAgent: "v0.3.0"})
+		RetryDelays: []time.Duration{time.Millisecond}, Version: "v0.3.0"})
 	_, err := cl.Send(t.Context(), native.StreamRequest{BaseURL: ocGoBase, Model: "m",
 		Session: "s", MaxTokens: 100}, nil)
 	if err != nil {

@@ -299,8 +299,30 @@ profiles:
 The API key is not part of the config. The app's settings screen stores it in the macOS
 keychain, or on other systems in `~/.config/fibe/api-keys.yaml` with mode `0600`. The key
 belongs to the service address (scheme, host and port) and is sent only there. The settings
-screen offers ready services: Anthropic, Z.ai, DeepSeek, Moonshot, OpenAI, Google Gemini and
-OpenRouter.
+screen offers ready services: Anthropic, Z.ai, DeepSeek, Moonshot, OpenAI, Google Gemini,
+OpenRouter and OpenCode Go.
+
+An OpenCode Go subscription gives models of several families with one key. Create the key in
+the OpenCode console (Account → Personal API keys), choose `OpenCode Go` as the service in the
+app's settings and paste it there. `Ask the service` and `Check` test the key and the
+subscription without calling a model. The profile looks like this:
+
+```yaml
+profiles:
+  go-kimi:
+    kind: api
+    base_url: https://opencode.ai/inference/go/anthropic
+    model: kimi-k3
+    family: kimi
+```
+
+- Write the base family name (`glm`, `kimi`, `qwen`), not the variant from the service's list
+  (`qwen-max`). The swarm compares these names to keep a model from checking the code of its
+  own family.
+- Requests to `opencode.ai` carry a random session number and the name `openfibe/<version>`:
+  the service requires both. No other service gets them.
+- The code the model reads goes to OpenCode and to the provider of the chosen model. The service
+  says that its `contributor` models are trained on requests: do not use them with private code.
 
 A chat message can carry images: paste a screenshot or drop a file into the message box,
 or mention an image with `@`. The chat orchestrator also sees an image it reads with

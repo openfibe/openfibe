@@ -119,8 +119,8 @@ func (e *ModelError) Error() string {
 type StreamOptions struct {
 	HTTPClient  *http.Client
 	RetryDelays []time.Duration
-	// UserAgent — версия программы для имени клиента; пустая — openfibe/dev (opencode-go, design §3).
-	UserAgent string
+	// Version — версия программы для имени клиента; "" — openfibe/dev (opencode-go, design §3).
+	Version string
 }
 
 // StreamClient — потоковый клиент; состояние только для чтения.
@@ -132,7 +132,7 @@ type StreamClient struct {
 
 // NewStreamClient создаёт клиент.
 func NewStreamClient(opts StreamOptions) *StreamClient {
-	c := &StreamClient{httpClient: opts.HTTPClient, retryDelays: opts.RetryDelays, userAgent: UserAgent(opts.UserAgent)}
+	c := &StreamClient{httpClient: opts.HTTPClient, retryDelays: opts.RetryDelays, userAgent: UserAgent(opts.Version)}
 	if c.httpClient == nil {
 		c.httpClient = &http.Client{}
 	}

@@ -29,6 +29,7 @@ func APIServices() []APIService {
 		{ID: "moonshot", Name: "Moonshot (Kimi)", BaseURL: "https://api.moonshot.ai/anthropic", Format: FormatAnthropic, Family: "kimi"},
 		{ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Format: FormatOpenAI, Family: "gpt"},
 		{ID: "gemini", Name: "Google Gemini", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Format: FormatOpenAI, Family: "gemini"},
+		{ID: "opencode-go", Name: "OpenCode Go", BaseURL: "https://opencode.ai/inference/go/anthropic", Format: FormatAnthropic},
 		{ID: "openrouter", Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1", Format: FormatOpenAI},
 	}
 }

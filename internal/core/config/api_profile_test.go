@@ -148,6 +148,20 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
+// opencode-go, «Добавление модели»: адрес и формат сервиса, семейство пользователь вписывает сам.
+func TestOCGoAPIService(t *testing.T) {
+	for _, s := range APIServices() {
+		if s.ID == "opencode-go" {
+			want := APIService{ID: "opencode-go", Name: "OpenCode Go", BaseURL: "https://opencode.ai/inference/go/anthropic", Format: FormatAnthropic}
+			if s != want {
+				t.Fatalf("service %+v", s)
+			}
+			return
+		}
+	}
+	t.Fatal("no service opencode-go")
+}
+
 func TestAPIServices(t *testing.T) {
 	list := APIServices()
 	if len(list) < 7 {
@@ -166,7 +180,7 @@ func TestAPIServices(t *testing.T) {
 			t.Errorf("%s: base_url %q", s.ID, s.BaseURL)
 		}
 	}
-	for _, id := range []string{"anthropic", "zai", "deepseek", "moonshot", "openai", "gemini", "openrouter"} {
+	for _, id := range []string{"anthropic", "zai", "deepseek", "moonshot", "openai", "gemini", "openrouter", "opencode-go"} {
 		if !seen[id] {
 			t.Errorf("no service %s", id)
 		}
