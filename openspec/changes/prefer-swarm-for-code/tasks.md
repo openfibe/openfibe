@@ -2,13 +2,13 @@
 
 ## 1. Тексты оркестратора
 
-- [ ] 1.1 Указание о коде в системном промпте; тесты по сценариям требований «Платный оркестратор отдаёт код рою» и «Что платный оркестратор делает сам», `go test ./internal/core/chat`
-- [ ] 1.2 Описания `start_swarm` и `commands`; тесты по сценариям двух других требований `chat-swarm`, исполнение `make test T=…` при записи `make test` — `go test ./internal/core/chat ./internal/core/native/tools`
+- [x] 1.1 Указание о коде в системном промпте; тесты по сценариям требований «Платный оркестратор отдаёт код рою» и «Что платный оркестратор делает сам», `go test ./internal/core/chat`
+- [x] 1.2 Описания `start_swarm` и `commands`; тесты по сценариям двух других требований `chat-swarm`, исполнение `make test T=…` при записи `make test` — `go test ./internal/core/chat ./internal/core/native/tools`
 
 ## 2. Кандидат
 
-- [ ] 2.1 Длительность проверки на базе доходит до `ExecRequest`, `native` добавляет текст; тесты по сценариям `native-executor` на стабах, `go test ./internal/core/run ./internal/core/swarm ./internal/core/native`
-- [ ] 2.2 README: когда оркестратор предлагает рой, что писать в `commands`
+- [x] 2.1 Длительность проверки на базе доходит до `ExecRequest`, `native` добавляет текст; тесты по сценариям `native-executor` на стабах, `go test ./internal/core/run ./internal/core/swarm ./internal/core/native`
+- [x] 2.2 README: когда оркестратор предлагает рой, что писать в `commands`
 
 ## 3. Проверка целиком
 

@@ -59,6 +59,10 @@ type ExecRequest struct {
 	// Toolchain — набор инструментов проекта: команды и окружение terminal
 	// встроенного исполнителя (swarm-any-language); nil — набор go.
 	Toolchain *toolchain.Toolchain
+	// CheckDuration — сколько проверка проекта шла на базе прогона; 0 — неизвестно.
+	// NativeExecutor предупреждает агента, если она не укладывается в срок команды
+	// terminal (prefer-swarm-for-code).
+	CheckDuration time.Duration
 	// Queue — очередь команд проекта (serial-commands): NativeExecutor ждёт её
 	// перед командой набора в terminal; nil — очереди нет.
 	Queue *Queue

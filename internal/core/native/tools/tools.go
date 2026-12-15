@@ -232,6 +232,9 @@ func New(opts Options) (*Set, error) {
 	return s, nil
 }
 
+// TerminalTimeout — действующий срок одной команды terminal.
+func (s *Set) TerminalTimeout() time.Duration { return s.terminalTimeout }
+
 // projectCommands — команды, которые встают в очередь: команды набора, а у go —
 // сама go; gofmt машину не занимает (спека project-toolchain «Команды проекта по одной»).
 func projectCommands(tc *toolchain.Toolchain) []string {

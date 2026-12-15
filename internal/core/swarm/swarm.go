@@ -173,6 +173,8 @@ type BestOfNOptions struct {
 	// Toolchain — набор инструментов проекта: правило о замороженных тестах;
 	// nil — набор go (swarm-any-language).
 	Toolchain *toolchain.Toolchain
+	// CheckDuration — сколько проверка шла на базе до кандидатов; 0 — неизвестно.
+	CheckDuration time.Duration
 	// turn — место кандидата в очереди команд проекта; nil — очереди нет.
 	turn *turn
 }
@@ -420,6 +422,8 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		OnProgress:   onProgress,
 		Toolchain:    opts.Toolchain,
 		Queue:        opts.turn.agentQueue(),
+
+		CheckDuration: opts.CheckDuration,
 	})
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация

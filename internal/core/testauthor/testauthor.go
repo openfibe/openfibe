@@ -63,6 +63,8 @@ type Attempt struct {
 	DurationSec  float64     `json:"duration_sec"`
 	Patch        string      `json:"-"` // дифф BaseCommit..CommitSHA
 	GateOutput   string      `json:"-"`
+	// GateDuration — сколько шёл гейт с тестами попытки; 0 — до гейта не дошло.
+	GateDuration time.Duration `json:"-"`
 }
 
 // unavailableReason возвращает причину отказа агента: обрезанный текст ответа
@@ -282,7 +284,7 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 	defer func() { _ = gateWS.Cleanup(context.Background()) }()
 
 	gRes, err := gate.RunIn(ctx, opts.Sandbox, gateWS.Path, opts.GateCmd, opts.GateTimeout)
-	a.GateOutput = gRes.Output
+	a.GateOutput, a.GateDuration = gRes.Output, gRes.Duration
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			a.DurationSec = time.Since(start).Seconds()

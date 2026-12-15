@@ -139,7 +139,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 // Сценарий «Отказ от прогона»: оркестратор получает отказ с пояснением и продолжает.
 func TestChatSwarmRejected(t *testing.T) {
 	ctx := context.Background()
-	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("сделаю сам")))
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtCalls(chtCall("w1", "write_file", `{"path":"own.txt","content":"сам"}`)), chtText("сделаю сам")))
 	e, _ := swmNew(t, st, false)
 	swmGit(e)
 	id := e.create()
@@ -152,6 +152,9 @@ func TestChatSwarmRejected(t *testing.T) {
 		t.Fatalf("ход после отказа: %+v", got)
 	}
 	chtContains(t, "отказ", st.all()[1].last(), "s1", "declined the swarm run: мелочь, сделай сам", `"is_error":true`)
+	if e.read("own.txt") != "сам" {
+		t.Error("после отказа оркестратор не смог сделать сам")
+	}
 	if run := swmRuns(e, id)[0]; run.State != history.RunRejected || run.Error != "мелочь, сделай сам" {
 		t.Errorf("отклонённый прогон: %+v", run)
 	}
