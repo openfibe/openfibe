@@ -38,12 +38,15 @@ const (
 )
 
 // ExecutorName — действительный исполнитель профиля: поле executor, а пустое — native
-// у локального профиля и cli у остальных. Профиль api всегда идёт через native.
+// у локального профиля и cli у остальных. Своя программа (program) без поля — cli:
+// native её не запустил бы. Профиль api всегда идёт через native.
 func (p Profile) ExecutorName() string {
-	if p.Executor != "" {
+	switch {
+	case p.Kind == KindAPI:
+		return ExecutorNative
+	case p.Executor != "":
 		return p.Executor
-	}
-	if p.Kind == KindLocalStand || p.Kind == KindAPI {
+	case p.Kind == KindLocalStand && p.Program == "":
 		return ExecutorNative
 	}
 	return ExecutorCLI

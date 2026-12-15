@@ -45,6 +45,8 @@ func TestProfileExecutorNativeNotLocal(t *testing.T) {
 func TestProfileExecutorDefault(t *testing.T) {
 	for _, tc := range []struct{ kind, field, want string }{
 		{"local_stand", "", ExecutorNative},
+		{"local_stand\n    program: /opt/agent", "", ExecutorCLI},
+		{"cli_template", "", ExecutorCLI},
 		{"local_stand", "cli", ExecutorCLI},
 		{"local_stand", "native", ExecutorNative},
 		{"claude_sub", "", ExecutorCLI},

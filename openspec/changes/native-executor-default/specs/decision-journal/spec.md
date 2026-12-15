@@ -26,3 +26,7 @@
 #### Scenario: Переопределение исполнителя
 - **WHEN** локальный профиль без поля `executor`, и прогон идёт с `ExecutorOverride = native`
 - **THEN** `report.json` MUST содержать `local_executor = native`
+
+#### Scenario: Переопределение на cli
+- **WHEN** локальный профиль без поля `executor`, и прогон идёт с `ExecutorOverride = cli`
+- **THEN** `local_executor` и `executor` кандидатов в `report.json` MUST быть `cli`

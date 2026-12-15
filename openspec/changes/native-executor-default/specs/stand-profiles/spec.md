@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Поле профиля `executor`
-Профиль SHALL принимать поле `executor` со значениями `native` и `cli`. Пустое поле SHALL значить `native` у профиля `kind: local_stand` и `cli` у подписочного и шаблонного. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
+Профиль SHALL принимать поле `executor` со значениями `native` и `cli`. Пустое поле SHALL значить `native` у профиля `kind: local_stand` без поля `program` и `cli` у остальных, кроме `api`. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
 
 #### Scenario: Нативный локальный профиль
 - **WHEN** профиль `basalt` с `kind: local_stand` задаёт `executor: native`
@@ -13,6 +13,10 @@
 
 #### Scenario: Локальный профиль на cli
 - **WHEN** профиль с `kind: local_stand` задаёт `executor: cli`
+- **THEN** его исполнителем MUST быть `cli`
+
+#### Scenario: Локальный профиль со своей программой
+- **WHEN** профиль с `kind: local_stand` задаёт `program` и не задаёт `executor`
 - **THEN** его исполнителем MUST быть `cli`
 
 #### Scenario: Подписочный профиль без поля

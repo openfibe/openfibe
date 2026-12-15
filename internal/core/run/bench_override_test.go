@@ -94,6 +94,25 @@ func TestExecutorOverrideEmptyKeepsProfile(t *testing.T) {
 	}
 }
 
+// Сценарий «Переопределение на cli»: пустое поле само дало бы native.
+func TestExecutorOverrideCLIOverDefault(t *testing.T) {
+	spec := uxSpec(initDemoRepo(t), "bench-ov-cli")
+	spec.ExecutorOverride = config.ExecutorCLI
+	rep, err := NewEngine(winnerExec(), uxProber()).RunTask(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	m := readReportMap(t, rep.RunDir)
+	if got := m["local_executor"]; got != config.ExecutorCLI {
+		t.Fatalf("local_executor = %v", got)
+	}
+	for _, c := range m["candidates"].([]any) {
+		if got := c.(map[string]any)["executor"]; got != config.ExecutorCLI {
+			t.Fatalf("исполнитель кандидата = %v", got)
+		}
+	}
+}
+
 func TestExecutorOverrideUnknownRejectedEarly(t *testing.T) {
 	repoDir := initDemoRepo(t)
 	spec := uxSpec(repoDir, "bench-ov-bad")
