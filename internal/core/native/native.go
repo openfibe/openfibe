@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +56,8 @@ type Options struct {
 	TerminalTimeout time.Duration   // передаётся в tools.Options
 	// Keys — хранилище ключей профиля kind api; nil — ключей нет (advisory-reviewers §4).
 	Keys secrets.KeyGetter
+	// UserAgent — версия программы для имени клиента; пустая — openfibe/dev (opencode-go, design §3).
+	UserAgent string
 }
 
 // Executor — нативный агентный цикл; состояние только для чтения после New.
@@ -90,7 +94,7 @@ func New(opts Options) *Executor {
 		e.retryDelays = defaultRetryDelays
 	}
 	// Профиль api идёт тем же клиентом и с теми же повторами, что и стенд.
-	e.stream = NewStreamClient(StreamOptions{HTTPClient: e.httpClient, RetryDelays: e.retryDelays})
+	e.stream = NewStreamClient(StreamOptions{HTTPClient: e.httpClient, RetryDelays: e.retryDelays, UserAgent: opts.UserAgent})
 	return e
 }
 
@@ -359,6 +363,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 	}
 
+	// Номер сессии профиля api: случайное число, постоянное в пределах запуска
+	// (opencode-go, design §2). Уходит заголовком только адресу OpenCode.
+	var session string
 	// Ключ профиля api берётся из хранилища до сети: платному без ключа — сбой
 	// с причиной, бесплатный идёт без ключа (advisory-reviewers §4).
 	if req.Profile.Kind == config.KindAPI {
@@ -367,6 +374,11 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			return buildResult(reason, true, false), nil
 		}
 		apiKey = key
+		raw := make([]byte, 16)
+		if _, err := crand.Read(raw); err != nil {
+			return executor.ExecResult{}, fmt.Errorf("native executor: session id: %w", err)
+		}
+		session = hex.EncodeToString(raw)
 	}
 
 	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut).
@@ -406,6 +418,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				Tools:     toolSpecs,
 				Format:    req.Profile.FormatOf(),
 				APIKey:    apiKey,
+				Session:   session,
 			})
 		} else {
 			resp, failText, ok = e.request(runCtx, endpoint, messagesRequest{
