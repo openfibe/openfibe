@@ -217,3 +217,64 @@ test("editing: another model typed by hand changes the detected family, but not 
     cleanup();
   }
 });
+
+// Ревью opencode-go: ключ, введённый для одного сервиса, другому не достаётся.
+test("editing: a key typed for one service never goes to another", async () => {
+  const setKeyCall = vi.fn().mockResolvedValue(undefined);
+  show({ HasAPIKey: vi.fn(async (a: string) => a.startsWith("https://openrouter.ai")), SetAPIKey: setKeyCall, Save: vi.fn() }, vi.fn().mockResolvedValue(withGLM()));
+  await userEvent.click(within(await screen.findByRole("listitem", { name: "glm" })).getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("form", { name: "Edit glm" }));
+  await userEvent.type(await form.findByLabelText("API key"), "typed-key");
+  const address = form.getByLabelText("Service address");
+  await userEvent.clear(address);
+  await userEvent.type(address, "https://openrouter.ai/api/v1");
+  expect(await form.findByText(/Key saved for https:\/\/openrouter\.ai/)).toBeTruthy();
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(setKeyCall).not.toHaveBeenCalled();
+});
+
+test("a model typed by hand does not keep the family and window of the one chosen before", async () => {
+  const models = vi.fn().mockResolvedValueOnce([flash]).mockRejectedValue(new Error("rejected the API key"));
+  const save = vi.fn().mockResolvedValue(undefined);
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), ServiceModels: models, ModelFamily: vi.fn().mockResolvedValue("kimi"), Save: save });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "deepseek-v4.1-flash");
+  await userEvent.click(form.getByRole("button", { name: "Remove key" }));
+  await userEvent.type(await form.findByLabelText("API key"), "other-key");
+  await userEvent.click(form.getByRole("button", { name: "Show models" }));
+  await userEvent.click(await form.findByRole("button", { name: "Enter the model by hand" }));
+  await userEvent.type(form.getByLabelText("Model"), "kimi-k3");
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["profiles", "kimi-k3"], { kind: "api", lane: "paid", base_url: goURL, model: "kimi-k3", family: "kimi" })]);
+});
+
+test("a key stored after the service was changed does not mark the new one as saved", async () => {
+  let stored: () => void = () => undefined;
+  const models = vi.fn().mockResolvedValue([flash]);
+  show({ SetAPIKey: vi.fn(() => new Promise<void>((r) => (stored = r))), ServiceModels: models });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "zai");
+  await userEvent.type(await form.findByLabelText("API key"), "typed-key");
+  await userEvent.click(form.getByRole("button", { name: "Show models" }));
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  await form.findByLabelText("API key");
+  stored();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(form.queryByText(/Key saved/)).toBeNull();
+  expect(models).not.toHaveBeenCalled();
+});
+
+test("a key removed after the service was changed does not touch the new one", async () => {
+  let removed: () => void = () => undefined;
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), DeleteAPIKey: vi.fn(() => new Promise<void>((r) => (removed = r))), ServiceModels: vi.fn().mockResolvedValue([flash]) });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "zai");
+  await userEvent.click(await form.findByRole("button", { name: "Remove key" }));
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  await form.findByLabelText("Model");
+  removed();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(form.getByText(/Key saved for https:\/\/opencode\.ai/)).toBeTruthy();
+  expect(form.getByLabelText("Model")).toBeTruthy();
+});

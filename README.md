@@ -307,6 +307,12 @@ paste the key and press `Show models`, then pick a model from the list. The app 
 profile name, the family and the context window; they can be changed under `Advanced`. For the
 next model of the same service the list opens at once.
 
+A local model needs only the server address: `Add local model`, the address, `Show models`,
+the model. The name, the family and the context window come from the server's answer. Raise
+`Parallel jobs` under `Advanced` if the server handles several requests at once: without it
+the swarm runs candidates one by one. For Claude, `Add Claude model` asks only which model to
+use. The first local model and the first Claude model become the defaults.
+
 The family is the base name of the model line (`glm`, `kimi`, `qwen`), without the variant. The
 swarm compares these names to keep a model from checking the code of its own family.
 
@@ -734,6 +740,10 @@ sandbox:
   runtime: docker        # docker | podman, default docker
   image: golang:1.27     # must already be pulled; fibe never pulls
 ```
+
+The desktop app fills this section in when you turn the sandbox on in Settings → Swarm runs: it
+takes the installed runtime and a downloaded image for the project's language, or shows the
+command that downloads one.
 
 Run `fibe doctor --sandbox` first: it checks the image and runs the gate in the container.
 The gate runs in a temporary working copy of `HEAD` (created under `.fibe/wt/` and removed

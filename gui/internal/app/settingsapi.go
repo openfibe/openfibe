@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/secrets"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/stand"
@@ -48,7 +49,24 @@ type Settings struct {
 	// ToolchainError — почему набора нет. Оба пусты без проекта (swarm-any-language).
 	Toolchain      string
 	ToolchainError string
+	// GateCheck — команда проверки набора: она гейт, если gate_cmd не задан; ""
+	// — набора нет. GateTimeoutMin — срок гейта без gate_timeout_min.
+	GateCheck      string
+	GateTimeoutMin int
 }
+
+// SandboxOptions — что нашлось на машине для песочницы (settings-autofill, design §4).
+type SandboxOptions struct {
+	Runtimes []string // установленные программы контейнеров
+	Runtime  string   // программа из конфига, без неё — первая установленная
+	Images   []string // скачанные образы Runtime
+	Image    string   // образ под язык проекта; "" — подходящего нет
+	Pull     string   // команда, которой скачать такой образ; "" — предложить нечего
+	Problem  string   // почему образы неизвестны
+}
+
+// sandboxTimeout — срок ответа программы контейнеров экрану настроек.
+const sandboxTimeout = 5 * time.Second
 
 // NewSettingsAPI — привязка для окна и функция, задающая каталог конфига fibe и ядро.
 func NewSettingsAPI() (*SettingsAPI, func(globalDir string, core *Core)) {
@@ -60,7 +78,7 @@ func NewSettingsAPI() (*SettingsAPI, func(globalDir string, core *Core)) {
 // Load описывает конфиг для repo ("" — без проекта). Ошибки — в полях, не отказом:
 // экран открывается и с битым файлом.
 func (a *SettingsAPI) Load(repo string) Settings {
-	s := Settings{Config: config.Describe(a.globalDir, repo), Uses: map[string][]string{}}
+	s := Settings{Config: config.Describe(a.globalDir, repo), Uses: map[string][]string{}, GateTimeoutMin: int(run.DefaultGateTimeout / time.Minute)}
 	var err error
 	if s.App, s.AppFile, err = config.LoadApp(a.globalDir); err != nil {
 		s.AppError = err.Error()
@@ -78,7 +96,7 @@ func (a *SettingsAPI) Load(repo string) Settings {
 		} else if err != nil {
 			s.ToolchainError = err.Error()
 		} else {
-			s.Toolchain = tc.Describe()
+			s.Toolchain, s.GateCheck = tc.Describe(), tc.Check
 		}
 	}
 	return s
@@ -224,9 +242,68 @@ func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Chec
 	return r
 }
 
-// ServerModels — модели, которые называет локальный сервер по адресу baseURL.
-func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]string, error) {
-	return a.stand.ListModels(ctx, baseURL)
+// ServerModels — модели, которые называет локальный сервер по адресу baseURL, с
+// семейством и окном. Ключ локальному серверу не отправляется.
+func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]native.ServiceModel, error) {
+	return native.ListModels(ctx, a.httpClient, baseURL, config.FormatAnthropic, "")
+}
+
+// SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно
+// от Load: программа контейнеров может отвечать долго.
+func (a *SettingsAPI) SandboxOptions(ctx context.Context, repo string) SandboxOptions {
+	var o SandboxOptions
+	for _, name := range []string{"docker", "podman"} {
+		if _, err := exec.LookPath(name); err == nil {
+			o.Runtimes = append(o.Runtimes, name)
+		}
+	}
+	cfg, err := config.Load(a.globalDir, repo)
+	if err != nil {
+		o.Problem = err.Error()
+		return o
+	}
+	switch {
+	case cfg.Sandbox.Runtime != "":
+		o.Runtime = cfg.Sandbox.Runtime
+	case len(o.Runtimes) > 0:
+		o.Runtime = o.Runtimes[0]
+	default:
+		o.Problem = "Docker or Podman is not installed."
+		return o
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxTimeout)
+	defer cancel()
+	language := projectLanguage(ctx, repo, cfg)
+	o.Pull = sandbox.PullCommand(o.Runtime, language)
+	if o.Images, err = sandbox.Images(ctx, o.Runtime, nil); err != nil {
+		o.Problem = err.Error()
+		return o
+	}
+	o.Image = sandbox.Suggest(language, o.Images)
+	return o
+}
+
+// projectLanguage — набор инструментов проекта, общий для всех его подпроектов; ""
+// — набора нет или языков несколько.
+func projectLanguage(ctx context.Context, repo string, cfg *config.Config) string {
+	if repo == "" {
+		return ""
+	}
+	tc, err := toolchain.Resolve(ctx, repo, cfg)
+	if err == nil {
+		return tc.Name
+	}
+	var pe *toolchain.ProjectsError
+	if !errors.As(err, &pe) || len(pe.Projects) == 0 {
+		return ""
+	}
+	name := pe.Projects[0].Name
+	for _, p := range pe.Projects {
+		if p.Name != name {
+			return ""
+		}
+	}
+	return name
 }
 
 // Check проверяет профиль name собранного конфига без платного вызова.

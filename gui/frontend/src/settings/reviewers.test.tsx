@@ -53,7 +53,7 @@ test("clearing the last reviewer removes the key; a missing profile can be untic
 
 test.each([
   [["qwenbox (paid)"], "Reviewer qwenbox is of the candidates' family Qwen: choose another family."],
-  [["router (paid)"], "Reviewer router has no family: set it in the profile."],
+  [["router (paid)"], "Reviewer router has no family: open it in Models and press Save."],
   [["glm (paid)", "glm-air (paid)"], "Reviewers glm and glm-air are of the same family GLM: keep one."],
   [["glm (paid)", "gemini (paid)", "kimi (paid)", "opus (paid)"], "At most 3 reviewers."],
 ])("%j is refused with the reason", async (names, why) => {

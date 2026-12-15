@@ -138,55 +138,6 @@ test("a failed check says so", async () => {
   expect(await within(gemma).findByText("Not ready: the server does not offer model g")).toBeTruthy();
 });
 
-test("adding a local model offers the models the server names", async () => {
-  const models = vi.fn().mockResolvedValue(["q1", "q2"]);
-  const save = vi.fn().mockResolvedValue(undefined);
-  show(vi.fn().mockResolvedValue(settings()), { ServerModels: models, Save: save });
-  await userEvent.click(await screen.findByRole("button", { name: "Add local model" }));
-  const form = screen.getByRole("form", { name: "New local model" });
-  await userEvent.type(within(form).getByLabelText("Name"), "lab");
-  await userEvent.type(within(form).getByLabelText("Server address"), "http://lab:8000");
-  await userEvent.click(within(form).getByRole("button", { name: "Ask the server" }));
-  expect(models).toHaveBeenCalledWith("http://lab:8000");
-  expect(await within(form).findByText("The server names 2 models.")).toBeTruthy();
-  await userEvent.selectOptions(within(form).getByLabelText("Model"), "q2");
-  await userEvent.type(within(form).getByLabelText("Family"), "qwen");
-  await userEvent.type(within(form).getByLabelText("Context window"), "131072");
-  await userEvent.selectOptions(within(form).getByLabelText("Executor"), "native");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-  expect(save).toHaveBeenCalledWith("/r", false, "gv", [
-    set(["profiles", "lab"], { kind: "local_stand", lane: "free", family: "qwen", base_url: "http://lab:8000", model: "q2", context_window: 131072, executor: "native" }),
-  ]);
-  await waitFor(() => expect(screen.queryByRole("form", { name: "New local model" })).toBeNull());
-});
-
-test("an unreachable server is named and the model can be typed", async () => {
-  const models = vi.fn().mockRejectedValue(new Error("model server http://lab:1 is unavailable: connection refused"));
-  show(vi.fn().mockResolvedValue(settings()), { ServerModels: models });
-  await userEvent.click(await screen.findByRole("button", { name: "Add local model" }));
-  const form = screen.getByRole("form", { name: "New local model" });
-  await userEvent.type(within(form).getByLabelText("Server address"), "http://lab:1");
-  await userEvent.click(within(form).getByRole("button", { name: "Ask the server" }));
-  expect(await within(form).findByText("model server http://lab:1 is unavailable: connection refused")).toBeTruthy();
-  expect(within(form).getByLabelText("Model").tagName).toBe("INPUT");
-});
-
-test("a new profile needs a free name", async () => {
-  const save = vi.fn();
-  show(vi.fn().mockResolvedValue(settings()), { Save: save });
-  await userEvent.click(await screen.findByRole("button", { name: "Add Claude model" }));
-  const form = screen.getByRole("form", { name: "New Claude model" });
-  expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.type(within(form).getByLabelText("Name"), "opus");
-  expect(within(form).getByText("A profile named opus already exists.")).toBeTruthy();
-  expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.type(within(form).getByLabelText("Name"), "2");
-  expect((within(form).getByLabelText("Family") as HTMLInputElement).value).toBe("claude");
-  await userEvent.type(within(form).getByLabelText("Model"), "claude-opus-5-5");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-  expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["profiles", "opus2"], { kind: "claude_sub", lane: "paid", family: "claude", model: "claude-opus-5-5" })]);
-});
-
 test("editing a profile writes only the changed fields", async () => {
   const save = vi.fn().mockResolvedValue(undefined);
   show(vi.fn().mockResolvedValue(settings()), { Save: save });
@@ -416,24 +367,6 @@ test("the delete confirmation closes once the delete is sent; unused profiles na
   await waitFor(() => expect(screen.queryByRole("button", { name: "Delete gemma" })).toBeNull());
 });
 
-test("a local profile needs an address, a family and positive numbers", async () => {
-  show(vi.fn().mockResolvedValue(settings()));
-  await userEvent.click(await screen.findByRole("button", { name: "Add local model" }));
-  const form = screen.getByRole("form", { name: "New local model" });
-  const saveBtn = within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement;
-  await userEvent.type(within(form).getByLabelText("Name"), "lab");
-  await userEvent.type(within(form).getByLabelText("Family"), "qwen");
-  expect(saveBtn.disabled).toBe(true);
-  await userEvent.type(within(form).getByLabelText("Server address"), "http://lab:1");
-  expect(saveBtn.disabled).toBe(false);
-  await userEvent.type(within(form).getByLabelText("Context window"), "0");
-  expect(within(form).getByText("Context window must be a positive whole number.")).toBeTruthy();
-  expect(saveBtn.disabled).toBe(true);
-  await userEvent.clear(within(form).getByLabelText("Context window"));
-  await userEvent.clear(within(form).getByLabelText("Family"));
-  expect(saveBtn.disabled).toBe(true);
-});
-
 test("enter does not save a form with a problem", async () => {
   const save = vi.fn();
   show(vi.fn().mockResolvedValue(settings()), { Save: save });
@@ -441,16 +374,6 @@ test("enter does not save a form with a problem", async () => {
   const form = screen.getByRole("form", { name: "New Claude model" });
   await userEvent.type(within(form).getByLabelText("Name"), "opus{Enter}");
   expect(save).not.toHaveBeenCalled();
-});
-
-test("a server that names no models leaves the model to type", async () => {
-  show(vi.fn().mockResolvedValue(settings()), { ServerModels: vi.fn().mockResolvedValue([]) });
-  await userEvent.click(await screen.findByRole("button", { name: "Add local model" }));
-  const form = screen.getByRole("form", { name: "New local model" });
-  await userEvent.type(within(form).getByLabelText("Server address"), "http://lab:1");
-  await userEvent.click(within(form).getByRole("button", { name: "Ask the server" }));
-  expect(await within(form).findByText("The server names 0 models.")).toBeTruthy();
-  expect(within(form).getByLabelText("Model").tagName).toBe("INPUT");
 });
 
 test("a fractional number of candidates is refused", async () => {

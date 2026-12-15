@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { config, native } from "../api/models";
-import { delKey, errText, setKey, type Edit, type Profiles } from "./SettingsScreen";
+import { FAMILY_UNKNOWN, autoName, fieldEdits, nameProblem, resolveFamily, whole } from "./profileFields";
+import { errText, setKey, type Edit, type Profiles } from "./SettingsScreen";
 
 type Draft = { name: string; service: string; base_url: string; format: string; model: string; family: string; context_window: string; free: boolean; key: string };
 
@@ -19,17 +20,6 @@ function origin(addr: string): string {
     return "";
   }
 }
-
-// autoName — имя профиля по модели: без поставщика, занятому добавляется номер.
-function autoName(model: string, profiles: Profiles): string {
-  const base = model.slice(model.lastIndexOf("/") + 1).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!base || !profiles[base]) return base;
-  let n = 2;
-  while (profiles[`${base}-${n}`]) n++;
-  return `${base}-${n}`;
-}
-
-const whole = (s: string) => /^[1-9][0-9]*$/.test(s);
 
 export function APIProfileForm({
   title,
@@ -67,13 +57,18 @@ export function APIProfileForm({
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState("");
   const [named, setNamed] = useState(false); // имя правил пользователь
+  const [own, setOwn] = useState(false); // семейство или окно правил пользователь
   const turn = useRef(0); // номер запроса списка: ответ прежнего сервиса отбрасывается
-  const put = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
+  const put = (k: keyof Draft) => (e: { target: { value: string } }) => {
+    if (k === "family" || k === "context_window") setOwn(true);
+    setD((x) => ({ ...x, [k]: e.target.value }));
+  };
   const site = origin(d.base_url);
   const custom = d.service === "other";
   const service = services.find((s) => s.id === d.service);
 
-  // forget забывает список и отказ: сервис или адрес уже другой.
+  // forget забывает список и отказ: сервис, адрес или ключ уже другой. У нового
+  // профиля с ними уходит и модель со всем, что по ней подставлено.
   const forget = () => {
     turn.current++;
     setServed(null);
@@ -81,6 +76,9 @@ export function APIProfileForm({
     setAsking(false);
     setFailed(false);
     setError("");
+    if (profile) return;
+    setOwn(false);
+    setD((x) => ({ ...x, model: "", family: "", context_window: "", name: named ? x.name : "" }));
   };
 
   useEffect(() => {
@@ -92,14 +90,16 @@ export function APIProfileForm({
     };
   }, [backend, profile]);
 
-  // ask запрашивает модели сервиса; введённый ключ сначала уходит в хранилище.
-  const ask = async () => {
+  // ask запрашивает модели сервиса. По нажатию (store) введённый ключ сначала уходит
+  // в хранилище; запрос, который форма сделала сама, ключ не записывает.
+  const ask = async (store = true) => {
     const n = ++turn.current;
     setAsking(true);
     setFailed(false);
     setError("");
     try {
-      await storeKey();
+      if (store) await storeKey();
+      if (n !== turn.current) return;
       const list = (await backend.settings.ServiceModels(d.base_url.trim(), d.format)) ?? [];
       if (n === turn.current) setServed(list);
     } catch (err) {
@@ -121,7 +121,7 @@ export function APIProfileForm({
         if (!live) return;
         setSaved(has);
         // Ключ уже есть — список без лишнего нажатия; свой адрес ещё набирают.
-        if (has && (profile || !custom)) void ask();
+        if (has && (profile || !custom)) void ask(false);
       },
       () => live && setSaved(false),
     );
@@ -140,9 +140,11 @@ export function APIProfileForm({
   };
 
   // relocate меняет адрес или формат: прежний список к ним не относится.
+  // Введённый ключ остаётся только у того же сервиса: другому он не достанется.
   const relocate = (k: "base_url" | "format") => (e: { target: { value: string } }) => {
     forget();
     put(k)(e);
+    if (k === "base_url" && origin(e.target.value) !== site) setD((x) => ({ ...x, key: "" }));
   };
 
   const choose = (id: string) => {
@@ -151,25 +153,33 @@ export function APIProfileForm({
       ...x,
       model: id,
       name: named ? x.name : autoName(id, profiles),
-      ...(m && { family: service?.family || m.Family, context_window: m.ContextWindow > 0 ? String(m.ContextWindow) : "" }),
+      // Вписанной модели подставленное по прежней не подходит; своё остаётся.
+      ...(m
+        ? { family: service?.family || m.Family, context_window: m.ContextWindow > 0 ? String(m.ContextWindow) : "" }
+        : !own && { family: orig.family, context_window: orig.context_window }),
     }));
   };
 
-  // storeKey пишет введённый ключ; отказ ядра — исключение.
+  // storeKey пишет введённый ключ; отказ ядра — исключение. Сервис за это время могли
+  // сменить: тогда форма уже о другом ключе, и её состояние не трогается.
   const storeKey = async () => {
     if (!d.key.trim()) return;
+    const n = turn.current;
     await backend.settings.SetAPIKey(d.base_url.trim(), d.key.trim());
+    if (n !== turn.current) return;
     setD((x) => ({ ...x, key: "" }));
     setSaved(true);
   };
 
   const removeKey = async () => {
+    const n = turn.current;
     try {
       await backend.settings.DeleteAPIKey(d.base_url.trim());
+      if (n !== turn.current) return;
       forget();
       setSaved(false);
     } catch (err) {
-      setError(errText(err));
+      if (n === turn.current) setError(errText(err));
     }
   };
 
@@ -177,11 +187,7 @@ export function APIProfileForm({
   const modelStep = !!profile || manual || served !== null;
   const canAsk = !!site && !asking && (custom || saved === true || !!d.key.trim());
 
-  let problem = "";
-  if (!profile) {
-    if (!d.name.trim()) problem = " ";
-    else if (profiles[d.name.trim()]) problem = `A profile named ${d.name.trim()} already exists.`;
-  }
+  let problem = profile ? "" : nameProblem(d.name, profiles);
   if (!problem && d.context_window && !whole(d.context_window)) problem = "Context window must be a positive whole number.";
   if (!problem && (!site || !d.model.trim())) problem = " ";
 
@@ -189,19 +195,13 @@ export function APIProfileForm({
     setError("");
     try {
       await storeKey();
-      const detect = async (model: string) => (await backend.settings.ModelFamily(model.trim())) || "";
-      let family = d.family.trim() || service?.family || (await detect(d.model));
-      // У правленого профиля вписали другую модель: определённое само семейство обновляется, своё остаётся.
-      if (profile && d.model !== orig.model && family === orig.family && (await detect(orig.model)) === family) family = (await detect(d.model)) || family;
+      const family = await resolveFamily(backend, d, profile ? orig : null, service?.family);
       if (!family) {
-        setError("The model family is unknown: enter it in Advanced.");
+        setError(FAMILY_UNKNOWN);
         return;
       }
-      const now: Draft = { ...d, family };
-      const value = (f: (typeof FIELDS)[number]) => (f === "context_window" ? Number(now[f]) : now[f].trim());
       if (editing !== undefined) {
-        const edits = FIELDS.filter((f) => now[f].trim() !== orig[f]).map((f) => (now[f].trim() ? setKey(["profiles", editing, f], value(f)) : delKey(["profiles", editing, f])));
-        onSave(edits, editing);
+        onSave(fieldEdits(editing, FIELDS, { ...d, family }, orig, ["context_window"]), editing);
         return;
       }
       const name = d.name.trim();

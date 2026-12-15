@@ -113,6 +113,41 @@ export interface Project {
 }
 
 /**
+ * SandboxOptions — что нашлось на машине для песочницы (settings-autofill, design §4).
+ */
+export interface SandboxOptions {
+    /**
+     * установленные программы контейнеров
+     */
+    "Runtimes": string[] | null;
+
+    /**
+     * программа из конфига, без неё — первая установленная
+     */
+    "Runtime": string;
+
+    /**
+     * скачанные образы Runtime
+     */
+    "Images": string[] | null;
+
+    /**
+     * образ под язык проекта; "" — подходящего нет
+     */
+    "Image": string;
+
+    /**
+     * команда, которой скачать такой образ; "" — предложить нечего
+     */
+    "Pull": string;
+
+    /**
+     * почему образы неизвестны
+     */
+    "Problem": string;
+}
+
+/**
  * Settings — всё, что показывает экран настроек.
  */
 export interface Settings {
@@ -136,4 +171,11 @@ export interface Settings {
      */
     "Toolchain": string;
     "ToolchainError": string;
+
+    /**
+     * GateCheck — команда проверки набора: она гейт, если gate_cmd не задан; ""
+     * — набора нет. GateTimeoutMin — срок гейта без gate_timeout_min.
+     */
+    "GateCheck": string;
+    "GateTimeoutMin": number;
 }

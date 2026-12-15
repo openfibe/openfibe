@@ -67,36 +67,42 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
       ) : (
         <p className="error">{s.ToolchainError || "The project has no toolchain."}</p>
       )}
-      <p className="muted">
-        Without an explicit toolchain it comes from the one manifest in the project root (go.mod, package.json, pyproject.toml, Cargo.toml). Written to{" "}
-        {d.Repo.File.Path}.
-      </p>
-      <label>
-        Toolchain{" "}
-        <select value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })}>
-          <option value="">From the manifest</option>
-          {NAMES.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
-      {draft.name && (
-        <>
-          {field("check")}
-          {field("tests")}
-          {field("setup")}
-          {field("deps")}
-          {field("commands")}
-          {field("env")}
-          {field("test_hint")}
-        </>
-      )}
-      {missing && <p className="error">A custom toolchain needs a check command and test file patterns.</p>}
-      <button type="button" disabled={!changed || missing || edits.length === 0} onClick={() => void save(edits)}>
-        Save toolchain
-      </button>
+      {/* Набор определился сам — выбирать нечего (settings-autofill). */}
+      <details open={!s.Toolchain || !!own}>
+        <summary>Set by hand</summary>
+        <div className="profile-advanced">
+          <p className="muted">
+            Without an explicit toolchain it comes from the one manifest in the project root (go.mod, package.json, pyproject.toml, Cargo.toml). Written to{" "}
+            {d.Repo.File.Path}.
+          </p>
+          <label>
+            Toolchain{" "}
+            <select value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })}>
+              <option value="">From the manifest</option>
+              {NAMES.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          {draft.name && (
+            <>
+              {field("check")}
+              {field("tests")}
+              {field("setup")}
+              {field("deps")}
+              {field("commands")}
+              {field("env")}
+              {field("test_hint")}
+            </>
+          )}
+          {missing && <p className="error">A custom toolchain needs a check command and test file patterns.</p>}
+          <button type="button" disabled={!changed || missing || edits.length === 0} onClick={() => void save(edits)}>
+            Save toolchain
+          </button>
+        </div>
+      </details>
     </section>
   );
 }

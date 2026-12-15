@@ -8,6 +8,7 @@ import type { app, config } from "../api/models";
 import { BehaviorSection, DataSection } from "./BehaviorSection";
 import { ModesSection } from "./ModesSection";
 import { PermissionsSection, ProjectSection, SwarmSection } from "./PermissionsSection";
+import { useSandbox } from "./sandbox";
 import { SkillsSection } from "./SkillsSection";
 import { ToolchainSection } from "./ToolchainSection";
 import { ProfilesSection } from "./ProfilesSection";
@@ -71,6 +72,10 @@ export function SettingsScreen({ repo }: { repo: string }) {
     return ok;
   };
 
+  const save = (repoLayer: boolean, base: string, edits: Edit[]) => run(() => backend.settings.Save(repo, repoLayer, base, edits as config.Edit[]));
+  const saveGlobal = (edits: Edit[]) => save(false, s?.Config.Global.File.Version ?? "", edits);
+  const sandbox = useSandbox(repo, s, saveGlobal);
+
   if (!s) return <section aria-label="Settings">{error ? <p role="alert">{error}</p> : "Reading the settings…"}</section>;
   const d = s.Config;
   const cfg = d.Effective;
@@ -81,8 +86,6 @@ export function SettingsScreen({ repo }: { repo: string }) {
     const inRepo = d.Source?.[key] === repoPath;
     return { repoLayer: inRepo, base: inRepo ? d.Repo.File.Version : d.Global.File.Version };
   };
-  const save = (repoLayer: boolean, base: string, edits: Edit[]) => run(() => backend.settings.Save(repo, repoLayer, base, edits as config.Edit[]));
-  const saveGlobal = (edits: Edit[]) => save(false, d.Global.File.Version, edits);
   const saveApp = (edits: Edit[]) => run(() => backend.settings.SaveApp(s.AppFile.Version, edits as config.Edit[]));
 
   return (
@@ -97,6 +100,7 @@ export function SettingsScreen({ repo }: { repo: string }) {
             <Defaults s={s} cfg={cfg} repoPath={repoPath} saveGlobal={saveGlobal} run={run} />
             <ProfilesSection
               profiles={cfg.profiles ?? {}}
+              defaults={{ local: cfg.default_local ?? "", paid: cfg.default_paid ?? "" }}
               source={d.Source ?? {}}
               uses={s.Uses ?? {}}
               repo={repo}
@@ -105,9 +109,9 @@ export function SettingsScreen({ repo }: { repo: string }) {
               run={run}
             />
             <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
-            <PermissionsSection s={s} saveApp={saveApp} />
+            <PermissionsSection s={s} sandbox={sandbox} saveApp={saveApp} />
             {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
-            <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} saveApp={saveApp} saveGlobal={saveGlobal} />
+            <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} sandbox={sandbox} saveApp={saveApp} saveGlobal={saveGlobal} />
             {repo && <ProjectSection key={`project-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
             {repo && <ToolchainSection key={`toolchain-${d.Repo.File.Version}`} s={s} save={(edits) => save(true, d.Repo.File.Version, edits)} />}
             <SkillsSection s={s} repo={repo} saveGlobal={saveGlobal} />
