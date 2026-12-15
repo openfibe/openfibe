@@ -52,7 +52,7 @@
 - **THEN** `RunTask` и `PlanTask` MUST вернуть ошибку, для которой `errors.Is(err, context.Canceled)` истинно, а `errors.Is(err, run.ErrStandUnavailable)` ложно
 
 ### Requirement: Диагностика стенда и гейта (`fibe doctor`)
-Команда `fibe doctor` SHALL проверять доступность локального стенда, выводить активный `model_id`, проверять наличие `git`, `claude` CLI и программы набора инструментов проекта, запускаемость команды гейта и выводить набор проекта с источником либо причину, почему набора нет. С флагом `--cheap` отсутствие `claude` SHALL NOT быть отказом, если профиль `default_local` использует встроенный исполнитель (`executor: native`).
+Команда `fibe doctor` SHALL проверять доступность локального стенда, выводить активный `model_id`, проверять наличие `git`, `claude` CLI и программы набора инструментов проекта, запускаемость команды гейта и выводить набор проекта с источником либо причину, почему набора нет. С флагом `--cheap` отсутствие `claude` SHALL NOT быть отказом, если профиль `default_local` использует встроенный исполнитель (`native`, явно или по умолчанию).
 
 #### Scenario: Успешная диагностика
 - **WHEN** пользователь запускает `fibe doctor` при поднятом стенде и установленных инструментах
@@ -74,12 +74,16 @@
 - **WHEN** `claude` нет в `PATH`, `git` и `go` есть, профиль `default_local` использует `executor: native`, стенд доступен, и диагностика запущена с `--cheap`
 - **THEN** проверка `cli:claude` MUST быть успешной (`OK`), её текст MUST содержать `not needed`, а отчёт в целом MUST быть успешным
 
+#### Scenario: Режим cheap без claude и без поля executor
+- **WHEN** `claude` нет в `PATH`, профиль `default_local` с `kind: local_stand` не задаёт ни `executor`, ни `program`, и диагностика запущена с `--cheap`
+- **THEN** проверка `cli:claude` MUST быть успешной с текстом `not needed`
+
 #### Scenario: Без флага claude обязателен
 - **WHEN** `claude` нет в `PATH`, профиль `default_local` использует `executor: native`, и диагностика запущена без `--cheap`
 - **THEN** проверка `cli:claude` MUST быть неуспешной (`FAIL`), её текст MUST содержать `not found in PATH`, режимы `fibe run` и `fibe bench` и подсказку `fibe doctor --cheap`, а отчёт MUST быть неуспешным
 
 #### Scenario: Режим cheap с исполнителем cli
-- **WHEN** `claude` нет в `PATH`, профиль `default_local` использует исполнитель `cli` (явно или по умолчанию) либо профиля `default_local` нет, и диагностика запущена с `--cheap`
+- **WHEN** `claude` нет в `PATH`, локальный профиль задаёт `executor: cli` либо локального профиля нет, и диагностика запущена с `--cheap`
 - **THEN** проверка `cli:claude` MUST быть неуспешной (`FAIL`) с текстом `not found in PATH`, и текст MUST NOT содержать `--cheap`
 
 #### Scenario: Режим cheap с установленным claude
@@ -149,11 +153,27 @@
 - **THEN** загрузка конфигурации MUST завершиться ошибкой, называющей ключ `gate_timeout_min` и файл слоя
 
 ### Requirement: Поле профиля `executor`
-Профиль SHALL принимать поле `executor` со значениями `cli` (по умолчанию, также пустое) и `native`. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
+Профиль SHALL принимать поле `executor` со значениями `native` и `cli`. Пустое поле SHALL значить `native` у профиля `kind: local_stand` без поля `program` и `cli` у остальных, кроме `api`. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
 
 #### Scenario: Нативный локальный профиль
 - **WHEN** профиль `basalt` с `kind: local_stand` задаёт `executor: native`
 - **THEN** загрузка MUST пройти, а `Profile.Executor` MUST быть `native`
+
+#### Scenario: Локальный профиль без поля
+- **WHEN** профиль с `kind: local_stand` не задаёт ни `executor`, ни `program`
+- **THEN** его исполнителем MUST быть `native`, а поле профиля MUST остаться пустым
+
+#### Scenario: Локальный профиль на cli
+- **WHEN** профиль с `kind: local_stand` задаёт `executor: cli`
+- **THEN** его исполнителем MUST быть `cli`
+
+#### Scenario: Локальный профиль со своей программой
+- **WHEN** профиль с `kind: local_stand` задаёт `program` и не задаёт `executor`
+- **THEN** его исполнителем MUST быть `cli`
+
+#### Scenario: Подписочный профиль без поля
+- **WHEN** профиль с `kind: claude_sub` не задаёт `executor`
+- **THEN** его исполнителем MUST быть `cli`
 
 #### Scenario: Неизвестный исполнитель
 - **WHEN** профиль `basalt` задаёт `executor: llama`

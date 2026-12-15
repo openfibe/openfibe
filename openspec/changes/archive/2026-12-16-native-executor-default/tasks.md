@@ -11,4 +11,4 @@
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate native-executor-default --strict`
+- [x] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate native-executor-default --strict`
