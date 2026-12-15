@@ -1,8 +1,8 @@
 // Карточка прогона роя в ленте (спека chat-swarm): подтверждение с правкой задачи
 // и цены, ход прогона, итог из отчёта и применение результата.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
-import type { history, run, runs } from "../api/models";
+import type { chat, history, run, runs } from "../api/models";
 import { duration, gateText, known, runNodes } from "../agents/tree";
 import { STATE_TEXT } from "../components/AgentsPanel";
 import { reviewText } from "../runs/format";
@@ -24,6 +24,7 @@ const HEAD: Record<string, string> = {
   proposed: "waiting for your confirmation",
   rejected: "declined",
   queued: "waiting for its turn",
+  trying: "trying the toolchain",
   running: "running",
   finished: "finished",
   failed: "failed",
@@ -55,6 +56,7 @@ export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: Se
       )}
       {run.State === "rejected" && run.Error && <p className="notice">{run.Error}</p>}
       {run.State === "queued" && <Queued run={run} view={view} />}
+      {run.State === "trying" && <Trying run={run} view={view} />}
       {run.State === "running" && <Running run={run} view={view} />}
       {ended && <Ended run={run} view={view} onOpenRun={onOpenRun} />}
     </section>
@@ -71,6 +73,20 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
   const [busy, setBusy] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [comment, setComment] = useState("");
+  // Набор предложен вместе с задачей: поля набора правятся на карточке (swarm-unknown-toolchain).
+  const p = proposalOf(view, run.ID);
+  const [draft, setDraft] = useState(() => draftOf(p?.Toolchain));
+  const [tcEdited, setTcEdited] = useState(false);
+  const shownTc = JSON.stringify(toolchainOf(draftOf(p?.Toolchain)));
+  const tcDirty = !!p && JSON.stringify(toolchainOf(draft)) !== shownTc;
+  useEffect(() => {
+    if (!tcEdited) setDraft(draftOf(p?.Toolchain));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownTc]);
+  // Поля снова совпали с набором ядра (правка записана): дальше они следуют за ним.
+  useEffect(() => {
+    if (!tcDirty) setTcEdited(false);
+  }, [tcDirty]);
   // Чужая правка (ядро, повтор после смены HEAD) видна, пока пользователь не правил сам.
   useEffect(() => {
     if (edited) return;
@@ -80,7 +96,9 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
   }, [run.Task, run.Slider]);
 
   const cap = view.swarm.Ceilings?.[slider];
-  const unavailable = view.swarm.Unavailable;
+  // Причина недоступности роя относится к кнопке пользователя и прогонам без набора:
+  // карточку с набором она не блокирует.
+  const unavailable = p ? "" : view.swarm.Unavailable;
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -95,6 +113,7 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
   const start = () =>
     act(async () => {
       if (task !== run.Task || slider !== run.Slider) await backend.chat.EditSwarm(id, run.ID, task, slider);
+      if (p && tcDirty) await backend.chat.EditSwarmToolchain(id, run.ID, toolchainOf(draft));
       await backend.chat.ConfirmSwarm(id, run.ID);
     });
   const dirty = run.Dirty ?? [];
@@ -149,6 +168,19 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
           </ul>
         </div>
       )}
+      {p && (
+        <ToolchainEditor
+          run={run}
+          p={p}
+          draft={draft}
+          dirty={tcDirty}
+          onChange={(d) => {
+            setDraft(d);
+            setTcEdited(true);
+          }}
+        />
+      )}
+      {p?.Trial && <TrialResult trial={p.Trial} />}
       {unavailable && <p className="notice">The swarm is unavailable: {unavailable}</p>}
       {error && (
         <p role="alert" className="error">
@@ -156,9 +188,14 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
         </p>
       )}
       <div className="card-actions">
-        <button type="button" disabled={busy || !!unavailable || !task.trim()} onClick={() => void start()}>
-          Start swarm
+        <button type="button" disabled={busy || !!unavailable || !task.trim() || (!!p?.Error && !tcDirty)} onClick={() => void start()}>
+          {p ? "Try and run" : "Start swarm"}
         </button>
+        {p?.CanAccept && !tcDirty && (
+          <button type="button" disabled={busy} onClick={() => void act(() => backend.chat.AcceptSwarmToolchain(id, run.ID))}>
+            Use anyway
+          </button>
+        )}
         {!declining && (
           <button type="button" disabled={busy} onClick={() => setDeclining(true)}>
             Decline…
@@ -210,6 +247,32 @@ function Queued({ run, view }: { run: history.Run; view: SessionView }) {
       <div className="card-actions">
         <button type="button" disabled={busy} onClick={() => void act(() => backend.chat.StopSwarm(view.session.ID, run.ID))}>
           Cancel run
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Trying — проба набора идёт: прогон остановить можно, как идущий.
+function Trying({ run, view }: { run: history.Run; view: SessionView }) {
+  const backend = useBackend();
+  const { act, busy, shown } = useAction();
+  const p = proposalOf(view, run.ID);
+  return (
+    <>
+      <p role="status">Trying the toolchain…</p>
+      {p && (
+        <dl className="run-facts">
+          <dt>Check</dt>
+          <dd>
+            <code className="wrap">{p.Gate}</code>
+          </dd>
+        </dl>
+      )}
+      {shown}
+      <div className="card-actions">
+        <button type="button" disabled={busy} onClick={() => void act(() => backend.chat.StopSwarm(view.session.ID, run.ID))}>
+          Stop run
         </button>
       </div>
     </>
@@ -376,5 +439,162 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
         )}
       </div>
     </>
+  );
+}
+
+// proposalOf — данные карточки прогона с предложенным набором; undefined — набора нет.
+function proposalOf(view: SessionView, runID: number): chat.SwarmProposal | undefined {
+  return view.swarm.Proposals?.[String(runID) as `${number}`];
+}
+
+// Draft — поля набора, как они стоят на экране: списки — по одному значению на строку
+// (запятая встречается внутри команд и шаблонов), срок — число минут текстом.
+interface Draft {
+  check: string;
+  tests: string;
+  setup: string;
+  deps: string;
+  commands: string;
+  env: string;
+  test_hint: string;
+  serial: boolean;
+  minutes: string;
+}
+
+function draftOf(tc: chat.SwarmToolchain | undefined): Draft {
+  const lines = (l: string[] | null | undefined) => (l ?? []).join("\n");
+  return {
+    check: tc?.check ?? "", tests: lines(tc?.tests), setup: tc?.setup ?? "", deps: lines(tc?.deps), commands: lines(tc?.commands),
+    env: lines(tc?.env), test_hint: tc?.test_hint ?? "", serial: !!tc?.serial, minutes: tc?.gate_timeout_min ? String(tc.gate_timeout_min) : "",
+  };
+}
+
+const lines = (v: string) =>
+  v
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+// toolchainOf — набор из полей: целиком, только заданные значения.
+function toolchainOf(d: Draft): chat.SwarmToolchain {
+  const tc: chat.SwarmToolchain = {};
+  if (d.check.trim()) tc.check = d.check.trim();
+  if (lines(d.tests).length) tc.tests = lines(d.tests);
+  if (d.setup.trim()) tc.setup = d.setup.trim();
+  if (lines(d.deps).length) tc.deps = lines(d.deps);
+  if (lines(d.commands).length) tc.commands = lines(d.commands);
+  if (lines(d.env).length) tc.env = lines(d.env);
+  if (d.test_hint.trim()) tc.test_hint = d.test_hint.trim();
+  if (d.serial) tc.serial = true;
+  const m = Math.trunc(Number(d.minutes));
+  if (m > 0) tc.gate_timeout_min = m;
+  return tc;
+}
+
+// Area — поле, растущее по тексту: команда видна целиком, с переносом строк.
+function Area({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <div className="tc-field">
+      <label htmlFor={id}>{label}</label>
+      <textarea id={id} ref={ref} rows={1} spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+function ToolchainEditor({ run, p, draft, dirty, onChange }: { run: history.Run; p: chat.SwarmProposal; draft: Draft; dirty: boolean; onChange: (d: Draft) => void }) {
+  const set = (k: keyof Draft) => (v: string) => onChange({ ...draft, [k]: v });
+  const minutesId = useId();
+  const unprotected = p.UnprotectedSample ?? [];
+  return (
+    <section className="swarm-toolchain" aria-label={`Toolchain of swarm run ${run.ID}`}>
+      <h4>Toolchain</h4>
+      <p className="muted">The app proposed these commands. Nothing runs until you confirm; the check is tried on a clean copy of the base commit first.</p>
+      {p.GateFromConfig && (
+        <p>
+          The check that runs: <code className="wrap">{p.Gate}</code> (from gate_cmd in the config; the check command below is not used)
+        </p>
+      )}
+      {p.Error && (
+        <p role="alert" className="error">
+          The toolchain cannot be used: {p.Error}
+        </p>
+      )}
+      <Area label="Check command" value={draft.check} onChange={set("check")} />
+      <Area label="Setup command" value={draft.setup} onChange={set("setup")} />
+      <Area label="Test file patterns" value={draft.tests} onChange={set("tests")} />
+      {(p.Tests ?? []).length > 0 && (
+        <>
+          <ul className="swarm-cands" aria-label="Test files by pattern">
+            {(p.Tests ?? []).map((t) => (
+              <li key={t.Pattern}>
+                {t.Pattern} · {t.Files} {plural(t.Files, "file", "files")}
+              </li>
+            ))}
+          </ul>
+          {dirty && <p className="muted">The counts are for the saved patterns; they update when you try the toolchain.</p>}
+        </>
+      )}
+      <Area label="Dependency directories" value={draft.deps} onChange={set("deps")} />
+      <Area label="Candidate commands" value={draft.commands} onChange={set("commands")} />
+      <Area label="Candidate command environment" value={draft.env} onChange={set("env")} />
+      <Area label="Test hint for models" value={draft.test_hint} onChange={set("test_hint")} />
+      <div className="tc-field">
+        <label htmlFor={minutesId}>Time limit, minutes</label>
+        <input id={minutesId} type="number" min={0} value={draft.minutes} placeholder="as the run" onChange={(e) => onChange({ ...draft, minutes: e.target.value })} />
+      </div>
+      <label className="tc-serial">
+        <input type="checkbox" checked={draft.serial} onChange={(e) => onChange({ ...draft, serial: e.target.checked })} />
+        Candidates run one at a time
+      </label>
+      {p.Unprotected > 0 && (
+        <div className="warning">
+          <p>
+            {p.Unprotected} {plural(p.Unprotected, "file looks like a test but matches", "files look like tests but match")} no pattern, so the candidates may change{" "}
+            {plural(p.Unprotected, "it", "them")}:
+          </p>
+          <ul aria-label="Unprotected files">
+            {unprotected.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+          {p.Unprotected > unprotected.length && <p>and {p.Unprotected - unprotected.length} more</p>}
+        </div>
+      )}
+      {p.OpenNetwork && <p className="warning">Candidates' commands can reach the network: the swarm sandbox is off.</p>}
+    </section>
+  );
+}
+
+const STEP_NAME: Record<string, string> = { deps: "dependency directories", setup: "setup", check: "check" };
+
+// TrialResult — неудачная проба: шаг, код или срок, конец вывода.
+function TrialResult({ trial }: { trial: chat.SwarmTrial }) {
+  const name = STEP_NAME[trial.step ?? ""] ?? trial.step ?? "step";
+  let what: string;
+  if (trial.error) what = `The trial could not be done: ${trial.error}`;
+  else if (trial.step === "deps") what = "The dependency directories were refused before any command ran.";
+  else if (trial.timed_out) what = `The ${name} timed out:`;
+  else what = `The ${name} failed with code ${trial.exit_code ?? 0}:`;
+  return (
+    <section className="swarm-trial notice" aria-label="Trial of the toolchain">
+      <p>
+        {what} {trial.command && !trial.error && trial.step !== "deps" && <code className="wrap">{trial.command}</code>}
+      </p>
+      {trial.output && (
+        <pre className="trial-output" aria-label="End of the output" tabIndex={0}>
+          {trial.output}
+        </pre>
+      )}
+    </section>
   );
 }

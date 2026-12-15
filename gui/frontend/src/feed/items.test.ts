@@ -68,7 +68,7 @@ test("swarm runs sit in the feed by their creation time; the swarm card waits on
         { ID: 8, Kind: "swarm", Payload: { run: 3 } } as unknown as history.Pending,
       ],
       Swarm: {
-        Slider: "balanced", Ceilings: null, Unavailable: "", Progress: null,
+        Slider: "balanced", Ceilings: null, Unavailable: "", Proposals: null, Progress: null,
         Runs: [run(3, "0001-01-01T00:00:00Z"), run(2, "2026-12-12T10:00:30.25Z"), run(1, "2026-12-12T10:00:01.000001Z")],
       },
     }),

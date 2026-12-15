@@ -32,6 +32,7 @@ function draftOf(tc: config.ToolchainConfig | null | undefined): Record<string, 
   const d: Record<string, string> = { name: tc?.name ?? "" };
   for (const k of TEXTS) d[k] = tc?.[k] ?? "";
   for (const k of LISTS) d[k] = (tc?.[k] ?? []).join(", ");
+  d.serial = tc?.serial ? "true" : "";
   return d;
 }
 
@@ -40,6 +41,7 @@ export function toolchainOf(d: Record<string, string>): Record<string, unknown> 
   const out: Record<string, unknown> = { name: d.name };
   for (const k of TEXTS) if (d[k].trim()) out[k] = d[k].trim();
   for (const k of LISTS) if (split(d[k]).length) out[k] = split(d[k]);
+  if (d.serial) out.serial = true;
   return out;
 }
 
@@ -95,6 +97,9 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
               {field("commands")}
               {field("env")}
               {field("test_hint")}
+              <label>
+                <input type="checkbox" checked={!!draft.serial} onChange={(e) => setDraft({ ...draft, serial: e.target.checked ? "true" : "" })} /> Candidates run one at a time
+              </label>
             </>
           )}
           {missing && <p className="error">A custom toolchain needs a check command and test file patterns.</p>}
