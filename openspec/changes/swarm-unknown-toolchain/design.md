@@ -46,6 +46,11 @@
 ### 5. `serial`
 Поле `toolchain.serial`. В рое локальные и платный кандидаты берут одно место вместо `optimal_jobs`; место держится до конца гейта. Поле доступно и встроенным наборам: у Go-проекта с Docker та же беда.
 
+### 6. Имена в ядре
+- `config.ToolchainConfig.Serial` (`serial`), `toolchain.Toolchain.Serial`; `config.ToolchainConfig.Validate()` — правила ключа для набора не из файла.
+- `toolchain.CheckProposal(ctx, repo, ref string, tc config.ToolchainConfig) (Proposal, error)`; `Proposal{Tests []PatternCount, TestFiles int, Unprotected int, UnprotectedSample []string}`, `PatternCount{Pattern string, Files int}`. Ошибка — отказ с причиной.
+- `(*run.Engine).TryToolchain(ctx, run.TrySpec) (run.TryResult, error)`; `TrySpec{TaskID, RepoRoot, BaseRef string, Config *config.Config, Toolchain config.ToolchainConfig, GateTimeout time.Duration, Sandbox sandbox.Env}`; `TryResult{Passed bool, Step, Command string, ExitCode int, TimedOut bool, Output string, Duration time.Duration}`, `Step` — `deps`, `setup` или `check`. Красная проба — итог без ошибки; ошибка — проба не состоялась (git, среда, отмена).
+
 ## Risks / Trade-offs
 
 - [Враждебный репозиторий подсказывает оркестратору вредную команду] → команды видны целиком, управляющие символы отвергаются, без подтверждения ничего не запускается. Код репозитория рой и так исполняет в тестах, поэтому граница доверия прежняя.
