@@ -10,9 +10,9 @@
 
 ## 2. Профиль `api` только на чтение (`secrets`, `executor`, `native`)
 
-- [ ] 2.1 `secrets.Default` и `secrets.ProfileKey` с тестами на `secrets.File`; `chat.apiKey` переходит на `ProfileKey`, `gui/internal/app` — на `Default`, тексты причин прежние. Проверка: `go test ./internal/core/secrets ./internal/core/chat` и `scripts/check-gui.sh`
-- [ ] 2.2 Тесты и код `Dispatch`: «Маршрут профиля API». Проверка: `go test ./internal/core/executor`
-- [ ] 2.3 Тесты на `httptest` и код `native.Run`: «Чтение файла в формате openai» и то же в формате `anthropic`, «Ключа нет», «Отказ сервиса», «Файл секретов», «Профиль API пишет код», бесплатный профиль без ключа; тесты стенда не меняются. Проверка: `go test ./internal/core/native`
+- [x] 2.1 `secrets.Default` и `secrets.ProfileKey` с тестами на `secrets.File`; `chat.apiKey` переходит на `ProfileKey`, `gui/internal/app` — на `Default`, тексты причин прежние. Проверка: `go test ./internal/core/secrets ./internal/core/chat` и `scripts/check-gui.sh`
+- [x] 2.2 Тесты и код `Dispatch`: «Маршрут профиля API». Проверка: `go test ./internal/core/executor`
+- [x] 2.3 Тесты на `httptest` и код `native.Run`: «Чтение файла в формате openai» и то же в формате `anthropic`, «Ключа нет», «Отказ сервиса», «Файл секретов», «Профиль API пишет код», бесплатный профиль без ключа; тесты стенда не меняются. Проверка: `go test ./internal/core/native`
 
 ## 3. Пакет `review`
 
