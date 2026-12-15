@@ -41,7 +41,7 @@ Reading costs: your own reading is paid, while the explore subagents run on a fr
 const paidCodePrompt = `
 
 Writing costs: your own code is paid, while most of the swarm's code is written on a local model and the project's tests check it. When the task changes behavior that a test can check, propose it with start_swarm, even if the code is small; this comes before doing the task to the end yourself. Do it yourself only when:
-- the edit is a couple of lines and you already know the place;
+- the edit changes one or two existing lines and you already know the place; a new function, method or branch is not such an edit, however short;
 - no test can check it: texts, settings, comments;
 - the task is only about tests;
 - existing tests must change together with the behavior: the swarm keeps them frozen, so no candidate could pass;

@@ -537,10 +537,10 @@ anyway. When the check took longer than that on the base commit, the candidates 
 
 **When the orchestrator proposes the swarm.** A paid orchestrator is told that its own code
 costs money: it proposes the swarm for every change of behavior that a test can check. It does
-by itself edits of a couple of lines, texts and settings, tasks only about tests, changes that
-must edit existing tests (they are frozen for the swarm), work on top of uncommitted changes,
-and what you or the repository instructions ask to do in the chat. You confirm every run; after
-you decline, the orchestrator does the task itself.
+by itself edits of one or two existing lines, texts and settings, tasks only about tests, changes
+that must edit existing tests (they are frozen for the swarm), work on top of uncommitted
+changes, and what you or the repository instructions ask to do in the chat. You confirm every
+run; after you decline, the orchestrator does the task itself.
 
 **The app's swarm in a project of any language.** In a project without a toolchain (no
 manifest of a built-in one, or several in the root, and no `toolchain` key) the orchestrator

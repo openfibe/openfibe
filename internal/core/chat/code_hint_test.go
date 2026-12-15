@@ -31,7 +31,7 @@ func TestPaidCodeHint(t *testing.T) {
 	}
 	for _, part := range []string{
 		"your own code is paid", "local model", "propose it with start_swarm, even if the code is small",
-		"a couple of lines", "no test can check it", "only about tests", "uncommitted changes", "ask you to do it here",
+		"one or two existing lines", "a new function, method or branch is not such an edit", "no test can check it", "only about tests", "uncommitted changes", "ask you to do it here",
 		"existing tests must change together with the behavior", "declined the swarm", "start_swarm returned an error",
 	} {
 		if !strings.Contains(paidCodePrompt, part) {
