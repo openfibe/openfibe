@@ -33,9 +33,12 @@ type SwarmState struct {
 	Slider string
 	// Ceilings — потолок платных вызовов прогона в каждом положении (вместе с планировщиком).
 	Ceilings map[string]int
-	// Unavailable — почему рой не запустить; "" — можно.
+	// Unavailable — почему рой не запустить кнопкой; "" — можно. В проекте без набора
+	// причина остаётся, хотя оркестратор может предложить рой вместе с набором.
 	Unavailable string
 	Runs        []history.Run
+	// Proposals — данные карточек прогонов с предложенным набором (proposed, trying) по номеру прогона.
+	Proposals map[int64]SwarmProposal
 	// Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
 	Progress *RunProgress
 }
@@ -52,10 +55,12 @@ var startSwarmSpec = tools.Spec{
 		`"reason":{"type":"string","description":"why the swarm suits this task better than doing it here"}},"required":["task"]}`),
 }
 
-// swarmUnavailable — почему рой не запустить в проекте repo; "" — можно.
-func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
+// swarmUnavailable — почему рой не запустить кнопкой в проекте repo; "" — можно.
+// propose — набора у проекта нет, и оркестратор может предложить рой вместе с набором
+// (swarm-unknown-toolchain): тогда причина кнопки остаётся.
+func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string, propose bool) {
 	if s.opts.Swarm == nil {
-		return "the swarm is not set up in this app"
+		return "the swarm is not set up in this app", false
 	}
 	// Рой доступен по набору инструментов проекта (swarm-any-language): причина
 	// отказа — из определения набора, она называет ключ toolchain.
@@ -63,17 +68,30 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) string {
 	if s.opts.Config != nil {
 		c, err := s.opts.Config(repo)
 		if err != nil {
-			return "the swarm is not available: read the config: " + err.Error()
+			return "the swarm is not available: read the config: " + err.Error(), false
 		}
 		cfg = c
 	}
 	// Несколько подпроектов — рой доступен: подпроект выбирает планировщик
 	// (swarm-subprojects).
 	var pe *toolchain.ProjectsError
-	if _, err := toolchain.Resolve(ctx, repo, cfg); err != nil && !errors.As(err, &pe) {
-		return "the swarm is not available: " + err.Error() + " (or in the project settings)"
+	_, err := toolchain.Resolve(ctx, repo, cfg)
+	if err == nil || errors.As(err, &pe) {
+		return "", false
 	}
-	return ""
+	why = "the swarm is not available: " + err.Error() + " (or in the project settings)"
+	if !errors.Is(err, toolchain.ErrNoToolchain) || s.opts.SaveToolchain == nil {
+		return why, false
+	}
+	// Набор сохраняется в .fibe/profiles.yaml; файл команды, отслеживаемый git, приложение не правит.
+	tracked, terr := gitx.NewRepo(repo).TracksFibeConfig(ctx)
+	switch {
+	case terr != nil:
+		return "the swarm is not available: " + terr.Error(), false
+	case tracked:
+		return "the swarm is not available: .fibe/profiles.yaml is tracked by git and the app does not edit it; set the toolchain key in it by hand", false
+	}
+	return why, true
 }
 
 // projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).
@@ -132,28 +150,49 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 			st.Ceilings[name] = m.MaxPaidCalls
 		}
 	}
-	st.Unavailable = s.swarmUnavailable(ctx, x.Repo)
+	st.Unavailable, _ = s.swarmUnavailable(ctx, x.Repo)
 	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
 		return SwarmState{}, err
+	}
+	st.Proposals = map[int64]SwarmProposal{}
+	for _, r := range st.Runs {
+		if len(r.Toolchain) > 0 && (r.State == history.RunProposed || r.State == history.RunTrying) {
+			st.Proposals[r.ID] = s.proposalOf(ctx, x.Repo, r)
+		}
 	}
 	st.Progress = s.progress(x.ID)
 	return st, nil
 }
 
-// newRun записывает предложенный прогон диалога x; card — карточка оркестратора или 0.
-func (s *Service) newRun(ctx context.Context, x history.Session, card int64, task, reason string) (history.Run, error) {
+// newRun записывает предложенный прогон диалога x; card — карточка оркестратора или 0;
+// tc — набор из предложения оркестратора (только в проекте без набора).
+func (s *Service) newRun(ctx context.Context, x history.Session, card int64, task, reason string, tc *SwarmToolchain) (history.Run, error) {
 	if strings.TrimSpace(task) == "" {
 		return history.Run{}, errors.New("the swarm task is empty")
 	}
-	if why := s.swarmUnavailable(ctx, x.Repo); why != "" {
+	why, propose := s.swarmUnavailable(ctx, x.Repo)
+	switch {
+	case tc != nil && propose:
+	case tc != nil && why == "":
+		return history.Run{}, fmt.Errorf("the project already has %s: do not pass toolchain, the swarm uses it", s.activeToolchain(ctx, x.Repo))
+	case why != "":
 		return history.Run{}, errors.New(why)
 	}
 	head, dirty, err := projectBase(ctx, x.Repo)
 	if err != nil {
 		return history.Run{}, err
 	}
-	return s.opts.Store.AddRun(ctx, history.Run{SessionID: x.ID, Card: card, Task: task, Reason: reason,
-		Slider: sliderOf(x), Base: head, Dirty: dirty})
+	run := history.Run{SessionID: x.ID, Card: card, Task: task, Reason: reason, Slider: sliderOf(x), Base: head, Dirty: dirty}
+	if tc != nil {
+		tc.Name = config.ToolchainCustom
+		if _, err := tc.check(ctx, x.Repo, head); err != nil {
+			return history.Run{}, err
+		}
+		if run.Toolchain, err = json.Marshal(tc); err != nil {
+			return history.Run{}, err
+		}
+	}
+	return s.opts.Store.AddRun(ctx, run)
 }
 
 // startSwarm — вызов start_swarm: прогон и карточка; ошибка уходит модели.
@@ -162,20 +201,28 @@ func (r *turnRun) startSwarm(c toolCall) error {
 		return errors.New(r.model.swarm)
 	}
 	var in struct {
-		Task   string `json:"task"`
-		Reason string `json:"reason"`
+		Task      string          `json:"task"`
+		Reason    string          `json:"reason"`
+		Toolchain json.RawMessage `json:"toolchain"`
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return fmt.Errorf("invalid start_swarm input: %w", err)
+	}
+	tc, err := readToolchainInput(in.Toolchain)
+	if err != nil {
+		return err
 	}
 	ctx := context.Background()
 	x, err := r.s.opts.Store.Session(ctx, r.d.id)
 	if err != nil {
 		return err
 	}
+	if _, propose := r.s.swarmUnavailable(ctx, x.Repo); tc == nil && propose {
+		return errToolchainRequired
+	}
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
-	run, err := r.s.newRun(ctx, x, 0, in.Task, in.Reason)
+	run, err := r.s.newRun(ctx, x, 0, in.Task, in.Reason, tc)
 	if err != nil {
 		return err
 	}
@@ -198,7 +245,7 @@ func (s *Service) ProposeSwarm(ctx context.Context, id, task string) (history.Ru
 	if err != nil {
 		return history.Run{}, err
 	}
-	run, err := s.newRun(ctx, x, 0, task, "")
+	run, err := s.newRun(ctx, x, 0, task, "", nil)
 	if err != nil {
 		return history.Run{}, fmt.Errorf("propose swarm run: %w", err)
 	}
@@ -244,7 +291,11 @@ func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error
 	if err := s.opts.Store.UpdateRun(ctx, run); err != nil {
 		return err
 	}
-	s.emit(d, Event{Kind: EventRun, Run: &run})
+	ev := Event{Kind: EventRun, Run: &run}
+	if p, ok := s.proposalFor(ctx, run); ok {
+		ev.Proposal = &p
+	}
+	s.emit(d, ev)
 	return nil
 }
 
@@ -317,8 +368,14 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 			return err
 		}
 		if head != run.Base {
-			run.Base, run.Dirty = head, dirty
+			run.Base, run.Dirty, run.Trial = head, dirty, nil
 			return errors.Join(ErrBaseMoved, s.saveRun(ctx, d, run))
+		}
+		// Предложенный набор: пользователь мог его править, набор мог появиться.
+		if len(run.Toolchain) > 0 {
+			if err := s.checkToolchain(ctx, d, &run, x.Repo); err != nil {
+				return err
+			}
 		}
 	}
 	run.State, run.QueuedAt = history.RunQueued, time.Now().UTC()
@@ -331,6 +388,10 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 	}
 	text := fmt.Sprintf("The user confirmed swarm run %d (slider %s, base commit %s). It is queued and runs in the background; "+
 		"its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base))
+	if len(run.Toolchain) > 0 {
+		text += " The proposed toolchain is tried on the base commit first; if the trial fails, you get a message that starts with \"Swarm run " +
+			fmt.Sprint(run.ID) + "\" and the run waits for the user."
+	}
 	return s.answerCard(d, run.Card, c.ToolUseID, map[string]bool{"confirmed": true}, text, false, model)
 }
 

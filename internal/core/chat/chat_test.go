@@ -33,9 +33,11 @@ type chtRequest struct {
 		Content []json.RawMessage `json:"content"`
 	} `json:"messages"`
 	Tools []struct {
-		Type    string `json:"type"`
-		Name    string `json:"name"`
-		MaxUses int    `json:"max_uses"`
+		Type        string          `json:"type"`
+		Name        string          `json:"name"`
+		MaxUses     int             `json:"max_uses"`
+		Description string          `json:"description"`
+		InputSchema json.RawMessage `json:"input_schema"`
 	} `json:"tools"`
 }
 

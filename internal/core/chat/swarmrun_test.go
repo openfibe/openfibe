@@ -28,6 +28,26 @@ type swmEngine struct {
 	selects []run.SelectSpec
 	do      func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error)
 	sel     func(ctx context.Context, spec run.SelectSpec) (*run.RunReport, error)
+	// try — проба набора (swarm-unknown-toolchain); nil — зелёная.
+	try   func(ctx context.Context, spec run.TrySpec) (run.TryResult, error)
+	tries []run.TrySpec
+}
+
+func (g *swmEngine) TryToolchain(ctx context.Context, spec run.TrySpec) (run.TryResult, error) {
+	g.mu.Lock()
+	g.tries = append(g.tries, spec)
+	try := g.try
+	g.mu.Unlock()
+	if try == nil {
+		return run.TryResult{Passed: true, Step: run.TryStepCheck, Command: spec.Toolchain.Check}, nil
+	}
+	return try(ctx, spec)
+}
+
+func (g *swmEngine) tried() []run.TrySpec {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]run.TrySpec(nil), g.tries...)
 }
 
 func (g *swmEngine) DoTask(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {

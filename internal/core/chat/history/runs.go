@@ -16,6 +16,7 @@ const (
 	RunProposed    RunState = "proposed"    // ждёт подтверждения
 	RunRejected    RunState = "rejected"    // отклонён, прогона нет
 	RunQueued      RunState = "queued"      // подтверждён, ждёт очереди
+	RunTrying      RunState = "trying"      // идёт проба предложенного набора
 	RunRunning     RunState = "running"     // идёт
 	RunFinished    RunState = "finished"    // есть отчёт; Status — его статус
 	RunFailed      RunState = "failed"      // отказ до отчёта; Error — причина
@@ -32,6 +33,10 @@ type Run struct {
 	Slider    string
 	Base      string   // коммит, с которого пойдёт рой
 	Dirty     []string // незакоммиченные файлы на момент предложения
+	// Toolchain — предложенный набор (JSON); пусто — набор не предлагался.
+	Toolchain json.RawMessage
+	// Trial — итог неудачной пробы (JSON); пусто — пробы не было или она зелёная.
+	Trial     json.RawMessage
 	State     RunState
 	TaskID    string // идентификатор прогона fibe (.fibe/runs/<TaskID>)
 	Status    string // статус отчёта
@@ -47,7 +52,7 @@ type Run struct {
 
 func validRunState(s RunState) bool {
 	switch s {
-	case RunProposed, RunRejected, RunQueued, RunRunning, RunFinished, RunFailed, RunInterrupted:
+	case RunProposed, RunRejected, RunQueued, RunTrying, RunRunning, RunFinished, RunFailed, RunInterrupted:
 		return true
 	}
 	return false
@@ -66,9 +71,10 @@ func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, task, reason, slider, base, dirty, state,
-			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at)
-			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','')`,
-			r.SessionID, r.Card, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt))
+			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial)
+			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','',?,?)`,
+			r.SessionID, r.Card, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt),
+			string(r.Toolchain), string(r.Trial))
 		if err != nil {
 			return err
 		}
@@ -89,18 +95,24 @@ func nonNil(v []string) []string {
 }
 
 const runColumns = `id, session_id, card, task, reason, slider, base, dirty, state, task_id, status, run_dir,
-	error, paid_calls, noted, created_at, queued_at, started_at, ended_at`
+	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial`
 
 func scanRun(scan func(...any) error) (Run, error) {
 	var r Run
-	var dirty, created, queued, started, ended string
+	var dirty, created, queued, started, ended, toolchain, trial string
 	err := scan(&r.ID, &r.SessionID, &r.Card, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
-		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended)
+		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial)
 	if err != nil {
 		return Run{}, err
 	}
 	if err := json.Unmarshal([]byte(dirty), &r.Dirty); err != nil {
 		return Run{}, fmt.Errorf("run %d: dirty files: %w", r.ID, err)
+	}
+	if toolchain != "" {
+		r.Toolchain = json.RawMessage(toolchain)
+	}
+	if trial != "" {
+		r.Trial = json.RawMessage(trial)
 	}
 	if r.CreatedAt, err = parseTime(created); err != nil {
 		return Run{}, err
@@ -166,10 +178,12 @@ func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 	}
 	return s.tx(ctx, "update swarm run", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
-			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?
+			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?,
+			toolchain = ?, trial = ?
 			WHERE id = ? AND session_id = ?`,
 			r.Card, r.Task, r.Slider, r.Base, string(dirty), r.State, r.TaskID, r.Status, r.RunDir, r.Error, r.PaidCalls, r.Noted,
-			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt), r.ID, r.SessionID)
+			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt),
+			string(r.Toolchain), string(r.Trial), r.ID, r.SessionID)
 		if err != nil {
 			return err
 		}
@@ -180,10 +194,10 @@ func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 	})
 }
 
-// recoverRuns: подтверждённый, но не начатый прогон снова ждёт подтверждения,
+// recoverRuns: подтверждённый, но не начатый прогон (и прогон в пробе набора) снова ждёт подтверждения,
 // идущий становится прерванным — после запуска приложения ни один не идёт сам.
 func recoverRuns(ctx context.Context, tx *sql.Tx, at string) error {
-	if _, err := tx.ExecContext(ctx, "UPDATE runs SET state = 'proposed', queued_at = '' WHERE state = 'queued'"); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE runs SET state = 'proposed', queued_at = '' WHERE state IN ('queued', 'trying')"); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE runs SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at)

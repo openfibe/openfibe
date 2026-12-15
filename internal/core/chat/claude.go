@@ -466,7 +466,7 @@ func (r *turnRun) specs() []tools.Spec {
 	}
 	specs = append(specs, webFetchSpec, askUserSpec)
 	if r.model.swarm == "" {
-		specs = append(specs, startSwarmSpec)
+		specs = append(specs, r.model.swarmSpec())
 	}
 	return specs
 }
