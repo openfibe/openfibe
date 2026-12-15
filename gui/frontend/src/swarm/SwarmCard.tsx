@@ -325,7 +325,7 @@ function Running({ run, view }: { run: history.Run; view: SessionView }) {
               <span className="agent-label">{a.label}</span>
               {a.lens && <span className="agent-title"> {a.lens}</span>}
               <span className="agent-state"> {STATE_TEXT[a.state]}</span>
-              <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>
+              {a.context.known && <span className="agent-context"> {a.context.label}</span>}
               {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
               {a.gate && <span className="agent-gate"> {a.gate}</span>}
             </li>

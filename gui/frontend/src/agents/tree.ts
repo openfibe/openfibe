@@ -146,8 +146,8 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             title: c.Lens || "",
             lens: c.Lens || "",
             state: res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",
-            model: res?.model ?? "",
-            paid: res?.lane === "paid",
+            model: res?.model || c.Model,
+            paid: res?.lane ? res.lane === "paid" : c.Paid,
             action: res ? "" : action(prog),
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
@@ -170,8 +170,8 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             label: `Reviewer ${c.Reviewer}`,
             title: "",
             state: res ? REVIEW_STATE[res.state] ?? "failed" : r.State === "running" ? "running" : "stopped",
-            model: res?.model ?? "",
-            paid: res?.lane === "paid",
+            model: res?.model || c.Model,
+            paid: res?.lane ? res.lane === "paid" : c.Paid,
             action: res ? "" : action(prog),
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
@@ -186,18 +186,29 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
       }
       const agent = STAGE_AGENT[s.Stage];
       if (!agent) return;
-      const prog = agent.role ? last(agent.role) : undefined;
+      // У автора тестов Index хода — номер попытки, а каждая попытка — свой шаг.
+      const attempt = s.Stage === "test_author" ? stages.slice(0, i + 1).filter((x) => x.Stage === s.Stage).length : undefined;
+      const prog = agent.role ? last(agent.role, attempt) : undefined;
+      // События этой строки — до начала следующего шага: judge бывает дважды.
+      const from = steps.indexOf(s);
+      const own = steps.slice(from + 1, stages[i + 1] ? steps.indexOf(stages[i + 1]) : undefined);
+      const usage = own.filter((x) => x.Kind === "stage_usage").at(-1);
+      const res = own.find((x) => x.Kind === "candidate_done")?.Candidate; // дожим и эскалация
       rows.push({
-        key: `run:${r.ID}:${s.Stage}`,
+        key: `run:${r.ID}:${s.Stage}:${i}`,
         label: agent.label,
         title: "",
         state: running ? "running" : next || r.State === "finished" ? "done" : "stopped",
-        model: "",
-        paid: false,
+        model: res?.model || s.Model,
+        paid: s.Paid,
         action: running ? action(prog) : "",
         context: progressContext(prog),
         condensations: prog?.Progress ? prog.Progress.Condensations : null,
-        tokens: progressTokens(prog),
+        tokens: usage
+          ? { input: usage.InputTokens, output: usage.OutputTokens }
+          : res && (res.input_tokens || res.output_tokens)
+            ? { input: res.input_tokens, output: res.output_tokens }
+            : progressTokens(prog),
         started: s.Time,
         ended: next,
         recent: agent.role ? recent[`${agent.role}:${prog?.Index ?? 0}`] : undefined,

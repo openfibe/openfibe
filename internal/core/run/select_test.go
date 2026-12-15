@@ -93,6 +93,15 @@ func TestSelectTaskAfterJudgeUnavailableBuildsBranch(t *testing.T) {
 	if !strings.Contains(ex.prompt(), uxTaskPrompt) {
 		t.Fatalf("без --spec судья должен получить текст задачи из task.md")
 	}
+	judge := false
+	for _, ev := range rec.events {
+		if ev.Kind == EventStageStart && ev.Stage == StageJudge {
+			judge = ev.Paid && ev.Model == modelOf(spec.Config.Profiles["claude-sonnet"])
+		}
+	}
+	if !judge {
+		t.Error("начало шага judge не назвало модель платного судьи")
+	}
 	if rep.PaidCalls != prev.PaidCalls+1 {
 		t.Fatalf("paid_calls должен вырасти на 1: было %d, стало %d", prev.PaidCalls, rep.PaidCalls)
 	}

@@ -1,6 +1,6 @@
 import type { history, run } from "../api/models";
 import { applyEvent, fromState } from "../chat/session";
-import { at, candDone, candStart, progress, reviewDone, reviewStart, runView, stage, T0 } from "../test/runs";
+import { at, candDone, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
 import { tstState } from "../test/state";
 import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
 
@@ -143,4 +143,55 @@ test("two reviewers make two rows with the profile and the state of each", () =>
   expect(part.rows[0]).toMatchObject({ state: "done", model: "glm-5", paid: true, ended: at(20), tokens: { input: 900, output: 80 }, gate: "concerns: 1 low" });
   expect(part.rows[1]).toMatchObject({ state: "stopped", gate: "skipped: paid call budget exhausted" });
   expect(runNodes(runView("interrupted", steps, []))[0].rows.map((r) => r.state)).toEqual(["stopped", "stopped"]);
+});
+
+// agent-models, desktop-app «Модель видна во время работы».
+test("every swarm agent names its model and lane from the start, and its tokens after the answer", () => {
+  const steps = [
+    stage("plan", 0, "opus", true),
+    stageUsage("plan", 8, 100, 10),
+    stageUsage("plan", 9, 200, 20),
+    stage("test_author", 10, "qwen"),
+    stageUsage("test_author", 19, 30, 3),
+    stage("swarm", 20),
+    candStart(1, "surgical", 21, "qwen"),
+    candStart(9, "contract", 21, "opus", true),
+    stage("judge", 30, "opus", true),
+    stageUsage("judge", 39, 500, 40),
+    stage("repair", 40, "qwen"),
+    candDone(12, 49, { model: "qwen", input_tokens: 70, output_tokens: 7 }),
+    stage("judge", 50, "opus", true),
+  ];
+  const node = runNodes(runView("running", steps, []))[0];
+  expect(node.rows.map((r) => [r.label, r.model, r.paid, r.tokens])).toEqual([
+    ["Planner", "opus", true, { input: 200, output: 20 }],
+    ["Test author", "qwen", false, { input: 30, output: 3 }],
+    ["Candidate 1", "qwen", false, null],
+    ["Candidate 9", "opus", true, null],
+    ["Judge", "opus", true, { input: 500, output: 40 }],
+    ["Repair", "qwen", false, { input: 70, output: 7 }],
+    ["Judge", "opus", true, null], // второй судья чужих токенов не берёт
+  ]);
+  expect(new Set(node.rows.map((r) => r.key)).size).toBe(node.rows.length);
+});
+
+test("a reviewer names the model of its start until its result names another", () => {
+  const start = { ...reviewStart(1, "glm", 1), Model: "stand-default", Paid: true } as run.Event;
+  const row = (steps: run.Event[]) => runNodes(runView("running", [stage("review", 0), start, ...steps], []))[0].rows[0];
+  expect(row([])).toMatchObject({ model: "stand-default", paid: true });
+  expect(row([reviewDone(1, 5, { model: "glm-5", lane: "free" })])).toMatchObject({ model: "glm-5", paid: false });
+});
+
+test("each test author attempt shows only its own progress", () => {
+  const local = progress("test_author", 1, { Tool: "edit_file", Target: "a_test.go", ContextUsed: 30000, Window: 40000, InputTokens: 900, OutputTokens: 90 });
+  const steps = [stage("test_author", 0, "qwen"), stage("test_author", 10, "opus", true)];
+  const rows = (agents: run.Event[], more: run.Event[] = []) => runNodes(runView("running", [...steps, ...more], agents))[0].rows;
+  // Платная попытка хода не сообщает: чужого действия, контекста и токенов в её строке нет.
+  expect(rows([local])[1]).toMatchObject({ model: "opus", state: "running", action: "", tokens: null, condensations: null });
+  expect(rows([local])[1].context).toEqual(rows([])[1].context);
+  expect(rows([local], [stage("swarm", 20)])[1].tokens).toBeNull();
+  // И наоборот: ход второй попытки не достаётся первой.
+  const second = { ...local, Index: 2 } as run.Event;
+  expect(rows([second])[0].tokens).toBeNull();
+  expect(rows([second])[1]).toMatchObject({ action: "edit_file a_test.go", tokens: { input: 900, output: 90 } });
 });

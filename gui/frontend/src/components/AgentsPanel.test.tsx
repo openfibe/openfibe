@@ -138,10 +138,11 @@ test("candidates of a running swarm: lens, recent actions, then the gate result"
 
 // «Агент без данных о контексте»: судья под claude.
 test("a judge without data shows state and time; after the end tokens are unknown", () => {
-  const { unmount } = show(runView("running", [stage("judge", 0)], []));
+  const { unmount } = show(runView("running", [stage("judge", 0, "opus", true)], []));
   const row = screen.getByRole("button", { name: "Judge" }).closest("li")!;
   expect(row.textContent).toContain("working");
-  expect(row.textContent).toContain("context unknown");
+  expect(row.textContent).toMatch(/opus.*paid/);
+  expect(row.textContent).not.toContain("context");
   expect(row.textContent).toMatch(/\d+(s|m|h)/);
   expect(row.textContent).not.toContain("tokens unknown");
   unmount();

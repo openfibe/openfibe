@@ -6,11 +6,14 @@ import { tstState } from "./state";
 export const T0 = "2026-12-12T10:00:00Z";
 export const at = (s: number) => new Date(Date.parse(T0) + s * 1000).toISOString();
 
-export function stage(name: string, s: number): run.Event {
-  return { Kind: "stage_start", Stage: name, Time: at(s) } as unknown as run.Event;
+export function stage(name: string, s: number, model = "", paid = false): run.Event {
+  return { Kind: "stage_start", Stage: name, Time: at(s), Model: model, Paid: paid } as unknown as run.Event;
 }
-export function candStart(i: number, lens: string, s: number): run.Event {
-  return { Kind: "candidate_start", Index: i, Lens: lens, Time: at(s) } as unknown as run.Event;
+export function stageUsage(name: string, s: number, input: number, output: number): run.Event {
+  return { Kind: "stage_usage", Stage: name, Time: at(s), InputTokens: input, OutputTokens: output } as unknown as run.Event;
+}
+export function candStart(i: number, lens: string, s: number, model = "", paid = false): run.Event {
+  return { Kind: "candidate_start", Index: i, Lens: lens, Time: at(s), Model: model, Paid: paid } as unknown as run.Event;
 }
 export function candDone(i: number, s: number, c: Record<string, unknown>): run.Event {
   return { Kind: "candidate_done", Index: i, Time: at(s), Candidate: { gate_passed: true, timed_out: false, input_tokens: 0, output_tokens: 0, model: "qwen", lane: "free", ...c } } as unknown as run.Event;
