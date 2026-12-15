@@ -15,11 +15,12 @@ import (
 
 // DefaultExecutor — исполнитель прогона по умолчанию: выбор по полю профиля, а
 // профили kind api идут во встроенный цикл с ключом из keys (advisory-reviewers,
-// design §4); nil — ключей нет.
-func DefaultExecutor(keys secrets.KeyGetter) executor.Executor {
+// design §4); nil — ключей нет. userAgent — версия программы для имени клиента
+// (opencode-go, design §3).
+func DefaultExecutor(keys secrets.KeyGetter, userAgent string) executor.Executor {
 	return executor.Dispatch{
 		CLI:    executor.NewCLIExecutor(""),
-		Native: native.New(native.Options{Keys: keys}),
+		Native: native.New(native.Options{Keys: keys, UserAgent: userAgent}),
 	}
 }
 

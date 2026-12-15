@@ -91,7 +91,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 			return skills.DefaultRoots(p.Home, repo)
 		},
 		Keys:  p.Keys,
-		Swarm: run.NewEngine(run.DefaultExecutor(p.Keys), nil).WithJournal(journal),
+		Swarm: run.NewEngine(run.DefaultExecutor(p.Keys, native.UserAgent("")), nil).WithJournal(journal),
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
 			if err != nil {
