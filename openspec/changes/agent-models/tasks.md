@@ -7,11 +7,11 @@
 
 ## 2. Приложение
 
-- [ ] 2.1 Панель и карточка: модель, `paid`, токены, контекст только когда известен; `scripts/check-gui.sh`
+- [x] 2.1 Панель и карточка: модель, `paid`, токены, контекст только когда известен; `scripts/check-gui.sh`
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate agent-models --strict`
+- [x] 3.1 Гейт: `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate agent-models --strict`
 - [ ] 3.2 Живая проверка в окне: у планировщика, автора тестов и идущего кандидата видна модель; итог записан в change
 
 ## Workflow follow-up
