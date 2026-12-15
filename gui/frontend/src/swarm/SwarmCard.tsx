@@ -518,7 +518,7 @@ function ToolchainEditor({ run, p, draft, dirty, onChange }: { run: history.Run;
   return (
     <section className="swarm-toolchain" aria-label={`Toolchain of swarm run ${run.ID}`}>
       <h4>Toolchain</h4>
-      <p className="muted">The app proposed these commands. Nothing runs until you confirm; the check is tried on a clean copy of the base commit first.</p>
+      <p className="muted">The model proposed these commands. Nothing runs until you confirm; the check is tried on a clean copy of the base commit first.</p>
       {p.GateFromConfig && (
         <p>
           The check that runs: <code className="wrap">{p.Gate}</code> (from gate_cmd in the config; the check command below is not used)

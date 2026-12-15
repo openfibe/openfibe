@@ -46,3 +46,13 @@ test("a saved serial toolchain shows the flag checked; without it the key has no
   expect((within(sec).getByRole("checkbox", { name: "Candidates run one at a time" }) as HTMLInputElement).checked).toBe(true);
   expect(toolchainOf({ name: "go", check: "", setup: "", test_hint: "", tests: "", deps: "", commands: "", env: "", serial: "" })).toEqual({ name: "go" });
 });
+
+// Запятая — часть команды и шаблона: правка другого поля не разбивает сохранённые списки.
+test("a saved value with a comma survives an edit of another field", async () => {
+  const toolchain = { name: "custom", check: "make check", tests: ["src/{a,b}/**", "e2e/**"], commands: ["mvn -pl a,b test"] };
+  const save = show(settings({ repo: { File: { Path: R, Data: null, Version: "rv" }, Values: { toolchain } } }));
+  const sec = await screen.findByRole("region", { name: "Toolchain" });
+  await userEvent.type(within(sec).getByLabelText("Check command"), " -s");
+  await userEvent.click(within(sec).getByRole("button", { name: "Save toolchain" }));
+  expect(save).toHaveBeenCalledWith("/r", true, "rv", [set(["toolchain"], { ...toolchain, check: "make check -s" })]);
+});
