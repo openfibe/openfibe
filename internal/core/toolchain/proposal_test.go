@@ -99,3 +99,15 @@ func TestCheckProposalUnprotectedLooksLikeTest(t *testing.T) {
 		}
 	}
 }
+
+// Невидимый или разворачивающий текст символ: на карточке команда выглядела бы не так, как выполняется.
+func TestCheckProposalInvisibleCharacters(t *testing.T) {
+	for _, r := range []rune{0x202E, 0x200B, 0x2066, 0x2028, 0x2029, 0xFEFF} {
+		if !hasControl("make " + string(r) + "check") {
+			t.Errorf("U+%04X is not rejected", r)
+		}
+	}
+	if hasControl("make check -Dname=тест") {
+		t.Error("ordinary text is rejected")
+	}
+}

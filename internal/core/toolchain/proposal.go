@@ -91,7 +91,7 @@ func noControl(tc config.ToolchainConfig) error {
 	one := []struct{ key, val string }{{"check", tc.Check}, {"setup", tc.Setup}, {"test_hint", tc.TestHint}}
 	for _, o := range one {
 		if hasControl(o.val) {
-			return fmt.Errorf("toolchain.%s: must not contain a line break or a control character", o.key)
+			return fmt.Errorf("toolchain.%s: must not contain a line break, a control character or an invisible character", o.key)
 		}
 	}
 	lists := []struct {
@@ -101,15 +101,19 @@ func noControl(tc config.ToolchainConfig) error {
 	for _, l := range lists {
 		for _, v := range l.vals {
 			if hasControl(v) {
-				return fmt.Errorf("toolchain.%s: %q must not contain a line break or a control character", l.key, v)
+				return fmt.Errorf("toolchain.%s: %q must not contain a line break, a control character or an invisible character", l.key, v)
 			}
 		}
 	}
 	return nil
 }
 
+// hasControl — в s есть перевод строки, управляющий или невидимый символ (Cf: разворот
+// текста, нулевая ширина): на карточке значение выглядело бы не так, как выполняется.
 func hasControl(s string) bool {
-	return strings.IndexFunc(s, unicode.IsControl) >= 0
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+	})
 }
 
 // trackedFiles — все файлы коммита ref в каталоге repo, по порядку путей.

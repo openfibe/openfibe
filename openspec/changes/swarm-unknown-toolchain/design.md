@@ -51,6 +51,14 @@
 - `toolchain.CheckProposal(ctx, repo, ref string, tc config.ToolchainConfig) (Proposal, error)`; `Proposal{Tests []PatternCount, TestFiles int, Unprotected int, UnprotectedSample []string}`, `PatternCount{Pattern string, Files int}`. Ошибка — отказ с причиной.
 - `(*run.Engine).TryToolchain(ctx, run.TrySpec) (run.TryResult, error)`; `TrySpec{TaskID, RepoRoot, BaseRef string, Config *config.Config, Toolchain config.ToolchainConfig, GateTimeout time.Duration, Sandbox sandbox.Env}`; `TryResult{Passed bool, Step, Command string, ExitCode int, TimedOut bool, Output string, Duration time.Duration}`, `Step` — `deps`, `setup` или `check`. Красная проба — итог без ошибки; ошибка — проба не состоялась (git, среда, отмена).
 
+### 7. Имена и состояния в диалоге
+- `history.Run`: `Toolchain` и `Trial` — `json.RawMessage`, пусто — нет. Новое состояние `RunTrying = "trying"`: идёт проба. При старте приложения `trying`, как и `queued`, становится `proposed`.
+- `chat.SwarmToolchain{config.ToolchainConfig; GateTimeoutMin int}` — предложение (параметр `toolchain` у `start_swarm`, `name` ставит приложение). `chat.SwarmTrial{Step, Command, ExitCode, TimedOut, Output, Error}` — неудачная проба; `Error` — проба не состоялась.
+- `chat.SwarmProposal` — данные карточки, считаются от базы прогона: предложение, действующая команда проверки и признак «из `gate_cmd`», счётчики тестов, незащищённые файлы, признак открытой сети, проба, `CanAccept`, причина отказа. Приходит в `SwarmState.Proposals[<прогон>]` и вместе с событием прогона.
+- Методы: `EditSwarmToolchain(ctx, id, runID, SwarmToolchain)`; `AcceptSwarmToolchain(ctx, id, runID)` — «Use anyway»: сохранить набор и поставить прогон в очередь без пробы. `EditSwarm` прежний.
+- `Options.SaveToolchain func(repo string, tc config.ToolchainConfig, gateTimeoutMin int) error`; nil — набор сохранить нечем, рой без набора недоступен, как раньше.
+- После сохранения предложение стирается из прогона, и дальше он — обычный прогон из очереди со всеми прежними проверками (`HEAD`, песочница).
+
 ## Risks / Trade-offs
 
 - [Враждебный репозиторий подсказывает оркестратору вредную команду] → команды видны целиком, управляющие символы отвергаются, без подтверждения ничего не запускается. Код репозитория рой и так исполняет в тестах, поэтому граница доверия прежняя.
