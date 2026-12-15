@@ -209,6 +209,7 @@ button[aria-pressed="true"] {
 input[type="text"],
 input[type="search"],
 input[type="number"],
+input[type="password"],
 input:not([type]),
 select,
 textarea {
