@@ -2,6 +2,8 @@ package history_test
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -170,5 +172,93 @@ func TestRecoverRuns(t *testing.T) {
 	}
 	if q, _ := s.QueuedRuns(ctx); len(q) != 0 {
 		t.Errorf("очередь после запуска: %+v", q)
+	}
+}
+
+// swarm-unknown-toolchain 3.1: набор и итог пробы — часть записи прогона; пустое — нет.
+func TestRunToolchainAndTrialRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	x := hstSession(t, s, history.Session{})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "t", Slider: "cheap", Toolchain: json.RawMessage(`{"check":"make check"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || string(got.Toolchain) != `{"check":"make check"}` || len(got.Trial) != 0 {
+		t.Fatalf("после записи: %+v %v", got, err)
+	}
+	got.Trial = json.RawMessage(`{"step":"check","exit_code":1}`)
+	if err := s.UpdateRun(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	back, _ := s.GetRun(ctx, x.ID, r.ID)
+	if string(back.Toolchain) != `{"check":"make check"}` || string(back.Trial) != `{"step":"check","exit_code":1}` {
+		t.Fatalf("после правки: %+v", back)
+	}
+	back.Toolchain, back.Trial = nil, nil
+	if err := s.UpdateRun(ctx, back); err != nil {
+		t.Fatal(err)
+	}
+	if end, _ := s.GetRun(ctx, x.ID, r.ID); len(end.Toolchain) != 0 || len(end.Trial) != 0 {
+		t.Fatalf("после стирания: %+v", end)
+	}
+}
+
+// Состояние trying — допустимое; при запуске приложения оно, как queued, снова proposed.
+func TestRecoverTryingRun(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "t", Slider: "cheap", Toolchain: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.State, r.QueuedAt = history.RunTrying, time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	if err := s.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	s = hstOpen(t, path)
+	if _, err := s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || got.State != history.RunProposed || !got.QueuedAt.IsZero() {
+		t.Fatalf("после запуска: %+v %v", got, err)
+	}
+}
+
+// Миграция 8 → 9: база прежней версии открывается, старые прогоны читаются без набора.
+func TestRunsMigrateFromV8(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{Title: "old"})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "старый", Slider: "cheap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; PRAGMA user_version = 8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = hstOpen(t, path)
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || got.Task != "старый" || len(got.Toolchain) != 0 || len(got.Trial) != 0 {
+		t.Fatalf("после миграции: %+v %v", got, err)
+	}
+	if history.SchemaVersion != 9 {
+		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }

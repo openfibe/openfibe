@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 8 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions
+const SchemaVersion = 9 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -322,6 +322,9 @@ CREATE TABLE IF NOT EXISTS images (
 );
 `, `
 ALTER TABLE sessions ADD COLUMN permissions TEXT NOT NULL DEFAULT 'ask';
+`, `
+ALTER TABLE runs ADD COLUMN toolchain TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN trial TEXT NOT NULL DEFAULT '';
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
