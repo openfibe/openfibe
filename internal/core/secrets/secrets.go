@@ -29,6 +29,12 @@ type Store interface {
 	Delete(ctx context.Context, origin string) error
 }
 
+// KeyGetter — узкий интерфейс хранилища ключей: ключ по адресу сервиса.
+// Им пользуются диалог и нативный исполнитель.
+type KeyGetter interface {
+	Get(ctx context.Context, origin string) (key string, ok bool, err error)
+}
+
 // MaxKeyLen — наибольшая длина ключа.
 const MaxKeyLen = 4096
 
@@ -247,4 +253,39 @@ func (f File) Delete(_ context.Context, origin string) error {
 	}
 	delete(keys, origin)
 	return f.write(keys)
+}
+
+// Default — хранилище ключей системы goos (advisory-reviewers §4): связка ключей
+// на macOS, файл api-keys.yaml с правами 0600 в каталоге конфига — на прочих.
+func Default(goos, globalDir string) Store {
+	if goos == "darwin" {
+		return Keychain{Program: "/usr/bin/security"}
+	}
+	return File{Path: filepath.Join(globalDir, "api-keys.yaml")}
+}
+
+// ProfileKey — ключ профиля kind api из хранилища keys (nil допустимо); второй
+// результат — почему профиль не может идти: платному без ключа причина называется
+// адрес сервиса, бесплатному (свой сервер) ключ не обязателен.
+func ProfileKey(ctx context.Context, keys KeyGetter, p config.Profile) (key, reason string) {
+	if strings.TrimSpace(p.BaseURL) == "" || strings.TrimSpace(p.Model) == "" {
+		return "", "the profile has no base_url or model"
+	}
+	origin, err := config.Origin(p.BaseURL)
+	if err != nil {
+		return "", "the profile base_url: " + err.Error()
+	}
+	if keys != nil {
+		k, ok, err := keys.Get(ctx, origin)
+		if err != nil {
+			return "", err.Error()
+		}
+		if ok {
+			return k, ""
+		}
+	}
+	if p.Lane == config.LanePaid {
+		return "", fmt.Sprintf("no API key is saved for %s; add it in Settings → Models", origin)
+	}
+	return "", ""
 }

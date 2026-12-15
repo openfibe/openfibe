@@ -146,6 +146,10 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if pErr != nil {
 		return nil, pErr
 	}
+	mode, mErr := spec.Config.Mode(string(judgeMode))
+	if mErr != nil {
+		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, mErr)
+	}
 	authorFamily := ""
 	if report.Stand != nil {
 		authorFamily = report.Stand.Family
@@ -280,6 +284,19 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.WinnerIndex = winner.Index
 		report.AuthorFamily = winner.Family
 		report.Status = StatusReadyForReview
+		// Ревьюеры — режима прогона, как и судья (advisory-reviewers).
+		if err := e.reviewWinner(ctx, repo, report, em, reviewInput{
+			names:              mode.Reviewers,
+			config:             spec.Config,
+			taskPrompt:         taskPrompt,
+			patch:              winner.Patch,
+			agentTimeout:       spec.AgentTimeout,
+			ignoreRepoSettings: report.Sandbox != nil,
+			save:               saveSelectArtifacts,
+		}); err != nil {
+			em.taskDone(report.Status, err.Error())
+			return report, err
+		}
 	case "all_incomplete":
 		report.Status = StatusNeedsHuman
 	default:

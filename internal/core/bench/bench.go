@@ -106,6 +106,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	if slider != run.SliderCheap {
 		mode.Probes = config.ProbesAlways
 	}
+	mode.Reviewers = nil // ревьюеры в бенче не работают (advisory-reviewers)
 	if err := ensureOutDir(opts.OutDir); err != nil {
 		return nil, err
 	}
@@ -149,6 +150,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 				ExecutorOverride: opts.Executor,
 				ForceProbes:      opts.Slider != run.SliderCheap,
 				KeepProbes:       &keep,
+				SkipReviewers:    true,
 				IsolatedSnapshot: true,
 				AgentTimeout:     opts.AgentTimeout,
 				GateTimeout:      opts.GateTimeout,

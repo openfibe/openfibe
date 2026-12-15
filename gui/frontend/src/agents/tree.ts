@@ -3,6 +3,7 @@
 import type { chat, history, run } from "../api/models";
 import { contextInfo, type ContextInfo } from "../chat/contextUse";
 import type { SessionView } from "../chat/session";
+import { reviewText } from "../runs/format";
 
 export type RowState = "running" | "waiting" | "done" | "failed" | "stopped" | "idle";
 
@@ -21,7 +22,7 @@ export interface AgentRow {
   ended: string;
   agent?: number; // id субагента диалога — для его переписки
   lens?: string;
-  gate?: string; // итог гейта кандидата
+  gate?: string; // итог гейта кандидата или вывод ревьюера
   recent?: string[];
 }
 
@@ -91,6 +92,9 @@ const STAGE_AGENT: Record<string, { label: string; role?: string }> = {
   escalate: { label: "Escalation", role: "escalate" },
 };
 
+// Пропущенный ревьюер не сломан: причина — в его итоге.
+const REVIEW_STATE: Record<string, RowState> = { done: "done", skipped: "stopped", interrupted: "stopped", failed: "failed", timed_out: "failed" };
+
 function action(p: run.Event | undefined): string {
   const pr = p?.Progress;
   if (!pr?.Tool) return "";
@@ -152,6 +156,30 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             ended: done?.Time ?? "",
             gate: res ? gateText(res) : undefined,
             recent: recent[`candidate:${c.Index}`],
+          });
+        }
+        return;
+      }
+      if (s.Stage === "review") {
+        for (const c of steps.filter((x) => x.Kind === "review_start")) {
+          const done = steps.find((x) => x.Kind === "review_done" && x.Index === c.Index);
+          const res = done?.Review;
+          const prog = last("reviewer", c.Index);
+          rows.push({
+            key: `run:${r.ID}:reviewer:${c.Index}`,
+            label: `Reviewer ${c.Reviewer}`,
+            title: "",
+            state: res ? REVIEW_STATE[res.state] ?? "failed" : r.State === "running" ? "running" : "stopped",
+            model: res?.model ?? "",
+            paid: res?.lane === "paid",
+            action: res ? "" : action(prog),
+            context: progressContext(prog),
+            condensations: prog?.Progress ? prog.Progress.Condensations : null,
+            tokens: res && (res.input_tokens || res.output_tokens) ? { input: res.input_tokens ?? 0, output: res.output_tokens ?? 0 } : progressTokens(prog),
+            started: c.Time,
+            ended: done?.Time ?? "",
+            gate: res ? reviewText(res) : undefined,
+            recent: recent[`reviewer:${c.Index}`],
           });
         }
         return;

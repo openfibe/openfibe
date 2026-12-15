@@ -21,6 +21,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/secrets"
 	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
@@ -51,6 +52,8 @@ type Options struct {
 	MaxTokens       int             // 0 — 16384
 	RetryDelays     []time.Duration // nil — {2s, 4s, 8s}; число повторов = len
 	TerminalTimeout time.Duration   // передаётся в tools.Options
+	// Keys — хранилище ключей профиля kind api; nil — ключей нет (advisory-reviewers §4).
+	Keys secrets.KeyGetter
 }
 
 // Executor — нативный агентный цикл; состояние только для чтения после New.
@@ -60,6 +63,8 @@ type Executor struct {
 	maxTokens       int
 	retryDelays     []time.Duration
 	terminalTimeout time.Duration
+	keys            secrets.KeyGetter
+	stream          *StreamClient
 }
 
 // New создаёт NativeExecutor с умолчаниями для нулевых полей Options.
@@ -70,6 +75,7 @@ func New(opts Options) *Executor {
 		maxTokens:       opts.MaxTokens,
 		retryDelays:     opts.RetryDelays,
 		terminalTimeout: opts.TerminalTimeout,
+		keys:            opts.Keys,
 	}
 	if e.httpClient == nil {
 		e.httpClient = &http.Client{}
@@ -83,6 +89,8 @@ func New(opts Options) *Executor {
 	if e.retryDelays == nil {
 		e.retryDelays = defaultRetryDelays
 	}
+	// Профиль api идёт тем же клиентом и с теми же повторами, что и стенд.
+	e.stream = NewStreamClient(StreamOptions{HTTPClient: e.httpClient, RetryDelays: e.retryDelays})
 	return e
 }
 
@@ -168,8 +176,12 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	start := time.Now()
 
 	// Проверка запроса до сети (дизайн §2): любая ошибка — ошибка Run.
-	if req.Profile.Kind != config.KindLocalStand {
+	// Профиль api ведётся только на чтение (advisory-reviewers §4).
+	if req.Profile.Kind != config.KindLocalStand && req.Profile.Kind != config.KindAPI {
 		return executor.ExecResult{}, fmt.Errorf("native executor does not support kind %s", req.Profile.Kind)
+	}
+	if req.Profile.Kind == config.KindAPI && req.Mode != executor.ModeReadOnly {
+		return executor.ExecResult{}, errors.New("native executor: profile api requires read-only mode")
 	}
 	if strings.TrimSpace(req.Profile.BaseURL) == "" {
 		return executor.ExecResult{}, errors.New("native executor: profile has no base_url")
@@ -261,7 +273,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		inputTokens   int
 		outputTokens  int
 		reminded      bool
-		condensations int // число срабатываний порога сжатия (дизайн §2)
+		firstText     string // ответ текстом до напоминания о схеме
+		condensations int    // число срабатываний порога сжатия (дизайн §2)
 		// skillsInvoked — загруженные скиллы в порядке первого вызова;
 		// попадают в итог при любом исходе, включая сбой и срок.
 		skillsInvoked []string
@@ -291,6 +304,17 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		req.OnProgress(p)
 	}
 
+	// apiKey — ключ профиля api; пуст у стенда и бесплатного профиля без ключа.
+	var apiKey string
+	// redact вырезает ключ из текста итога: сервис может повторить его в теле отказа
+	// (advisory-reviewers §4). Ключ — печатный ASCII без экранирования, замена по подстроке точна.
+	redact := func(s string) string {
+		if apiKey != "" {
+			return strings.ReplaceAll(s, apiKey, "[redacted]")
+		}
+		return s
+	}
+
 	// buildResult собирает итог с транскриптом (дизайн §8).
 	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {
 		exitCode := 0
@@ -300,9 +324,15 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		case timedOut:
 			exitCode = -1
 		}
+		text = redact(text)
+		if structured != nil {
+			structured = json.RawMessage(redact(string(structured)))
+		}
 		raw, err := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: messages, ResultText: text, IsError: isError, Condensations: condensations})
 		if err != nil {
 			raw = nil
+		} else {
+			raw = []byte(redact(string(raw)))
 		}
 		// Полный транскрипт собирается только при сжатии: без сжатия RawOutput уже
 		// полный, дублировать его не нужно (add-full-transcript §1).
@@ -310,7 +340,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		if condensations > 0 {
 			fullRaw, ferr := json.Marshal(transcript{Model: req.Profile.Model, System: system, Messages: full, ResultText: text, IsError: isError, Condensations: condensations})
 			if ferr == nil {
-				fullOut = fullRaw
+				fullOut = []byte(redact(string(fullRaw)))
 			}
 		}
 		return executor.ExecResult{
@@ -329,6 +359,16 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 	}
 
+	// Ключ профиля api берётся из хранилища до сети: платному без ключа — сбой
+	// с причиной, бесплатный идёт без ключа (advisory-reviewers §4).
+	if req.Profile.Kind == config.KindAPI {
+		key, reason := secrets.ProfileKey(ctx, e.keys, req.Profile)
+		if reason != "" {
+			return buildResult(reason, true, false), nil
+		}
+		apiKey = key
+	}
+
 	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut).
 	checkContext := func() (executor.ExecResult, error, bool) {
 		if ctx.Err() != nil {
@@ -345,13 +385,37 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			return buildResult(fmt.Sprintf("turn limit exhausted (%d)", e.maxTurns), true, false), nil
 		}
 
-		resp, failText, ok := e.request(runCtx, endpoint, messagesRequest{
-			Model:     req.Profile.Model,
-			MaxTokens: e.maxTokens,
-			System:    system,
-			Messages:  messages,
-			Tools:     toolSpecs,
-		})
+		// Запрос к модели выбирается видом профиля: стенд — прежний Messages API,
+		// api — StreamClient в формате профиля (advisory-reviewers §4).
+		var (
+			resp     modelResponse
+			failText string
+			ok       bool
+		)
+		if req.Profile.Kind == config.KindAPI {
+			msgs := make([]Message, len(messages))
+			for i, m := range messages {
+				msgs[i] = Message(m)
+			}
+			resp, failText, ok = e.apiRequest(runCtx, StreamRequest{
+				BaseURL:   req.Profile.BaseURL,
+				Model:     req.Profile.Model,
+				System:    system,
+				MaxTokens: e.maxTokens,
+				Messages:  msgs,
+				Tools:     toolSpecs,
+				Format:    req.Profile.FormatOf(),
+				APIKey:    apiKey,
+			})
+		} else {
+			resp, failText, ok = e.request(runCtx, endpoint, messagesRequest{
+				Model:     req.Profile.Model,
+				MaxTokens: e.maxTokens,
+				System:    system,
+				Messages:  messages,
+				Tools:     toolSpecs,
+			})
+		}
 		if !ok {
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
@@ -450,6 +514,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		if hasSchema && !reminded {
 			reminded = true
+			firstText = strings.TrimSpace(strings.Join(textParts, "\n"))
 			appendMessage(chatMessage{Role: "user", Content: stringContent(structuredOutputReminder)})
 			maybeCondense(resp.Usage)
 			if res, err, stopped := checkContext(); stopped {
@@ -458,7 +523,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			continue
 		}
 		if hasSchema {
-			return buildResult("model did not return structured_output", true, false), nil
+			res := buildResult("model did not return structured_output", true, false)
+			res.UnstructuredText = redact(cmp.Or(strings.TrimSpace(strings.Join(textParts, "\n")), firstText))
+			return res, nil
 		}
 		return buildResult(strings.Join(textParts, "\n"), false, false), nil
 	}
@@ -635,6 +702,25 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			return modelResponse{}, failText, false
 		}
 	}
+}
+
+// apiRequest отправляет запрос профиля api через StreamClient: повторами и клиентом
+// служат те же RetryDelays и HTTPClient исполнителя. StreamReply переводится в modelResponse.
+func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResponse, string, bool) {
+	reply, err := e.stream.Send(ctx, req, nil)
+	if err != nil {
+		return modelResponse{}, err.Error(), false
+	}
+	return modelResponse{
+		Content:    reply.Content,
+		StopReason: reply.StopReason,
+		Usage: usageStats{
+			InputTokens:              reply.Usage.InputTokens,
+			CacheReadInputTokens:     reply.Usage.CacheReadInputTokens,
+			CacheCreationInputTokens: reply.Usage.CacheCreationInputTokens,
+			OutputTokens:             reply.Usage.OutputTokens,
+		},
+	}, "", true
 }
 
 // bodyPreview — первые bodyPreviewBytes байт тела ответа для причины сбоя.

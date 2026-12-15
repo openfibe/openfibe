@@ -200,6 +200,11 @@ export interface Mode {
      */
     "probes"?: string;
     "orchestrator"?: string;
+
+    /**
+     * Reviewers — ревьюеры итогового патча в порядке конфига; пуст — ревьюеров нет.
+     */
+    "reviewers"?: string[] | null;
 }
 
 /**
@@ -213,6 +218,11 @@ export interface ModeSettings {
     "max_paid_calls"?: number | null;
     "probes"?: string;
     "orchestrator"?: string;
+
+    /**
+     * Reviewers — ревьюеры итогового патча; только у balanced и quality.
+     */
+    "reviewers"?: string[] | null;
 }
 
 /**

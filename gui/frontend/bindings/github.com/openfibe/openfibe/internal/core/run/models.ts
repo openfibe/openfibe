@@ -12,6 +12,9 @@ import * as executor$0 from "../executor/models.js";
 import * as gate$0 from "../gate/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as review$0 from "../review/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as sandbox$0 from "../sandbox/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -42,6 +45,11 @@ export enum AgentRole {
     RoleCandidate = "candidate",
     RoleRepair = "repair",
     RoleEscalate = "escalate",
+
+    /**
+     * RoleReviewer — ревьюер-советник; Index — его номер в списке режима, с 1.
+     */
+    RoleReviewer = "reviewer",
 };
 
 /**
@@ -94,6 +102,16 @@ export interface Event {
      * PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
      */
     "PaidCalls": number;
+
+    /**
+     * Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
+     */
+    "Reviewer": string;
+
+    /**
+     * Review — для review_done; Index — тот же номер.
+     */
+    "Review": review$0.Review | null;
 }
 
 /**
@@ -121,6 +139,18 @@ export enum EventKind {
      * планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
      */
     EventPaidCall = "paid_call",
+
+    /**
+     * EventReviewStart — ревьюер-советник Reviewer ждёт допуска или работает: по
+     * одному на каждого сразу после начала шага review.
+     */
+    EventReviewStart = "review_start",
+
+    /**
+     * EventReviewDone — готова запись ревьюера-советника, в том числе пропущенного
+     * (advisory-reviewers, design §5).
+     */
+    EventReviewDone = "review_done",
 };
 
 /**
@@ -244,6 +274,12 @@ export interface RunReport {
     "escalation_skipped"?: string;
     "author_family"?: string;
     "advisory_critic"?: string;
+
+    /**
+     * Reviews — записи ревьюеров-советников в порядке конфига (advisory-reviewers);
+     * без ревьюеров и без победителя поле отсутствует.
+     */
+    "reviews"?: review$0.Review[] | null;
     "winner_index"?: number;
     "paid_calls": number;
     "local_in_tokens": number;
@@ -316,6 +352,11 @@ export enum Stage {
     StageRepair = "repair",
     StageEscalate = "escalate",
     StageBranch = "branch",
+
+    /**
+     * StageReview — ревьюеры-советники читают патч победителя (advisory-reviewers).
+     */
+    StageReview = "review",
 };
 
 /**

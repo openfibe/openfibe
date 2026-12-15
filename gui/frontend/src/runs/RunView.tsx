@@ -6,7 +6,7 @@ import { useBackend } from "../api/backend";
 import type { chat, runs } from "../api/models";
 import { DiffView } from "../components/DiffView";
 import { splitPatch } from "../feed/patch";
-import { duration, gate } from "./format";
+import { duration, gate, reviewText } from "./format";
 
 // show — метка кандидата, чей диф открыть сразу (диф победителя из карточки прогона).
 export function RunView({ repo, id, show, onClose }: { repo: string; id: string; show?: string; onClose: () => void }) {
@@ -175,6 +175,24 @@ export function RunView({ repo, id, show, onClose }: { repo: string; id: string;
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+            {(rep.reviews ?? []).length > 0 && (
+              <section className="run-judge" aria-label="Advisory reviews">
+                <h4>Advisory reviews (no veto)</h4>
+                {(rep.reviews ?? []).map((r) => (
+                  <div key={r.profile}>
+                    <p>{`${r.profile}${r.model ? ` (${r.model})` : ""}: ${reviewText(r)}`}</p>
+                    {r.summary && <p>{r.summary}</p>}
+                    {(r.findings ?? []).length > 0 && (
+                      <ul>
+                        {(r.findings ?? []).map((f, i) => (
+                          <li key={i}>{[f.severity, f.file && (f.line ? `${f.file}:${f.line}` : f.file), f.text].filter(Boolean).join(" · ")}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
               </section>
             )}
           </>

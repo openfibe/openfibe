@@ -83,10 +83,13 @@ type ExecResult struct {
 	FullOutput       []byte          `json:"-"`
 	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
 	ResultText       string          `json:"result_text,omitempty"`
-	Turns            int             `json:"turns"`
-	InputTokens      int             `json:"input_tokens"`
-	OutputTokens     int             `json:"output_tokens"`
-	IsError          bool            `json:"is_error"`
+	// UnstructuredText — последний текст модели, которая при заданной схеме так и
+	// не дала ответа по ней; ставит native вместе с IsError (advisory-reviewers §4).
+	UnstructuredText string `json:"-"`
+	Turns            int    `json:"turns"`
+	InputTokens      int    `json:"input_tokens"`
+	OutputTokens     int    `json:"output_tokens"`
+	IsError          bool   `json:"is_error"`
 	// SkillsInvoked — имена скиллов, загруженных агентом через invoke_skill,
 	// в порядке первого вызова (пусто — поле отсутствует).
 	SkillsInvoked []string `json:"skills_invoked,omitempty"`

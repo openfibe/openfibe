@@ -98,6 +98,17 @@ func formatEvent(ev run.Event) string {
 	case run.EventAgentProgress:
 		// Ход агента — для приложения: в терминале он утопил бы строки шагов.
 		return ""
+	case run.EventReviewStart:
+		return fmt.Sprintf("[%s] reviewer %d [%s] start", ts, ev.Index, ev.Reviewer)
+	case run.EventReviewDone:
+		if ev.Review == nil {
+			return fmt.Sprintf("[%s] reviewer %d result: no data", ts, ev.Index)
+		}
+		line := fmt.Sprintf("[%s] reviewer %d [%s] %s", ts, ev.Index, ev.Review.Profile, ev.Review.State)
+		if ev.Review.Verdict != "" {
+			line += ": " + ev.Review.Verdict
+		}
+		return line
 	case run.EventPaidCall:
 		return fmt.Sprintf("[%s] paid calls: %d", ts, ev.PaidCalls)
 	case run.EventTaskDone:
@@ -401,7 +412,7 @@ func cmdRun(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
+	eng := newEngine()
 	rep, err := eng.RunTask(ctx, run.RunSpec{
 		TaskID:           *taskID,
 		RepoRoot:         absRepo,
@@ -496,7 +507,7 @@ func cmdSelect(args []string) int {
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
 
-	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
+	eng := newEngine()
 	rep, err := eng.SelectTask(ctx, run.SelectSpec{
 		RepoRoot:     absRepo,
 		TaskID:       id,
@@ -622,6 +633,9 @@ func printRunSummary(rep *run.RunReport) {
 	}
 	if rep.AdvisoryCritic != "" {
 		fmt.Printf("Advisory critic (no veto): %s\n", rep.AdvisoryCritic)
+	}
+	for _, note := range reviewNotes(rep) {
+		fmt.Println(note)
 	}
 	if rep.Branch != "" {
 		fmt.Printf("Branch: %s (commits: %d) | Paid calls: %d | Artifacts: %s\n", rep.Branch, rep.BranchCommits, rep.PaidCalls, rep.RunDir)

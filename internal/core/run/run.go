@@ -22,8 +22,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
-	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/planner"
+	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -114,6 +114,9 @@ type RunSpec struct {
 	SkillRoots  []skills.Root
 	ForceProbes bool
 	KeepProbes  *bool
+	// SkipReviewers — не запускать ревьюеров режима (бенч: на метрики они не
+	// влияют, а платные вызовы тратят).
+	SkipReviewers bool
 	// mode — действующие параметры режима; заполняет RunTask.
 	mode             config.Mode
 	IsolatedSnapshot bool
@@ -190,15 +193,18 @@ type RunReport struct {
 	// EscalationSkipped — причина, по которой escalate(1) не запускался: все
 	// кандидаты отклонены из-за файла под фильтром git (без причины поле
 	// отсутствует, design untrusted-repo-edges §4).
-	EscalationSkipped string  `json:"escalation_skipped,omitempty"`
-	AuthorFamily      string  `json:"author_family,omitempty"`
-	AdvisoryCritic    string  `json:"advisory_critic,omitempty"`
-	WinnerIndex       int     `json:"winner_index,omitempty"`
-	PaidCalls         int     `json:"paid_calls"`
-	LocalInTokens     int     `json:"local_in_tokens"`
-	LocalOutTokens    int     `json:"local_out_tokens"`
-	WallSeconds       float64 `json:"wall_sec"`
-	RunDir            string  `json:"run_dir"`
+	EscalationSkipped string `json:"escalation_skipped,omitempty"`
+	AuthorFamily      string `json:"author_family,omitempty"`
+	AdvisoryCritic    string `json:"advisory_critic,omitempty"`
+	// Reviews — записи ревьюеров-советников в порядке конфига (advisory-reviewers);
+	// без ревьюеров и без победителя поле отсутствует.
+	Reviews        []review.Review `json:"reviews,omitempty"`
+	WinnerIndex    int             `json:"winner_index,omitempty"`
+	PaidCalls      int             `json:"paid_calls"`
+	LocalInTokens  int             `json:"local_in_tokens"`
+	LocalOutTokens int             `json:"local_out_tokens"`
+	WallSeconds    float64         `json:"wall_sec"`
+	RunDir         string          `json:"run_dir"`
 	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
@@ -246,10 +252,7 @@ type Engine struct {
 func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	if exec == nil {
 		// По умолчанию исполнитель выбирается полем профиля Profile.Executor (design §12).
-		exec = executor.Dispatch{
-			CLI:    executor.NewCLIExecutor(""),
-			Native: native.New(native.Options{}),
-		}
+		exec = DefaultExecutor(nil)
 	}
 	if prober == nil {
 		prober = stand.NewClient(nil)
@@ -312,6 +315,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	}
 	if spec.ForceProbes && spec.Slider != SliderCheap {
 		mode.Probes = config.ProbesAlways
+	}
+	if spec.SkipReviewers {
+		mode.Reviewers = nil
 	}
 	spec.mode = mode
 	spec.GateTimeout = ResolveGateTimeout(spec.GateTimeout, spec.Config)
@@ -964,6 +970,19 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				report.Status = StatusReadyForReviewUnjudged
 			} else {
 				report.Status = StatusReadyForReview
+			}
+			report.WallSeconds = time.Since(t0).Seconds()
+			if err := e.reviewWinner(ctx, repo, report, em, reviewInput{
+				names:            spec.mode.Reviewers,
+				config:           spec.Config,
+				taskPrompt:       spec.TaskPrompt,
+				patch:            winner.Patch,
+				agentTimeout:     spec.AgentTimeout,
+				isolatedSnapshot: spec.IsolatedSnapshot,
+				sandbox:          spec.Sandbox,
+				save:             saveArtifacts,
+			}); err != nil {
+				return report, err
 			}
 		}
 	}

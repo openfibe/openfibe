@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestBenchRecordsMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := config.Mode{Name: "balanced", Local: "basalt", Paid: "sonnet", Candidates: 2, MaxPaidCalls: 5, Probes: config.ProbesAlways}
-	if res.Mode == nil || *res.Mode != want {
+	if res.Mode == nil || !reflect.DeepEqual(*res.Mode, want) {
 		t.Fatalf("mode: %+v", res.Mode)
 	}
 	data, err := os.ReadFile(filepath.Join(opts.OutDir, ResultFile))

@@ -266,3 +266,24 @@ test("a run opened for one candidate shows that candidate's diff", async () => {
   expect(within(c).getByText("+only c2")).toBeTruthy();
   expect(screen.getByRole("button", { name: "c2" }).getAttribute("aria-pressed")).toBe("true");
 });
+
+// desktop-app «Ревью в прогоне» и «Прогон прежней версии».
+test("a run shows each reviewer's model, verdict, summary and findings; without reviews there is no section", async () => {
+  const d = detail();
+  (d.Report as Record<string, unknown>).reviews = [
+    { profile: "glm", family: "glm", model: "glm-5", lane: "paid", state: "done", verdict: "concerns", summary: "check the overflow", findings: [{ severity: "high", file: "calc.go", line: 12, text: "may overflow" }, { severity: "low", text: "naming" }] },
+    { profile: "gemini", family: "gemini", lane: "paid", state: "skipped", reason: "paid call budget exhausted" },
+  ];
+  withBackend({ Load: vi.fn(async () => d) }, <RunView repo="/p" id="t1" onClose={() => {}} />);
+  const s = await screen.findByRole("region", { name: "Advisory reviews" });
+  expect(within(s).getByText("glm (glm-5): concerns: 1 high, 1 low")).toBeTruthy();
+  expect(within(s).getByText("check the overflow")).toBeTruthy();
+  expect(within(s).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["high · calc.go:12 · may overflow", "low · naming"]);
+  expect(within(s).getByText("gemini: skipped: paid call budget exhausted")).toBeTruthy();
+});
+
+test("a run of an older version opens without the reviews section", async () => {
+  withBackend({ Load: vi.fn(async () => detail()) }, <RunView repo="/p" id="t1" onClose={() => {}} />);
+  expect(await screen.findByRole("region", { name: "Judge verdict" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Advisory reviews" })).toBeNull();
+});

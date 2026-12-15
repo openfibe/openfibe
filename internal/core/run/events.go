@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/executor"
+	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
@@ -22,6 +23,12 @@ const (
 	// EventPaidCall — начат платный вызов; PaidCalls — итог задачи вместе с
 	// планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
 	EventPaidCall EventKind = "paid_call"
+	// EventReviewStart — ревьюер-советник Reviewer ждёт допуска или работает: по
+	// одному на каждого сразу после начала шага review.
+	EventReviewStart EventKind = "review_start"
+	// EventReviewDone — готова запись ревьюера-советника, в том числе пропущенного
+	// (advisory-reviewers, design §5).
+	EventReviewDone EventKind = "review_done"
 )
 
 // AgentRole — роль агента прогона в событии agent_progress.
@@ -32,6 +39,8 @@ const (
 	RoleCandidate  AgentRole = "candidate"
 	RoleRepair     AgentRole = "repair"
 	RoleEscalate   AgentRole = "escalate"
+	// RoleReviewer — ревьюер-советник; Index — его номер в списке режима, с 1.
+	RoleReviewer AgentRole = "reviewer"
 )
 
 // Stage — шаг прогона, о начале которого сообщает stage_start.
@@ -48,6 +57,8 @@ const (
 	StageRepair     Stage = "repair"
 	StageEscalate   Stage = "escalate"
 	StageBranch     Stage = "branch"
+	// StageReview — ревьюеры-советники читают патч победителя (advisory-reviewers).
+	StageReview Stage = "review"
 )
 
 // Event — типизированное событие прогресса прогона задачи.
@@ -68,6 +79,10 @@ type Event struct {
 	Progress *executor.AgentProgress
 	// PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
 	PaidCalls int
+	// Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
+	Reviewer string
+	// Review — для review_done; Index — тот же номер.
+	Review *review.Review
 }
 
 // emitter — последовательный эмиттер событий: мьютекс гарантирует, что вызовы

@@ -1,6 +1,6 @@
 import type { history, run } from "../api/models";
 import { applyEvent, fromState } from "../chat/session";
-import { at, candDone, candStart, progress, runView, stage, T0 } from "../test/runs";
+import { at, candDone, candStart, progress, reviewDone, reviewStart, runView, stage, T0 } from "../test/runs";
 import { tstState } from "../test/state";
 import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
 
@@ -123,4 +123,24 @@ test("candidates are numbered as in the report and listed by number", () => {
     ["Candidate 1", "surgical"],
     ["Candidate 2", "contract"],
   ]);
+});
+
+// desktop-app «Ревьюеры в панели»: строка на ревьюера с именем профиля и состоянием.
+test("two reviewers make two rows with the profile and the state of each", () => {
+  const steps = [stage("review", 0), reviewStart(1, "glm", 0), reviewStart(2, "opus", 0)];
+  const live = runNodes(runView("running", steps, [progress("reviewer", 1, { Tool: "read_file", Target: "calc.go", ContextUsed: 3000, Window: 200000 })]))[0];
+  expect(live.rows.map((r) => [r.label, r.state, r.action, r.context.known])).toEqual([
+    ["Reviewer glm", "running", "read_file calc.go", true],
+    ["Reviewer opus", "running", "", false],
+  ]);
+  const part = runNodes(
+    runView("running", [
+      ...steps,
+      reviewDone(2, 1, { profile: "opus", state: "skipped", reason: "paid call budget exhausted" }),
+      reviewDone(1, 20, { profile: "glm", model: "glm-5", verdict: "concerns", findings: [{ severity: "low", text: "x" }], input_tokens: 900, output_tokens: 80 }),
+    ], []),
+  )[0];
+  expect(part.rows[0]).toMatchObject({ state: "done", model: "glm-5", paid: true, ended: at(20), tokens: { input: 900, output: 80 }, gate: "concerns: 1 low" });
+  expect(part.rows[1]).toMatchObject({ state: "stopped", gate: "skipped: paid call budget exhausted" });
+  expect(runNodes(runView("interrupted", steps, []))[0].rows.map((r) => r.state)).toEqual(["stopped", "stopped"]);
 });

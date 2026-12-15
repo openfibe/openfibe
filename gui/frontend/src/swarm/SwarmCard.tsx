@@ -5,6 +5,7 @@ import { useBackend } from "../api/backend";
 import type { history, run, runs } from "../api/models";
 import { duration, gateText, known, runNodes } from "../agents/tree";
 import { STATE_TEXT } from "../components/AgentsPanel";
+import { reviewText } from "../runs/format";
 import type { SessionView } from "../chat/session";
 
 export const SLIDERS: { value: string; label: string }[] = [
@@ -339,6 +340,13 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
         </ul>
       )}
       {d?.Report.judge && <p>Judge: {d.Report.judge.verdict}</p>}
+      {(d?.Report.reviews ?? []).length > 0 && (
+        <ul className="swarm-cands" aria-label={`Reviewers of swarm run ${run.ID}`}>
+          {(d?.Report.reviews ?? []).map((r) => (
+            <li key={r.profile}>{`${r.profile}: ${reviewText(r)}`}</li>
+          ))}
+        </ul>
+      )}
       {shown}
       {applied && (
         <p role="status" className="notice">
