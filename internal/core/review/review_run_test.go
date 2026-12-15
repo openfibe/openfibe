@@ -164,15 +164,23 @@ func TestReviewOwnWorkingCopiesAndCleansThemUp(t *testing.T) {
 	repo, base := rvInitRepo(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	entered := make(chan string, 2)
 	exec := &rvStubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
-		// Отмена после входа: уборка должна сработать и на отмене.
-		cancel()
+		// Отмена после входа обоих: уборка должна сработать и на отмене.
+		entered <- req.Profile.Name
 		<-ctx.Done()
 		return executor.ExecResult{}, ctx.Err()
 	}}
-	reviews := Run(ctx, repo, exec, nil, rvOpts(base,
-		rvProfile("a", config.KindClaudeSub, "glm", config.LaneFree),
-		rvProfile("b", config.KindClaudeSub, "gemini", config.LaneFree)))
+	done := make(chan []Review)
+	go func() {
+		done <- Run(ctx, repo, exec, nil, rvOpts(base,
+			rvProfile("a", config.KindClaudeSub, "glm", config.LaneFree),
+			rvProfile("b", config.KindClaudeSub, "gemini", config.LaneFree)))
+	}()
+	<-entered
+	<-entered
+	cancel()
+	reviews := <-done
 	reqs := exec.requests()
 	if len(reqs) != 2 {
 		t.Fatalf("ожидали 2 вызова, получили %d", len(reqs))
@@ -222,8 +230,9 @@ func TestReviewStandActiveModelFamilyWins(t *testing.T) {
 	exec := &rvStubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		return rvApprove(), nil
 	}}
-	reviews := Run(context.Background(), repo, exec, prober, rvOpts(base,
-		rvProfile("second", config.KindLocalStand, "llama", config.LaneFree)))
+	opts := rvOpts(base, rvProfile("second", config.KindLocalStand, "llama", config.LaneFree))
+	opts.AuthorFamily = "qwen"
+	reviews := Run(context.Background(), repo, exec, prober, opts)
 	if len(reviews) != 1 || reviews[0].State != StateSkipped {
 		t.Fatalf("ожидали skipped, получили %+v", reviews)
 	}

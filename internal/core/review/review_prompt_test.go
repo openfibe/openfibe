@@ -69,4 +69,3 @@ func TestReviewPromptIncludesRepositoryRules(t *testing.T) {
 		t.Errorf("в запросе нет правил репозитория:\n%s", prompt)
 	}
 }
-
