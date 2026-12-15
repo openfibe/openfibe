@@ -25,7 +25,7 @@ function mkView(r: history.Run, steps: run.Event[] = [], agents: run.Event[] = [
   return fromState(
     tstState("s", {
       Swarm: {
-        Slider: "balanced", Ceilings: CEILINGS, Unavailable: unavailable, Runs: [r],
+        Slider: "balanced", Ceilings: CEILINGS, Unavailable: unavailable, Runs: [r], Proposals: null,
         Progress: steps.length || agents.length ? { Run: r.ID, Steps: steps, Agents: agents } : null,
       },
     }),

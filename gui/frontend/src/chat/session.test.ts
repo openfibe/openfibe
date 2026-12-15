@@ -45,7 +45,7 @@ class FakeCore {
       Agents: [],
       Usage: { PaidTurns: 0, Models: [] },
       Revert: null,
-      Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Progress: null },
+      Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Proposals: null, Progress: null },
       SandboxReady: false,
       Seq: this.seq,
     };

@@ -51,7 +51,7 @@ test("an explicit custom toolchain is written to the project file", async () => 
   expect(btn.disabled).toBe(true);
   expect(within(sec).getByText("A custom toolchain needs a check command and test file patterns.")).toBeTruthy();
   await userEvent.type(within(sec).getByLabelText("Check command"), "make test");
-  await userEvent.type(within(sec).getByLabelText("Test file patterns"), "services/**/*_test.go, web/**/*.test.ts");
+  await userEvent.type(within(sec).getByLabelText("Test file patterns"), "services/**/*_test.go{Enter}web/**/*.test.ts");
   await userEvent.click(btn);
   expect(save).toHaveBeenCalledWith("/r", true, "rv", [
     set(["toolchain"], { name: "custom", check: "make test", tests: ["services/**/*_test.go", "web/**/*.test.ts"] }),

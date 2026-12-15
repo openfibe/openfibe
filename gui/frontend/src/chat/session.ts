@@ -67,8 +67,14 @@ function mergeDelta(partial: native.StreamEvent[], d: native.StreamEvent): nativ
   return next;
 }
 
-function upsertRun(swarm: chat.SwarmState, r: history.Run): chat.SwarmState {
-  return { ...swarm, Runs: upsert(swarm.Runs ?? [], r, (x) => x.ID === r.ID) };
+// upsertRun вносит прогон; данные его карточки с набором — вместе с ним, а событие
+// прогона без них убирает запись (набор сохранён или стёрт).
+function upsertRun(swarm: chat.SwarmState, r: history.Run, p?: chat.SwarmProposal | null): chat.SwarmState {
+  const key = String(r.ID) as `${number}`;
+  const proposals = { ...swarm.Proposals };
+  delete proposals[key];
+  if (p) proposals[key] = p;
+  return { ...swarm, Runs: upsert(swarm.Runs ?? [], r, (x) => x.ID === r.ID), Proposals: proposals };
 }
 
 function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat.SwarmState {
@@ -151,7 +157,7 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Notice) next.notices = [...v.notices, ev.Notice];
       break;
     case "run":
-      if (ev.Run) next.swarm = upsertRun(v.swarm, ev.Run);
+      if (ev.Run) next.swarm = upsertRun(v.swarm, ev.Run, ev.Proposal);
       break;
     case "run_progress":
       if (ev.RunEvent && ev.RunID) {

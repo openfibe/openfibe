@@ -7,7 +7,7 @@ import { delKey, setKey, type Edit } from "./SettingsScreen";
 
 const NAMES = ["go", "node", "python", "rust", "custom"];
 
-// Поля-списки вводятся через запятую.
+// Поля-списки — по значению на строку: запятая встречается внутри команд и шаблонов.
 const LISTS = ["tests", "deps", "commands", "env"] as const;
 const TEXTS = ["check", "setup", "test_hint"] as const;
 type Field = (typeof LISTS)[number] | (typeof TEXTS)[number];
@@ -24,14 +24,15 @@ const TITLES: Record<Field, string> = {
 
 const split = (v: string) =>
   v
-    .split(",")
+    .split("\n")
     .map((x) => x.trim())
     .filter(Boolean);
 
 function draftOf(tc: config.ToolchainConfig | null | undefined): Record<string, string> {
   const d: Record<string, string> = { name: tc?.name ?? "" };
   for (const k of TEXTS) d[k] = tc?.[k] ?? "";
-  for (const k of LISTS) d[k] = (tc?.[k] ?? []).join(", ");
+  for (const k of LISTS) d[k] = (tc?.[k] ?? []).join("\n");
+  d.serial = tc?.serial ? "true" : "";
   return d;
 }
 
@@ -40,6 +41,7 @@ export function toolchainOf(d: Record<string, string>): Record<string, unknown> 
   const out: Record<string, unknown> = { name: d.name };
   for (const k of TEXTS) if (d[k].trim()) out[k] = d[k].trim();
   for (const k of LISTS) if (split(d[k]).length) out[k] = split(d[k]);
+  if (d.serial) out.serial = true;
   return out;
 }
 
@@ -52,11 +54,20 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
   const custom = draft.name === "custom";
   const missing = custom && (!draft.check.trim() || !split(draft.tests).length);
   const edits: Edit[] = draft.name ? [setKey(["toolchain"], toolchainOf(draft))] : own ? [delKey(["toolchain"])] : [];
-  const field = (k: Field) => (
-    <label key={k}>
-      {TITLES[k]} <input value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} placeholder={draft.name && !custom ? "from the toolchain" : ""} />
-    </label>
-  );
+  const field = (k: Field) => {
+    const props = { value: draft[k], placeholder: draft.name && !custom ? "from the toolchain" : "" };
+    const list = (LISTS as readonly string[]).includes(k);
+    return (
+      <label key={k}>
+        {TITLES[k]}{" "}
+        {list ? (
+          <textarea {...props} rows={Math.max(2, draft[k].split("\n").length)} spellCheck={false} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+        ) : (
+          <input {...props} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+        )}
+      </label>
+    );
+  };
   return (
     <section aria-label="Toolchain" className="settings-toolchain">
       <h3>Toolchain</h3>
@@ -88,6 +99,7 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
           </label>
           {draft.name && (
             <>
+              <p className="muted">Patterns, directories, commands and environment variables: one per line.</p>
               {field("check")}
               {field("tests")}
               {field("setup")}
@@ -95,6 +107,9 @@ export function ToolchainSection({ s, save }: { s: app.Settings; save: (edits: E
               {field("commands")}
               {field("env")}
               {field("test_hint")}
+              <label>
+                <input type="checkbox" checked={!!draft.serial} onChange={(e) => setDraft({ ...draft, serial: e.target.checked ? "true" : "" })} /> Candidates run one at a time
+              </label>
             </>
           )}
           {missing && <p className="error">A custom toolchain needs a check command and test file patterns.</p>}

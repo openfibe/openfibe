@@ -210,5 +210,6 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
 // working — сколько агентов работает: для кнопки скрытой панели.
 export function working(view: SessionView, runs: RunNode[]): number {
   const own = dialogAgents(view).filter((a) => a.state === "running").length;
-  return own + runs.reduce((n, r) => n + r.rows.filter((a) => a.state === "running").length, 0);
+  // Проба набора идёт без агентов: сама она — работа (swarm-unknown-toolchain).
+  return own + runs.reduce((n, r) => n + r.rows.filter((a) => a.state === "running").length + (r.run.State === "trying" ? 1 : 0), 0);
 }
