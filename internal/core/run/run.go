@@ -252,7 +252,7 @@ type Engine struct {
 func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	if exec == nil {
 		// По умолчанию исполнитель выбирается полем профиля Profile.Executor (design §12).
-		exec = DefaultExecutor(nil)
+		exec = DefaultExecutor(nil, "")
 	}
 	if prober == nil {
 		prober = stand.NewClient(nil)

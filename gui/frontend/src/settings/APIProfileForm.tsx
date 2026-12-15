@@ -86,7 +86,13 @@ export function APIProfileForm({
     const s = services.find((x) => x.id === id);
     setServed(null);
     setAsk("");
-    setD((x) => (s ? { ...x, service: id, base_url: s.base_url, format: s.format, family: s.family || x.family, free: false } : { ...x, service: id, base_url: "", format: "anthropic" }));
+    setD((x) => {
+      // Семейство, подставленное прежним сервисом, новому не подходит; вписанное пользователем остаётся.
+      const typed = x.family === services.find((y) => y.id === x.service)?.family ? "" : x.family;
+      return s
+        ? { ...x, service: id, base_url: s.base_url, format: s.format, family: s.family || typed, free: false }
+        : { ...x, service: id, base_url: "", format: "anthropic", family: typed };
+    });
   };
 
   // storeKey пишет введённый ключ; false — ядро отказало, причина показана.
@@ -155,6 +161,8 @@ export function APIProfileForm({
   };
 
   const custom = d.service === "other";
+  // mixed — у выбранного сервиса модели разных семейств.
+  const mixed = services.some((s) => s.id === d.service && !s.family);
   const modelOptions = served && served.length > 0 ? (d.model && !served.includes(d.model) ? [d.model, ...served] : served) : null;
   return (
     <form
@@ -241,6 +249,7 @@ export function APIProfileForm({
       <label>
         Family <input value={d.family} onChange={put("family")} />
       </label>
+      {mixed && <p className="muted">Use the base family name, such as glm or qwen, without the model variant: models of one family must not check each other.</p>}
       <label>
         Context window <input inputMode="numeric" value={d.context_window} onChange={put("context_window")} />
       </label>

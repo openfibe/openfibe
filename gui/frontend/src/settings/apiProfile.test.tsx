@@ -10,6 +10,7 @@ import { profiles, set, settings } from "../test/settingsFixture";
 const services = [
   { id: "zai", name: "Z.ai (GLM)", base_url: "https://api.z.ai/api/anthropic", format: "anthropic", family: "glm" },
   { id: "openrouter", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1", format: "openai" },
+  { id: "opencode-go", name: "OpenCode Go", base_url: "https://opencode.ai/inference/go/anthropic", format: "anthropic" },
 ];
 
 function show(over: Record<string, unknown> = {}, load = vi.fn().mockResolvedValue(settings())) {
@@ -128,4 +129,46 @@ test("API profiles are offered as the orchestrator but not as swarm roles", asyn
   expect([...paid.options].map((o) => o.value)).not.toContain("glm");
   const orch = screen.getByLabelText("Orchestrator for new chats") as HTMLSelectElement;
   expect([...orch.options].map((o) => o.value)).toContain("glm");
+});
+
+// opencode-go, «OpenCode Go в списке сервисов».
+const hint = /Use the base family name/;
+
+test("OpenCode Go: the family is typed by the user, the profile gets the address and the paid lane", async () => {
+  const setKeyCall = vi.fn().mockResolvedValue(undefined);
+  const save = vi.fn().mockResolvedValue(undefined);
+  show({ SetAPIKey: setKeyCall, Save: save, ServiceModels: vi.fn().mockResolvedValue(["glm-5.3", "kimi-k3"]) });
+  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
+  const form = screen.getByRole("form", { name: "New API model" });
+  await userEvent.type(within(form).getByLabelText("Name"), "go-glm");
+  await userEvent.selectOptions(within(form).getByLabelText("Service"), "opencode-go");
+  expect(within(form).getByText(hint)).toBeTruthy();
+  await userEvent.type(within(form).getByLabelText("API key"), "sk-oc");
+  await userEvent.click(within(form).getByRole("button", { name: "Ask the service" }));
+  expect(await within(form).findByText("The service names 2 models.")).toBeTruthy();
+  await userEvent.selectOptions(within(form).getByLabelText("Model"), "glm-5.3");
+  expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.type(within(form).getByLabelText("Family"), "glm");
+  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+  expect(setKeyCall).toHaveBeenCalledWith("https://opencode.ai/inference/go/anthropic", "sk-oc");
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [
+    set(["profiles", "go-glm"], { kind: "api", lane: "paid", base_url: "https://opencode.ai/inference/go/anthropic", model: "glm-5.3", family: "glm" }),
+  ]);
+});
+
+test("changing the service drops the family it filled in and keeps a typed one", async () => {
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
+  const form = screen.getByRole("form", { name: "New API model" });
+  const family = within(form).getByLabelText("Family") as HTMLInputElement;
+  const service = within(form).getByLabelText("Service");
+  await userEvent.selectOptions(service, "zai");
+  expect(family.value).toBe("glm");
+  expect(within(form).queryByText(hint)).toBeNull();
+  await userEvent.selectOptions(service, "opencode-go");
+  expect(family.value).toBe("");
+  await userEvent.type(family, "kimi");
+  await userEvent.selectOptions(service, "openrouter");
+  expect(family.value).toBe("kimi");
+  expect(within(form).getByText(hint)).toBeTruthy();
 });

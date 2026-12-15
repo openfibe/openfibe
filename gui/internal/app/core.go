@@ -10,6 +10,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
@@ -28,6 +29,8 @@ type Paths struct {
 	Snapshots string // "" — snapshot.DefaultRoot (FIBE_SNAPSHOTS)
 	// Keys — ключи моделей по API; nil — DefaultKeys для этой системы.
 	Keys secrets.Store
+	// Version — версия приложения для имени клиента у OpenCode (opencode-go, design §3).
+	Version string
 }
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
@@ -42,6 +45,9 @@ type Core struct {
 	cleanupErr  error
 	stopCleanup context.CancelFunc
 }
+
+// swarmExecutor — исполнитель роя приложения: ключи и версия — из p (opencode-go, design §3).
+func swarmExecutor(p Paths) executor.Executor { return run.DefaultExecutor(p.Keys, p.Version) }
 
 // Open собирает ядро: sessions.db, конфиг fibe, поток к модели, рой с журналом.
 // Движок роя передаётся всегда: без него подтверждение прогона из прежнего
@@ -85,13 +91,13 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		Sandbox: func(cfg *config.Config) (sandbox.Env, error) {
 			return sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 		},
-		Client:       native.NewStreamClient(native.StreamOptions{}),
+		Client:       native.NewStreamClient(native.StreamOptions{Version: p.Version}),
 		SnapshotRoot: p.Snapshots,
 		SkillRoots: func(repo string) []skills.Root {
 			return skills.DefaultRoots(p.Home, repo)
 		},
 		Keys:  p.Keys,
-		Swarm: run.NewEngine(run.DefaultExecutor(p.Keys), nil).WithJournal(journal),
+		Swarm: run.NewEngine(swarmExecutor(p), nil).WithJournal(journal),
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
 			if err != nil {

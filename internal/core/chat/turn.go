@@ -48,6 +48,8 @@ type turnModel struct {
 	scout   scout  // кому поручать поиск
 	swarm   string // почему рой не предложить; "" — start_swarm объявлен
 	key     string // ключ API профиля kind api; в историю и события не попадает
+	// session — номер разговора: ID диалога; заголовком уходит только адресу OpenCode (opencode-go, design §2).
+	session string
 }
 
 // turnRun — один запуск цикла хода.
@@ -110,7 +112,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 			return turnModel{}, err
 		}
 	}
-	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, key: key}
+	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, key: key, session: x.ID}
 	if m.rules, err = repoRules(x.Repo); err != nil {
 		return turnModel{}, err
 	}

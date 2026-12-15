@@ -38,6 +38,8 @@ type StreamRequest struct {
 	APIKey string
 	// WebSearch — добавить серверный поиск web_search (chat-web, design §2); только формат anthropic.
 	WebSearch bool
+	// Session — номер разговора; уходит заголовком x-opencode-session только адресу OpenCode (opencode-go, design §1).
+	Session string
 }
 
 // webSearchTool — серверный поиск Anthropic: базовая версия без динамической
@@ -117,17 +119,20 @@ func (e *ModelError) Error() string {
 type StreamOptions struct {
 	HTTPClient  *http.Client
 	RetryDelays []time.Duration
+	// Version — версия программы для имени клиента; "" — openfibe/dev (opencode-go, design §3).
+	Version string
 }
 
 // StreamClient — потоковый клиент; состояние только для чтения.
 type StreamClient struct {
 	httpClient  *http.Client
 	retryDelays []time.Duration
+	userAgent   string
 }
 
 // NewStreamClient создаёт клиент.
 func NewStreamClient(opts StreamOptions) *StreamClient {
-	c := &StreamClient{httpClient: opts.HTTPClient, retryDelays: opts.RetryDelays}
+	c := &StreamClient{httpClient: opts.HTTPClient, retryDelays: opts.RetryDelays, userAgent: UserAgent(opts.Version)}
 	if c.httpClient == nil {
 		c.httpClient = &http.Client{}
 	}
@@ -141,6 +146,10 @@ func NewStreamClient(opts StreamOptions) *StreamClient {
 func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func(StreamEvent)) (StreamReply, error) {
 	if onEvent == nil {
 		onEvent = func(StreamEvent) {}
+	}
+	// Забытый номер падает здесь, а не ответом сервиса (opencode-go, design §1).
+	if isOpenCode(req.BaseURL) && req.Session == "" {
+		return StreamReply{}, errors.New("model request: session id is not set")
 	}
 	if req.Format == formatOpenAI {
 		body, err := openAIBody(req)
@@ -170,6 +179,7 @@ type readFunc func(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, e
 func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, error) {
 	for attempt := 0; ; attempt++ {
 		reply, retryable, err := c.attempt(ctx, endpoint, req, body, read, onEvent)
+		err = hideKey(err, req.APIKey)
 		if err == nil {
 			return reply, nil
 		}
@@ -199,6 +209,11 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 	}
 	httpReq.Header.Set("content-type", "application/json")
 	setAPIHeaders(httpReq.Header, req.BaseURL, req.Format, req.APIKey)
+	// Номер разговора и имя клиента получает только адрес OpenCode (opencode-go, design §1).
+	if isOpenCode(req.BaseURL) {
+		httpReq.Header.Set("x-opencode-session", req.Session)
+		httpReq.Header.Set("User-Agent", c.userAgent)
+	}
 	resp, err := keyedClient(c.httpClient, req.APIKey).Do(httpReq)
 	if err != nil {
 		return StreamReply{}, !errors.Is(err, errForeignRedirect), fmt.Errorf("model request: %w", err)
@@ -207,14 +222,17 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
-		return StreamReply{}, retryable, statusError(resp.StatusCode, data)
+		return StreamReply{}, retryable, statusError(resp.StatusCode, data, req.APIKey)
 	}
 	return read(resp.Body, onEvent)
 }
 
 // statusError разбирает тело отказа: {"error":{…}} или, как у Gemini, массив
 // таких объектов; тело без известной формы идёт в текст как есть.
-func statusError(status int, data []byte) *ModelError {
+// Ключ key из тела вырезается.
+func statusError(status int, data []byte, key string) *ModelError {
+	// До обрезки длинного тела: иначе на её границе осталась бы часть ключа.
+	data = []byte(redactKey(string(data), key))
 	type apiError struct {
 		Error struct {
 			Type    string `json:"type"`

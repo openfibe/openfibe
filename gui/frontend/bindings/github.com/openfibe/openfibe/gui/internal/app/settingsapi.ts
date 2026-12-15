@@ -112,7 +112,8 @@ export function ServerModels(baseURL: string): $CancellablePromise<string[] | nu
 }
 
 /**
- * ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова.
+ * ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова;
+ * у OpenCode Go сначала проверяется ключ: список там открыт всем (opencode-go, design §5).
  */
 export function ServiceModels(baseURL: string, format: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(1303639287, baseURL, format);

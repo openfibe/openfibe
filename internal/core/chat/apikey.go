@@ -20,7 +20,7 @@ func (s *Service) apiKey(ctx context.Context, p config.Profile) (string, string)
 
 // stream дополняет запрос адресом, моделью, форматом и ключом профиля.
 func (m turnModel) stream(req native.StreamRequest) native.StreamRequest {
-	req.BaseURL, req.Model = m.profile.BaseURL, m.profile.Model
+	req.BaseURL, req.Model, req.Session = m.profile.BaseURL, m.profile.Model, m.session
 	if m.profile.Kind == config.KindAPI {
 		req.Format, req.APIKey = m.profile.FormatOf(), m.key
 		if req.Format == config.FormatAnthropic {

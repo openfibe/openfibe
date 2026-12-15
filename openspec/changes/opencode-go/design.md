@@ -23,7 +23,7 @@
 ## Decisions
 
 ### 1. Заголовки — в `attempt` потокового клиента
-- `StreamRequest.Session string` — номер разговора; `StreamOptions.UserAgent string` и `native.Options.UserAgent string` — имя клиента.
+- `StreamRequest.Session string` — номер разговора; `StreamOptions.Version string` и `native.Options.Version string` — версия программы, из которой клиент сам строит имя.
 - `isOpenCode(baseURL)`: схема `https`, имя хоста ровно `opencode.ai` без учёта регистра, порт по умолчанию. Сравнение целиком, как у `officialAnthropic`: `opencode.ai.example.com` не подходит.
 - Для такого адреса `attempt` ставит `x-opencode-session` и `User-Agent`. Тело и заголовки формата не меняются.
 - Пустой `Session` у адреса OpenCode — ошибка до отправки: `model request: session id is not set`. Забытый номер падает в тесте, а не ответом 400 у пользователя.
@@ -36,8 +36,8 @@
 
 ### 3. Версия
 - `native.UserAgent(version string) string`: снимает ведущую `v`; пустая строка, `(devel)` и версия с символами, недопустимыми в `User-Agent`, дают `openfibe/dev`.
-- `run.DefaultExecutor` получает вторым аргументом имя клиента. Значение передают `cmd/fibe` (версия из сведений сборки — общая функция с `fibe version`) и `gui` (переменная `version`, через `app.Paths` или параметр сборки `Core`).
-- Пустое `UserAgent` в настройках клиента равно `openfibe/dev`.
+- `run.DefaultExecutor` получает вторым аргументом версию. Везде передаётся она, а не готовое имя, чтобы имя не строилось дважды. Значение передают `cmd/fibe` (версия из сведений сборки — общая функция с `fibe version`) и `gui` (переменная `version`, через `app.Paths.Version`).
+- Пустая версия в настройках клиента даёт `openfibe/dev`.
 
 ### 4. Сервис в списке
 `APIService{ID: "opencode-go", Name: "OpenCode Go", BaseURL: "https://opencode.ai/inference/go/anthropic", Format: anthropic}`, `Family` пуст, как у OpenRouter. Клиент сам добавит `/v1/messages` и `/v1/models`. Ключ уйдёт в `x-api-key` и `Authorization: Bearer`, как у прочих совместимых сервисов.
@@ -45,7 +45,7 @@
 Подсказка в форме — при выбранном сервисе с пустым `family`: «Use the base family name, such as glm or qwen, without the model variant: models of one family must not check each other.» При смене сервиса с заданным семейством на сервис без него форма сейчас оставляет прежнее семейство. Это меняется: поле очищается, если его значение подставил прежний сервис. Иначе модель Kimi сохранилась бы с семейством `glm`.
 
 ### 5. Проверка ключа
-- `native.CheckKey(ctx, client, baseURL, key, userAgent) error`. Если путь адреса не начинается с `/inference/go/` на хосте OpenCode или ключ пуст — `nil` без запроса.
+- `native.CheckKey(ctx, client, baseURL, key, version) error`. Если путь адреса не начинается с `/inference/go/` на хосте OpenCode или ключ пуст — `nil` без запроса.
 - Иначе `GET https://opencode.ai/inference/go/v1/usage` с `Authorization: Bearer`, через `keyedClient` (перенаправление на чужой адрес отвергается).
 - Запрос несёт `User-Agent`, но не номер сессии: это не разговор, и сервис его здесь не требует (proposal, «Факты»).
 - 200 — ключ годен, тело не разбирается. 401 — «the service https://opencode.ai rejected the API key». 403 — текст сервиса через `statusError`. Прочее и сбой сети — «the service is unavailable» с кодом или причиной. Ключ вырезается из текста.
