@@ -31,7 +31,7 @@
 
 ## 4. Сквозная проверка
 
-- [ ] 4.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate opencode-go --strict`
+- [x] 4.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate opencode-go --strict`
 - [ ] 4.2 Живая проверка с ключом владельца, сохранённым через приложение, и с его согласия на расход подписки. «Check» проходит; диалог на `glm-5.3`, `kimi-k3` и `deepseek-v4-pro` отвечает после двух вызовов инструментов подряд; `fibe run --balanced` на учебном репозитории с одним из них ревьюером даёт запись `done` в `report.json`. Последнее закрывает и задачу 6.2 change'а `advisory-reviewers`
 
 ## Workflow follow-up

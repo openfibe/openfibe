@@ -18,7 +18,7 @@
 
 ## 3. Сквозная проверка
 
-- [ ] 3.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate settings-autofill --strict`
+- [x] 3.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate settings-autofill --strict`
 - [x] 3.2 Снимки форм на собранном интерфейсе: лишних полей нет
 
 ## Workflow follow-up
