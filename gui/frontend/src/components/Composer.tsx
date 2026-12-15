@@ -46,9 +46,11 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
 
   const perm = view.session.Permissions || "ask";
 
-  // Переключатель меняется сразу; ядро подтвердит событием session.
-  const [slider, setSlider] = useState(view.swarm.Slider || view.session.Slider || "balanced");
-  useEffect(() => setSlider(view.swarm.Slider || view.session.Slider || "balanced"), [view.swarm.Slider, view.session.Slider]);
+  // Переключатель меняется сразу; ядро подтвердит событием session. Снимок роя этим
+  // событием не обновляется, поэтому он — только для диалога без записанной цены.
+  const current = view.session.Slider || view.swarm.Slider || "balanced";
+  const [slider, setSlider] = useState(current);
+  useEffect(() => setSlider(current), [current]);
   const pickSlider = (value: string) => {
     const was = slider;
     setSlider(value);
