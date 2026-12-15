@@ -100,7 +100,8 @@ function Row({ a, now, selected, onSelect }: { a: AgentRow; now: number; selecte
       <span className="agent-model"> {a.model || "model unknown"}</span>
       {a.paid && <span className="paid"> paid</span>}
       {a.action && <span className="agent-action"> {a.action}</span>}
-      <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>
+      {/* Агент роя, который о контексте не сообщает, строки о нём не получает; у агента диалога окно ещё не измерено. */}
+      {(a.context.known || a.key.startsWith("agent:")) && <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>}
       {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
       <span className="agent-time"> {duration(a.started, a.ended, now)}</span>
       {ended && <span className="agent-tokens"> {a.tokens ? `${formatTokens(a.tokens.input)} in / ${formatTokens(a.tokens.output)} out` : "tokens unknown"}</span>}

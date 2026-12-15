@@ -4,8 +4,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/review"
+	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/swarm"
 )
 
@@ -23,6 +25,9 @@ const (
 	// EventPaidCall — начат платный вызов; PaidCalls — итог задачи вместе с
 	// планировщиком (add-gui 5.6: карточка прогона показывает его по ходу).
 	EventPaidCall EventKind = "paid_call"
+	// EventStageUsage — токены агента шага Stage (сумма попыток) после его ответа;
+	// без токенов события нет (agent-models).
+	EventStageUsage EventKind = "stage_usage"
 	// EventReviewStart — ревьюер-советник Reviewer ждёт допуска или работает: по
 	// одному на каждого сразу после начала шага review.
 	EventReviewStart EventKind = "review_start"
@@ -67,7 +72,7 @@ type Event struct {
 	Time      time.Time
 	TaskID    string
 	Kind      EventKind
-	Stage     Stage                  // для stage_start
+	Stage     Stage                  // для stage_start и stage_usage
 	Index     int                    // для candidate_*
 	Lens      swarm.Lens             // для candidate_*
 	Candidate *swarm.CandidateResult // для candidate_done
@@ -77,6 +82,13 @@ type Event struct {
 	// (у test_author — номер попытки). Содержимого файлов и вывода команд нет.
 	Role     AgentRole
 	Progress *executor.AgentProgress
+	// Model и Paid — модель и платность агента: для stage_start шага одного агента,
+	// candidate_start и review_start. Профиль без модели называется своим именем.
+	Model string
+	Paid  bool
+	// InputTokens, OutputTokens — для stage_usage.
+	InputTokens  int
+	OutputTokens int
 	// PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
 	PaidCalls int
 	// Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
@@ -131,8 +143,35 @@ func (em *emitter) start(stage Stage) {
 	em.emit(Event{Kind: EventStageStart, Stage: stage})
 }
 
-func (em *emitter) candStart(index int, lens swarm.Lens) {
-	em.emit(Event{Kind: EventCandidateStart, Index: index, Lens: lens})
+// startAgent — начало шага, который ведёт один агент профиля prof.
+func (em *emitter) startAgent(stage Stage, prof config.Profile) {
+	em.emit(Event{Kind: EventStageStart, Stage: stage, Model: modelOf(prof), Paid: prof.Lane == config.LanePaid})
+}
+
+// usage сообщает токены агента шага; исполнитель их не вернул — события нет.
+func (em *emitter) usage(stage Stage, in, out int) {
+	if in > 0 || out > 0 {
+		em.emit(Event{Kind: EventStageUsage, Stage: stage, InputTokens: in, OutputTokens: out})
+	}
+}
+
+// judgeUsage — токены судьи; при отказе вердикта нет.
+func (em *emitter) judgeUsage(v *selector.JudgeVerdict) {
+	if v != nil {
+		em.usage(StageJudge, v.ExecResult.InputTokens, v.ExecResult.OutputTokens)
+	}
+}
+
+// modelOf — модель профиля; у профиля без модели — его имя.
+func modelOf(prof config.Profile) string {
+	if prof.Model != "" {
+		return prof.Model
+	}
+	return prof.Name
+}
+
+func (em *emitter) candStart(index int, lens swarm.Lens, prof config.Profile) {
+	em.emit(Event{Kind: EventCandidateStart, Index: index, Lens: lens, Model: modelOf(prof), Paid: prof.Lane == config.LanePaid})
 }
 
 func (em *emitter) candDone(c swarm.CandidateResult) {

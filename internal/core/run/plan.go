@@ -157,8 +157,8 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	// Попыток не больше потолка режима: у cheap он 1, ретраев не бывает.
 	maxAttempts := min(3, mode.MaxPaidCalls)
 
-	em.start(StagePlan)
-	used := 0
+	em.startAgent(StagePlan, paidProf)
+	used, inTokens, outTokens := 0, 0, 0
 	var lastErrs []string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		res, runErr := e.exec.Run(ctx, executor.ExecRequest{
@@ -184,6 +184,8 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		em.spend(&used)
+		inTokens, outTokens = inTokens+res.InputTokens, outTokens+res.OutputTokens
+		em.usage(StagePlan, inTokens, outTokens)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
 		}

@@ -54,7 +54,7 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 	}
 	em.start(StageReview)
 	for i, name := range in.names {
-		em.emit(Event{Kind: EventReviewStart, Index: i + 1, Reviewer: name})
+		em.emit(Event{Kind: EventReviewStart, Index: i + 1, Reviewer: name, Model: modelOf(profiles[i]), Paid: profiles[i].Lane == config.LanePaid})
 	}
 	opts := review.Options{
 		TaskID:             report.TaskID,

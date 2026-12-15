@@ -551,7 +551,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if prof.Lane == config.LanePaid && report.PaidCalls >= spec.MaxPaidCalls {
 				continue
 			}
-			em.start(StageTestAuthor)
+			em.startAgent(StageTestAuthor, prof)
 			a, aErr := testauthor.Run(ctx, repo, e.exec, testauthor.Options{
 				TaskID:       spec.TaskID,
 				TaskPrompt:   spec.TaskPrompt,
@@ -565,6 +565,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				OnProgress:   attemptProgress(em, i+1),
 				Toolchain:    tc,
 			})
+			em.usage(StageTestAuthor, a.InputTokens, a.OutputTokens)
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
 				em.spend(&report.PaidCalls)
@@ -659,7 +660,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		Skills:           spec.skillCatalog,
 		Sandbox:          spec.Sandbox,
 		Toolchain:        tc,
-		OnCandidateStart: func(index int, lens swarm.Lens) { em.candStart(index, lens) },
+		OnCandidateStart: em.candStart,
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 		OnProgress:       em.progress(RoleCandidate),
 	}
@@ -722,7 +723,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				runProbes = false
 			}
 			if runProbes && report.PaidCalls < spec.MaxPaidCalls {
-				em.start(StageProbes)
+				em.startAgent(StageProbes, paidProf)
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
@@ -736,6 +737,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				em.spend(&report.PaidCalls)
+				if probes != nil {
+					em.usage(StageProbes, probes.ExecResult.InputTokens, probes.ExecResult.OutputTokens)
+				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return interruptedReport(report, ctxErr, t0)
 				}
@@ -750,7 +754,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			}
 
 			if report.PaidCalls < spec.MaxPaidCalls {
-				em.start(StageJudge)
+				em.startAgent(StageJudge, paidProf)
 				verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
@@ -763,6 +767,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Sandbox:      spec.Sandbox,
 				})
 				em.spend(&report.PaidCalls)
+				em.judgeUsage(verdict)
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return interruptedReport(report, ctxErr, t0)
 				}
@@ -813,7 +818,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if needRepair {
 		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
 		seedPatch, feedback := buildRepairInput(local, verdict)
-		em.start(StageRepair)
+		em.startAgent(StageRepair, localProf)
 		repairBase := swarmOpts
 		repairBase.OnProgress = em.progress(RoleRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
@@ -840,7 +845,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					}
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
-					em.start(StageJudge)
+					em.startAgent(StageJudge, paidProf)
 					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 						TaskID:       spec.TaskID + "-repair",
 						TaskPrompt:   spec.TaskPrompt,
@@ -852,6 +857,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						Sandbox:      spec.Sandbox,
 					})
 					em.spend(&report.PaidCalls)
+					em.judgeUsage(verdict)
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return interruptedReport(report, ctxErr, t0)
 					}
@@ -882,7 +888,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.EscalationSkipped = "every candidate changed a file under a git filter, which an isolated snapshot does not support"
 		} else if report.PaidCalls < spec.MaxPaidCalls {
 			_, feedback := buildRepairInput(candidates, verdict)
-			em.start(StageEscalate)
+			em.startAgent(StageEscalate, paidProf)
 			escBase := swarmOpts
 			escBase.OnProgress = em.progress(RoleEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
