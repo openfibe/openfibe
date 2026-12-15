@@ -393,7 +393,7 @@ func TestOCGoCheckKeyOtherOpenCodeAddress(t *testing.T) {
 // Ключ, повторённый сервисом, не попадает в текст ошибки ни на одном пути: в теле
 // отказа, на границе обрезки длинного тела, в адресе перенаправления, в событии потока.
 func TestOCGoKeyNotInErrors(t *testing.T) {
-	const key = "sk-secret-oc-0123456789"
+	const key = "placeholder-for-the-service-key"
 	long := strings.Repeat("x", 490) + key
 	streamErr := "data: {\"type\":\"error\",\"error\":{\"type\":\"e\",\"message\":\"bad " + key + "\"}}\n\n"
 	oaiErr := "data: {\"error\":{\"type\":\"e\",\"message\":\"bad " + key + "\"}}\n\n"
