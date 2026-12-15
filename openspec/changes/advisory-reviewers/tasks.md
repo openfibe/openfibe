@@ -4,9 +4,9 @@
 
 ## 1. Конфиг (`config`)
 
-- [ ] 1.1 Тесты и код `ModeSettings.Reviewers`, `Mode.Reviewers`, `modeParams`, `validateModes`: все сценарии `run-modes` «Проверка ревьюеров при загрузке», «Ревьюеры режима», «Пустой список ревьюеров», «Ревьюеры у cheap». Проверка: `go test ./internal/core/config`
-- [ ] 1.2 Тесты и код: «Профиль API ревьюером режима», прежние отказы профилю `api` в `local`, `paid`, `default_*`; `Config.Uses` и `DeleteProfile` называют `modes.<режим>.reviewers`; `Save` пишет и удаляет список. Проверка: `go test ./internal/core/config`
-- [ ] 1.3 README (раздел `modes`: `reviewers`, бюджет, прежние версии `fibe`) и закомментированный пример в `examples/profiles.*.yaml`. Проверка: `examples_test.go` зелёный
+- [x] 1.1 Тесты и код `ModeSettings.Reviewers`, `Mode.Reviewers`, `modeParams`, `validateModes`: все сценарии `run-modes` «Проверка ревьюеров при загрузке», «Ревьюеры режима», «Пустой список ревьюеров», «Ревьюеры у cheap». Проверка: `go test ./internal/core/config`
+- [x] 1.2 Тесты и код: «Профиль API ревьюером режима», прежние отказы профилю `api` в `local`, `paid`, `default_*`; `Config.Uses` и `DeleteProfile` называют `modes.<режим>.reviewers`; `Save` пишет и удаляет список. Проверка: `go test ./internal/core/config`
+- [x] 1.3 README (раздел `modes`: `reviewers`, бюджет, прежние версии `fibe`) и закомментированный пример в `examples/profiles.*.yaml`. Проверка: `examples_test.go` зелёный
 
 ## 2. Профиль `api` только на чтение (`secrets`, `executor`, `native`)
 

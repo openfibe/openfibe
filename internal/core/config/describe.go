@@ -156,6 +156,9 @@ func (c *Config) Uses(name string) []string {
 				out = append(out, "modes."+mode+"."+f.key)
 			}
 		}
+		if slices.Contains(s.Reviewers, name) {
+			out = append(out, "modes."+mode+".reviewers")
+		}
 	}
 	return out
 }

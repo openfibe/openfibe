@@ -92,7 +92,7 @@ func checkAPIRoles(c *Config) error {
 	}
 	for _, r := range roles {
 		if r.name != "" && isAPI(r.name) {
-			return fmt.Errorf("%s names profile %s of kind api, it can only lead a chat", r.key, r.name)
+			return fmt.Errorf("%s names profile %s of kind api, it can only lead a chat or review", r.key, r.name)
 		}
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,6 +31,8 @@ type ModeSettings struct {
 	MaxPaidCalls *int   `yaml:"max_paid_calls,omitempty" json:"max_paid_calls,omitempty"`
 	Probes       string `yaml:"probes,omitempty" json:"probes,omitempty"`
 	Orchestrator string `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
+	// Reviewers — ревьюеры итогового патча; только у balanced и quality.
+	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 }
 
 // Modes — раздел modes; nil — режим не настраивался.
@@ -68,6 +71,8 @@ type Mode struct {
 	// Probes — auto или always у balanced, always у quality, пусто у cheap.
 	Probes       string `json:"probes,omitempty"`
 	Orchestrator string `json:"orchestrator,omitempty"`
+	// Reviewers — ревьюеры итогового патча в порядке конфига; пуст — ревьюеров нет.
+	Reviewers []string `json:"reviewers,omitempty"`
 }
 
 // RunCeiling — потолок платных вызовов fibe run: потолок режима без
@@ -80,13 +85,14 @@ const (
 	maxCandidates   = 3 // по числу ракурсов
 	minModePaidCall = 4 // три попытки планировщика и хотя бы один вызов прогону
 	maxModePaidCall = 8
+	maxReviewers    = 3 // по числу локальных кандидатов (advisory-reviewers, решение 8)
 )
 
 // modeParams — параметры, которые есть у режима.
 var modeParams = map[string][]string{
 	ModeCheap:    {"local", "paid", "candidates", "orchestrator"},
-	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator"},
-	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator"},
+	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers"},
+	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers"},
 }
 
 // Mode возвращает действующие параметры режима name (cheap, balanced, quality;
@@ -135,6 +141,10 @@ func (c *Config) Mode(name string) (Mode, error) {
 		m.Probes = s.Probes
 	}
 	m.Orchestrator = s.Orchestrator
+	// Копия среза: вызывающий (бенч) может его обнулить, конфиг не портится.
+	if len(s.Reviewers) > 0 {
+		m.Reviewers = slices.Clone(s.Reviewers)
+	}
 	return m, nil
 }
 
@@ -236,6 +246,34 @@ func validateModes(c *Config) error {
 		paid, pok := c.Profiles[m.Paid]
 		if ok && pok && local.Family != "" && local.Family == paid.Family {
 			return fmt.Errorf("modes.%s: candidates profile %s and paid profile %s are of the same family %s, the judge must be of another family", name, m.Local, m.Paid, local.Family)
+		}
+		// Ревьюеры: 1–3 профиля, семейство задано, семейства попарно разные и не
+		// семейства кандидатов; семейство платного профиля допустимо (spec run-modes
+		// «Проверка ревьюеров при загрузке»).
+		if len(s.Reviewers) > 0 {
+			key := field("reviewers")
+			if len(s.Reviewers) > maxReviewers {
+				return fmt.Errorf("%s: at most %d reviewers, got %d", key, maxReviewers, len(s.Reviewers))
+			}
+			cand := strings.ToLower(strings.TrimSpace(local.Family))
+			seen := map[string]string{} // семейство → имя ревьюера
+			for _, r := range s.Reviewers {
+				prof, ok := c.Profiles[r]
+				if !ok {
+					return fmt.Errorf("%s: profile %q is not configured", key, r)
+				}
+				fam := strings.ToLower(strings.TrimSpace(prof.Family))
+				if fam == "" {
+					return fmt.Errorf("%s: profile %s does not set family", key, r)
+				}
+				if cand != "" && fam == cand {
+					return fmt.Errorf("%s: reviewer %s is of the candidates family %s", key, r, prof.Family)
+				}
+				if prev, dup := seen[fam]; dup {
+					return fmt.Errorf("%s: reviewers %s and %s are of the same family %s", key, prev, r, prof.Family)
+				}
+				seen[fam] = r
+			}
 		}
 	}
 	return nil
