@@ -144,7 +144,7 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
           const prog = last("candidate", c.Index);
           // Гейт идёт после работы агента, поэтому его событие новее хода.
           const check = steps.filter((x) => x.Kind === "candidate_gate" && x.Index === c.Index).at(-1);
-          const queue = res ? "" : check ? (check.Waiting ? "waiting to run the check" : "running the check") : prog?.Progress?.Waiting ? action(prog) : "";
+          const queue = res || r.State !== "running" ? "" : check ? (check.Waiting ? "waiting to run the check" : "running the check") : prog?.Progress?.Waiting ? action(prog) : "";
           rows.push({
             key: `run:${r.ID}:candidate:${c.Index}`,
             label: `Candidate ${c.Index}`,

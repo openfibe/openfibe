@@ -210,4 +210,7 @@ test("a candidate names its wait for a command, for the check, and the running c
   expect(row([candGate(2, 5, true), candGate(1, 6)], [])[0]).toBe("waiting to run the check");
   expect(row([candGate(2, 5, true), candGate(2, 9)], [command(false)])).toEqual(["running the check", "running the check"]);
   expect(row([candGate(2, 5), candDone(2, 9, {})], [command(false)])).toEqual(["", ""]);
+  // Прогон остановлен до итога: кандидат больше ничего не ждёт.
+  const stopped = runNodes(runView("stopped", [stage("swarm", 0), candStart(2, "contract", 1), candGate(2, 5, true)], []))[0].rows[0];
+  expect([stopped.state, stopped.action, stopped.queue]).toEqual(["stopped", "", ""]);
 });
