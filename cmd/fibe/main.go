@@ -98,6 +98,17 @@ func formatEvent(ev run.Event) string {
 	case run.EventAgentProgress:
 		// Ход агента — для приложения: в терминале он утопил бы строки шагов.
 		return ""
+	case run.EventReviewStart:
+		return fmt.Sprintf("[%s] reviewer %d [%s] start", ts, ev.Index, ev.Reviewer)
+	case run.EventReviewDone:
+		if ev.Review == nil {
+			return fmt.Sprintf("[%s] reviewer %d result: no data", ts, ev.Index)
+		}
+		line := fmt.Sprintf("[%s] reviewer %d [%s] %s", ts, ev.Index, ev.Review.Profile, ev.Review.State)
+		if ev.Review.Verdict != "" {
+			line += ": " + ev.Review.Verdict
+		}
+		return line
 	case run.EventPaidCall:
 		return fmt.Sprintf("[%s] paid calls: %d", ts, ev.PaidCalls)
 	case run.EventTaskDone:

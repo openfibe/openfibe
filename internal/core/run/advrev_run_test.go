@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
@@ -148,6 +149,21 @@ func TestAdvRevTwoReviewersReadWinner(t *testing.T) {
 	last := rec.events[len(rec.events)-1]
 	if last.Kind != EventTaskDone || last.Status != StatusReadyForReview {
 		t.Fatalf("последнее событие: %+v", last)
+	}
+	done, started := map[int]string{}, []string{}
+	for _, ev := range rec.events {
+		if ev.Kind == EventReviewStart {
+			started = append(started, ev.Reviewer)
+		}
+		if ev.Kind == EventReviewDone {
+			done[ev.Index] = ev.Review.Profile + ":" + string(ev.Review.State)
+		}
+	}
+	if !slices.Equal(started, []string{"glm", "gemini"}) {
+		t.Fatalf("события review_start: %v", started)
+	}
+	if len(done) != 2 || done[1] != "glm:done" || done[2] != "gemini:done" {
+		t.Fatalf("события review_done: %v", done)
 	}
 	paid := 0
 	for _, ev := range rec.events {
@@ -349,5 +365,30 @@ func TestAdvRevProgressEvents(t *testing.T) {
 	slices.Sort(idx)
 	if !slices.Equal(idx, []int{1, 2}) {
 		t.Fatalf("номера %v", idx)
+	}
+}
+
+// Сценарий «Запись готова раньше остальных»: пропуск виден, пока другой работает.
+func TestAdvRevDoneEventEarly(t *testing.T) {
+	repoDir := initDemoRepo(t)
+	skipped := make(chan struct{})
+	ex := &arvExec{rest: arvSwarm}
+	ex.review = func(ctx context.Context, _ executor.ExecRequest) (executor.ExecResult, error) {
+		select {
+		case <-skipped:
+		case <-time.After(10 * time.Second):
+			t.Error("записи пропущенного нет, пока работает другой")
+		}
+		return arvConcerns(), nil
+	}
+	spec := arvSpec(repoDir, "arv-early", "glm", "gemini")
+	spec.MaxPaidCalls = 2
+	spec.OnEvent = func(ev Event) {
+		if ev.Kind == EventReviewDone && ev.Review.State == review.StateSkipped {
+			close(skipped)
+		}
+	}
+	if _, err := NewEngine(ex, uxProber()).RunTask(context.Background(), spec); err != nil {
+		t.Fatal(err)
 	}
 }

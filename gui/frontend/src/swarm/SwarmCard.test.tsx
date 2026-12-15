@@ -390,3 +390,17 @@ test("an interrupted run whose report says ready is still not applied; a cancell
   expect(screen.queryByText("Time")).toBeNull();
   expect(screen.queryByText("unknown")).toBeNull();
 });
+
+// chat-swarm «Замечания ревьюеров».
+test("a finished run shows each reviewer's verdict and counts or the reason; apply stays available", async () => {
+  const reviews = [
+    { profile: "glm", state: "done", verdict: "concerns", findings: [{ severity: "low", text: "a" }, { severity: "high", text: "b" }, { severity: "low", text: "c" }] },
+    { profile: "gemini", state: "skipped", reason: "paid call budget exhausted" },
+  ];
+  const r = mkRun({ State: "finished", Status: "READY_FOR_REVIEW", TaskID: "t1" });
+  show(r, { runs: { Load: vi.fn(async () => ({ ...detail, Report: { ...detail.Report, reviews } })) } });
+  await act(flush);
+  const list = within(card()).getByRole("list", { name: "Reviewers of swarm run 4" });
+  expect(within(list).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["glm: concerns: 1 high, 2 low", "gemini: skipped: paid call budget exhausted"]);
+  expect((screen.getByRole("button", { name: "Apply to working copy" }) as HTMLButtonElement).disabled).toBe(false);
+});

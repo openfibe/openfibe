@@ -15,6 +15,12 @@ export function candStart(i: number, lens: string, s: number): run.Event {
 export function candDone(i: number, s: number, c: Record<string, unknown>): run.Event {
   return { Kind: "candidate_done", Index: i, Time: at(s), Candidate: { gate_passed: true, timed_out: false, input_tokens: 0, output_tokens: 0, model: "qwen", lane: "free", ...c } } as unknown as run.Event;
 }
+export function reviewStart(i: number, name: string, s: number): run.Event {
+  return { Kind: "review_start", Index: i, Reviewer: name, Time: at(s) } as unknown as run.Event;
+}
+export function reviewDone(i: number, s: number, r: Record<string, unknown>): run.Event {
+  return { Kind: "review_done", Index: i, Time: at(s), Review: { family: "glm", lane: "paid", state: "done", ...r } } as unknown as run.Event;
+}
 export function progress(role: string, i: number, p: Record<string, unknown>): run.Event {
   return { Kind: "agent_progress", Role: role, Index: i, Progress: { Tool: "", Target: "", ContextUsed: 0, Window: 0, InputTokens: 0, OutputTokens: 0, Condensations: 0, ...p } } as unknown as run.Event;
 }
@@ -32,4 +38,3 @@ export function runView(state: string, steps: run.Event[], agents: run.Event[], 
     }),
   );
 }
-

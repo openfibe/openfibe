@@ -40,3 +40,16 @@ func TestAdvRevKeysNeedGlobalDir(t *testing.T) {
 		t.Fatal("хранилища ключей нет")
 	}
 }
+
+// Ход ревьюеров в терминале: начало и итог каждого одной строкой.
+func TestAdvRevEventLines(t *testing.T) {
+	for want, ev := range map[string]run.Event{
+		"reviewer 1 [glm] start":          {Kind: run.EventReviewStart, Index: 1, Reviewer: "glm"},
+		"reviewer 1 [glm] done: concerns": {Kind: run.EventReviewDone, Index: 1, Review: &review.Review{Profile: "glm", State: review.StateDone, Verdict: review.VerdictConcerns}},
+		"reviewer 2 [gemini] skipped":     {Kind: run.EventReviewDone, Index: 2, Review: &review.Review{Profile: "gemini", State: review.StateSkipped}},
+	} {
+		if got := formatEvent(ev); !strings.HasSuffix(got, "] "+want) {
+			t.Errorf("%q, нужно %q", got, want)
+		}
+	}
+}

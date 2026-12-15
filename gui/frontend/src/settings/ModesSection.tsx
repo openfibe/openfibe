@@ -9,12 +9,13 @@ import { delKey, label, names, setKey, type Edit, type Profiles } from "./Settin
 // Пределы параметров режима — как в internal/core/config/modes.go.
 const CANDIDATES = [1, 3];
 const PAID_CALLS = [4, 8];
+const MAX_REVIEWERS = 3;
 
 // Параметры режима, которые у него есть (modeParams в ядре).
 const PARAMS: Record<string, string[]> = {
   cheap: ["local", "paid", "candidates", "orchestrator"],
-  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator"],
-  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator"],
+  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers"],
+  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers"],
 };
 
 export function ModesSection({
@@ -51,6 +52,24 @@ function spends(m: config.Mode): string {
   return `At most ${m.max_paid_calls} paid calls per task, the planner included; the rest go to the judge, probes, a paid candidate and escalation.`;
 }
 
+// reviewerProblems — почему список ревьюеров не годится (как config.validateModes).
+function reviewerProblems(list: string[], profiles: Profiles, local: string): string[] {
+  const out: string[] = [];
+  const family = (n: string) => (profiles[n]?.family ?? "").trim().toLowerCase();
+  const seen = new Map<string, string>();
+  if (list.length > MAX_REVIEWERS) out.push(`At most ${MAX_REVIEWERS} reviewers.`);
+  for (const r of list) {
+    const p = profiles[r];
+    const fam = family(r);
+    if (!p) out.push(`Reviewer ${r} is not configured: untick it.`);
+    else if (!fam) out.push(`Reviewer ${r} has no family: set it in the profile.`);
+    else if (fam === family(local)) out.push(`Reviewer ${r} is of the candidates' family ${p.family}: choose another family.`);
+    else if (seen.has(fam)) out.push(`Reviewers ${seen.get(fam)} and ${r} are of the same family ${p.family}: keep one.`);
+    else seen.set(fam, r);
+  }
+  return out;
+}
+
 type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string };
 
 function ModeCard({
@@ -75,7 +94,10 @@ function ModeCard({
     orchestrator: mode.orchestrator ?? "",
   };
   const [d, setD] = useState<Draft>(orig);
+  const origReviewers = mode.reviewers ?? [];
+  const [reviewers, setReviewers] = useState<string[]>(origReviewers);
   const params = PARAMS[mode.name] ?? [];
+  const reviewed = params.includes("reviewers");
   const put = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
 
   const problems: string[] = [];
@@ -88,14 +110,21 @@ function ModeCard({
     problems.push(`The candidates (${d.local}) and the paid model (${d.paid}) are both of family ${fam}: the judge must be of another family.`);
   }
 
+  if (reviewed) problems.push(...reviewerProblems(reviewers, profiles, d.local));
+
   const edits: Edit[] = params
-    .filter((p) => d[p as keyof Draft] !== orig[p as keyof Draft])
+    .filter((p) => p !== "reviewers" && d[p as keyof Draft] !== orig[p as keyof Draft])
     .map((p) => {
       const v = d[p as keyof Draft];
       const key = ["modes", mode.name, p];
       if (!v) return delKey(key);
       return setKey(key, p === "candidates" || p === "max_paid_calls" ? Number(v) : v);
     });
+
+  if (reviewed && reviewers.join("\n") !== origReviewers.join("\n")) {
+    const key = ["modes", mode.name, "reviewers"];
+    edits.push(reviewers.length > 0 ? setKey(key, reviewers) : delKey(key));
+  }
 
   const pick = (k: "local" | "paid" | "orchestrator", text: string, options: string[], none?: string) => (
     <label>
@@ -136,6 +165,20 @@ function ModeCard({
         </label>
       )}
       {pick("orchestrator", "Orchestrator", names(profiles), "Not set")}
+      {reviewed && (
+        <fieldset aria-label="Reviewers" className="mode-reviewers">
+          <legend>Reviewers</legend>
+          <p className="muted">
+            They read the winning patch and have no veto. Paid reviewers spend this mode's paid calls last, in the order you tick them. The task, the patch and the files they read go to the reviewer's service.
+          </p>
+          {[...names(profiles), ...origReviewers.filter((n) => !profiles[n])].map((n) => (
+            <label key={n}>
+              <input type="checkbox" checked={reviewers.includes(n)} onChange={() => setReviewers((x) => (x.includes(n) ? x.filter((y) => y !== n) : [...x, n]))} />{" "}
+              {profiles[n] ? label(profiles, n) : `${n} (missing)`}
+            </label>
+          ))}
+        </fieldset>
+      )}
       {problems.map((p) => (
         <p key={p} className="error">
           {p}

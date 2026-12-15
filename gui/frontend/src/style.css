@@ -2141,6 +2141,18 @@ td.probe.compile_error {
 .mode-card select {
   max-width: 100%;
 }
+.mode-reviewers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mode-reviewers legend {
+  padding: 0;
+}
 /* Удаление данных — красной рамкой, как в макете. */
 .settings-data button:not(:disabled) {
   border-color: var(--danger-border);

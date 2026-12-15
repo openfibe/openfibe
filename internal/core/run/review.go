@@ -52,6 +52,9 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 		return err
 	}
 	em.start(StageReview)
+	for i, name := range in.names {
+		em.emit(Event{Kind: EventReviewStart, Index: i + 1, Reviewer: name})
+	}
 	opts := review.Options{
 		TaskID:             report.TaskID,
 		TaskPrompt:         in.taskPrompt,
@@ -69,6 +72,9 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 			}
 			em.spend(&report.PaidCalls)
 			return true
+		},
+		OnDone: func(index int, r review.Review) {
+			em.emit(Event{Kind: EventReviewDone, Index: index, Review: &r})
 		},
 	}
 	if progress := em.progress(RoleReviewer); progress != nil {

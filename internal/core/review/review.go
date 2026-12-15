@@ -99,6 +99,9 @@ type Options struct {
 	Spend func() bool
 	// OnProgress получает ход агента ревьюера с номером в списке с 1.
 	OnProgress func(index int, p executor.AgentProgress)
+	// OnDone получает готовую запись ревьюера (и пропущенного) с тем же номером.
+	// Вызывается из разных горутин.
+	OnDone func(index int, r Review)
 }
 
 // reviewTimeoutDefault — срок ревьюера, когда профиль его не задаёт.
@@ -157,90 +160,93 @@ func reviewTimeout(prof config.Profile, agentTimeout time.Duration) time.Duratio
 // порядок записей — порядок списка.
 func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, prober Prober, opts Options) []Review {
 	reviews := make([]Review, len(opts.Reviewers))
+	done := func(i int) {
+		if opts.OnDone != nil {
+			opts.OnDone(i+1, reviews[i])
+		}
+	}
 	var wg sync.WaitGroup
 	for i, prof := range opts.Reviewers {
 		reviews[i] = Review{Profile: prof.Name, Lane: prof.Lane}
-		// Уже отменённый контекст: ни вызова, ни Spend, все оставшиеся — interrupted.
-		if ctx.Err() != nil {
-			reviews[i].State = StateInterrupted
-			reviews[i].Reason = "run interrupted before the reviewer started"
+		ws := admit(ctx, repo, prober, &prof, &reviews[i], i+1, opts)
+		if ws == nil {
+			done(i)
 			continue
 		}
-
-		family := strings.TrimSpace(prof.Family)
-		model := prof.Model
-		if prof.Kind == config.KindLocalStand && prober != nil {
-			pr, err := prober.Probe(ctx, prof)
-			if err != nil {
-				if ctx.Err() != nil {
-					reviews[i].State = StateInterrupted
-					reviews[i].Reason = "run interrupted before the reviewer started"
-					continue
-				}
-				reviews[i].State = StateFailed
-				reviews[i].Reason = fmt.Sprintf("query active model of model server: %v", err)
-				continue
-			}
-			if pr != nil {
-				if m := strings.TrimSpace(pr.ModelID); m != "" {
-					model = m
-				}
-				if f := strings.TrimSpace(pr.Family); f != "" {
-					family = f
-				}
-			}
-		}
-		// Исполнителю — модель и семейство, которые назвал сервер.
-		prof.Family, prof.Model = family, model
-		reviews[i].Family, reviews[i].Model = family, model
-
-		// Ревьюер того же семейства, что автор победившего патча, пропускается.
-		if family != "" && strings.EqualFold(family, strings.TrimSpace(opts.AuthorFamily)) {
-			reviews[i].State = StateSkipped
-			reviews[i].Reason = fmt.Sprintf("reviewer family %q matches the winning patch author family", strings.ToLower(family))
-			continue
-		}
-
-		// Рабочая копия своя и создаётся до Spend: бюджет за неудавшуюся копию
-		// не тратится.
-		ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
-			TaskID:           opts.TaskID,
-			Name:             fmt.Sprintf("review-%d", i+1),
-			BaseCommit:       opts.FrozenBase,
-			IsolatedSnapshot: opts.IsolatedSnapshot,
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				reviews[i].State = StateInterrupted
-				reviews[i].Reason = "run interrupted before the reviewer started"
-			} else {
-				reviews[i].State = StateFailed
-				reviews[i].Reason = fmt.Sprintf("create working copy for review: %v", err)
-			}
-			continue
-		}
-
-		if prof.Lane == config.LanePaid {
-			if opts.Spend != nil && !opts.Spend() {
-				_ = ws.Cleanup(context.Background())
-				reviews[i].State = StateSkipped
-				reviews[i].Reason = "paid call budget exhausted"
-				continue
-			}
-		}
-
-		rec := &reviews[i]
 		timeout := reviewTimeout(prof, opts.AgentTimeout)
-		index := i + 1
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { _ = ws.Cleanup(context.Background()) }()
-			*rec = runReviewer(ctx, exec, prof, ws.Path, timeout, index, opts)
+			reviews[i] = runReviewer(ctx, exec, prof, ws.Path, timeout, i+1, opts)
+			done(i)
 		}()
 	}
 	wg.Wait()
 	return reviews
+}
+
+// admit решает, работает ли ревьюер с номером index: готовит ему рабочую копию и
+// забирает платный вызов. nil — не работает, состояние и причина уже в rec.
+// Модель и семейство, которые назвал сервер, попадают и в prof, и в rec.
+func admit(ctx context.Context, repo *gitx.Repo, prober Prober, prof *config.Profile, rec *Review, index int, opts Options) *gitx.Workspace {
+	refuse := func(state State, reason string) *gitx.Workspace {
+		rec.State, rec.Reason = state, reason
+		return nil
+	}
+	const notStarted = "run interrupted before the reviewer started"
+	// Уже отменённый контекст: ни вызова, ни Spend.
+	if ctx.Err() != nil {
+		return refuse(StateInterrupted, notStarted)
+	}
+
+	family := strings.TrimSpace(prof.Family)
+	model := prof.Model
+	if prof.Kind == config.KindLocalStand && prober != nil {
+		pr, err := prober.Probe(ctx, *prof)
+		if err != nil {
+			if ctx.Err() != nil {
+				return refuse(StateInterrupted, notStarted)
+			}
+			return refuse(StateFailed, fmt.Sprintf("query active model of model server: %v", err))
+		}
+		if pr != nil {
+			if m := strings.TrimSpace(pr.ModelID); m != "" {
+				model = m
+			}
+			if f := strings.TrimSpace(pr.Family); f != "" {
+				family = f
+			}
+		}
+	}
+	// Исполнителю — модель и семейство, которые назвал сервер.
+	prof.Family, prof.Model = family, model
+	rec.Family, rec.Model = family, model
+
+	// Ревьюер того же семейства, что автор победившего патча, пропускается.
+	if family != "" && strings.EqualFold(family, strings.TrimSpace(opts.AuthorFamily)) {
+		return refuse(StateSkipped, fmt.Sprintf("reviewer family %q matches the winning patch author family", strings.ToLower(family)))
+	}
+
+	// Рабочая копия своя и создаётся до Spend: бюджет за неудавшуюся копию
+	// не тратится.
+	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+		TaskID:           opts.TaskID,
+		Name:             fmt.Sprintf("review-%d", index),
+		BaseCommit:       opts.FrozenBase,
+		IsolatedSnapshot: opts.IsolatedSnapshot,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return refuse(StateInterrupted, notStarted)
+		}
+		return refuse(StateFailed, fmt.Sprintf("create working copy for review: %v", err))
+	}
+	if prof.Lane == config.LanePaid && opts.Spend != nil && !opts.Spend() {
+		_ = ws.Cleanup(context.Background())
+		return refuse(StateSkipped, "paid call budget exhausted")
+	}
+	return ws
 }
 
 // runReviewer вызывает одного допущенного ревьюера и разбирает его ответ.
