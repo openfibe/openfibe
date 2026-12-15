@@ -9,8 +9,8 @@ into `dev` or `main` on its own.
 It is a single static Go binary: no daemon, no external runtime.
 
 > Status: used by the author on his own repositories. Target repositories can be Go,
-> Node.js, Python or Rust, or any other language with an explicit toolchain (see
-> “Toolchains”); probe tests work only for Go. CLI messages, error texts and the prompts
+> Node.js, Python or Rust, or any other language with an explicit toolchain, which the
+> app's orchestrator can propose (see “Toolchains”); probe tests work only for Go. CLI messages, error texts and the prompts
 > sent to models are in English.
 
 ## What it does differently
@@ -475,9 +475,10 @@ toolchain commands run there. Tests of every subproject stay frozen. Probes run 
 Go project in the root. `fibe doctor` and the app's settings list the subprojects.
 
 With manifests of several toolchains in the root (a Go service with a `package.json` for
-its front end, say), or with no manifest anywhere, `fibe run`, `fibe plan`, `fibe do` and
-the app's swarm stop with `no toolchain` and ask for the `toolchain` key. Set it in
-`<repository>/.fibe/profiles.yaml`; the repository layer replaces the whole key:
+its front end, say), or with no manifest anywhere, `fibe run`, `fibe plan` and `fibe do`
+stop with `no toolchain` and ask for the `toolchain` key (the app's swarm proposes one
+itself, see below). Set it in `<repository>/.fibe/profiles.yaml`; the repository layer
+replaces the whole key:
 
 ```yaml
 toolchain:
@@ -494,6 +495,46 @@ toolchain:
 Every field except `name` is optional for a built-in toolchain and replaces its default.
 `custom` describes any other language and needs `check` and `tests`. `test_hint` is the line
 the test author and the candidates read about the test framework.
+
+**Candidates one at a time.** When the check of a project uses a shared resource (Docker
+containers on fixed ports, a single database), parallel candidates break each other's runs.
+Set `serial: true`, and the swarm runs one candidate at a time, with its gate, whatever
+`optimal_jobs` says; the paid candidate of `--quality` waits for the local ones too. The
+field works with `custom` and with the built-in toolchains and costs time, so set it only
+where it is needed:
+
+```yaml
+toolchain:
+  name: custom
+  check: "make check"
+  tests: ["src/test/**"]
+  serial: true
+```
+
+**The app's swarm in a project of any language.** In a project without a toolchain (no
+manifest of a built-in one, or several in the root, and no `toolchain` key) the orchestrator
+of the app reads the repository (the CI configuration, the `Makefile`, the README and the
+repository's instructions) and proposes the swarm together with a `custom` toolchain. You
+confirm it, the orchestrator does not:
+
+- The card shows every command in full, the test patterns with the number of files under
+  each, and warns about files that look like tests but match no pattern (they would not be
+  frozen) and about an open network when the swarm sandbox is off. Every field is editable;
+  list fields take one value per line, because commas occur inside commands and patterns.
+  Nothing runs before you press **Try and run**.
+- The app first tries the toolchain on a clean copy of the base commit: setup, then the
+  check, which must be green. A failed trial returns the card with the step, the exit code
+  or the timeout and the end of the output, and no paid call is made. **Use anyway** is
+  offered only when the check ran to its end with a code other than 0, 126 and 127: a test
+  that already fails on the base is an ordinary task for the swarm, a missing command is not.
+- A green trial saves the toolchain (and `gate_timeout_min`, when it was proposed) in
+  `<repository>/.fibe/profiles.yaml` under the `toolchain` key and keeps the rest of the
+  file. The run goes on from there; later runs in the project start without the card, and
+  `fibe run` in a terminal uses the same toolchain.
+- The app never edits a `.fibe/profiles.yaml` that git tracks: it is the team's file. The
+  swarm stays unavailable in such a project, with the file and the key named, until you set
+  `toolchain` by hand. A project that has a toolchain (built-in, subprojects or the key)
+  keeps it; the orchestrator cannot propose another.
 
 How the toolchain is used:
 

@@ -20,7 +20,7 @@ function view(over: Partial<chat.State> = {}, session: Partial<ReturnType<typeof
   return fromState(
     tstState("s", {
       Session: { ...tstSession("s"), Model: "local", ...session },
-      Swarm: { Slider: "balanced", Ceilings: CEILINGS, Unavailable: "", Runs: [], Progress: null },
+      Swarm: { Slider: "balanced", Ceilings: CEILINGS, Unavailable: "", Runs: [], Proposals: null, Progress: null },
       ...over,
     }),
   );
@@ -364,7 +364,7 @@ test("the swarm button proposes the typed task and clears the field; without a s
   expect(b.chat.ProposeSwarm).toHaveBeenCalledWith("s", "fix the parser");
   expect(b.chat.Send).not.toHaveBeenCalled();
   await waitFor(() => expect(box().value).toBe(""));
-  rerender(view({ Swarm: { Slider: "balanced", Ceilings: CEILINGS, Unavailable: "the project has no tracked go.mod", Runs: [], Progress: null } }));
+  rerender(view({ Swarm: { Slider: "balanced", Ceilings: CEILINGS, Unavailable: "the project has no tracked go.mod", Runs: [], Proposals: null, Progress: null } }));
   await userEvent.type(box(), "x");
   expect(swarm().disabled).toBe(true);
   expect(swarm().title).toBe("the project has no tracked go.mod");

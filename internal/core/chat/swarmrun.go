@@ -20,6 +20,8 @@ import (
 type SwarmEngine interface {
 	DoTask(ctx context.Context, spec run.DoSpec) (*run.RunReport, error)
 	SelectTask(ctx context.Context, spec run.SelectSpec) (*run.RunReport, error)
+	// TryToolchain — проба предложенного набора на базе прогона (swarm-unknown-toolchain).
+	TryToolchain(ctx context.Context, spec run.TrySpec) (run.TryResult, error)
 }
 
 // errSwarmStopped — прогон остановил пользователь.
@@ -88,21 +90,35 @@ func (s *Service) nextRun() (history.Run, bool) {
 	return queued[0], true
 }
 
-// execRun ведёт один прогон очереди до конца.
+// execRun ведёт один прогон очереди до конца. Прогон с предложенным набором начинается
+// с пробы под тем же s.job: остановка, закрытие приложения и удаление диалога действуют на неё.
 func (s *Service) execRun(queued history.Run) {
 	ctx := context.Background()
 	d, err := s.lock(ctx, queued.SessionID)
 	if err != nil {
 		return
 	}
+	runCtx, cancel := context.WithCancelCause(s.base)
+	defer cancel(nil)
+	job := &swarmJob{session: d.id, run: queued.ID, cancel: cancel, progress: RunProgress{Run: queued.ID}}
+	tried := len(queued.Toolchain) > 0
+	if tried {
+		if !s.tryToolchain(ctx, runCtx, d, job, queued) {
+			return
+		}
+		if d, err = s.lock(ctx, queued.SessionID); err != nil {
+			s.clearJob()
+			return
+		}
+	}
 	r, spec, sel, err := s.prepareRun(ctx, d, queued.ID)
 	if err != nil || r.State != history.RunRunning {
 		d.mu.Unlock()
+		if tried {
+			s.clearJob()
+		}
 		return
 	}
-	runCtx, cancel := context.WithCancelCause(s.base)
-	defer cancel(nil)
-	job := &swarmJob{session: d.id, run: r.ID, cancel: cancel, progress: RunProgress{Run: r.ID}}
 	s.mu.Lock()
 	s.job = job
 	s.mu.Unlock()
@@ -173,6 +189,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		}
 		if head != r.Base {
 			r.State, r.QueuedAt, r.Base, r.Dirty = history.RunProposed, time.Time{}, head, dirty
+			r.Error = ErrBaseMoved.Error()
 			return r, run.DoSpec{}, nil, s.saveRun(ctx, d, r)
 		}
 		r.TaskID = fmt.Sprintf("t-%s-r%d", time.Now().Format("20060102-150405"), r.ID)
@@ -316,20 +333,32 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if err != nil {
 		return
 	}
-	r.Noted = true
-	err = s.saveRun(ctx, d, r)
+	r, ok := s.setNoted(ctx, d, r.ID, true)
 	d.mu.Unlock()
-	if err != nil {
+	if !ok {
 		return
 	}
 	if err := s.begin(ctx, r.SessionID, &Queued{Text: resultText(r)}); err != nil {
 		if d, lErr := s.lock(ctx, r.SessionID); lErr == nil {
-			r.Noted = false
-			_ = s.saveRun(ctx, d, r) // не ушло — уйдёт со следующим ходом
-			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
+			if _, ok := s.setNoted(ctx, d, r.ID, false); ok { // не ушло — уйдёт со следующим ходом
+				s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
+			}
 			d.mu.Unlock()
 		}
 	}
+}
+
+// setNoted меняет отметку «итог передан» у прогона, перечитав его: прогон, вернувшийся
+// на карточку после пробы, пользователь правит и решает, пока итог уходит модели.
+// false — сообщать больше нечего: отметка уже такая, прогон ушёл дальше или не записан;
+// d.mu взят.
+func (s *Service) setNoted(ctx context.Context, d *dialog, id int64, noted bool) (history.Run, bool) {
+	r, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil || r.Noted == noted || !(ended(r.State) || trialFailedRun(r)) {
+		return r, false
+	}
+	r.Noted = noted
+	return r, s.saveRun(ctx, d, r) == nil
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -343,7 +372,7 @@ func (s *Service) swarmNote(ctx context.Context, d *dialog) (string, []history.R
 	var parts []string
 	var due []history.Run
 	for _, r := range runs {
-		if r.Noted || !ended(r.State) {
+		if r.Noted || !(ended(r.State) || trialFailedRun(r)) {
 			continue
 		}
 		parts = append(parts, resultText(r))
@@ -368,6 +397,9 @@ func ended(st history.RunState) bool {
 
 // resultText — итог прогона для модели.
 func resultText(r history.Run) string {
+	if trialFailedRun(r) {
+		return trialText(r)
+	}
 	var b strings.Builder
 	switch r.State {
 	case history.RunFailed:
@@ -409,7 +441,7 @@ func (s *Service) StopSwarm(ctx context.Context, id string, runID int64) error {
 	case history.RunQueued:
 		r.State, r.EndedAt = history.RunInterrupted, time.Now().UTC()
 		return s.saveRun(ctx, d, r)
-	case history.RunRunning:
+	case history.RunRunning, history.RunTrying:
 		s.mu.Lock()
 		if s.job != nil && s.job.run == runID {
 			s.job.cancel(errSwarmStopped)

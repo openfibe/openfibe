@@ -63,6 +63,10 @@ type Options struct {
 	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
 	// в настройках приложения; nil — песочница недоступна.
 	Sandbox func(cfg *config.Config) (sandbox.Env, error)
+	// SaveToolchain записывает принятый набор в конфиг проекта (ключ toolchain, при
+	// gateTimeoutMin > 0 ещё gate_timeout_min); nil — набор сохранить нечем, рой в
+	// проекте без набора недоступен (swarm-unknown-toolchain).
+	SaveToolchain func(repo string, tc config.ToolchainConfig, gateTimeoutMin int) error
 	// Claude — программа claude для профилей claude_sub; "" — claude из PATH.
 	Claude string
 	// Keys — ключи моделей по API (kind api, chat-any-model); nil — ключей нет.
@@ -156,6 +160,7 @@ type Event struct {
 	Agent      *AgentState
 	Revert     *history.Revert
 	Run        *history.Run
+	Proposal   *SwarmProposal // данные карточки прогона с предложенным набором
 	RunID      int64
 	RunEvent   *run.Event
 }

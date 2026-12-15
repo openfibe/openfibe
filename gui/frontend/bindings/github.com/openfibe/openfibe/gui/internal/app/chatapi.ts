@@ -24,6 +24,10 @@ import * as history$0 from "../../../internal/core/chat/history/models.js";
 // @ts-ignore: Unused imports
 import * as snapshot$0 from "../../../internal/core/snapshot/models.js";
 
+export function AcceptSwarmToolchain(id: string, runID: number): $CancellablePromise<void> {
+    return $Call.ByID(646321942, id, runID);
+}
+
 /**
  * ActionDiffs — дифы правок диалога для ленты.
  */
@@ -65,6 +69,10 @@ export function Delete(id: string): $CancellablePromise<void> {
 
 export function EditSwarm(id: string, runID: number, task: string, slider: string): $CancellablePromise<void> {
     return $Call.ByID(73558259, id, runID, task, slider);
+}
+
+export function EditSwarmToolchain(id: string, runID: number, tc: chat$0.SwarmToolchain): $CancellablePromise<void> {
+    return $Call.ByID(1870835886, id, runID, tc);
 }
 
 /**

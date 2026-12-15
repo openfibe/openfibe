@@ -29,7 +29,8 @@ import (
 // репозитория и настройки приложения (add-gui 5.8, спека app-settings).
 type SettingsAPI struct {
 	// mu — записи по очереди: сверка версии и rename двух вызовов окна не
-	// перемешиваются, второй получает config.ErrChanged.
+	// перемешиваются, второй получает config.ErrChanged. С ядром замок общий:
+	// набор роя пишется в тот же файл (Core.SaveToolchain).
 	mu         sync.Mutex
 	globalDir  string
 	core       *Core // nil — без данных приложения (тесты конфига)
@@ -75,6 +76,14 @@ func NewSettingsAPI() (*SettingsAPI, func(globalDir string, core *Core)) {
 	return a, func(globalDir string, core *Core) { a.globalDir, a.core = globalDir, core }
 }
 
+// writeMu — замок записей конфига: ядра, если оно есть, иначе свой.
+func (a *SettingsAPI) writeMu() *sync.Mutex {
+	if a.core != nil {
+		return &a.core.configMu
+	}
+	return &a.mu
+}
+
 // Load описывает конфиг для repo ("" — без проекта). Ошибки — в полях, не отказом:
 // экран открывается и с битым файлом.
 func (a *SettingsAPI) Load(repo string) Settings {
@@ -105,24 +114,27 @@ func (a *SettingsAPI) Load(repo string) Settings {
 // Save правит слой конфига (repoLayer — .fibe/profiles.yaml проекта), если его
 // версия — base. Устаревшая версия — ошибка config.ErrChanged.
 func (a *SettingsAPI) Save(repo string, repoLayer bool, base string, edits []config.Edit) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	mu := a.writeMu()
+	mu.Lock()
+	defer mu.Unlock()
 	_, err := config.Save(a.globalDir, repo, repoLayer, base, edits)
 	return err
 }
 
 // DeleteProfile удаляет незанятый профиль из слоя.
 func (a *SettingsAPI) DeleteProfile(repo string, repoLayer bool, base, name string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	mu := a.writeMu()
+	mu.Lock()
+	defer mu.Unlock()
 	_, err := config.DeleteProfile(a.globalDir, repo, repoLayer, base, name)
 	return err
 }
 
 // SaveApp правит настройки приложения (app.yaml).
 func (a *SettingsAPI) SaveApp(base string, edits []config.Edit) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	mu := a.writeMu()
+	mu.Lock()
+	defer mu.Unlock()
 	_, err := config.SaveApp(a.globalDir, base, edits)
 	return err
 }

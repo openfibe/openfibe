@@ -51,6 +51,9 @@ export interface ChatEvent {
   Agent?: chat.AgentState | null;
   Revert?: history.Revert | null;
   Run?: history.Run | null;
+  // Proposal — данные карточки прогона с предложенным набором; у события прогона без
+  // него запись SwarmState.Proposals убирается.
+  Proposal?: chat.SwarmProposal | null;
   RunID?: number;
   RunEvent?: run.Event | null;
 }

@@ -72,7 +72,7 @@ function RunBlock({ node, row }: { node: RunNode; row: (a: AgentRow) => React.Re
     </ul>
   );
   // Идущий прогон раскрыт, закончившиеся — свёрнуты.
-  if (r.State === "running") {
+  if (r.State === "running" || r.State === "trying") {
     return (
       <section className="run-agents" aria-label={`Swarm run ${r.ID}`}>
         <h3>{head}</h3>

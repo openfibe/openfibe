@@ -15,7 +15,7 @@ const view = () =>
   fromState(
     tstState("s", {
       Session: { ...tstSession("s"), Model: "local" },
-      Swarm: { Slider: "balanced", Ceilings: { cheap: 1, balanced: 5, quality: 8 }, Unavailable: "", Runs: [], Progress: null },
+      Swarm: { Slider: "balanced", Ceilings: { cheap: 1, balanced: 5, quality: 8 }, Unavailable: "", Runs: [], Proposals: null, Progress: null },
     }),
   );
 

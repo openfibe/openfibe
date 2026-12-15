@@ -53,12 +53,13 @@ interface Workspace {
   active: string;
 }
 
+// isLiveRun — прогон роя ещё не кончился: стоит в очереди, пробует набор или идёт.
+const isLiveRun = (state: string) => state === "queued" || state === "trying" || state === "running";
+
 // liveRuns — прогоны роя диалога, которые ещё не кончились: их отменяет
 // «Stop and close» при закрытии проекта.
 function liveRuns(model: TabsModel, id: string) {
-  return (model.view(id)?.swarm.Runs ?? []).filter(
-    (r) => r.State === "queued" || r.State === "running",
-  );
+  return (model.view(id)?.swarm.Runs ?? []).filter((r) => isLiveRun(r.State));
 }
 
 export function App() {
@@ -198,7 +199,7 @@ export function App() {
     } catch (err) {
       const st = await backend.chat.Open(id).catch(() => null);
       const r = st?.Swarm?.Runs?.find((x) => x.ID === runID);
-      if (r && r.State !== "queued" && r.State !== "running") return;
+      if (r && !isLiveRun(r.State)) return;
       throw err;
     }
   };

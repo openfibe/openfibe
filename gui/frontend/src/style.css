@@ -1312,6 +1312,53 @@ button.link:hover:not(:disabled) {
 .swarm-card.state-running {
   border-color: var(--pick-border);
 }
+.swarm-card.state-trying {
+  border-color: var(--pick-border);
+}
+/* Набор на карточке: команды видны целиком, с переносом строк. */
+.swarm-toolchain {
+  margin: 8px 0;
+}
+.swarm-toolchain h4 {
+  margin: 0 0 4px;
+}
+.tc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.tc-field label {
+  color: var(--muted);
+}
+.tc-field textarea,
+.tc-field input {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 0.923rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tc-field input[type="number"] {
+  width: 8em;
+}
+.tc-serial {
+  display: block;
+  margin-bottom: 6px;
+}
+code.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.swarm-trial {
+  margin: 8px 0;
+}
+.trial-output {
+  max-height: 14em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* Откат. */
 .revert-bar {

@@ -95,6 +95,12 @@ func toolchainProgram(tc *toolchain.Toolchain) string {
 	return "go"
 }
 
+// depsNotIgnoredError — каталог зависимостей не скрыт .gitignore (отказ набора,
+// а не сбой git); пробу набора он делает красной, а не ошибочной.
+type depsNotIgnoredError struct{ msg string }
+
+func (e depsNotIgnoredError) Error() string { return e.msg }
+
 // checkDepsIgnored отказывает, если каталог зависимостей не скрыт .gitignore:
 // иначе он попал бы в дифф кандидата. Путь с '/' на конце: так git
 // check-ignore видит и шаблоны «только каталог», когда каталога ещё нет.
@@ -105,21 +111,32 @@ func checkDepsIgnored(ctx context.Context, dir string, deps []string) error {
 			return fmt.Errorf("check that %s is ignored by git: %w", d, err)
 		}
 		if res.ExitCode != 0 {
-			return fmt.Errorf("toolchain dependency directory %s is not ignored by .gitignore: add it to .gitignore, otherwise it would end up in every candidate's diff", d)
+			return depsNotIgnoredError{fmt.Sprintf("toolchain dependency directory %s is not ignored by .gitignore: add it to .gitignore, otherwise it would end up in every candidate's diff", d)}
 		}
 	}
 	return nil
 }
 
-// runSetup выполняет setup набора в копии базы dir со сроком гейта. В
-// песочнице — отдельный контейнер с сетью (спека sandbox «Контейнер подготовки»).
-func runSetup(ctx context.Context, env sandbox.Env, dir, cmd string, timeout time.Duration) (time.Duration, error) {
+// runSetupResult выполняет setup набора в копии базы dir со сроком гейта и
+// отдаёт результат команды как есть. В песочнице — отдельный контейнер с сетью
+// (спека sandbox «Контейнер подготовки»). Ошибка — команда не отработала
+// (сбой среды, отмена), а не красный результат.
+func runSetupResult(ctx context.Context, env sandbox.Env, dir, cmd string, timeout time.Duration) (gate.Result, error) {
 	if n, ok := env.(sandbox.Networker); ok {
 		env = n.WithNetwork()
 	}
 	res, err := gate.RunIn(ctx, env, dir, cmd, timeout)
 	if err != nil {
-		return res.Duration, fmt.Errorf("toolchain setup: %w", err)
+		return res, fmt.Errorf("toolchain setup: %w", err)
+	}
+	return res, nil
+}
+
+// runSetup — runSetupResult, где красный результат тоже ошибка с концом вывода.
+func runSetup(ctx context.Context, env sandbox.Env, dir, cmd string, timeout time.Duration) (time.Duration, error) {
+	res, err := runSetupResult(ctx, env, dir, cmd, timeout)
+	if err != nil {
+		return res.Duration, err
 	}
 	if res.Passed {
 		return res.Duration, nil

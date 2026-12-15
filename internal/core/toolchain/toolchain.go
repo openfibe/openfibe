@@ -28,6 +28,7 @@ type Toolchain struct {
 	Commands []string // записи белого списка terminal кандидата
 	Env      []string // окружение команд набора (офлайн менеджера пакетов)
 	TestHint string   // строка для промптов о том, как пишутся тесты
+	Serial   bool     // кандидаты роя идут по одному (общий ресурс проверки, например Docker)
 	Probes   bool     // зонды probe_author (только go)
 	GoSyntax bool     // test_author разбирает *_test.go (только go)
 	Source   string   // "config" | "manifest <файлы>"
@@ -228,6 +229,7 @@ func fromConfig(c config.ToolchainConfig, root []string) Toolchain {
 	if c.TestHint != "" {
 		tc.TestHint = c.TestHint
 	}
+	tc.Serial = c.Serial
 	tc.Source = sourceConfig
 	return tc
 }

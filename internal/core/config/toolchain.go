@@ -27,7 +27,13 @@ type ToolchainConfig struct {
 	Commands []string `yaml:"commands,omitempty" json:"commands,omitempty"`
 	Env      []string `yaml:"env,omitempty" json:"env,omitempty"`
 	TestHint string   `yaml:"test_hint,omitempty" json:"test_hint,omitempty"`
+	// Serial — кандидаты роя идут по одному (проверка делит общий ресурс, например Docker).
+	Serial bool `yaml:"serial,omitempty" json:"serial,omitempty"`
 }
+
+// Validate — правила ключа toolchain для набора, пришедшего не из файла
+// (предложение оркестратора, правка на карточке).
+func (t ToolchainConfig) Validate() error { return t.validate() }
 
 // validate проверяет ключ toolchain одного слоя; nil — ключа нет.
 func (t *ToolchainConfig) validate() error {

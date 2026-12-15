@@ -188,8 +188,10 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 	if opts.N <= 0 {
 		return nil, fmt.Errorf("number of candidates N must be > 0, got %d", opts.N)
 	}
+	// serial набора важнее optimal_jobs: одно место на всех кандидатов, включая платного.
+	serial := opts.Toolchain != nil && opts.Toolchain.Serial
 	maxJobs := opts.OptimalJobs
-	if maxJobs <= 0 {
+	if maxJobs <= 0 || serial {
 		maxJobs = 1
 	}
 
@@ -229,8 +231,9 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 		wg.Add(1)
 		go func(pos int, s jobSpec) {
 			defer wg.Done()
-			// Локальные слоты ограничиваем по optimal_jobs; платный кандидат идёт вне локального GPU-слота.
-			if s.profile.Lane != config.LanePaid {
+			// Локальные слоты ограничиваем по optimal_jobs; платный кандидат идёт вне
+			// локального GPU-слота, кроме набора с serial: место держится до конца гейта.
+			if s.profile.Lane != config.LanePaid || serial {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				// Кандидат, дождавшийся слота уже после отмены, не стартует: следов не оставляет.

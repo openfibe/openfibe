@@ -308,4 +308,9 @@ export interface ToolchainConfig {
     "commands"?: string[] | null;
     "env"?: string[] | null;
     "test_hint"?: string;
+
+    /**
+     * Serial — кандидаты роя идут по одному (проверка делит общий ресурс, например Docker).
+     */
+    "serial"?: boolean;
 }
