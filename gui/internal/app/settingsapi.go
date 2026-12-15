@@ -176,7 +176,7 @@ func (a *SettingsAPI) DeleteAPIKey(baseURL string) error {
 
 // ServiceModels — модели сервиса по API с сохранённым ключом, без платного вызова;
 // у OpenCode Go сначала проверяется ключ: список там открыт всем (opencode-go, design §5).
-func (a *SettingsAPI) ServiceModels(ctx context.Context, baseURL, format string) ([]string, error) {
+func (a *SettingsAPI) ServiceModels(ctx context.Context, baseURL, format string) ([]native.ServiceModel, error) {
 	_, key, _, err := a.keyFor(ctx, baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
@@ -186,6 +186,9 @@ func (a *SettingsAPI) ServiceModels(ctx context.Context, baseURL, format string)
 	}
 	return native.ListModels(ctx, a.httpClient, baseURL, format, key)
 }
+
+// ModelFamily — семейство модели, которую пользователь вписал сам.
+func (a *SettingsAPI) ModelFamily(model string) string { return config.FamilyOf(model) }
 
 // checkAPI проверяет профиль API списком моделей сервиса; без ключа у платного
 // профиля к сервису не обращается.
@@ -209,8 +212,10 @@ func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Chec
 		r.Detail = err.Error()
 		return r
 	}
-	r.Models = models
-	if slices.Contains(models, p.Model) {
+	for _, m := range models {
+		r.Models = append(r.Models, m.ID)
+	}
+	if slices.Contains(r.Models, p.Model) {
 		r.OK = true
 		r.Detail = "the service answers and offers model " + p.Model + "; no paid call was made"
 	} else {

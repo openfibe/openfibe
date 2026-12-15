@@ -1,5 +1,5 @@
 // chat-any-model, спека app-settings «Модели» и «Ключи API»: форма модели по API.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
@@ -34,66 +34,132 @@ function show(over: Record<string, unknown> = {}, load = vi.fn().mockResolvedVal
   return backend;
 }
 
-test("a model from the list of services: the key goes to the key store, not to the config", async () => {
-  const setKey = vi.fn().mockResolvedValue(undefined);
-  const models = vi.fn().mockResolvedValue(["glm-5", "glm-5-air"]);
-  const save = vi.fn().mockResolvedValue(undefined);
-  show({ SetAPIKey: setKey, ServiceModels: models, Save: save });
+const open = async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
-  const form = screen.getByRole("form", { name: "New API model" });
-  await userEvent.type(within(form).getByLabelText("Name"), "glm");
-  await userEvent.selectOptions(within(form).getByLabelText("Service"), "zai");
-  expect((within(form).getByLabelText("Family") as HTMLInputElement).value).toBe("glm");
-  await userEvent.type(within(form).getByLabelText("API key"), "sk-typed");
-  await userEvent.click(within(form).getByRole("button", { name: "Ask the service" }));
-  expect(setKey).toHaveBeenCalledWith("https://api.z.ai/api/anthropic", "sk-typed");
-  expect(models).toHaveBeenCalledWith("https://api.z.ai/api/anthropic", "anthropic");
-  expect(await within(form).findByText("The service names 2 models.")).toBeTruthy();
-  expect(within(form).getByText("Key saved for https://api.z.ai")).toBeTruthy();
-  expect((within(form).getByLabelText("API key") as HTMLInputElement).value).toBe("");
-  await userEvent.selectOptions(within(form).getByLabelText("Model"), "glm-5");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+  return within(screen.getByRole("form", { name: "New API model" }));
+};
+const field = (form: ReturnType<typeof within>, label: string) => form.getByLabelText(label) as HTMLInputElement;
+const model = (ID: string, over: Record<string, unknown> = {}) => ({ ID, Name: ID, Family: ID.split("-")[0], ContextWindow: 0, ...over });
+const flash = model("deepseek-v4.1-flash", { Name: "DeepSeek V4.1 Flash 1214", ContextWindow: 1000000 });
+const goURL = "https://opencode.ai/inference/go/anthropic";
+
+test("first model of a service: the fields appear step by step and the rest is filled in", async () => {
+  const setKeyCall = vi.fn().mockResolvedValue(undefined);
+  const models = vi.fn().mockResolvedValue([flash, model("kimi-k3")]);
+  const save = vi.fn().mockResolvedValue(undefined);
+  show({ SetAPIKey: setKeyCall, ServiceModels: models, Save: save });
+  const form = await open();
+  for (const l of ["API key", "Model", "Family", "Context window", "Name"]) expect(form.queryByLabelText(l)).toBeNull();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  const key = await form.findByLabelText("API key");
+  for (const l of ["Model", "Family", "Context window", "Name"]) expect(form.queryByLabelText(l)).toBeNull();
+  expect(form.queryByRole("button", { name: "Save" })).toBeNull();
+  const ask = form.getByRole("button", { name: "Show models" }) as HTMLButtonElement;
+  expect(ask.disabled).toBe(true);
+  await userEvent.type(key, "typed-key");
+  await userEvent.click(ask);
+  expect(setKeyCall).toHaveBeenCalledWith(goURL, "typed-key");
+  expect(models).toHaveBeenCalledWith(goURL, "anthropic");
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "DeepSeek V4.1 Flash 1214");
+  expect((form.getByText("Advanced").closest("details") as HTMLDetailsElement).open).toBe(false);
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
   expect(save).toHaveBeenCalledWith("/r", false, "gv", [
-    set(["profiles", "glm"], { kind: "api", lane: "paid", base_url: "https://api.z.ai/api/anthropic", model: "glm-5", family: "glm" }),
+    set(["profiles", "deepseek-v4.1-flash"], { kind: "api", lane: "paid", base_url: goURL, model: "deepseek-v4.1-flash", family: "deepseek", context_window: 1000000 }),
   ]);
-  for (const call of save.mock.calls) expect(JSON.stringify(call)).not.toContain("sk-typed");
+  for (const call of save.mock.calls) expect(JSON.stringify(call)).not.toContain("typed-key");
   await waitFor(() => expect(screen.queryByRole("form", { name: "New API model" })).toBeNull());
 });
 
-test("other service: own address, format and a free own server; the key is saved with the profile", async () => {
-  const setKey = vi.fn().mockResolvedValue(undefined);
+test("second model of a service: the saved key is used at once; an unknown window is not written", async () => {
   const save = vi.fn().mockResolvedValue(undefined);
-  show({ SetAPIKey: setKey, Save: save });
-  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
-  const form = screen.getByRole("form", { name: "New API model" });
-  await userEvent.type(within(form).getByLabelText("Name"), "ollama");
-  await userEvent.selectOptions(within(form).getByLabelText("Service"), "other");
-  await userEvent.type(within(form).getByLabelText("Service address"), "http://127.0.0.1:11434/v1");
-  await userEvent.selectOptions(within(form).getByLabelText("Format"), "openai");
-  await userEvent.click(within(form).getByLabelText("My own server (free)"));
-  await userEvent.type(within(form).getByLabelText("Model"), "qwen3");
-  await userEvent.type(within(form).getByLabelText("Family"), "qwen");
-  await userEvent.type(within(form).getByLabelText("Context window"), "32768");
-  await userEvent.type(within(form).getByLabelText("API key"), "k1");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-  expect(setKey).toHaveBeenCalledWith("http://127.0.0.1:11434/v1", "k1");
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), ServiceModels: vi.fn().mockResolvedValue([model("glm-5")]), Save: save });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "zai");
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "glm-5");
+  expect(form.queryByLabelText("API key")).toBeNull();
+  expect(form.getByText(/Key saved for https:\/\/api\.z\.ai/)).toBeTruthy();
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
   expect(save).toHaveBeenCalledWith("/r", false, "gv", [
-    set(["profiles", "ollama"], { kind: "api", lane: "free", base_url: "http://127.0.0.1:11434/v1", format: "openai", model: "qwen3", family: "qwen", context_window: 32768 }),
+    set(["profiles", "glm-5"], { kind: "api", lane: "paid", base_url: "https://api.z.ai/api/anthropic", model: "glm-5", family: "glm" }),
   ]);
 });
 
+test("a rejected key: the reason, another key or the model by hand", async () => {
+  const models = vi.fn().mockRejectedValueOnce(new Error("list models: the service https://opencode.ai rejected the API key")).mockResolvedValue([flash]);
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), ServiceModels: models });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  expect(await form.findByText(/rejected the API key/)).toBeTruthy();
+  expect(form.getByRole("button", { name: "Enter the model by hand" })).toBeTruthy();
+  await userEvent.type(form.getByLabelText("API key"), "other-key");
+  await userEvent.click(form.getByRole("button", { name: "Show models" }));
+  expect(await form.findByLabelText("Model")).toBeTruthy();
+  expect(form.queryByText(/rejected the API key/)).toBeNull();
+});
+
+test("own server without a list: the model is typed, the family comes from the core", async () => {
+  const setKeyCall = vi.fn().mockResolvedValue(undefined);
+  const save = vi.fn().mockResolvedValue(undefined);
+  const family = vi.fn().mockResolvedValue("qwen");
+  show({ SetAPIKey: setKeyCall, Save: save, ModelFamily: family });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "other");
+  expect((form.getByRole("button", { name: "Show models" }) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.type(form.getByLabelText("Service address"), "http://127.0.0.1:11434/v1");
+  await userEvent.selectOptions(form.getByLabelText("Format"), "openai");
+  await userEvent.click(form.getByLabelText("My own server (free)"));
+  await userEvent.click(form.getByRole("button", { name: "Show models" }));
+  await userEvent.type(await form.findByLabelText("Model"), "qwen/qwen3:8b");
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(setKeyCall).not.toHaveBeenCalled();
+  expect(family).toHaveBeenCalledWith("qwen/qwen3:8b");
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [
+    set(["profiles", "qwen3-8b"], { kind: "api", lane: "free", base_url: "http://127.0.0.1:11434/v1", format: "openai", model: "qwen/qwen3:8b", family: "qwen" }),
+  ]);
+});
+
+test("a taken name gets a number; what the user changed in Advanced stays", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const taken = settings({ effective: { profiles: { ...profiles, "kimi-k3": { name: "kimi-k3", kind: "api", family: "kimi", lane: "paid", base_url: goURL, model: "kimi-k3" } } } });
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), ServiceModels: vi.fn().mockResolvedValue([model("kimi-k3"), flash]), Save: save }, vi.fn().mockResolvedValue(taken));
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "kimi-k3");
+  expect(field(form, "Name").value).toBe("kimi-k3-2");
+  await userEvent.selectOptions(form.getByLabelText("Model"), "deepseek-v4.1-flash");
+  expect(field(form, "Name").value).toBe("deepseek-v4.1-flash");
+  await userEvent.clear(field(form, "Family"));
+  await userEvent.type(field(form, "Family"), "mine");
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(save.mock.calls[0]?.[3][0].Value).toMatchObject({ family: "mine", context_window: 1000000 });
+});
+
+test("a late answer of the previous service is dropped, its model is cleared", async () => {
+  let late: (v: unknown) => void = () => undefined;
+  const models = vi.fn((url: string) => (url === goURL ? new Promise((r) => (late = r)) : Promise.resolve([model("glm-5")])));
+  show({ HasAPIKey: vi.fn().mockResolvedValue(true), ServiceModels: models });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "opencode-go");
+  await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
+  await userEvent.selectOptions(form.getByLabelText("Service"), "zai");
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "glm-5");
+  late([flash]);
+  await new Promise((r) => setTimeout(r, 0));
+  expect([...(form.getByLabelText("Model") as unknown as HTMLSelectElement).options].map((o) => o.value)).not.toContain("deepseek-v4.1-flash");
+  await userEvent.selectOptions(form.getByLabelText("Service"), "openrouter");
+  expect((await form.findByLabelText("Model") as HTMLSelectElement).value).toBe("");
+  expect(field(form, "Family").value).toBe("");
+});
+
 test("a refused key keeps the form open and saves nothing", async () => {
-  const save = vi.fn();
-  show({ SetAPIKey: vi.fn().mockRejectedValue(new Error("save API key: the API key has a space")), Save: save });
-  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
-  const form = screen.getByRole("form", { name: "New API model" });
-  await userEvent.type(within(form).getByLabelText("Name"), "glm");
-  await userEvent.selectOptions(within(form).getByLabelText("Service"), "zai");
-  await userEvent.type(within(form).getByLabelText("Model"), "glm-5");
-  await userEvent.type(within(form).getByLabelText("API key"), "bad");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-  expect(await within(form).findByText("save API key: the API key has a space")).toBeTruthy();
-  expect(save).not.toHaveBeenCalled();
+  const models = vi.fn();
+  show({ SetAPIKey: vi.fn().mockRejectedValue(new Error("save API key: the API key has a space")), ServiceModels: models });
+  const form = await open();
+  await userEvent.selectOptions(form.getByLabelText("Service"), "zai");
+  await userEvent.type(await form.findByLabelText("API key"), "bad");
+  await userEvent.click(form.getByRole("button", { name: "Show models" }));
+  expect(await form.findByText("save API key: the API key has a space")).toBeTruthy();
+  expect(models).not.toHaveBeenCalled();
 });
 
 const withGLM = () =>
@@ -113,7 +179,7 @@ test("an API profile with a saved key: the key is not shown, it can be removed",
   const form = screen.getByRole("form", { name: "Edit glm" });
   expect(await within(form).findByText("Key saved for https://api.z.ai")).toBeTruthy();
   expect(has).toHaveBeenCalledWith("https://api.z.ai/api/anthropic");
-  expect((within(form).getByLabelText("API key") as HTMLInputElement).value).toBe("");
+  expect(within(form).queryByLabelText("API key")).toBeNull();
   await userEvent.click(within(form).getByRole("button", { name: "Remove key" }));
   expect(del).toHaveBeenCalledWith("https://api.z.ai/api/anthropic");
   expect(await within(form).findByText("No key saved for https://api.z.ai")).toBeTruthy();
@@ -131,44 +197,23 @@ test("API profiles are offered as the orchestrator but not as swarm roles", asyn
   expect([...orch.options].map((o) => o.value)).toContain("glm");
 });
 
-// opencode-go, «OpenCode Go в списке сервисов».
-const hint = /Use the base family name/;
-
-test("OpenCode Go: the family is typed by the user, the profile gets the address and the paid lane", async () => {
-  const setKeyCall = vi.fn().mockResolvedValue(undefined);
-  const save = vi.fn().mockResolvedValue(undefined);
-  show({ SetAPIKey: setKeyCall, Save: save, ServiceModels: vi.fn().mockResolvedValue(["glm-5.3", "kimi-k3"]) });
-  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
-  const form = screen.getByRole("form", { name: "New API model" });
-  await userEvent.type(within(form).getByLabelText("Name"), "go-glm");
-  await userEvent.selectOptions(within(form).getByLabelText("Service"), "opencode-go");
-  expect(within(form).getByText(hint)).toBeTruthy();
-  await userEvent.type(within(form).getByLabelText("API key"), "sk-oc");
-  await userEvent.click(within(form).getByRole("button", { name: "Ask the service" }));
-  expect(await within(form).findByText("The service names 2 models.")).toBeTruthy();
-  await userEvent.selectOptions(within(form).getByLabelText("Model"), "glm-5.3");
-  expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.type(within(form).getByLabelText("Family"), "glm");
-  await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-  expect(setKeyCall).toHaveBeenCalledWith("https://opencode.ai/inference/go/anthropic", "sk-oc");
-  expect(save).toHaveBeenCalledWith("/r", false, "gv", [
-    set(["profiles", "go-glm"], { kind: "api", lane: "paid", base_url: "https://opencode.ai/inference/go/anthropic", model: "glm-5.3", family: "glm" }),
-  ]);
-});
-
-test("changing the service drops the family it filled in and keeps a typed one", async () => {
-  show();
-  await userEvent.click(await screen.findByRole("button", { name: "Add API model" }));
-  const form = screen.getByRole("form", { name: "New API model" });
-  const family = within(form).getByLabelText("Family") as HTMLInputElement;
-  const service = within(form).getByLabelText("Service");
-  await userEvent.selectOptions(service, "zai");
-  expect(family.value).toBe("glm");
-  expect(within(form).queryByText(hint)).toBeNull();
-  await userEvent.selectOptions(service, "opencode-go");
-  expect(family.value).toBe("");
-  await userEvent.type(family, "kimi");
-  await userEvent.selectOptions(service, "openrouter");
-  expect(family.value).toBe("kimi");
-  expect(within(form).getByText(hint)).toBeTruthy();
+test("editing: another model typed by hand changes the detected family, but not the user's own", async () => {
+  const family = vi.fn(async (m: string) => m.split("-")[0]);
+  for (const [own, want] of [["glm", "kimi"], ["mine", "mine"]]) {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const s = settings({
+      effective: { profiles: { ...profiles, x: { name: "x", kind: "api", family: own, lane: "paid", base_url: goURL, model: "glm-5" } } },
+      source: { "profiles.x": "/h/.config/fibe/profiles.yaml" },
+    });
+    show({ Save: save, ModelFamily: family }, vi.fn().mockResolvedValue(s));
+    await userEvent.click(within(await screen.findByRole("listitem", { name: "x" })).getByRole("button", { name: "Edit" }));
+    const form = within(screen.getByRole("form", { name: "Edit x" }));
+    await userEvent.clear(form.getByLabelText("Model"));
+    await userEvent.type(form.getByLabelText("Model"), "kimi-k3");
+    await userEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    const edits = save.mock.calls[0]?.[3] as { Key: string[]; Value: unknown }[];
+    expect(edits.find((e) => e.Key[2] === "family")?.Value ?? own).toBe(want);
+    cleanup();
+  }
 });

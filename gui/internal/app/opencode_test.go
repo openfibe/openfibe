@@ -86,7 +86,7 @@ func ocSettings(t *testing.T, n *ocNet) (*SettingsAPI, *Core) {
 }
 
 func TestOCGoSettingsKeyCheck(t *testing.T) {
-	const usage, models = "GET /inference/go/v1/usage", "GET /inference/go/anthropic/v1/models"
+	const usage, models = "GET /inference/go/v1/usage", "GET /inference/go/v1/models"
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, profile, body, want string

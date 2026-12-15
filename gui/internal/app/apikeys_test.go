@@ -72,7 +72,7 @@ func TestSettingsAPIKeys(t *testing.T) {
 		t.Fatalf("after: %v %v", has, err)
 	}
 	models, err := api.ServiceModels(ctx, base, "openai")
-	if err != nil || !reflect.DeepEqual(models, []string{"gpt-test", "gpt-other"}) {
+	if err != nil || len(models) != 2 || models[0].ID != "gpt-test" || models[0].Family != "gpt" || models[1].ID != "gpt-other" {
 		t.Fatalf("models %v %v", models, err)
 	}
 	c, err = api.Check(ctx, "", "gpt")

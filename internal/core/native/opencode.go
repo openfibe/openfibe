@@ -16,8 +16,17 @@ import (
 // openCodeHost — хост сервиса OpenCode Go.
 const openCodeHost = "opencode.ai"
 
+// openCodeGoURL — корень адресов подписки Go.
+const openCodeGoURL = "https://" + openCodeHost + "/inference/go/"
+
 // usageURL — запрос расхода подписки: не тратит её и показывает неверный ключ.
-const usageURL = "https://" + openCodeHost + "/inference/go/v1/usage"
+const usageURL = openCodeGoURL + "v1/usage"
+
+// isOpenCodeGo — адрес подписки Go, а не оплаты с баланса.
+func isOpenCodeGo(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	return err == nil && isOpenCode(baseURL) && strings.HasPrefix(u.Path, "/inference/go/")
+}
 
 // isOpenCode — адрес сервиса OpenCode Go: схема https, хост ровно opencode.ai
 // без учёта регистра, порт пустой или 443. Сравнение целиком:
@@ -64,11 +73,7 @@ func userAgentToken(s string) bool {
 // в текст ошибки никогда, в том числе если сервис повторил его в теле.
 func CheckKey(ctx context.Context, client *http.Client, baseURL, key, version string) (err error) {
 	defer func() { err = hideKey(err, key) }()
-	if key == "" || !isOpenCode(baseURL) {
-		return nil
-	}
-	u, err := url.Parse(baseURL)
-	if err != nil || !strings.HasPrefix(u.Path, "/inference/go/") {
+	if key == "" || !isOpenCodeGo(baseURL) {
 		return nil
 	}
 	if client == nil {

@@ -6,5 +6,6 @@ export {
 } from "./models.js";
 
 export type {
+    ServiceModel,
     StreamEvent
 } from "./models.js";

@@ -42,7 +42,7 @@
 ### 4. Сервис в списке
 `APIService{ID: "opencode-go", Name: "OpenCode Go", BaseURL: "https://opencode.ai/inference/go/anthropic", Format: anthropic}`, `Family` пуст, как у OpenRouter. Клиент сам добавит `/v1/messages` и `/v1/models`. Ключ уйдёт в `x-api-key` и `Authorization: Bearer`, как у прочих совместимых сервисов.
 
-Форма — решение 7.
+Форма — §7.
 
 ### 5. Проверка ключа
 - `native.CheckKey(ctx, client, baseURL, key, version) error`. Если путь адреса не начинается с `/inference/go/` на хосте OpenCode или ключ пуст — `nil` без запроса.
@@ -54,7 +54,7 @@
 Альтернатива — пробный запрос к модели. Отвергнута: он тратит подписку, а спека `app-settings` запрещает платный вызов при проверке.
 
 ### 6. Список моделей
-- `native.ListModels` возвращает `[]ServiceModel{ID, Name, Family, ContextWindow}`. Название — `display_name` или `name`, без них — `ID`. Окно — первое заданное из `limit.context`, `context_length`, `max_input_tokens`, `context_window`, `max_model_len`, `meta.n_ctx`; если у `limit` есть меньший `input`, берётся он.
+- `native.ListModels` возвращает `[]ServiceModel{ID, Name, Family, ContextWindow}`. Название — `display_name` или `name`, без них — `ID`. Окно — первое заданное из `limit.context`, `context_length`, `max_input_tokens`, `context_window`, `max_model_len`, `meta.n_ctx`; если `limit.input` меньше `limit.context`, берётся он.
 - У адреса OpenCode Go список берётся с `https://opencode.ai/inference/go/v1/models`: список в формате Anthropic окна и вида модели не содержит. Остаются модели с видом `chat` или без вида. У прочих сервисов `type` значит другое (у Anthropic всегда `model`) и не проверяется.
 - `config.FamilyOf(model)`: берётся часть после последнего `/`, в нижнем регистре, и делится на слова по знакам, отличным от букв и цифр. Первое слово, которое начинается с известного имени, даёт семейство; синонимы сводятся (`qwq` → `qwen`, `o1`, `o3`, `o4`, `chatgpt`, `codex` → `gpt`, `gemma` → `gemini`, `mixtral`, `codestral` и родственные → `mistral`). Известных нет — первое слово с отрезанной версией.
 
@@ -64,6 +64,7 @@
 - Шаг выводится из состояния: сервис не выбран; нет списка; список есть или выбран ручной ввод. Отдельного номера шага нет.
 - Выбор модели подставляет семейство и окно; имя — если его не правил пользователь. Занятому имени добавляется `-2`, `-3`.
 - У сервиса с заданным `Family` берётся оно. У вписанной вручную модели семейство спрашивается у ядра при сохранении (`SettingsAPI.ModelFamily`), чтобы правило не повторялось на TypeScript.
+- Ключ, как и прежде, сохраняется по нажатию «Show models», до ответа сервиса: запрос идёт с ключом из хранилища. Отклонённый ключ можно заменить или удалить здесь же.
 - Ответ, пришедший после смены сервиса, отбрасывается.
 - Форма правки показывает модель и «Advanced» сразу; адрес и формат — внутри «Advanced».
 

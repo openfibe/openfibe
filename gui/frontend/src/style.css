@@ -2120,6 +2120,13 @@ td.probe.compile_error {
   border-radius: 8px;
   background: var(--bar);
 }
+.profile-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 6px;
+}
 .modes-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

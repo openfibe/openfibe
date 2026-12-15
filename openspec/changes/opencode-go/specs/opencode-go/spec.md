@@ -48,11 +48,15 @@
 - **THEN** `User-Agent` MUST быть `openfibe/dev`
 
 ### Requirement: OpenCode Go в списке сервисов
-Список готовых сервисов формы модели по API SHALL содержать OpenCode Go. Профиль, созданный через него, SHALL получать адрес `https://opencode.ai/inference/go/anthropic`, формат `anthropic` и платную полосу. Список моделей OpenCode Go SHALL содержать названия и окна контекста, которые сообщает сервис, и SHALL NOT содержать модели, не ведущие диалог.
+Список готовых сервисов формы модели по API SHALL содержать OpenCode Go. Профиль, созданный через него, SHALL получать адрес `https://opencode.ai/inference/go/anthropic`, формат `anthropic` и платную полосу. Список моделей OpenCode Go SHALL содержать названия и окна контекста, которые сообщает сервис, и SHALL NOT содержать модели, которым сервис указал вид, отличный от `chat`. Модель без вида SHALL оставаться в списке.
 
 #### Scenario: Добавление модели
 - **WHEN** пользователь выбрал OpenCode Go, вставил ключ, нажал «Show models», выбрал «DeepSeek V4.1 Flash 1214» и сохранил
 - **THEN** профиль MUST получить модель `deepseek-v4.1-flash`, адрес OpenCode Go, `lane: paid`, семейство `deepseek` и окно 1 000 000, а ключ MUST лечь в хранилище ключей для `https://opencode.ai`
+
+#### Scenario: Окно с отдельным пределом входа
+- **WHEN** сервис OpenCode Go сообщает у `gpt-6-luna` контекст 1 050 000 и вход 922 000
+- **THEN** окно модели MUST быть 922 000
 
 #### Scenario: Модели без диалога
 - **WHEN** сервис OpenCode Go называет `kimi-k3` и `text-embedding-3-small` с видом `embedding`
