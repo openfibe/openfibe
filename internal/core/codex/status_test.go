@@ -14,10 +14,9 @@ import (
 // Проверка входа (change codex-subscription, «Вход через ChatGPT» и
 // «Подписка не подменяется ключом API»).
 
-// Сценарий «Вход не выполнен» (наоборот — вход есть): код 0, «Logged in using».
+// Вход через ChatGPT выполнен: код 0, «Logged in using ChatGPT».
 func TestStatusLoggedIn(t *testing.T) {
-	bin, restore := fakeLogin(t, "Logged in using ChatGPT\n", "0")
-	defer restore()
+	bin := fakeLogin(t, "Logged in using ChatGPT\n", "0")
 	if err := codex.Status(context.Background(), bin); err != nil {
 		t.Fatalf("Status: %v", err)
 	}
@@ -26,8 +25,7 @@ func TestStatusLoggedIn(t *testing.T) {
 // Сценарий «Вход по ключу API»: отказ с codex login, вывод codex наружу не попал.
 func TestStatusAPIKey(t *testing.T) {
 	const leak = "sk-proj-secret-fragment-42"
-	bin, restore := fakeLogin(t, "API key configured - "+leak+"\n", "0")
-	defer restore()
+	bin := fakeLogin(t, "API key configured - "+leak+"\n", "0")
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("нужен отказ при входе по ключу API")
@@ -44,21 +42,39 @@ func TestStatusAPIKey(t *testing.T) {
 
 // Сценарий «Вход не выполнен»: «Not logged in», код 1 — отказ со словом codex login.
 func TestStatusNotLoggedIn(t *testing.T) {
-	bin, restore := fakeLogin(t, "Not logged in\n", "1")
-	defer restore()
+	bin := fakeLogin(t, "Not logged in\n", "1")
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("нужен отказ без входа")
 	}
-	if !strings.Contains(err.Error(), "codex login") {
-		t.Errorf("в причине %q нет codex login", err)
+	if !strings.Contains(err.Error(), "codex is not signed in, run codex login") {
+		t.Errorf("причина %q", err)
+	}
+}
+
+// Прочие входы codex тоже начинаются с «Logged in using», но это не подписка:
+// Bedrock платит со счёта AWS.
+func TestStatusOtherLogins(t *testing.T) {
+	for _, out := range []string{
+		"Logged in using Amazon Bedrock API key\n",
+		"Logged in using access token\n",
+		"Logged in using workload identity\nChatGPT principal ID: p-1\nAccount email: someone@example.com\n",
+	} {
+		bin := fakeLogin(t, out, "0")
+		err := codex.Status(context.Background(), bin)
+		if err == nil {
+			t.Errorf("%q принят за вход через ChatGPT", out)
+			continue
+		}
+		if !strings.Contains(err.Error(), "codex login") || strings.Contains(err.Error(), "someone@") {
+			t.Errorf("причина %q", err)
+		}
 	}
 }
 
 // Сценарий «Состояние входа не узнать»: незнакомый ответ — отказ, вывод наружу не попал.
 func TestStatusUnknown(t *testing.T) {
-	bin, restore := fakeLogin(t, "some mystery output\n", "0")
-	defer restore()
+	bin := fakeLogin(t, "some mystery output\n", "0")
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("незнакомый ответ — отказ")
@@ -70,8 +86,7 @@ func TestStatusUnknown(t *testing.T) {
 
 // Сценарий «Состояние входа не узнать»: процесс не ответил за срок — отказ.
 func TestStatusTimeout(t *testing.T) {
-	bin, restore := fakeLoginWith(t, map[string]string{fakeSleepEnv: "5s"})
-	defer restore()
+	bin := fakeLoginWith(t, map[string]string{fakeSleepEnv: "5s"})
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := codex.Status(ctx, bin); err == nil {
@@ -79,7 +94,7 @@ func TestStatusTimeout(t *testing.T) {
 	}
 }
 
-// Сценарий «Программа не установлена»: отказа нет программы нет в PATH.
+// Сценарий «Программа не установлена»: программы нет в PATH — отказ.
 func TestStatusMissing(t *testing.T) {
 	err := codex.Status(context.Background(), "no-such-codex-binary")
 	if err == nil {
@@ -93,8 +108,7 @@ func TestStatusMissing(t *testing.T) {
 // Сценарий «Ключ в окружении»: процесс codex не получает OPENAI_API_KEY и CODEX_API_KEY.
 func TestStatusStripsAPIKeysFromEnv(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "env.txt")
-	bin, restore := fakeLoginWith(t, map[string]string{fakeOutEnv: "Logged in using ChatGPT\n", fakeEnvLogEnv: log})
-	defer restore()
+	bin := fakeLoginWith(t, map[string]string{fakeOutEnv: "Logged in using ChatGPT\n", fakeEnvLogEnv: log})
 	t.Setenv("OPENAI_API_KEY", "sk-test-openai")
 	t.Setenv("CODEX_API_KEY", "sk-test-codex")
 	if err := codex.Status(context.Background(), bin); err != nil {
@@ -111,13 +125,13 @@ func TestStatusStripsAPIKeysFromEnv(t *testing.T) {
 	}
 }
 
-func fakeLogin(t *testing.T, out, exit string) (string, func()) {
+func fakeLogin(t *testing.T, out, exit string) string {
 	t.Helper()
 	return fakeLoginWith(t, map[string]string{fakeOutEnv: out, fakeExitEnv: exit})
 }
 
-// fakeLoginWith поднимает заглушку codex: путь к тестовому бинарнику и откат среды.
-func fakeLoginWith(t *testing.T, extra map[string]string) (string, func()) {
+// fakeLoginWith поднимает заглушку codex: путь к тестовому бинарнику.
+func fakeLoginWith(t *testing.T, extra map[string]string) string {
 	t.Helper()
 	bin, err := os.Executable()
 	if err != nil {
@@ -127,5 +141,5 @@ func fakeLoginWith(t *testing.T, extra map[string]string) (string, func()) {
 	for k, v := range extra {
 		t.Setenv(k, v)
 	}
-	return bin, func() {}
+	return bin
 }

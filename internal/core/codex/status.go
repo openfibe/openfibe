@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -16,32 +15,48 @@ import (
 const statusTimeout = 10 * time.Second
 
 // Status узнаёт у codex, выполнен ли вход через ChatGPT: команда локальная и к
-// модели не обращается. Вход по ключу API — отказ: тексты codex (в них часть
-// ключа) наружу не выводятся никогда. Любой неопознанный ответ тоже отказ —
-// лучше лишний отказ, чем оплата со счёта API.
+// модели не обращается. Её вывод наружу не попадает: в нём бывает часть ключа
+// или почта. Всё, кроме входа через ChatGPT, — отказ: вход по ключу, Bedrock и
+// незнакомый ответ могут означать оплату с чужого счёта.
 func Status(ctx context.Context, program string) error {
-	if program == "" {
-		program = "codex"
+	where, err := find(program, appDirs())
+	if err != nil {
+		return err
 	}
-	if _, err := exec.LookPath(program); err != nil {
-		return fmt.Errorf("%s is not installed or not on PATH", program)
-	}
+	return status(ctx, where)
+}
+
+func status(ctx context.Context, where location) error {
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, "", Env(os.Environ()), nil, 0, program, "login", "status")
-	out := string(res.Stderr) + "\n" + string(res.Stdout)
-	switch {
-	case strings.Contains(out, "API key configured"):
-		return errors.New("codex is signed in with an API key, so a subscription profile would spend the API balance; run codex login to sign in with ChatGPT")
-	case errors.Is(err, context.DeadlineExceeded) || res.TimedOut:
-		return errors.New("codex login status did not answer in time, run codex login")
-	case err != nil:
-		return fmt.Errorf("run codex login status: %w", err)
-	case res.ExitCode == 0 && strings.Contains(out, "Logged in using"):
-		return nil
-	case strings.Contains(out, "Not logged in"):
-		return errors.New("codex is not signed in, run codex login")
-	default:
-		return fmt.Errorf("codex login status gave an unexpected answer (exit code %d), sign-in state unknown, run codex login", res.ExitCode)
+	// Не каталог проекта: его .codex/config.toml на ответ влиять не должен.
+	res, err := proc.Run(ctx, os.TempDir(), Env(os.Environ()), nil, 0, where.path, "login", "status")
+	var lines []string
+	for _, l := range strings.Split(string(res.Stderr)+"\n"+string(res.Stdout), "\n") {
+		lines = append(lines, strings.TrimSpace(l))
 	}
+	has := func(prefix string) bool {
+		for _, l := range lines {
+			if strings.HasPrefix(l, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || res.TimedOut:
+		return fmt.Errorf("codex login status did not answer in time, run %s", where.login)
+	case has("API key configured"):
+		return fmt.Errorf("codex is signed in with an API key, not a ChatGPT subscription, run %s", where.login)
+	case has("Not logged in"):
+		return fmt.Errorf("codex is not signed in, run %s", where.login)
+	case err != nil: // ненулевой код выхода — тоже ошибка запуска
+		return fmt.Errorf("check codex sign-in: %w, run %s", err, where.login)
+	}
+	for _, l := range lines {
+		if l == "Logged in using ChatGPT" {
+			return nil
+		}
+	}
+	return fmt.Errorf("codex is not signed in with ChatGPT or gave an unknown answer, run %s", where.login)
 }
