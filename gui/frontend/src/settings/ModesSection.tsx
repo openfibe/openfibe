@@ -72,7 +72,7 @@ function reviewerProblems(list: string[], profiles: Profiles, local: string): st
 
 // paidRoles — какие роли ведёт платная модель (ход роя в internal/core/run): судья и
 // планировщик уходят с неё, как только заданы свои (spec run-modes «Роль без
-// отдельного профиля»), зонды — при probes: never.
+// отдельного профиля»).
 function paidRoles(name: string, d: Draft): string {
   const roles: string[] = [];
   if (!d.planner) roles.push("planner");
@@ -80,8 +80,7 @@ function paidRoles(name: string, d: Draft): string {
     if (!d.judge) roles.push("judge");
     roles.push("test author");
     if (name === "quality") roles.push("extra candidate");
-    if (name === "quality" || d.probes !== "never") roles.push("probes");
-    roles.push("escalation");
+    roles.push("probes", "escalation");
   }
   return join(roles);
 }

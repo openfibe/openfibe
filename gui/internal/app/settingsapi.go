@@ -261,8 +261,8 @@ func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]nativ
 	return native.ListModels(ctx, a.httpClient, baseURL, config.FormatAnthropic, "")
 }
 
-// CodexModels — модели, которые называет codex (программа или "" — найти самой),
-// без обращения к модели и без скрытых (change codex-subscription, design §10).
+// CodexModels — видимые модели программы codex ("" — найти её самим), без
+// обращения к модели (codex-subscription 5.1).
 func (a *SettingsAPI) CodexModels(ctx context.Context, program string) ([]codex.Model, error) {
 	return codex.Models(ctx, program)
 }

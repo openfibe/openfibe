@@ -71,3 +71,12 @@ test("sign-in failure names the command and offers a retry", async () => {
   await userEvent.selectOptions(await form.findByLabelText("Model"), "gpt-6");
   expect(models).toHaveBeenCalledTimes(2);
 });
+// Профиль без модели: codex берёт свою, и форма не выдаёт за неё первую из списка.
+test("editing a profile without a model shows the default of codex", async () => {
+  const gpt = { name: "gpt", kind: "codex_sub", family: "gpt", lane: "paid" };
+  show({ CodexModels: vi.fn().mockResolvedValue(list) }, settings({ effective: { profiles: { gpt } } }));
+  await userEvent.click(within(await screen.findByRole("listitem", { name: "gpt" })).getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("form", { name: "Edit gpt" }));
+  const select = form.getByLabelText("Model") as HTMLSelectElement;
+  expect(select.selectedOptions[0].textContent).toBe("The default of codex");
+});

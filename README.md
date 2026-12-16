@@ -92,7 +92,7 @@ flowchart LR
     subgraph free["🆓 Free: local model on your machine"]
         writers["Writes the versions"]
     end
-    subgraph paid["💳 Paid: Claude or an API model, capped per task"]
+    subgraph paid["💳 Paid: Claude or ChatGPT, capped per task"]
         judge2["Judges the green versions"]
         plan["Plans bigger tasks"]
         rescue["Rescue try if all fail"]
@@ -114,7 +114,8 @@ run (`fibe run --cheap`) costs nothing at all.
   itself, and you confirm it.
 - **A local AI model** on your computer or your own server: a model server that speaks the
   Anthropic Messages API. This is the free model that writes the code.
-- **Optional: a Claude subscription** (the `claude` CLI) or an API key of a service such as
+- **Optional: a Claude subscription** (the `claude` CLI), **a ChatGPT subscription** (the `codex`
+  CLI, which also comes with the ChatGPT app for Mac) or an API key of a service such as
   GLM, Kimi, DeepSeek or OpenRouter. They pick the best version and lead the chat. Without
   them OpenFibe still works in the free mode.
 - macOS 13+ or Linux. Windows is not supported.

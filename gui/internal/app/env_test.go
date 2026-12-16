@@ -358,7 +358,7 @@ func TestCheckEnvOnlyChatGPT(t *testing.T) {
 	}
 }
 
-// Локальный профиль на исполнителе cli — claude нужен; codex не найден — сказано, что поставить.
+// Локальный профиль на исполнителе cli — claude нужен; codex не найден — причина названа.
 func TestCheckEnvCodexMissingLocalOnClaude(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
@@ -368,7 +368,7 @@ func TestCheckEnvCodexMissingLocalOnClaude(t *testing.T) {
 	if it := envItem(t, r, "claude"); it.OK || it.Fix == "" {
 		t.Fatalf("claude = %+v", it)
 	}
-	if it := envItem(t, r, "codex"); it.OK || it.Fix == "" {
+	if it := envItem(t, r, "codex"); it.OK || !strings.Contains(it.Detail, "not installed") {
 		t.Fatalf("codex = %+v", it)
 	}
 }

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +48,7 @@ func find(program string, apps []string) (location, error) {
 				return location{path, path + " login"}, nil
 			}
 		}
+		return location{}, errors.New("codex is not installed or not on PATH: install the ChatGPT app or Codex CLI, https://github.com/openai/codex")
 	}
 	return location{}, fmt.Errorf("%s is not installed or not on PATH", name)
 }

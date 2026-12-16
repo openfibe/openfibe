@@ -23,7 +23,7 @@
 - [x] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
 - [x] 3.2 Тесты и код `run`: «GPT судит, Claude пишет», «Планировщик у cheap», судья `repair`, `fibe select`, «Судья другого семейства, чем платный кандидат»; параметры видны в `report.json` и `bench compare`. Проверка: `go test ./internal/core/run ./internal/core/bench`
 - [x] 3.3 Тесты и код `doctor`: «Все платные роли на ChatGPT», «Назначен codex без входа», «codex не назначен», прежние сценарии `claude` без изменений. Проверка: `go test ./internal/core/run ./cmd/fibe`
-- [ ] 3.4 README, `docs/reference.md`, `examples/`: профиль `codex_sub`, вход, `judge` и `planner`, проверенная версия, личный `AGENTS.md`, рекомендация OpenAI об автоматизации, прежние версии `fibe`. Проверка: `go test` примеров зелёный
+- [x] 3.4 README, `docs/reference.md`, `examples/`: профиль `codex_sub`, вход, `judge` и `planner`, проверенная версия, личный `AGENTS.md`, рекомендация OpenAI об автоматизации, прежние версии `fibe`. Проверка: `go test` примеров зелёный
 
 ## 4. Диалог на `codex app-server`
 
@@ -36,8 +36,8 @@
 
 ## 5. Приложение
 
-- [ ] 5.1 Тесты и код `codex.Models` и проверки профиля в `stand` и `gui/internal/app`: скрытые модели, почты и токенов нет в ответе, без обращения к модели; привязки Wails. Проверка: `go test ./internal/core/codex ./internal/core/stand`, `scripts/check-gui.sh`
-- [ ] 5.2 Тесты и код формы «Add ChatGPT model» и назначения первой платной модели. Проверка: `scripts/check-gui.sh` со сценариями «Форма модели ChatGPT»
+- [x] 5.1 Тесты и код `codex.Models` и проверки профиля в `stand` и `gui/internal/app`: скрытые модели, почты и токенов нет в ответе, без обращения к модели; привязки Wails. Проверка: `go test ./internal/core/codex ./internal/core/stand`, `scripts/check-gui.sh`
+- [x] 5.2 Тесты и код формы «Add ChatGPT model» и назначения первой платной модели. Проверка: `scripts/check-gui.sh` со сценариями «Форма модели ChatGPT»
 - [x] 5.3 Тесты и код экрана режимов: судья, планировщик, подпись о ролях платной модели, отказ удалить занятый профиль. Проверка: `scripts/check-gui.sh`
 - [x] 5.4 Тесты и код экрана окружения: `codex` при профиле `codex_sub`, «Профилей ChatGPT нет». Проверка: `scripts/check-gui.sh`
 

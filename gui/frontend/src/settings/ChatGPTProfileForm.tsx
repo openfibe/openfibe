@@ -28,6 +28,7 @@ export function ChatGPTProfileForm({
   const backend = useBackend();
   const [models, setModels] = useState<codex.Model[]>([]);
   const [failed, setFailed] = useState("");
+  const [busy, setBusy] = useState(true);
   const [d, setD] = useState({ name: "", model: profile?.model ?? "" });
   const [typed, setTyped] = useState(false); // имя модели вписывается вручную
   const [named, setNamed] = useState(false); // имя правил пользователь
@@ -36,10 +37,12 @@ export function ChatGPTProfileForm({
   // reload — список моделей у codex; причина отказа (например вход) видна как есть.
   const reload = () => {
     setFailed("");
+    setBusy(true);
     backend.settings
       .CodexModels(profile?.program ?? "")
       .then((list) => setModels(list ?? []))
-      .catch((err) => setFailed(errText(err)));
+      .catch((err) => setFailed(errText(err)))
+      .finally(() => setBusy(false));
   };
   useEffect(reload, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -76,7 +79,7 @@ export function ChatGPTProfileForm({
             choose(other ? "" : e.target.value);
           }}
         >
-          {!profile && <option value="">Choose a model</option>}
+          {!profile?.model && <option value="">{profile ? "The default of codex" : "Choose a model"}</option>}
           {!!profile?.model && !models.some((m) => m.ID === profile.model) && <option value={profile.model}>{profile.model}</option>}
           {models.map((m) => (
             <option key={m.ID} value={m.ID}>
@@ -108,6 +111,7 @@ export function ChatGPTProfileForm({
           </div>
         </details>
       )}
+      {busy && <p className="muted">Asking codex for its models…</p>}
       {failed && <p className="error">{failed}</p>}
       {problem.trim() && <p className="error">{problem}</p>}
       <div className="actions">

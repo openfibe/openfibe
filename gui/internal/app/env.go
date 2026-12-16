@@ -209,9 +209,7 @@ func checkCodex(ctx context.Context, cfg *config.Config) (EnvItem, bool) {
 	it.OK = true
 	for _, prog := range programs {
 		path, err := codex.Find(prog)
-		if err != nil {
-			it.Fix = "install the ChatGPT app or Codex CLI to use ChatGPT models: https://github.com/openai/codex"
-		} else {
+		if err == nil {
 			err = codex.Status(ctx, prog)
 		}
 		if err != nil {

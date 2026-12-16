@@ -82,8 +82,8 @@ func (c *Client) Check(ctx context.Context, p config.Profile) Check {
 		}
 		return r
 	}
-	// Профиль ChatGPT: код входа через ChatGPT и вход (design §5), без обращения
-	// к модели; вывод codex наружу не идёт — в нём бывает почта.
+	// Профиль ChatGPT: программа и вход (design §5), без обращения к модели; вывод
+	// codex наружу не идёт — в нём бывает почта.
 	if p.Kind == config.KindCodexSub {
 		r := Check{Paid: p.Lane == config.LanePaid}
 		path, err := codex.Find(p.Program)

@@ -42,8 +42,9 @@ It is a single static Go binary: no daemon, no external runtime.
   the check command needs). Building `fibe` from source needs Go 1.27+.
 - **A local model** behind HTTP: a server that answers `GET /v1/models` and
   `POST /v1/messages` (Anthropic Messages API).
-- **The paid lane** is the `claude` CLI with a subscription. The judge, the probe author,
-  the planner and escalation go through it; the test author falls back to it.
+- **The paid lane** is the `claude` CLI with a Claude subscription or the `codex` CLI with a
+  ChatGPT subscription (see “ChatGPT subscription”). The judge, the probe author, the planner
+  and escalation go through it; the test author falls back to it.
 - The local lane has two executors:
   - `native` (default) — a built-in agent loop; candidates need no external CLI;
   - `cli` — candidates run through `claude -p --bare`, so the same CLI is needed. Set
@@ -55,7 +56,7 @@ It is a single static Go binary: no daemon, no external runtime.
 
 - Optional: Docker (or Podman) and a Go image, for `--sandbox`.
 
-Without the `claude` CLI only `fibe run --cheap` and `fibe bench --cheap` with the `native`
+Without a paid CLI only `fibe run --cheap` and `fibe bench --cheap` with the `native`
 executor work. Check that setup with `fibe doctor --cheap`; plain `fibe doctor` reports the
 missing CLI as a failure.
 
@@ -279,6 +280,41 @@ Profiles are read in layers: `~/.config/fibe/profiles.yaml`, then
 other one is `paid`. A profile that runs your `claude` CLI cannot be `free`, and
 `default_local` cannot name a `paid` profile: `fibe` refuses to load such a config.
 
+### ChatGPT subscription
+
+A `kind: codex_sub` profile uses your ChatGPT plan through OpenAI's `codex` program, the way a
+`claude_sub` profile uses `claude`. It can hold every paid role of the swarm, review the
+winning patch and lead a chat in the desktop app:
+
+```yaml
+profiles:
+  gpt:
+    kind: codex_sub
+    model: gpt-6        # optional: without it codex picks the model
+    timeout_min: 15
+```
+
+- **Program.** `fibe` looks for `codex` in `PATH`, then, on macOS, inside the ChatGPT app in
+  `/Applications` and `~/Applications`. `program` names another one. Checked with
+  `codex-cli 0.178.0-alpha.5`; an older program may refuse a parameter, and `fibe` shows its
+  message.
+- **Sign-in.** Run `codex login` and choose ChatGPT. Before every run `fibe` asks `codex` how it
+  is signed in and refuses anything but ChatGPT, an API key included. `OPENAI_API_KEY` and
+  `CODEX_API_KEY` are not passed to it, so the plan is never swapped for API billing. `fibe`
+  does not read or change the sign-in itself.
+- **Tools.** The model gets the tools of `fibe`, not those of `codex`: the same secret files,
+  path limits, command list and sandbox as the built-in executor. `codex` itself runs read-only.
+  Its hooks, plugins, skills and MCP servers, and the repository's `.codex/config.toml`, do not
+  apply. One file still does: your personal `AGENTS.md` in the `codex` directory, `codex` has no
+  switch for it.
+- **Family** is `gpt` unless you set it. `base_url`, `format` and `web_search: true` are errors in
+  such a profile. The model has no web search; `web_fetch` works.
+- **Limits.** Runs spend the limits of your plan. OpenAI recommends an API key for automation; a
+  subscription is meant for your own work on your own machine.
+- `fibe doctor`, the `Check` button and the list of models in the app do not call a model.
+
+A `fibe` released before `codex_sub` refuses a config with such a profile.
+
 A `kind: api` profile is a model behind a service API. It leads a chat in the desktop app or
 works as an advisory reviewer (`modes.<mode>.reviewers`); the swarm gives it no other role:
 - `fibe` refuses a config where `default_local`, `default_paid` or a mode's `local` or
@@ -322,7 +358,9 @@ A local model needs only the server address: `Add local model`, the address, `Sh
 the model. The name, the family and the context window come from the server's answer. Raise
 `Parallel jobs` under `Advanced` if the server handles several requests at once: without it
 the swarm runs candidates one by one. For Claude, `Add Claude model` asks only which model to
-use. The first local model and the first Claude model become the defaults.
+use. `Add ChatGPT model` takes the list from `codex`; if `codex` is missing or not signed in, the
+form says what to do. The first local model and the first Claude or ChatGPT model become the
+defaults.
 
 The family is the base name of the model line (`glm`, `kimi`, `qwen`), without the variant. The
 swarm compares these names to keep a model from checking the code of its own family.
@@ -449,14 +487,17 @@ paid profile (`paid`: planner, judge, probe author, paid candidate and escalatio
 `cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
 `fibe do` ceiling of paid calls together with the planner (`max_paid_calls`, 4–8, not for
 `cheap`; `fibe run` gets one less), `probes` (`auto` or `always`, only for `balanced`) and
-the app's orchestrator (`orchestrator`). Without the section the modes are as before:
+the app's orchestrator (`orchestrator`). `judge` (only for `balanced` and `quality`) and
+`planner` give these two roles to other paid profiles, for example a ChatGPT judge next to a
+Claude `paid`; without them the `paid` profile does both. The judge must be of another family
+than the candidates, and neither can be a `kind: api` profile. Without the section the modes are as before:
 2 / 3 / 3 candidates and `fibe do` ceilings of 1 / 5 / 8 paid calls. The section works only
 in the shared config, and `fibe` refuses a mode whose candidates are paid or of the paid
 profile's family, an unknown profile, a number out of range or a parameter the mode does
 not have. The `reviewers` list (only for `balanced` and `quality`) names one to
 three profiles that read the winning patch afterwards; paid reviewers spend the
-mode's `max_paid_calls` budget and go last. A `fibe` older than `reviewers`
-refuses a config that sets it; one that does not know `modes` at all reads it
+mode's `max_paid_calls` budget and go last. A `fibe` older than `reviewers`, `judge` or
+`planner` refuses a config that sets them; one that does not know `modes` at all reads it
 with the previous mode values. `report.json` and `bench.json` record the
 parameters in effect, and `fibe bench compare` warns when they differ.
 
@@ -844,7 +885,9 @@ What still runs on your machine, even with `--sandbox`:
 - `git` commands of the `terminal` tool — their arguments are checked by the rules above — and its `rm`, which `fibe` carries out itself;
 - the file tools of the built-in executor — they are confined to the working copy by the
   rules above, not by the container;
-- `claude` itself — the `cli` executor and the whole paid lane — with its own file tools. In
+- `codex` itself, read-only; the commands its model runs through the tools of `fibe` go to the
+  container like those of the built-in executor;
+- `claude` itself — the `cli` executor and the Claude part of the paid lane — with its own file tools. In
   sandbox mode `fibe` removes `go`, `gofmt`, `find`, `rg` and `sed` from its allowed tools, so
   a `cli` candidate cannot run the tests or format the code itself. Prefer the `native`
   executor with `--sandbox`;
