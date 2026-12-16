@@ -5,12 +5,13 @@ import { useBackend } from "../api/backend";
 import type { config } from "../api/models";
 import { errText, setKey, type Edit, type Profiles, type Run } from "./SettingsScreen";
 import { APIProfileForm } from "./APIProfileForm";
+import { ChatGPTProfileForm } from "./ChatGPTProfileForm";
 import { ClaudeProfileForm } from "./ClaudeProfileForm";
 import { LocalProfileForm } from "./LocalProfileForm";
 
 type Layer = (key: string) => { repoLayer: boolean; base: string };
 
-const KIND: Record<string, string> = { local_stand: "local", claude_sub: "Claude", cli_template: "program", api: "API" };
+const KIND: Record<string, string> = { local_stand: "local", claude_sub: "Claude", codex_sub: "ChatGPT", cli_template: "program", api: "API" };
 
 // summary — строка профиля: вид, семейство, модель, адрес.
 function summary(p: config.Profile): string {
@@ -41,7 +42,7 @@ export function ProfilesSection({
 }) {
   const backend = useBackend();
   // form — открытая форма: новый профиль вида kind или правка профиля name.
-  const [form, setForm] = useState<{ kind: "local_stand" | "claude_sub" | "api" } | { name: string } | null>(null);
+  const [form, setForm] = useState<{ kind: "local_stand" | "claude_sub" | "codex_sub" | "api" } | { name: string } | null>(null);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState("");
 
@@ -118,7 +119,10 @@ export function ProfilesSection({
               {form && "name" in form && form.name === name && p.kind === "local_stand" && (
                 <LocalProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
-              {form && "name" in form && form.name === name && p.kind !== "local_stand" && p.kind !== "api" && (
+              {form && "name" in form && form.name === name && p.kind === "codex_sub" && (
+                <ChatGPTProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
+              )}
+              {form && "name" in form && form.name === name && p.kind !== "local_stand" && p.kind !== "api" && p.kind !== "codex_sub" && (
                 <ClaudeProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
             </li>
@@ -131,6 +135,9 @@ export function ProfilesSection({
       <button type="button" onClick={() => setForm({ kind: "claude_sub" })}>
         Add Claude model
       </button>{" "}
+      <button type="button" onClick={() => setForm({ kind: "codex_sub" })}>
+        Add ChatGPT model
+      </button>{" "}
       <button type="button" onClick={() => setForm({ kind: "api" })}>
         Add API model
       </button>
@@ -142,6 +149,9 @@ export function ProfilesSection({
       )}
       {form && "kind" in form && form.kind === "claude_sub" && (
         <ClaudeProfileForm title="New Claude model" profiles={profiles} onSave={(edits, name) => submit(name, [...edits, ...asDefault("default_paid", defaults.paid, name)])} onCancel={() => setForm(null)} />
+      )}
+      {form && "kind" in form && form.kind === "codex_sub" && (
+        <ChatGPTProfileForm title="New ChatGPT model" profiles={profiles} onSave={(edits, name) => submit(name, [...edits, ...asDefault("default_paid", defaults.paid, name)])} onCancel={() => setForm(null)} />
       )}
     </section>
   );

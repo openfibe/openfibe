@@ -1,0 +1,128 @@
+// Форма модели ChatGPT (change codex-subscription 5.2): модель берётся списком у
+// codex без обращения к модели, скрытых в списке нет — их имя вписывается; имя
+// профиля подставляется по модели и живёт в «Advanced», семейство всегда gpt.
+// Если codex не установлен или вход не выполнен, причина и повторная проверка.
+import { useEffect, useState } from "react";
+import { useBackend } from "../api/backend";
+import type { codex, config } from "../api/models";
+import { autoName, fieldEdits, nameProblem } from "./profileFields";
+import { errText, setKey, type Edit, type Profiles } from "./SettingsScreen";
+
+const OTHER = "\n"; // такого имени у модели не бывает
+
+export function ChatGPTProfileForm({
+  title,
+  profiles,
+  name: editing,
+  profile,
+  onSave,
+  onCancel,
+}: {
+  title: string;
+  profiles: Profiles;
+  name?: string;
+  profile?: config.Profile;
+  onSave: (edits: Edit[], name: string) => void;
+  onCancel: () => void;
+}) {
+  const backend = useBackend();
+  const [models, setModels] = useState<codex.Model[]>([]);
+  const [failed, setFailed] = useState("");
+  const [d, setD] = useState({ name: "", model: profile?.model ?? "" });
+  const [typed, setTyped] = useState(false); // имя модели вписывается вручную
+  const [named, setNamed] = useState(false); // имя правил пользователь
+  const choose = (model: string) => setD((x) => ({ ...x, model, name: named ? x.name : autoName(model, profiles) }));
+
+  // reload — список моделей у codex; причина отказа (например вход) видна как есть.
+  const reload = () => {
+    setFailed("");
+    backend.settings
+      .CodexModels(profile?.program ?? "")
+      .then((list) => setModels(list ?? []))
+      .catch((err) => setFailed(errText(err)));
+  };
+  useEffect(reload, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  let problem = profile ? "" : nameProblem(d.name, profiles);
+  // Без модели codex берёт свою по умолчанию, но новый профиль без имени не создают.
+  if (!problem && !d.model.trim() && (!profile || profile.model)) problem = " ";
+
+  const submit = () => {
+    if (editing !== undefined) {
+      onSave(fieldEdits(editing, ["model"] as const, { model: d.model }, { model: profile?.model ?? "" }), editing);
+      return;
+    }
+    const name = d.name.trim();
+    onSave([setKey(["profiles", name], { kind: "codex_sub", lane: "paid", family: "gpt", model: d.model.trim() })], name);
+  };
+
+  return (
+    <form
+      aria-label={title}
+      className="profile-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        // Неактивная кнопка Save не даёт отправить форму и клавишей Enter.
+        if (!problem) submit();
+      }}
+    >
+      <label>
+        Model{" "}
+        <select
+          value={typed ? OTHER : d.model}
+          onChange={(e) => {
+            const other = e.target.value === OTHER;
+            setTyped(other);
+            choose(other ? "" : e.target.value);
+          }}
+        >
+          {!profile && <option value="">Choose a model</option>}
+          {!!profile?.model && !models.some((m) => m.ID === profile.model) && <option value={profile.model}>{profile.model}</option>}
+          {models.map((m) => (
+            <option key={m.ID} value={m.ID}>
+              {m.Name || m.ID}
+            </option>
+          ))}
+          <option value={OTHER}>Other…</option>
+        </select>
+      </label>
+      {typed && (
+        <label>
+          Model name <input value={d.model} onChange={(e) => choose(e.target.value)} placeholder="gpt-6" />
+        </label>
+      )}
+      {!profile && (
+        <details>
+          <summary>Advanced</summary>
+          <div className="profile-advanced">
+            <label>
+              Name{" "}
+              <input
+                value={d.name}
+                onChange={(e) => {
+                  setNamed(true);
+                  setD((x) => ({ ...x, name: e.target.value }));
+                }}
+              />
+            </label>
+          </div>
+        </details>
+      )}
+      {failed && <p className="error">{failed}</p>}
+      {problem.trim() && <p className="error">{problem}</p>}
+      <div className="actions">
+        <button type="submit" disabled={!!problem}>
+          Save
+        </button>{" "}
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        {failed && (
+          <button type="button" onClick={reload}>
+            Retry
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
