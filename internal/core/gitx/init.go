@@ -10,30 +10,6 @@ import (
 	"strings"
 )
 
-// outsideGit — начало ответа git для каталога, у которого нет репозитория ни в нём,
-// ни выше. С тем же кодом 128 git отвечает на чужого владельца и повреждённый .git.
-const outsideGit = "fatal: not a git repository (or any "
-
-// repoVars — переменные, задающие git другой репозиторий (git rev-parse
-// --local-env-vars без настроек): с GIT_DIR git init создал бы его не в dir.
-var repoVars = map[string]bool{
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_OBJECT_DIRECTORY": true, "GIT_DIR": true,
-	"GIT_WORK_TREE": true, "GIT_IMPLICIT_WORK_TREE": true, "GIT_GRAFT_FILE": true,
-	"GIT_INDEX_FILE": true, "GIT_NO_REPLACE_OBJECTS": true, "GIT_REPLACE_REF_BASE": true,
-	"GIT_PREFIX": true, "GIT_SHALLOW_FILE": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
-}
-
-// initEnv — окружение процесса без repoVars; ответы git не переведены.
-func initEnv() []string {
-	var out []string
-	for _, e := range os.Environ() {
-		if name, _, _ := strings.Cut(e, "="); !repoVars[name] && name != "LC_ALL" {
-			out = append(out, e)
-		}
-	}
-	return append(out, "LC_ALL=C")
-}
-
 // CanInit сообщает, что каталог dir лежит вне git и в нём можно создать репозиторий.
 // Каталог, который git отверг по другой причине, — false без ошибки.
 func CanInit(ctx context.Context, dir string) (bool, error) {
@@ -59,7 +35,7 @@ func CanInit(ctx context.Context, dir string) (bool, error) {
 		top = up
 	}
 	// «Голый» репозиторий — тоже репозиторий: ownConfig запретил бы его видеть.
-	res, err := Run(ctx, dir, initEnv(), nil, "-c", "safe.bareRepository=all", "rev-parse", "--git-dir")
+	res, err := Run(ctx, dir, ownEnv(), nil, "-c", "safe.bareRepository=all", "rev-parse", "--git-dir")
 	if err == nil {
 		return false, nil
 	}
@@ -80,7 +56,7 @@ func Init(ctx context.Context, dir string) error {
 		return fmt.Errorf("create repository: git already finds a repository in %s or cannot read it", dir)
 	}
 	git := func(args ...string) (string, error) {
-		res, err := Run(ctx, dir, initEnv(), nil, args...)
+		res, err := Run(ctx, dir, ownEnv(), nil, args...)
 		if err != nil {
 			return "", fmt.Errorf("create repository in %s: %w (%s)", dir, err, strings.TrimSpace(string(res.Stderr)))
 		}

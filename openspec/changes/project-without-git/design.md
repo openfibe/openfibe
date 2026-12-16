@@ -8,7 +8,7 @@
 
 ## 2. Папка вне git
 
-- `files.List`, `files.Grep` и подсказка `@` в состояниях `StateMissing` и `StateOutside` не зовут git. Скрываются каталоги зависимостей и кэшей (`gitx.NoiseDirs`: `node_modules`, `.venv`, `venv`, `__pycache__`, `.tox`, `.mypy_cache`, `.pytest_cache`, `.gradle`, `.next`; `build`, `dist`, `target` и `vendor` не берутся: там бывают свои исходники) — в дереве как игнорируемые, под тем же переключателем. `.gitignore` папки при `StateOutside` учитывает git: `--no-index` для `check-ignore`, `ls-files` через теневой репозиторий не нужен — обход диска.
+- `files.List`, `files.Grep` и подсказка `@` в состояниях `StateMissing` и `StateOutside` не зовут git: обход диска на Go, не больше 50 000 файлов, без `.git` и `.fibe`. Скрываются каталоги зависимостей и кэшей (`gitx.NoiseDirs`: `node_modules`, `.venv`, `venv`, `__pycache__`, `.tox`, `.mypy_cache`, `.pytest_cache`, `.gradle`, `.next`; `build`, `dist`, `target` и `vendor` не берутся: там бывают свои исходники) — в дереве как игнорируемые, под тем же переключателем. `.gitignore` папки дерево и поиск не читают: вне репозитория git правил не отдаёт. Первый коммит и снимки его учитывают.
 - Снимок вне репозитория: к правилам теневого репозитория добавляются `NoiseDirs` и файлы секретов. Файл, записанный инструментом правки, входит в снимок всегда, как и раньше.
 
 ## 3. Доверие
@@ -18,7 +18,7 @@
 ## 4. Рой
 
 - `SwarmState.Needs`: `""`, `"git"`, `"repository"`, `"commit"`. `swarmUnavailable` определяет его до набора инструментов; причина — текст для пользователя.
-- `Service.SwarmBase(ctx, repo) (SwarmBase, error)` — что войдёт в первый коммит: `Files`, `Left` (путь и причина: `secret`, `dependencies`, `large`), `Repository` — есть ли уже репозиторий.
+- `Service.SwarmBase(ctx, repo) (SwarmBase, error)` — что войдёт в первый коммит: список берёт `git ls-files` временного репозитория над папкой, поэтому `.gitignore` действует; `Files`, `Left` (путь и причина: `secret`, `dependencies`, `large`), `Repository` — есть ли уже репозиторий.
 - `Service.CreateSwarmBase(ctx, repo, files)` — под замком рабочей копии: состояние перепроверяется, `git init` при `StateOutside`, `git add` показанных файлов, коммит. Файл, появившийся после показа, не входит; пропавший — пропускается. В репозитории без коммитов уже проиндексированное пользователем входит и показано.
 - Автор, подпись, хуки — как в D-109.
 - Кнопка «Hand to swarm» при `Needs` `repository` и `commit` включена и открывает окно; после создания задача остаётся в поле, и рой предлагается той же кнопкой. При `git` — выключена с причиной.

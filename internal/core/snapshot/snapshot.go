@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
 
@@ -170,7 +171,8 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.writeExcludes(ctx); err != nil {
+	outside, err := r.writeExcludes(ctx)
+	if err != nil {
 		return Snapshot{}, err
 	}
 	res, err := r.shadow(ctx, nil, "ls-files", "-o", "--exclude-standard", "-z")
@@ -178,13 +180,18 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 	}
 	var snap Snapshot
-	var big []string
+	var big, secret []string
 	for _, p := range splitZ(res.Stdout) {
 		if strings.HasSuffix(p, "/") {
 			snap.Nested = append(snap.Nested, p)
 			continue
 		}
 		if slices.Contains(forced, p) {
+			continue
+		}
+		// Вне репозитория правил игнорирования нет: секрет копировался бы в хранилище.
+		if outside && tools.IsSecret(p) {
+			secret = append(secret, p)
 			continue
 		}
 		if info, err := os.Lstat(filepath.Join(r.project, filepath.FromSlash(p))); err == nil && info.Mode().IsRegular() && info.Size() > MaxNewFile {
@@ -195,7 +202,7 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		return Snapshot{}, err
 	}
 	var spec bytes.Buffer
-	for _, p := range append(slices.Clone(snap.Nested), snap.Skipped...) {
+	for _, p := range slices.Concat(snap.Nested, snap.Skipped, secret) {
 		spec.WriteString(":(exclude,literal)" + p + "\x00")
 	}
 	args := []string{"add", "-A"}
@@ -262,12 +269,18 @@ func checkPath(p string) (string, error) {
 // writeExcludes собирает info/exclude теневого: .fibe и правила игнорирования пользователя.
 // Проект в подкаталоге репозитория: правила выше проекта теневой git не видит, а шаблоны
 // info/exclude привязаны к корню репозитория — поэтому берутся сами игнорируемые пути.
-func (r *Repo) writeExcludes(ctx context.Context) error {
+// Вне репозитория (outside) добавляются каталоги зависимостей и кэшей.
+func (r *Repo) writeExcludes(ctx context.Context) (outside bool, err error) {
 	var buf bytes.Buffer
 	buf.WriteString("/.fibe\n")
-	ignored, sub, err := r.ignoredInSubdir(ctx)
+	ignored, sub, outside, err := r.ignoredInSubdir(ctx)
 	if err != nil {
-		return fmt.Errorf("read ignore rules: %w", err)
+		return false, fmt.Errorf("read ignore rules: %w", err)
+	}
+	if outside {
+		for _, d := range gitx.NoiseDirs() {
+			buf.WriteString(d + "/\n")
+		}
 	}
 	if sub {
 		for _, p := range ignored {
@@ -275,11 +288,11 @@ func (r *Repo) writeExcludes(ctx context.Context) error {
 				buf.WriteString(pat + "\n")
 			}
 		}
-		return r.saveExcludes(buf.Bytes())
+		return false, r.saveExcludes(buf.Bytes())
 	}
 	files, err := r.userExcludeFiles(ctx)
 	if err != nil {
-		return fmt.Errorf("read ignore rules: %w", err)
+		return false, fmt.Errorf("read ignore rules: %w", err)
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -287,12 +300,12 @@ func (r *Repo) writeExcludes(ctx context.Context) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read ignore rules: %w", err)
+			return false, fmt.Errorf("read ignore rules: %w", err)
 		}
 		buf.Write(data)
 		buf.WriteString("\n")
 	}
-	return r.saveExcludes(buf.Bytes())
+	return outside, r.saveExcludes(buf.Bytes())
 }
 
 func (r *Repo) saveExcludes(data []byte) error {
@@ -303,23 +316,24 @@ func (r *Repo) saveExcludes(data []byte) error {
 }
 
 // ignoredInSubdir — для проекта в подкаталоге репозитория пользователя его неотслеживаемые
-// игнорируемые пути (каталог — одной строкой с «/»); sub = false — проект не такой.
-func (r *Repo) ignoredInSubdir(ctx context.Context) (paths []string, sub bool, err error) {
+// игнорируемые пути (каталог — одной строкой с «/»); sub = false — проект не такой,
+// outside — он вне репозитория.
+func (r *Repo) ignoredInSubdir(ctx context.Context) (paths []string, sub, outside bool, err error) {
 	res, err := gitx.Run(ctx, r.project, nil, nil, "rev-parse", "--show-prefix")
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
+			return nil, false, false, ctx.Err()
 		}
-		return nil, false, nil // не репозиторий
+		return nil, false, true, nil // не репозиторий
 	}
 	if strings.TrimSpace(string(res.Stdout)) == "" {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	res, err = gitx.Run(ctx, r.project, nil, nil, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
 	if err != nil {
-		return nil, true, fmt.Errorf("git ls-files: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return nil, true, false, fmt.Errorf("git ls-files: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
 	}
-	return splitZ(res.Stdout), true, nil
+	return splitZ(res.Stdout), true, false, nil
 }
 
 // literalPattern — шаблон gitignore, совпадающий ровно с путём p от корня; путь с
