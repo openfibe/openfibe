@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -199,7 +200,9 @@ func openCalls(msgs []history.Message, turn int) []toolCall {
 
 // modelMessages собирает запрос из истории: соседние сообщения одной роли сливаются,
 // результаты инструментов идут раньше текста, незаконченным вызовам подставляется
-// «прервано», рассуждения другой модели не отправляются.
+// «прервано», рассуждения другой модели не отправляются. Результат ставится сразу за
+// своим вызовом, даже если записан позже: у внешней программы вызовы идут
+// одновременно; повторные и чужие результаты не отправляются.
 func modelMessages(msgs []history.Message, model string) ([]native.Message, error) {
 	var out []native.Message
 	var role string
@@ -209,10 +212,27 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 	for i, m := range msgs {
 		contents[i] = m.Content
 	}
-	found := searchResults(contents) // для поиска другой модели (chat-web §5)
+	found := searchResults(contents)      // для поиска другой модели (chat-web §5)
+	ready := map[string]json.RawMessage{} // первый результат каждого вызова
+	for _, c := range contents {
+		raw, err := blocksOf(c)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range raw {
+			var x block
+			if json.Unmarshal(b, &x) == nil && x.Type == "tool_result" && ready[x.ToolUseID] == nil {
+				ready[x.ToolUseID] = b
+			}
+		}
+	}
 	flush := func() {
 		if role == "user" {
 			for _, id := range open {
+				if b := ready[id]; b != nil {
+					results = append(results, b)
+					continue
+				}
 				results = append(results, mustJSON(toolResult{Type: "tool_result", ToolUseID: id, Content: interruptedText, IsError: true}))
 			}
 			open = nil
@@ -237,6 +257,13 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
 				continue
 			}
+			if x.Type == "tool_result" {
+				j := slices.Index(open, x.ToolUseID)
+				if j < 0 { // вызов уже закрыт этим или другим результатом
+					continue
+				}
+				open = slices.Delete(open, j, j+1)
+			}
 			// Блоки поиска понимает только модель, которая их получила: другой — текст.
 			if m.Role == "assistant" && m.Model != model {
 				var keep bool
@@ -260,12 +287,6 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 				open = append(open, x.ID)
 				rest = append(rest, kept[i])
 			case "tool_result":
-				for j, id := range open {
-					if id == x.ToolUseID {
-						open = append(open[:j:j], open[j+1:]...)
-						break
-					}
-				}
 				results = append(results, kept[i])
 			default:
 				rest = append(rest, kept[i])

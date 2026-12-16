@@ -47,6 +47,18 @@ type claudeAnswer struct {
 	fail    error // ответ не записан: ход нельзя продолжать
 }
 
+// claim занимает запись результата вызова id: пишет тот, кто успел первым, — fibe,
+// исполняющая вызов, или разбор потока, где программа сама закончила его.
+func (cl *claudeRun) claim(id string) bool {
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	if cl.answered[id] {
+		return false
+	}
+	cl.answered[id] = true
+	return true
+}
+
 // fingerprint — отпечаток системного промпта: другой промпт — новая сессия,
 // claude записывает промпт один раз и при продолжении шлёт записанный.
 func fingerprint(system string) string {
@@ -180,6 +192,10 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if !ok {
 		return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
 	}
+	// Программа не дождалась вызова, пока он стоял в очереди: исполнять его уже нельзя.
+	if !cl.claim(c.ToolUseID) {
+		return mcpserve.Result{Content: "the call is already finished", IsError: true}
+	}
 	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
 	// Место действия в истории — последнее записанное сообщение, как у локального цикла.
 	cl.mu.Lock()
@@ -194,9 +210,6 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if err == nil {
 		saved, err = r.append(history.Message{Role: "user", Content: content})
 	}
-	cl.mu.Lock()
-	cl.answered[call.ID] = true
-	cl.mu.Unlock()
 	if err == nil {
 		err = r.claudeSynced(saved.ID)
 	}
@@ -239,16 +252,10 @@ func (r *turnRun) claudeCard(ctx context.Context, call toolCall) mcpserve.Result
 		if err != nil {
 			cl.fail(err)
 		}
-		cl.mu.Lock()
-		cl.answered[call.ID] = true
-		cl.mu.Unlock()
 		return mcpserve.Result{Content: res.Content, IsError: res.IsError}
 	}
 	select {
 	case a := <-w.ch:
-		cl.mu.Lock()
-		cl.answered[call.ID] = true
-		cl.mu.Unlock()
 		if err := r.claudeSynced(a.msg); err != nil {
 			cl.fail(err)
 		}

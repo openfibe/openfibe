@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,23 +101,30 @@ func TestExecutorLaunch(t *testing.T) {
 			t.Errorf("%s: %q", flag, l.Args)
 		}
 	}
-	for key, want := range map[string]string{
-		"approval_policy":                              `"never"`,
-		"features.shell_tool":                          "false",
-		"features.view_image":                          "false",
-		"features.multi_agent":                         "false",
-		"features.hooks":                               "false",
-		"features.plugins":                             "false",
-		"features.apps":                                "false",
-		"web_search":                                   `"disabled"`,
-		"project_doc_max_bytes":                        "0",
-		"mcp_servers.fibe.required":                    "true",
+	// Список точный: пропавшая настройка вернула бы codex его собственные инструменты.
+	want := map[string]string{"approval_policy": `"never"`, "web_search": `"disabled"`, "project_doc_max_bytes": "0",
+		"skills.bundled.enabled": "false", "skills.include_instructions": "false",
 		"features.multi_agent_v2.disable_native_tools": "true",
-		"mcp_servers.fibe.default_tools_approval_mode": `"approve"`,
-	} {
-		if got, _ := l.Config(key); got != want {
-			t.Errorf("%s = %q, ожидали %q", key, got, want)
+		"mcp_servers.fibe.required":                    "true", "mcp_servers.fibe.default_tools_approval_mode": `"approve"`,
+		"mcp_servers.fibe.tool_timeout_sec": "604800"}
+	for _, f := range []string{"shell_tool", "view_image", "multi_agent", "hooks", "plugins", "apps", "image_generation",
+		"goals", "sleep_tool", "send_message_to_user_async"} {
+		want["features."+f] = "false"
+	}
+	got := map[string]string{}
+	for i, a := range l.Args {
+		if key, v, _ := strings.Cut(a, "="); i > 0 && l.Args[i-1] == "-c" {
+			got[key] = v
 		}
+	}
+	for _, key := range []string{"developer_instructions", "mcp_servers.fibe.url", "mcp_servers.fibe.bearer_token_env_var"} { // проверены отдельно
+		if got[key] == "" {
+			t.Errorf("нет настройки %s", key)
+		}
+		delete(got, key)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("настройки:\n got %v\nwant %v", got, want)
 	}
 	var system string
 	raw, _ := l.Config("developer_instructions")
@@ -149,6 +157,10 @@ func TestExecutorLaunch(t *testing.T) {
 	}
 	if strings.Contains(args, "forced_login_method") {
 		t.Error("forced_login_method стирает вход пользователя")
+	}
+	// Программы из настроек git репозитория codex не запустит (gitx.GuardEnv).
+	if !strings.Contains(env, "core.fsmonitor") || !strings.Contains(env, "GIT_CONFIG_COUNT=") {
+		t.Error("git внутри codex не защищён от настроек репозитория")
 	}
 	// Запросы к инструментам не уходят через прокси пользователя.
 	if !slices.Contains(l.Env, "NO_PROXY=corp.example,127.0.0.1") || !slices.Contains(l.Env, "no_proxy=corp.example,127.0.0.1") {

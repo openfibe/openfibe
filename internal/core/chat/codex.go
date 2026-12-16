@@ -194,27 +194,23 @@ func (cx *codexRun) call(ev codex.Event) error {
 // бы в истории незаконченным.
 func (cx *codexRun) callDone(ev codex.Event) error {
 	r, cl := cx.r, cx.r.cl
-	known := func() (recorded, answered bool) {
+	recorded := func() bool {
 		cl.mu.Lock()
 		defer cl.mu.Unlock()
-		_, recorded = cl.recorded[ev.Item]
-		return recorded, cl.answered[ev.Item]
+		_, ok := cl.recorded[ev.Item]
+		return ok
 	}
-	recorded, answered := known()
-	if answered {
-		return nil
-	}
-	if !recorded {
+	if !recorded() {
 		if err := r.claudeFlush(); err != nil {
 			return err
 		}
-		if recorded, _ = known(); !recorded {
+		if !recorded() {
 			return nil
 		}
 	}
-	cl.mu.Lock()
-	cl.answered[ev.Item] = true
-	cl.mu.Unlock()
+	if !cl.claim(ev.Item) {
+		return nil
+	}
 	saved, err := r.append(history.Message{Role: "user", Content: resultContent(ev.Item, ev.Text, ev.IsError)})
 	if err != nil {
 		return err

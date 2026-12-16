@@ -196,6 +196,31 @@ func TestSerialCommandsCLIHoldsQueue(t *testing.T) {
 	}
 }
 
+// Платный codex берёт очередь на каждую команду сам (codex-subscription): всю работу
+// он её не держит, и гейт локального его не ждёт.
+func TestSerialCommandsCodexSharesQueue(t *testing.T) {
+	ev := &scEvents{}
+	opts, runner, open, _ := scOpts(t, ev, 1)
+	opts.ExtraPaidProfile = &config.Profile{Name: "gpt", Kind: config.KindCodexSub, Family: "gpt", Lane: config.LanePaid}
+	ex := &stubExecutor{fn: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		if req.Profile.Lane != config.LanePaid {
+			ev.wait("start 2")
+			return executor.ExecResult{}, scWrite(req)
+		}
+		if req.Queue == nil {
+			t.Error("codex не получил очередь команд")
+		}
+		if !ev.wait("gate 1") {
+			t.Errorf("гейт локального ждёт codex: %v", ev.list())
+		}
+		return executor.ExecResult{}, scWrite(req)
+	}}
+	scRelease(t, open)
+	if _, err := runner(ex).RunBestOfN(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Сценарий «Отмена в очереди».
 func TestSerialCommandsCancelWhileWaiting(t *testing.T) {
 	ev := &scEvents{}

@@ -34,7 +34,7 @@ test("a new ChatGPT model", async () => {
   const models = vi.fn().mockResolvedValue(list);
   const { save } = show({ CodexModels: models }, settings({ effective: { default_paid: "" } }));
   const form = await open();
-  expect(models).toHaveBeenCalledWith("");
+  expect(models).toHaveBeenCalledWith("/r", "");
   const select = form.getByLabelText("Model") as HTMLSelectElement;
   expect([...select.options].map((o) => o.value)).toEqual(["", "gpt-6", "gpt-5", "\n"]);
   await userEvent.selectOptions(select, "gpt-6");
@@ -74,9 +74,11 @@ test("sign-in failure names the command and offers a retry", async () => {
 // Профиль без модели: codex берёт свою, и форма не выдаёт за неё первую из списка.
 test("editing a profile without a model shows the default of codex", async () => {
   const gpt = { name: "gpt", kind: "codex_sub", family: "gpt", lane: "paid" };
-  show({ CodexModels: vi.fn().mockResolvedValue(list) }, settings({ effective: { profiles: { gpt } } }));
+  const models = vi.fn().mockResolvedValue(list);
+  show({ CodexModels: models }, settings({ effective: { profiles: { gpt } } }));
   await userEvent.click(within(await screen.findByRole("listitem", { name: "gpt" })).getByRole("button", { name: "Edit" }));
   const form = within(screen.getByRole("form", { name: "Edit gpt" }));
   const select = form.getByLabelText("Model") as HTMLSelectElement;
   expect(select.selectedOptions[0].textContent).toBe("The default of codex");
+  expect(models).toHaveBeenCalledWith("/r", "gpt"); // программу профиля находит сама fibe
 });

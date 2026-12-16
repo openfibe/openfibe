@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -118,9 +119,9 @@ func TestTurnSettings(t *testing.T) {
 	}
 	raw := r.find("thread/start")[0].Params
 	var p struct {
-		Sandbox, ApprovalPolicy, ModelProvider, DeveloperInstructions string
-		Model                                                         *string
-		Config                                                        map[string]any
+		Cwd, Sandbox, ApprovalPolicy, ModelProvider, DeveloperInstructions string
+		Model                                                              *string
+		Config                                                             map[string]any
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
@@ -135,6 +136,23 @@ func TestTurnSettings(t *testing.T) {
 		if p.Config[key] != want {
 			t.Errorf("%s = %v", key, p.Config[key])
 		}
+	}
+	// Сценарий «Настройки репозитория в диалоге»: проект объявлен недоверенным, а
+	// серверы читаются без его настроек — иначе сессия не начнётся.
+	projects, _ := p.Config["projects"].(map[string]any)
+	for dir := p.Cwd; ; dir = filepath.Dir(dir) {
+		if x, _ := projects[dir].(map[string]any); x["trust_level"] != "untrusted" {
+			t.Errorf("каталог %s доверен: %v", dir, projects)
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	if real, err := filepath.EvalSymlinks(p.Cwd); err != nil || projects[real] == nil {
+		t.Errorf("нет настоящего пути %s: %v", real, err)
+	}
+	if q := r.find("config/read"); len(q) != 1 || strings.Contains(string(q[0].Params), "cwd") {
+		t.Errorf("чтение настроек: %+v", q)
 	}
 	if n, ok := p.Config["notify"].([]any); !ok || len(n) != 0 {
 		t.Errorf("программа уведомлений пользователя не выключена: %v", p.Config["notify"])
@@ -186,6 +204,11 @@ func TestTurnOutcome(t *testing.T) {
 	r = runApp(t, codextest.App{Turns: []codextest.Turn{{Replies: []codextest.Reply{{Text: "а", Exit: 3}}}}}, nil)
 	if r.err != nil || r.res.Done || !strings.Contains(r.res.Stderr, "fake codex died") {
 		t.Errorf("процесс упал: %+v, %v", r.res, r.err)
+	}
+	// Причина сбоя видна пользователю и остаётся в истории: токена в ней нет.
+	r = runApp(t, codextest.App{Turns: []codextest.Turn{{Fail: "bad header Bearer $TOKEN"}}}, nil)
+	if r.err != nil || r.res.Fail != "bad header Bearer ***" {
+		t.Errorf("токен в причине: %+v, %v", r.res, r.err)
 	}
 	for _, kind := range []string{"commandExecution", "fileChange"} {
 		start := time.Now()

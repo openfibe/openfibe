@@ -289,8 +289,9 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				opts.turn = &turn{queue: queue}
 				// Следующий начинает после итога этого кандидата, а не раньше.
 				defer opts.turn.leave()
-				// Команды cli системе не видны: он держит очередь всю работу.
-				if s.profile.ExecutorName() == config.ExecutorCLI {
+				// Команды cli системе не видны: он держит очередь всю работу. У codex
+				// команды исполняет сама система, и в очередь встаёт каждая.
+				if s.profile.ExecutorName() == config.ExecutorCLI && s.profile.Kind != config.KindCodexSub {
 					if err := opts.turn.take(ctx, nil); err != nil {
 						fail(err)
 						return

@@ -261,10 +261,25 @@ func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]nativ
 	return native.ListModels(ctx, a.httpClient, baseURL, config.FormatAnthropic, "")
 }
 
-// CodexModels — видимые модели программы codex ("" — найти её самим), без
-// обращения к модели (codex-subscription 5.1).
-func (a *SettingsAPI) CodexModels(ctx context.Context, program string) ([]codex.Model, error) {
-	return codex.Models(ctx, program)
+// CodexModels — видимые модели codex без обращения к модели (codex-subscription 5.1).
+// name — профиль проекта repo, чью программу спросить; "" — найти codex самим.
+func (a *SettingsAPI) CodexModels(ctx context.Context, repo, name string) ([]codex.Model, error) {
+	if name == "" {
+		return codex.Models(ctx, "")
+	}
+	cfg, err := config.Load(a.globalDir, repo)
+	if err != nil {
+		return nil, err
+	}
+	// Чужой конфиг не решает, что запустится: доверие — до программы.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return nil, err
+	}
+	p, ok := cfg.Profiles[name]
+	if !ok || p.Kind != config.KindCodexSub {
+		return nil, fmt.Errorf("profile %q is not a ChatGPT model", name)
+	}
+	return codex.Models(ctx, p.Program)
 }
 
 // SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно

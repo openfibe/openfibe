@@ -3,11 +3,13 @@ package codextest
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,7 +30,7 @@ type App struct {
 // Turn — ответы модели одного хода.
 type Turn struct {
 	Replies []Reply
-	Fail    string // ход кончается сбоем с этим текстом
+	Fail    string // ход кончается сбоем с этим текстом; $TOKEN — токен инструментов
 	Retry   string // сообщение об ошибке с повтором в начале хода
 	Window  int    // окно модели; 0 — 200000
 }
@@ -42,11 +44,16 @@ type Reply struct {
 	Hang     bool   // ждать снятия посреди ответа
 	Exit     int    // выйти с этим кодом, не закончив ход
 	// Direct — вызовы приходят до учёта токенов, как у моделей без исполнителя кода.
-	Direct bool
+	Direct   bool
+	Parallel bool // все вызовы ответа идут одновременно
 }
 
 // AppCall — вызов инструмента OpenFibe.
-type AppCall struct{ ID, Name, Args string }
+type AppCall struct {
+	ID, Name, Args string
+	After          time.Duration // пауза перед вызовом
+	GiveUp         time.Duration // не ждать ответа дольше; 0 — ждать
+}
 
 // Request — запрос клиента к app-server.
 type Request struct {
@@ -89,6 +96,7 @@ type appServer struct {
 	out *bufio.Writer
 	in  *bufio.Scanner
 	mcp mcp
+	mu  sync.Mutex // журнал и вывод при одновременных вызовах
 }
 
 func (s Script) app() {
@@ -103,7 +111,7 @@ func (s Script) app() {
 			turns++
 		}
 	}
-	save(filepath.Join(s.Dir, "app-launch.json"), Launch{Args: os.Args[1:], Env: os.Environ()})
+	save(filepath.Join(s.Dir, "app-launch.json"), Launch{Args: os.Args[1:], Dir: workDir(), Env: os.Environ()})
 	for a.in.Scan() {
 		var msg struct {
 			ID     *int
@@ -244,37 +252,29 @@ func (a *appServer) play(t Turn) {
 		if !r.Direct {
 			usage()
 		}
-		for _, c := range r.Calls {
-			item := func(status, rest string) string {
-				return fmt.Sprintf(`{"item":{"type":"mcpToolCall","id":%q,"server":"fibe","tool":%q,"arguments":%s,"status":%q%s}}`, c.ID, c.Name, c.Args, status, rest)
+		started := func(c AppCall) { a.notify("item/started", item(c, "inProgress", "")) }
+		if r.Parallel {
+			for _, c := range r.Calls {
+				started(c)
 			}
-			a.notify("item/started", item("inProgress", ""))
+		}
+		var wg sync.WaitGroup
+		for _, c := range r.Calls {
+			if r.Parallel {
+				wg.Add(1)
+				go func() { defer wg.Done(); a.call(c) }()
+				continue
+			}
+			started(c)
 			if r.Direct {
 				usage()
 				r.Direct = false
 			}
-			var res struct {
-				Content []struct{ Type, Text, MimeType, Data string }
-				IsError bool
-			}
-			ans := Answer{}
-			params := map[string]any{"name": c.Name, "arguments": json.RawMessage(c.Args), "_meta": map[string]string{"callId": c.ID}}
-			if err := a.mcp.post("tools/call", params, &res); err != nil {
-				ans = Answer{Text: err.Error(), IsError: true}
-			}
-			for _, x := range res.Content {
-				if x.Type == "image" {
-					ans.Text += "[image " + x.MimeType + "]"
-				}
-				ans.Text += x.Text
-			}
-			ans.IsError = ans.IsError || res.IsError
-			raw, _ := json.Marshal(ans)
-			a.note(Request{Method: "answer " + c.ID, Params: raw})
-			a.notify("item/completed", item("completed", fmt.Sprintf(`,"result":{"content":[{"type":"text","text":%s}]}`, js(ans.Text))))
+			a.call(c)
 		}
+		wg.Wait()
 	}
-	if t.Fail != "" {
+	if t.Fail = strings.ReplaceAll(t.Fail, "$TOKEN", a.mcp.token); t.Fail != "" {
 		a.notify("error", fmt.Sprintf(`{"error":{"message":%s},"willRetry":false}`, js(t.Fail)))
 		a.notify("turn/completed", fmt.Sprintf(`{"turn":{"id":"turn","status":"failed","error":{"message":%s}}}`, js(t.Fail)))
 		return
@@ -282,7 +282,47 @@ func (a *appServer) play(t Turn) {
 	a.notify("turn/completed", `{"turn":{"id":"turn","status":"completed","error":null}}`)
 }
 
+func item(c AppCall, status, rest string) string {
+	return fmt.Sprintf(`{"item":{"type":"mcpToolCall","id":%q,"server":"fibe","tool":%q,"arguments":%s,"status":%q%s}}`, c.ID, c.Name, c.Args, status, rest)
+}
+
+// call зовёт инструмент и сообщает итог вызова.
+func (a *appServer) call(c AppCall) {
+	var res struct {
+		Content []struct{ Type, Text, MimeType, Data string }
+		IsError bool
+	}
+	time.Sleep(c.After)
+	ctx := context.Background()
+	if c.GiveUp > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.GiveUp)
+		defer cancel()
+	}
+	ans := Answer{}
+	params := map[string]any{"name": c.Name, "arguments": json.RawMessage(c.Args), "_meta": map[string]string{"callId": c.ID}}
+	if err := a.mcp.post(ctx, "tools/call", params, &res); err != nil {
+		ans = Answer{Text: err.Error(), IsError: true}
+	}
+	for _, x := range res.Content {
+		if x.Type == "image" {
+			ans.Text += "[image " + x.MimeType + "]"
+		}
+		ans.Text += x.Text
+	}
+	ans.IsError = ans.IsError || res.IsError
+	raw, _ := json.Marshal(ans)
+	a.note(Request{Method: "answer " + c.ID, Params: raw})
+	if ctx.Err() != nil {
+		a.notify("item/completed", item(c, "failed", `,"error":{"message":"timed out awaiting tools/call"}`))
+		return
+	}
+	a.notify("item/completed", item(c, "completed", fmt.Sprintf(`,"result":{"content":[{"type":"text","text":%s}]}`, js(ans.Text))))
+}
+
 func (a *appServer) note(r Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	r.Run = a.run
 	f, err := os.OpenFile(a.log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -293,6 +333,8 @@ func (a *appServer) note(r Request) {
 }
 
 func (a *appServer) send(line string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	_, _ = a.out.WriteString(line + "\n")
 	_ = a.out.Flush()
 }

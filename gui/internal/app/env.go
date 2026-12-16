@@ -205,6 +205,11 @@ func checkCodex(ctx context.Context, cfg *config.Config) (EnvItem, bool) {
 		return EnvItem{}, false
 	}
 	it := EnvItem{Name: "codex"}
+	// Чужой конфиг не решает, что запустится: доверие — до программы.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		it.Detail, it.Fix = err.Error(), "move the profile to the shared config"
+		return it, true
+	}
 	var details []string
 	it.OK = true
 	for _, prog := range programs {

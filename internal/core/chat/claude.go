@@ -54,7 +54,7 @@ type claudeRun struct {
 	started  bool             // claude сообщил о начале сессии
 	pending  *claudeMessage   // собираемый ответ модели
 	recorded map[string]int64 // tool_use в истории → его сообщение
-	answered map[string]bool  // вызовы с записанным результатом
+	answered map[string]bool  // вызовы, чей результат уже пишут (claim)
 	usage    native.StreamUsage
 	flushed  claudeFlushed // последний записанный ответ API
 	model    string        // имя модели у claude, для окна из итога
@@ -520,11 +520,7 @@ func (r *turnRun) claudeResults(raw json.RawMessage) {
 			continue
 		}
 		cl := r.cl
-		cl.mu.Lock()
-		done := cl.answered[x.ToolUseID]
-		cl.answered[x.ToolUseID] = true
-		cl.mu.Unlock()
-		if done {
+		if !cl.claim(x.ToolUseID) {
 			continue
 		}
 		text := strings.Join(textsOf(x.Content), "\n")

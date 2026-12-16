@@ -53,11 +53,11 @@ export function CheckEditor(editor: string): $CancellablePromise<void> {
 }
 
 /**
- * CodexModels — видимые модели программы codex ("" — найти её самим), без
- * обращения к модели (codex-subscription 5.1).
+ * CodexModels — видимые модели codex без обращения к модели (codex-subscription 5.1).
+ * name — профиль проекта repo, чью программу спросить; "" — найти codex самим.
  */
-export function CodexModels(program: string): $CancellablePromise<codex$0.Model[] | null> {
-    return $Call.ByID(3341839259, program);
+export function CodexModels(repo: string, name: string): $CancellablePromise<codex$0.Model[] | null> {
+    return $Call.ByID(3341839259, repo, name);
 }
 
 /**

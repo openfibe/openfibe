@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -253,16 +255,22 @@ var serverName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // settings — настройки сессии: свои и выключатели MCP-серверов пользователя. Конфиг
 // пользователя app-server читает всегда, поэтому без списка серверов хода нет.
+// Настройки проекта не читаются: сессия о них не знает (untrusted), а выключатель
+// незнакомого сервера codex считает ошибкой.
 func (c *client) settings(dir string, srv *mcpserve.Server) (map[string]json.RawMessage, error) {
 	var got struct {
 		Config struct {
 			Servers map[string]json.RawMessage `json:"mcp_servers"`
 		}
 	}
-	if err := c.call(setupTimeout, "config/read", map[string]any{"cwd": dir}, &got); err != nil {
+	if err := c.call(setupTimeout, "config/read", map[string]any{}, &got); err != nil {
 		return nil, fmt.Errorf("read codex settings: %w", err)
 	}
-	out := map[string]json.RawMessage{"notify": json.RawMessage("[]")}
+	projects, err := untrusted(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]json.RawMessage{"notify": json.RawMessage("[]"), "projects": projects}
 	all := isolation()
 	for name := range got.Config.Servers {
 		if name == mcpserve.Name || !serverName.MatchString(name) {
@@ -277,6 +285,32 @@ func (c *client) settings(dir string, srv *mcpserve.Server) (map[string]json.Raw
 		out[kv.key] = json.RawMessage(kv.value) // эти значения TOML — они же JSON
 	}
 	return out, nil
+}
+
+// untrusted объявляет проект dir недоверенным на эту сессию: иначе в проекте, которому
+// пользователь доверяет в самом codex, действовал бы .codex/config.toml репозитория.
+// Доверие codex ищет у каталога и у корня репозитория, поэтому названы все каталоги
+// выше, по обоим видам пути. Конфиг пользователя при этом не меняется.
+func untrusted(dir string) (json.RawMessage, error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve project path: %w", err)
+	}
+	level := map[string]string{"trust_level": "untrusted"}
+	projects := map[string]map[string]string{}
+	for _, d := range []string{dir, real} {
+		for ; ; d = filepath.Dir(d) {
+			projects[d] = level
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	raw, err := json.Marshal(projects)
+	if err != nil {
+		return nil, fmt.Errorf("encode codex settings: %w", err)
+	}
+	return raw, nil
 }
 
 // Model — модель из списка codex.
@@ -378,6 +412,10 @@ func dial(ctx context.Context, program, dir string, srv *mcpserve.Server) (*clie
 	pctx, kill := context.WithCancel(ctx)
 	c := &client{ctx: ctx, kill: kill, where: where, token: token, in: w, queue: make(chan []byte, 64), msgs: make(chan message), exited: make(chan struct{})}
 	out := &lines{each: func(line []byte) {
+		// Токен инструментов не должен попасть ни в ответ, ни в причину сбоя.
+		if token != "" {
+			line = bytes.ReplaceAll(line, []byte(token), []byte("***"))
+		}
 		var m message
 		if json.Unmarshal(line, &m) != nil {
 			return

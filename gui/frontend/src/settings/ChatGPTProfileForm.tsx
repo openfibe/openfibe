@@ -12,6 +12,7 @@ const OTHER = "\n"; // такого имени у модели не бывает
 
 export function ChatGPTProfileForm({
   title,
+  repo,
   profiles,
   name: editing,
   profile,
@@ -19,6 +20,7 @@ export function ChatGPTProfileForm({
   onCancel,
 }: {
   title: string;
+  repo: string;
   profiles: Profiles;
   name?: string;
   profile?: config.Profile;
@@ -39,7 +41,7 @@ export function ChatGPTProfileForm({
     setFailed("");
     setBusy(true);
     backend.settings
-      .CodexModels(profile?.program ?? "")
+      .CodexModels(repo, editing ?? "")
       .then((list) => setModels(list ?? []))
       .catch((err) => setFailed(errText(err)))
       .finally(() => setBusy(false));

@@ -166,6 +166,76 @@ func TestCodexQuestion(t *testing.T) {
 	}
 }
 
+// results — сколько результатов записано у каждого вызова хода.
+func (c *cxEnv) results(turn int) map[string]int {
+	out := map[string]int{}
+	for _, m := range c.open(c.id).Messages {
+		var blocks []struct {
+			Type      string
+			ToolUseID string `json:"tool_use_id"`
+		}
+		_ = json.Unmarshal(m.Content, &blocks)
+		for _, b := range blocks {
+			if m.Turn == turn && b.Type == "tool_result" {
+				out[b.ToolUseID]++
+			}
+		}
+	}
+	return out
+}
+
+// Вызовы из исполнителя кода идут одновременно; тот, которого codex не дождался в
+// очереди, не исполняется, и у каждого вызова в истории один результат.
+func TestCodexParallelCalls(t *testing.T) {
+	late := cxCall("exec-late", "write_file", `{"path":"late.txt","content":"x"}`)
+	late.After, late.GiveUp = 300*time.Millisecond, 300*time.Millisecond
+	calls := []codextest.AppCall{cxCall("exec-slow", "terminal", `{"command":"sleep 2"}`), late}
+	for i := range 4 {
+		calls = append(calls, cxCall(fmt.Sprintf("exec-%d", i), "read_file", `{"path":"a.txt"}`))
+	}
+	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{Calls: calls, Parallel: true}, codextest.Reply{Text: "Done."})}}, fakeScript{}, nil)
+	c.write("a.txt", "alpha")
+	c.must(c.svc.SetPermissions(context.Background(), c.id, chat.PermAllow))
+	if got := rvtTurn(c.chtEnv, c.id, 1, "go", 0); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	want := map[string]int{}
+	for _, x := range calls {
+		want[x.ID] = 1
+	}
+	if got := c.results(1); !reflect.DeepEqual(got, want) {
+		t.Errorf("результаты: %v", got)
+	}
+	if _, err := os.Stat(c.path("late.txt")); err == nil {
+		t.Error("брошенный вызов исполнен")
+	}
+	chtContains(t, "история", c.transcript(c.id), "timed out awaiting tools/call")
+}
+
+// codex перестал ждать ответа на карточку: она остаётся открытой, а ответ человека —
+// единственный результат вызова.
+func TestCodexCardLeft(t *testing.T) {
+	ask := cxCall("exec-q", "ask_user", clQuestion)
+	ask.GiveUp = 300 * time.Millisecond
+	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
+		cxTurn(codextest.Reply{Calls: []codextest.AppCall{ask}}, codextest.Reply{Text: "never", Hang: true}), cxText("Blue it is."),
+	}}, fakeScript{}, nil)
+	c.send(c.id, "pick")
+	p := c.card(c.id, 1)
+	time.Sleep(time.Second)
+	if got := c.results(1); len(got) != 0 {
+		t.Errorf("результат записан без ответа: %v", got)
+	}
+	c.must(c.svc.Answer(context.Background(), c.id, p.ID, []chat.Answer{{Text: "blue"}}))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	if got := c.results(1); got["exec-q"] != 1 {
+		t.Errorf("результаты: %v", got)
+	}
+	chtContains(t, "история", c.transcript(c.id), "blue", "Blue it is.")
+}
+
 // Сценарий «Остановка хода диалога»: часть ответа остаётся, сессия не продолжается.
 func TestCodexStop(t *testing.T) {
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{Text: "Partial answer", Hang: true}), cxText("ok")}}, fakeScript{}, nil)

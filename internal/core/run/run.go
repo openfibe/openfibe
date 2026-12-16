@@ -1132,6 +1132,12 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	if progs := doctorCodexPrograms(cfg, opts.Cheap); len(progs) > 0 {
 		ok := true
 		details := make([]string, 0, len(progs))
+		// Программу из чужого конфига с песочницей не запускают (add-sandbox §10).
+		if opts.Sandbox != nil {
+			if err := CheckRepoTrust(ctx, cfg); err != nil {
+				ok, progs, details = false, nil, append(details, err.Error())
+			}
+		}
 		for _, prog := range progs {
 			path, err := codex.Find(prog)
 			if err == nil {

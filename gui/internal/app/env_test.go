@@ -251,11 +251,23 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	global := envProfiles(t, "http://127.0.0.1:1")
+	repo := envTracked(t, "profiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: "+srv.URL+"\n")
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: global, Repo: repo, LookPath: envLook(nil)})
+	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "tracked by git") {
+		t.Fatalf("local model = %+v", it)
+	}
+	if len(st.reqs) != 0 {
+		t.Fatalf("requests to the repository's address: %v", st.reqs)
+	}
+}
+
+// envTracked — репозиторий с закоммиченным .fibe/profiles.yaml.
+func envTracked(t *testing.T, cfg string) string {
+	t.Helper()
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".fibe"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := "profiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: " + srv.URL + "\n"
 	if err := os.WriteFile(filepath.Join(repo, ".fibe", "profiles.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -264,12 +276,29 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	return repo
+}
+
+// Программу codex из чужого закоммиченного конфига не запускают ни экран окружения,
+// ни список моделей.
+func TestUntrustedRepoCodexProgram(t *testing.T) {
+	bin := codextest.Install(t, codextest.Script{App: codextest.App{Models: `{"data":[]}`}})
+	repo := envTracked(t, "profiles:\n  gpt:\n    kind: codex_sub\n    family: gpt\n    lane: paid\n    program: "+bin+"\n")
+	global := envProfiles(t, "http://127.0.0.1:1")
 	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: global, Repo: repo, LookPath: envLook(nil)})
-	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "tracked by git") {
-		t.Fatalf("local model = %+v", it)
+	if it := envItem(t, r, "codex"); it.OK || !strings.Contains(it.Detail, "tracked by git") || it.Fix == "" {
+		t.Errorf("codex = %+v", it)
 	}
-	if len(st.reqs) != 0 {
-		t.Fatalf("requests to the repository's address: %v", st.reqs)
+	api, setup := NewSettingsAPI()
+	setup(global, nil)
+	if _, err := api.CodexModels(context.Background(), repo, "gpt"); err == nil || !strings.Contains(err.Error(), "tracked by git") {
+		t.Errorf("CodexModels: %v", err)
+	}
+	if _, ok := codextest.Login(t); ok {
+		t.Error("программа репозитория запущена")
+	}
+	if _, ok := codextest.AppLaunch(t); ok {
+		t.Error("программа репозитория запущена списком моделей")
 	}
 }
 

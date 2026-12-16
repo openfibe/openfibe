@@ -1,11 +1,13 @@
 package run
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/sandbox"
 )
 
 // codex-subscription 3.3: doctor проверяет codex, когда его ведут платные роли
@@ -77,6 +79,32 @@ func TestDoctorCodexWithoutLogin(t *testing.T) {
 	}
 	if _, launched := codextest.Exec(t); launched {
 		t.Fatal("doctor не должен запускать модель")
+	}
+}
+
+// С песочницей программу codex из чужого конфига doctor не запускает (add-sandbox §10).
+func TestDoctorCodexUntrustedRepo(t *testing.T) {
+	bin := codextest.Install(t, codextest.Script{})
+	repo := t.TempDir()
+	rtGit(t, repo, "init", "-q")
+	cfg := rtConfig(t, repo, "default_paid: gpt\nprofiles:\n  gpt:\n    kind: codex_sub\n    family: gpt\n    lane: paid\n    program: "+bin+"\n", rtStaged)
+	doctor := func(env sandbox.Env) DoctorCheck {
+		rep := NewEngine(nil, uxProber()).DoctorWith(context.Background(), DoctorOptions{Config: cfg, Sandbox: env})
+		c, ok := dcCodexCheck(t, rep)
+		if !ok {
+			t.Fatalf("нет проверки cli:codex: %+v", rep.Checks)
+		}
+		return c
+	}
+	if c := doctor(&rsbxEnv{}); c.OK || !strings.Contains(c.Details, "tracked by git") {
+		t.Errorf("cli:codex = %+v", c)
+	}
+	if _, ok := codextest.Login(t); ok {
+		t.Error("программа репозитория запущена")
+	}
+	// Без песочницы тот же конфиг действует, как у fibe bench.
+	if c := doctor(nil); !c.OK {
+		t.Errorf("без песочницы: %+v", c)
 	}
 }
 

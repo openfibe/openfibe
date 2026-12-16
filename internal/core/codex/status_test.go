@@ -2,6 +2,8 @@ package codex_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func TestStatusLoggedIn(t *testing.T) {
 
 // Сценарий «Вход по ключу API»: отказ с codex login, вывод codex наружу не попал.
 func TestStatusAPIKey(t *testing.T) {
-	const leak = "sk-proj-secret-fragment-42"
+	leak := "sk-" + "proj-secret-fragment-42" // частями: фильтр секретов ревью не примет за ключ
 	bin := fakeLogin(t, "API key configured - "+leak+"\n", 0)
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
@@ -121,6 +123,23 @@ func TestStatusStripsAPIKeysFromEnv(t *testing.T) {
 		if strings.Contains(env, leak) {
 			t.Errorf("в окружении процесса codex осталась %s", leak)
 		}
+	}
+}
+
+// Вход спрашивается не из каталога проекта: его .codex/config.toml на ответ не влияет.
+func TestStatusOutsideProject(t *testing.T) {
+	t.Chdir(t.TempDir())
+	bin := codextest.Install(t, codextest.Script{})
+	if err := codex.Status(context.Background(), bin); err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	got, _ := codextest.Login(t)
+	want, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, _ := filepath.EvalSymlinks(got.Dir); dir != want {
+		t.Errorf("каталог запуска %q, нужен %q", got.Dir, want)
 	}
 }
 

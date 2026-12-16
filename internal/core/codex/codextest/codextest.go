@@ -5,6 +5,7 @@ package codextest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,6 +61,7 @@ type Answer struct {
 // Launch — с чем запустили codex exec.
 type Launch struct {
 	Args    []string
+	Dir     string // каталог запуска
 	Env     []string
 	Stdin   string
 	Schema  string // содержимое файла --output-schema
@@ -93,7 +95,7 @@ func Main() {
 	}
 	if len(os.Args) > 2 && os.Args[1] == "login" && os.Args[2] == "status" {
 		time.Sleep(s.LoginSleep)
-		save(filepath.Join(s.Dir, "login.json"), Launch{Args: os.Args[1:], Env: os.Environ()})
+		save(filepath.Join(s.Dir, "login.json"), Launch{Args: os.Args[1:], Dir: workDir(), Env: os.Environ()})
 		if s.Login == "" {
 			s.Login = SignedIn
 		}
@@ -107,7 +109,7 @@ func Main() {
 }
 
 func (s Script) exec() {
-	l := Launch{Args: os.Args[1:], Env: os.Environ()}
+	l := Launch{Args: os.Args[1:], Dir: workDir(), Env: os.Environ()}
 	in, _ := io.ReadAll(os.Stdin)
 	l.Stdin = string(in)
 	for i, a := range l.Args {
@@ -131,7 +133,7 @@ func (s Script) exec() {
 	var list struct {
 		Tools []struct{ Name string }
 	}
-	if err := m.post("tools/list", nil, &list); err != nil {
+	if err := m.post(context.Background(), "tools/list", nil, &list); err != nil {
 		fail(err)
 	}
 	for _, t := range list.Tools {
@@ -156,7 +158,7 @@ func (s Script) exec() {
 			}
 			params := map[string]any{"name": st.Call.Name, "arguments": json.RawMessage(st.Call.Args),
 				"_meta": map[string]string{"callId": fmt.Sprintf("exec-%d", i)}}
-			if err := m.post("tools/call", params, &res); err != nil {
+			if err := m.post(context.Background(), "tools/call", params, &res); err != nil {
 				fail(err)
 			}
 			a := Answer{IsError: res.IsError}
@@ -237,6 +239,14 @@ func save(path string, v any) {
 	}
 }
 
+func workDir() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		fail(err)
+	}
+	return dir
+}
+
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "fake codex:", err)
 	os.Exit(99)
@@ -244,12 +254,12 @@ func fail(err error) {
 
 type mcp struct{ url, token string }
 
-func (m mcp) post(method string, params, out any) error {
+func (m mcp) post(ctx context.Context, method string, params, out any) error {
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, m.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

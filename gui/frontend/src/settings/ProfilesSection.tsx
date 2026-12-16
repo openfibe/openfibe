@@ -120,7 +120,7 @@ export function ProfilesSection({
                 <LocalProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
               {form && "name" in form && form.name === name && p.kind === "codex_sub" && (
-                <ChatGPTProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
+                <ChatGPTProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} repo={repo} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
               )}
               {form && "name" in form && form.name === name && p.kind !== "local_stand" && p.kind !== "api" && p.kind !== "codex_sub" && (
                 <ClaudeProfileForm key={layer(`profiles.${name}`).base} title={`Edit ${name}`} profiles={profiles} name={name} profile={p} onSave={(edits) => submit(name, edits)} onCancel={() => setForm(null)} />
@@ -151,7 +151,7 @@ export function ProfilesSection({
         <ClaudeProfileForm title="New Claude model" profiles={profiles} onSave={(edits, name) => submit(name, [...edits, ...asDefault("default_paid", defaults.paid, name)])} onCancel={() => setForm(null)} />
       )}
       {form && "kind" in form && form.kind === "codex_sub" && (
-        <ChatGPTProfileForm title="New ChatGPT model" profiles={profiles} onSave={(edits, name) => submit(name, [...edits, ...asDefault("default_paid", defaults.paid, name)])} onCancel={() => setForm(null)} />
+        <ChatGPTProfileForm title="New ChatGPT model" repo={repo} profiles={profiles} onSave={(edits, name) => submit(name, [...edits, ...asDefault("default_paid", defaults.paid, name)])} onCancel={() => setForm(null)} />
       )}
     </section>
   );
