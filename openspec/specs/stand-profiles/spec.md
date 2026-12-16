@@ -52,7 +52,7 @@
 - **THEN** `RunTask` и `PlanTask` MUST вернуть ошибку, для которой `errors.Is(err, context.Canceled)` истинно, а `errors.Is(err, run.ErrStandUnavailable)` ложно
 
 ### Requirement: Диагностика стенда и гейта (`fibe doctor`)
-Команда `fibe doctor` SHALL проверять доступность локального стенда, выводить активный `model_id`, проверять наличие `git`, `claude` CLI и программы набора инструментов проекта, запускаемость команды гейта и выводить набор проекта с источником либо причину, почему набора нет. С флагом `--cheap` отсутствие `claude` SHALL NOT быть отказом, если профиль `default_local` использует встроенный исполнитель (`native`, явно или по умолчанию).
+Команда `fibe doctor` SHALL проверять доступность локального стенда, выводить активный `model_id`, проверять наличие `git`, программ назначенных ролей (`claude`, `codex`) и программы набора инструментов проекта, запускаемость команды гейта и выводить набор проекта с источником либо причину, почему набора нет. С флагом `--cheap` отсутствие `claude` SHALL NOT быть отказом, если профиль `default_local` использует встроенный исполнитель (`native`, явно или по умолчанию). Без `--cheap` оно SHALL NOT быть отказом, если при таком локальном профиле действующие платный профиль, планировщик, судья и ревьюеры `balanced` и `quality` заданы и ни один не запускает `claude`. `codex` SHALL проверяться без `--cheap`, если его запускает хоть один из них.
 
 #### Scenario: Успешная диагностика
 - **WHEN** пользователь запускает `fibe doctor` при поднятом стенде и установленных инструментах
@@ -79,7 +79,7 @@
 - **THEN** проверка `cli:claude` MUST быть успешной с текстом `not needed`
 
 #### Scenario: Без флага claude обязателен
-- **WHEN** `claude` нет в `PATH`, профиль `default_local` использует `executor: native`, и диагностика запущена без `--cheap`
+- **WHEN** `claude` нет в `PATH`, профиль `default_local` использует `executor: native`, платной роли не назначено либо её ведёт профиль Claude, и диагностика запущена без `--cheap`
 - **THEN** проверка `cli:claude` MUST быть неуспешной (`FAIL`), её текст MUST содержать `not found in PATH`, режимы `fibe run` и `fibe bench` и подсказку `fibe doctor --cheap`, а отчёт MUST быть неуспешным
 
 #### Scenario: Режим cheap с исполнителем cli
@@ -113,6 +113,22 @@
 #### Scenario: Программа явного набора
 - **WHEN** задан `toolchain: {name: custom, check: "make test", tests: ["t/**"]}`, и запущен `fibe doctor` в репозитории
 - **THEN** отчёт MUST проверять наличие первого слова `check` — `make` — и MUST NOT требовать `go`
+
+#### Scenario: Все платные роли на ChatGPT
+- **WHEN** `claude` нет в `PATH`, `default_local` использует `executor: native`, все платные роли и ревьюеры режимов — профили `codex_sub`, `codex` установлен и вход через ChatGPT выполнен, и запущен `fibe doctor`
+- **THEN** проверка `cli:claude` MUST быть успешной с текстом `not needed`, а проверка `cli:codex` MUST быть успешной
+
+#### Scenario: Назначен codex без входа
+- **WHEN** судья режима `balanced` — профиль `codex_sub`, `codex` установлен, а вход не выполнен
+- **THEN** проверка `cli:codex` MUST быть неуспешной с текстом, содержащим `codex login`, без обращения к модели
+
+#### Scenario: codex не назначен
+- **WHEN** ни действующий платный профиль, ни планировщик, судья и ревьюеры `balanced` и `quality` не имеют вида `codex_sub`, даже если такой профиль описан или ведёт диалог
+- **THEN** отчёт MUST NOT содержать проверку `cli:codex`
+
+#### Scenario: codex и режим cheap
+- **WHEN** `modes.cheap.planner` — профиль `codex_sub`, и запущен `fibe doctor --cheap`
+- **THEN** отчёт MUST NOT содержать проверку `cli:codex`: `fibe run --cheap` планировщика не вызывает
 
 ### Requirement: Срок гейта `fibe doctor` совпадает со сроком гейта прогона
 `fibe doctor` SHALL запускать гейт с тем же сроком, с каким его запустил бы `fibe run` в том же репозитории: значение флага `--gate-timeout <мин>` команды `fibe doctor`, если оно задано и больше нуля; иначе ключ `gate_timeout_min` конфигурации; иначе 5 минут.
@@ -153,7 +169,7 @@
 - **THEN** загрузка конфигурации MUST завершиться ошибкой, называющей ключ `gate_timeout_min` и файл слоя
 
 ### Requirement: Поле профиля `executor`
-Профиль SHALL принимать поле `executor` со значениями `native` и `cli`. Пустое поле SHALL значить `native` у профиля `kind: local_stand` без поля `program` и `cli` у остальных, кроме `api`. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
+Профиль SHALL принимать поле `executor` со значениями `native` и `cli`. Пустое поле SHALL значить `native` у профиля `kind: local_stand` без поля `program` и `cli` у остальных, кроме `api` и `codex_sub`. Любое значение у `codex_sub` SHALL давать ошибку загрузки: исполнитель у него один. Иное значение и `native` при `kind`, отличном от `local_stand`, SHALL давать ошибку загрузки конфига с именем профиля.
 
 #### Scenario: Нативный локальный профиль
 - **WHEN** профиль `basalt` с `kind: local_stand` задаёт `executor: native`
@@ -183,8 +199,12 @@
 - **WHEN** профиль `claude-sonnet` с `kind: claude_sub` задаёт `executor: native`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `claude-sonnet`
 
+#### Scenario: Исполнитель у профиля ChatGPT
+- **WHEN** профиль `gpt` с `kind: codex_sub` задаёт `executor: cli` или `executor: native`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `gpt` и `executor`
+
 ### Requirement: Полоса профиля соответствует виду
-Профиль, который запускает `claude` пользователя, — любой `kind`, кроме `local_stand`, `api` и кроме `cli_template` с заданной `program`, имя файла которой не `claude` (без учёта регистра), — SHALL быть в платной полосе: `lane: free` у него SHALL давать ошибку загрузки конфига с именем профиля. Незаданная полоса SHALL считаться `free` у `local_stand` и `paid` у остальных. Значение `lane`, отличное от `free` и `paid`, SHALL давать ошибку загрузки с именем профиля.
+Профиль, который тратит подписку пользователя, — любой `kind`, кроме `local_stand`, `api` и кроме `cli_template` с заданной `program`, имя файла которой не `claude` (без учёта регистра), — SHALL быть в платной полосе: `lane: free` у него SHALL давать ошибку загрузки конфига с именем профиля. Незаданная полоса SHALL считаться `free` у `local_stand` и `paid` у остальных. Значение `lane`, отличное от `free` и `paid`, SHALL давать ошибку загрузки с именем профиля.
 
 #### Scenario: Подписочный профиль объявлен бесплатным
 - **WHEN** профиль `sonnet` с `kind: claude_sub` задаёт `lane: free`
@@ -217,6 +237,10 @@
 #### Scenario: Свой сервер по API
 - **WHEN** профиль `ollama` с `kind: api`, `format: openai`, `base_url: http://127.0.0.1:11434/v1` и `model: qwen3` задаёт `lane: free`
 - **THEN** загрузка MUST пройти, а полоса профиля MUST остаться `free`
+
+#### Scenario: Профиль ChatGPT объявлен бесплатным
+- **WHEN** профиль `gpt` с `kind: codex_sub` задаёт `lane: free`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `gpt` и `lane must be paid`
 
 ### Requirement: Локальный профиль по умолчанию бесплатный
 Загрузка конфига SHALL завершаться ошибкой, если после слияния слоёв `default_local` называет профиль платной полосы: прогон отправил бы ему весь рой, минуя бюджет платных вызовов.
@@ -313,7 +337,7 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `cheap` и `shared config`
 
 ### Requirement: Поле профиля `images`
-Профиль SHALL принимать необязательное поле `images: true|false`: принимает ли его модель картинки на вход. Значение, отличное от `true` и `false`, SHALL давать ошибку загрузки с именем профиля. Без поля профиль Claude (`kind: claude_sub` или `cli_template` с программой `claude`) и профиль `api` SHALL считаться принимающими картинки, а `local_stand` — по требованию «Признак картинок стенда».
+Профиль SHALL принимать необязательное поле `images: true|false`: принимает ли его модель картинки на вход. Значение, отличное от `true` и `false`, SHALL давать ошибку загрузки с именем профиля. Без поля профиль Claude (`kind: claude_sub` или `cli_template` с программой `claude`) и профили `codex_sub` и `api` SHALL считаться принимающими картинки, а `local_stand` — по требованию «Признак картинок стенда».
 
 #### Scenario: Явный запрет
 - **WHEN** профиль `glm` с `kind: api`, `base_url: https://api.z.ai/api/anthropic` и `model: glm-5` задаёт `images: false`
@@ -322,6 +346,10 @@
 #### Scenario: Неверное значение
 - **WHEN** профиль `basalt` задаёт `images: maybe`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `basalt` и `images`
+
+#### Scenario: Профиль ChatGPT
+- **WHEN** профиль `gpt` с `kind: codex_sub` не задаёт `images`
+- **THEN** модель `gpt` MUST считаться принимающей картинки
 
 ### Requirement: Признак картинок стенда
 Профиль `local_stand` без поля `images` SHALL считаться принимающим картинки по полю `architecture.input_modalities` активной модели (элемент `data[0]` ответа `/v1/models`): есть `image` — принимает, список без `image` — не принимает. Если поля нет или запрос не удался, профиль SHALL считаться принимающим: недоступность стенда сообщит сам ход.
@@ -366,7 +394,7 @@
 - **THEN** загрузка MUST вернуть ошибку, содержащую `sonnet` и `web_search`
 
 ### Requirement: Поиск только там, где он есть
-`web_search: true` у `local_stand`, у профиля формата `openai` и у `cli_template` с программой не `claude` SHALL давать ошибку загрузки с именем профиля и `web_search`: у таких моделей нет поиска сервиса.
+`web_search: true` у `local_stand`, у профиля формата `openai`, у `codex_sub` и у `cli_template` с программой не `claude` SHALL давать ошибку загрузки с именем профиля и `web_search`: таким моделям OpenFibe поиск сервиса не выдаёт.
 
 #### Scenario: Поиск у стенда
 - **WHEN** профиль `basalt` с `kind: local_stand` задаёт `web_search: true`
@@ -375,3 +403,7 @@
 #### Scenario: Поиск у формата OpenAI
 - **WHEN** профиль `ollama` с `kind: api` и `format: openai` задаёт `web_search: true`
 - **THEN** загрузка MUST вернуть ошибку, содержащую `ollama` и `web_search`
+
+#### Scenario: Поиск у профиля ChatGPT
+- **WHEN** профиль `gpt` с `kind: codex_sub` задаёт `web_search: true`
+- **THEN** загрузка MUST вернуть ошибку, содержащую `gpt` и `web_search`
