@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -385,10 +386,28 @@ func TestChatSwarmJudgeAndFailure(t *testing.T) {
 	if got.Status != string(run.StatusJudgeUnavailable) || got.Error != "judge: 429" {
 		t.Fatalf("судья недоступен: %+v", got)
 	}
+	if got.Usage == nil {
+		t.Fatal("прогон новой версии без счёта")
+	}
+	// Прогон, который вела версия приложения без счёта: столбец usage пуст.
+	db, err := sql.Open("sqlite", e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE runs SET usage = '' WHERE id = ?", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	e.must(e.svc.ReselectSwarm(ctx, id, r.ID))
 	e.wait(id, 1, "повтор выбора", func(ev chat.Event) bool {
 		return ev.Kind == chat.EventRun && ev.Run.ID == r.ID && ev.Run.State == history.RunFinished && ev.Run.Status == string(run.StatusReadyForReview)
 	})
+	// Повтор судьи у прогона, который вела версия без счёта, счёта не заводит.
+	if again := swmRuns(e, id)[0]; again.Usage != nil {
+		t.Errorf("повтор судьи завёл счёт: %+v", again.Usage)
+	}
 	g.mu.Lock()
 	sels := g.selects
 	g.mu.Unlock()
@@ -608,6 +627,111 @@ func TestChatSwarmSandboxSetting(t *testing.T) {
 	if !strings.Contains(got.Error, "app.yaml") || len(g.calls()) != 2 {
 		t.Errorf("битые настройки: %+v", got)
 	}
+}
+
+// swmUsage — событие счёта прогона.
+func swmUsage(u run.Usage) run.Event { return run.Event{Kind: run.EventRunUsage, Usage: u} }
+
+// swmWaitProgress ждёт события run_usage идущего прогона.
+func swmWaitProgress(e *chtEnv, id string, runID int64) run.Event {
+	e.t.Helper()
+	return *e.wait(id, 1, "событие счёта прогона", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventRunProgress && ev.RunID == runID && ev.RunEvent != nil && ev.RunEvent.Kind == run.EventRunUsage
+	}).RunEvent
+}
+
+// Сценарий «Счёт переживает перезапуск»: прогон закончился со счётом, приложение
+// запущено заново — у прогона тот же счёт вызовов и токенов.
+func TestChatSwarmRunUsageSurvivesRestart(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
+	swmGit(e)
+	want := run.Usage{Paid: run.Spend{Calls: 5, InputTokens: 1000, OutputTokens: 100}, Free: run.Spend{Calls: 4, InputTokens: 300, OutputTokens: 30}}
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		spec.OnEvent(swmUsage(want))
+		return swmReady(context.Background(), spec)
+	})
+	id := e.create()
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunFinished)
+	e.restart()
+	got := swmRuns(e, id)[0]
+	if got.Usage == nil || *got.Usage != swmUsageOf(want) {
+		t.Fatalf("после перезапуска: %+v", got.Usage)
+	}
+}
+
+// Сценарий «Отказ до отчёта»: планировщик потратил два платных вызова и не дал
+// годного плана — у прогона сохранены вызовы и токены планировщика.
+func TestChatSwarmRunUsageBeforeReport(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
+	swmGit(e)
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 1})
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 2})
+		spec.OnEvent(swmUsage(run.Usage{Paid: run.Spend{Calls: 2, InputTokens: 500, OutputTokens: 20}}))
+		return nil, errors.New("planner did not produce a valid plan: plan did not pass the validator after 2 paid calls")
+	})
+	id := e.create()
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, r.ID))
+	failed := swmWaitRun(e, id, r.ID, history.RunFailed)
+	if failed.PaidCalls != 2 {
+		t.Fatalf("отказ: %+v", failed)
+	}
+	want := history.RunUsage{Paid: history.Spend{Calls: 2, InputTokens: 500, OutputTokens: 20}}
+	if failed.Usage == nil || *failed.Usage != want {
+		t.Errorf("счёт отказа: %+v", failed.Usage)
+	}
+}
+
+// Сценарий «Приложение оборвалось»: прогон сообщал два платных вызова, приложение
+// завершилось посреди прогона — прогон прерван, счёт сохранён до обрыва.
+func TestChatSwarmRunUsageOnCrash(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
+	swmGit(e)
+	g.set(func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 1})
+		spec.OnEvent(run.Event{Kind: run.EventPaidCall, PaidCalls: 2})
+		spec.OnEvent(swmUsage(run.Usage{Paid: run.Spend{Calls: 2, InputTokens: 500, OutputTokens: 20}}))
+		return swmHold(ctx, spec)
+	})
+	id := e.create()
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, r.ID))
+	swmWaitProgress(e, id, r.ID)
+	e.restart()
+	got := swmRuns(e, id)[0]
+	if got.State != history.RunInterrupted {
+		t.Fatalf("после обрыва: %+v", got)
+	}
+	want := history.RunUsage{Paid: history.Spend{Calls: 2, InputTokens: 500, OutputTokens: 20}}
+	if got.Usage == nil || *got.Usage != want {
+		t.Errorf("счёт обрыва: %+v", got.Usage)
+	}
+}
+
+// Сценарий «Остановка до первого вызова»: пользователь остановил прогон до
+// первого вызова модели — у прогона нулевой счёт.
+func TestChatSwarmRunUsageZeroOnEarlyStop(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
+	swmGit(e)
+	g.set(swmHold)
+	id := e.create()
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunRunning)
+	e.must(e.svc.StopSwarm(context.Background(), id, r.ID))
+	got := swmWaitRun(e, id, r.ID, history.RunInterrupted)
+	if got.Usage == nil || *got.Usage != (history.RunUsage{}) {
+		t.Fatalf("остановленный до вызова: %+v", got.Usage)
+	}
+}
+
+// swmUsageOf — тот же счёт в типе хранилища.
+func swmUsageOf(u run.Usage) history.RunUsage {
+	return history.RunUsage{Paid: history.Spend{Calls: u.Paid.Calls, InputTokens: u.Paid.InputTokens, OutputTokens: u.Paid.OutputTokens},
+		Free: history.Spend{Calls: u.Free.Calls, InputTokens: u.Free.InputTokens, OutputTokens: u.Free.OutputTokens}}
 }
 
 // swmSandbox — поддельная песочница.
