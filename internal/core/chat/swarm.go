@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
@@ -66,23 +67,24 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 	if s.opts.Swarm == nil {
 		return "the swarm is not set up in this app", false
 	}
+	need, needWhy := swarmNeed(ctx, repo)
+	if need == NeedGit {
+		return needWhy, false
+	}
+	// До создания репозитория: в нём неотслеживаемый .fibe/profiles.yaml считается своим.
+	cfg, err := s.swarmConfig(ctx, repo)
+	if err != nil {
+		return "the swarm is not available: " + err.Error(), false
+	}
+	if needWhy != "" {
+		return needWhy, false
+	}
 	// Рой доступен по набору инструментов проекта (swarm-any-language): причина
 	// отказа — из определения набора, она называет ключ toolchain.
-	var cfg *config.Config
-	if s.opts.Config != nil {
-		c, err := s.opts.Config(repo)
-		if err != nil {
-			return "the swarm is not available: read the config: " + err.Error(), false
-		}
-		cfg = c
-	}
-	if _, why := swarmNeed(ctx, repo); why != "" {
-		return why, false
-	}
 	// Несколько подпроектов — рой доступен: подпроект выбирает планировщик
 	// (swarm-subprojects).
 	var pe *toolchain.ProjectsError
-	_, err := toolchain.Resolve(ctx, repo, cfg)
+	_, err = toolchain.Resolve(ctx, repo, cfg)
 	if err == nil || errors.As(err, &pe) {
 		return "", false
 	}
@@ -99,6 +101,18 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 		return "the swarm is not available: .fibe/profiles.yaml is tracked by git and the app does not edit it; set the toolchain key in it by hand", false
 	}
 	return why, true
+}
+
+// swarmConfig — настройки проекта для роя; чужие программы и адреса в них — ошибка.
+func (s *Service) swarmConfig(ctx context.Context, repo string) (*config.Config, error) {
+	if s.opts.Config == nil {
+		return nil, nil
+	}
+	cfg, err := s.opts.Config(repo)
+	if err != nil {
+		return nil, fmt.Errorf("read the config: %w", err)
+	}
+	return cfg, run.CheckRepoTrust(ctx, cfg)
 }
 
 // projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).

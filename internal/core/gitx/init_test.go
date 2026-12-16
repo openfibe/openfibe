@@ -207,6 +207,27 @@ func TestFirstCommitEmptyRepository(t *testing.T) {
 	}
 }
 
+// desktop-app «Индекс изменился после показа»: непоказанное не коммитится молча.
+func TestFirstCommitStagedAfterShow(t *testing.T) {
+	iniConfig(t, iniUser)
+	dir := t.TempDir()
+	iniGit(t, dir, "init", "-q")
+	iniWrite(t, dir, "a.txt", "x")
+	fc := iniPlan(t, dir)
+	iniWrite(t, dir, ".env", "x")
+	iniGit(t, dir, "add", ".env")
+	err := CreateFirstCommit(context.Background(), dir, fc.Files, iniSecret)
+	if err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("err = %v", err)
+	}
+	if st := staOf(t, dir); st != StateEmpty {
+		t.Fatalf("state = %s", st)
+	}
+	if err := CreateFirstCommit(context.Background(), dir, iniPlan(t, dir).Files, iniSecret); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // desktop-app «Коммитить нечего».
 func TestFirstCommitNothing(t *testing.T) {
 	iniConfig(t, iniUser)

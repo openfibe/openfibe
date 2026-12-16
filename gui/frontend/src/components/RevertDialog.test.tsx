@@ -94,7 +94,7 @@ test("only files sends the shown list", async () => {
 test("a moved HEAD and commands after the message are warned about", async () => {
   dialog({ PreviewRevert: vi.fn().mockResolvedValue(preview({ HeadMoved: true })) }, view({ Messages: [tstMessage(3, "user", "third"), terminal(4)] }));
   expect(await screen.findByText("Commits made after this message stay, and HEAD does not move.")).toBeTruthy();
-  expect(screen.getByText(/Ignored files and new files over 10 MiB/)).toBeTruthy();
+  expect(screen.getByText(/Ignored files, new files over 10 MiB, separate git repositories.*without git.*secrets and dependency folders/)).toBeTruthy();
 });
 
 test("without commands after the message there is no warning about ignored files", async () => {

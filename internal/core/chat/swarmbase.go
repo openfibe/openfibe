@@ -77,6 +77,9 @@ func (s *Service) CreateSwarmBase(ctx context.Context, repo string, files []stri
 		return SwarmReady{}, err
 	}
 	defer unlock()
+	if _, err := s.swarmConfig(ctx, key); err != nil {
+		return SwarmReady{}, fmt.Errorf("create the repository for the swarm: %w", err)
+	}
 	if err := gitx.CreateFirstCommit(ctx, key, files, tools.IsSecret); err != nil {
 		return SwarmReady{}, err
 	}

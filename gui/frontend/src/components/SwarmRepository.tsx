@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { chat, gitx } from "../api/models";
 
-// MAX_ROWS — сколько путей показывается; остальные посчитаны.
+// MAX_ROWS — сколько путей показывается сразу; остальные — по кнопке.
 const MAX_ROWS = 200;
 
 const WHY: Record<string, string> = {
@@ -50,6 +50,8 @@ export function SwarmRepository({
       onCreated(await backend.chat.CreateSwarmBase(repo, files));
     } catch (e) {
       setError(reason(e));
+      // Отказ бывает и из-за списка, изменившегося после показа: согласие — на новый.
+      setPlan(await backend.chat.SwarmBase(repo).catch(() => null));
       setBusy(false);
     }
   };
@@ -97,15 +99,22 @@ export function SwarmRepository({
 }
 
 function Paths({ label, rows }: { label: string; rows: [string, string][] }) {
+  const [all, setAll] = useState(false);
   return (
     <ul aria-label={label}>
-      {rows.slice(0, MAX_ROWS).map(([path, why]) => (
+      {(all ? rows : rows.slice(0, MAX_ROWS)).map(([path, why]) => (
         <li key={path}>
           {path}
           {why && <span className="state"> — {why}</span>}
         </li>
       ))}
-      {rows.length > MAX_ROWS && <li>and {rows.length - MAX_ROWS} more</li>}
+      {!all && rows.length > MAX_ROWS && (
+        <li>
+          <button type="button" onClick={() => setAll(true)}>
+            Show all {rows.length}
+          </button>
+        </li>
+      )}
     </ul>
   );
 }

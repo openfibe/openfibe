@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -55,6 +56,9 @@ type Repo struct {
 	mu      sync.Mutex
 	project string
 	gitDir  string
+	// data — каталоги самого приложения внутри проекта (открыта домашняя папка): хранилище
+	// снимков росло бы от каждого снимка самого себя.
+	data []string
 }
 
 // Open открывает теневой репозиторий проекта, при первом вызове создаёт его.
@@ -72,6 +76,9 @@ func Open(ctx context.Context, root, project string) (*Repo, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, fmt.Errorf("create snapshot directory: %w", err)
 	}
+	if err := r.findData(root); err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(filepath.Join(r.gitDir, "HEAD")); err == nil {
 		return r, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -81,6 +88,31 @@ func Open(ctx context.Context, root, project string) (*Repo, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// findData находит внутри проекта хранилище снимков root и каталог данных приложения.
+func (r *Repo) findData(root string) error {
+	dirs := []string{root}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".local", "share", "fibe"))
+	}
+	for _, d := range dirs {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return fmt.Errorf("absolute path %q: %w", d, err)
+		}
+		resolved, err := filepath.EvalSymlinks(abs)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("application data path %q: %w", abs, err)
+		}
+		if rel, err := filepath.Rel(r.project, resolved); err == nil && rel != "." && filepath.IsLocal(rel) {
+			r.data = append(r.data, filepath.ToSlash(rel)+"/")
+		}
+	}
+	return nil
 }
 
 // create собирает теневой репозиторий во временном каталоге и переносит его на место:
@@ -151,17 +183,32 @@ func (r *Repo) shadow(ctx context.Context, stdin []byte, args ...string) (proc.R
 
 // Snapshot — снятое дерево. Skipped — новые файлы больше MaxNewFile, не вошедшие в него;
 // Nested — вложенные репозитории (с «/» на конце), их содержимое в снимок не входит.
-// Оба списка — в порядке путей, как их отдаёт git.
+// Оба списка — в порядке путей, как их отдаёт git. Missed — записанные инструментом
+// правки пути, которые git не взял: они внутри вложенного репозитория.
 type Snapshot struct {
 	Tree    string
 	Skipped []string
 	Nested  []string
+	Missed  []string
+	// omitted — всё, что было на диске и не вошло; каталог целиком — с «/» на конце.
+	omitted map[string]bool
 }
 
 // Take снимает рабочую копию; force — пути, записанные инструментом правки: они входят
 // в снимок, даже игнорируемые или большие. Непустой keep (refs/fibe/…) — ссылка
 // keep/<дерево>: снимок переживает уборку теневого репозитория.
 func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot, error) {
+	return r.take(ctx, keep, force, nil)
+}
+
+// TakeAfter — снимок после действия, перед которым снят before. Что не вошло в before, не
+// входит и сюда, хотя действие могло изменить границы (git init, правка .gitignore):
+// иначе откат счёл бы такой файл созданным и удалил его.
+func (r *Repo) TakeAfter(ctx context.Context, keep string, force []string, before Snapshot) (Snapshot, error) {
+	return r.take(ctx, keep, force, &before)
+}
+
+func (r *Repo) take(ctx context.Context, keep string, force []string, before *Snapshot) (Snapshot, error) {
 	forced, err := cleanPaths(force)
 	if err != nil {
 		return Snapshot{}, err
@@ -180,18 +227,31 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 	}
 	var snap Snapshot
-	var big, secret []string
+	var big []string
+	left := map[string]bool{} // что не войдёт, кроме Nested и Skipped
+	skip := map[string]bool{}
+	for _, d := range r.data {
+		skip[d] = true
+	}
+	if before != nil {
+		maps.Copy(skip, before.omitted)
+	}
 	for _, p := range splitZ(res.Stdout) {
+		if slices.Contains(forced, p) {
+			continue
+		}
+		// Исключается только то, что git взял бы: на игнорируемый путь в списке он отвечает ошибкой.
+		if o := covers(skip, p); o != "" {
+			left[o] = true
+			continue
+		}
 		if strings.HasSuffix(p, "/") {
 			snap.Nested = append(snap.Nested, p)
 			continue
 		}
-		if slices.Contains(forced, p) {
-			continue
-		}
 		// Вне репозитория правил игнорирования нет: секрет копировался бы в хранилище.
 		if outside && tools.IsSecret(p) {
-			secret = append(secret, p)
+			left[p] = true
 			continue
 		}
 		if info, err := os.Lstat(filepath.Join(r.project, filepath.FromSlash(p))); err == nil && info.Mode().IsRegular() && info.Size() > MaxNewFile {
@@ -202,7 +262,7 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		return Snapshot{}, err
 	}
 	var spec bytes.Buffer
-	for _, p := range slices.Concat(snap.Nested, snap.Skipped, secret) {
+	for _, p := range slices.Concat(snap.Nested, snap.Skipped, slices.Sorted(maps.Keys(left))) {
 		spec.WriteString(":(exclude,literal)" + p + "\x00")
 	}
 	args := []string{"add", "-A"}
@@ -223,6 +283,21 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		if _, err := r.shadow(ctx, nil, append([]string{"add", "-f", "--"}, add...)...); err != nil {
 			return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 		}
+		res, err := r.shadow(ctx, nil, append([]string{"ls-files", "-z", "--"}, add...)...)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
+		}
+		taken := splitZ(res.Stdout)
+		snap.Missed = slices.DeleteFunc(add, func(p string) bool { return slices.Contains(taken, p) })
+	}
+	if before == nil {
+		if snap.omitted, err = r.ignored(ctx); err != nil {
+			return Snapshot{}, err
+		}
+		for _, p := range slices.Concat(snap.Nested, snap.Skipped) {
+			snap.omitted[p] = true
+		}
+		maps.Copy(snap.omitted, left)
 	}
 	res, err = r.shadow(ctx, nil, "write-tree")
 	if err != nil {
@@ -235,6 +310,35 @@ func (r *Repo) Take(ctx context.Context, keep string, force []string) (Snapshot,
 		}
 	}
 	return snap, nil
+}
+
+// ignored — игнорируемые пути копии, которых нет в снимке. Каталог назван целиком, только
+// если под правило попал он сам: новый файл рядом с игнорируемыми в снимок войдёт.
+func (r *Repo) ignored(ctx context.Context) (map[string]bool, error) {
+	res, err := r.shadow(ctx, nil, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching")
+	if err != nil {
+		return nil, fmt.Errorf("take snapshot: %w", err)
+	}
+	out := map[string]bool{}
+	for _, l := range splitZ(res.Stdout) {
+		if p, ok := strings.CutPrefix(l, "!! "); ok {
+			out[p] = true
+		}
+	}
+	return out, nil
+}
+
+// covers — запись set, в которую входит путь p: он сам или каталог над ним; "" — нет.
+func covers(set map[string]bool, p string) string {
+	if set[p] {
+		return p
+	}
+	for i, c := range p {
+		if c == '/' && set[p[:i+1]] {
+			return p[:i+1]
+		}
+	}
+	return ""
 }
 
 // cleanPaths проверяет пути инструмента: относительные, внутри корня, не в .git и .fibe.
@@ -273,6 +377,11 @@ func checkPath(p string) (string, error) {
 func (r *Repo) writeExcludes(ctx context.Context) (outside bool, err error) {
 	var buf bytes.Buffer
 	buf.WriteString("/.fibe\n")
+	for _, d := range r.data {
+		if pat, ok := literalPattern(d); ok {
+			buf.WriteString(pat + "\n")
+		}
+	}
 	ignored, sub, outside, err := r.ignoredInSubdir(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read ignore rules: %w", err)

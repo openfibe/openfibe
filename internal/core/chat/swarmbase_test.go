@@ -10,6 +10,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 )
 
@@ -65,6 +66,28 @@ func TestSwarmReadyOtherReason(t *testing.T) {
 	git("commit", "-qm", "x")
 	if r := e.svc.SwarmReady(context.Background(), e.root); r.Needs != "" || !strings.Contains(r.Unavailable, "no toolchain") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// desktop-app «Чужой профиль в папке»: кнопка роя не делает чужой .fibe/profiles.yaml своим.
+func TestSwarmBaseForeignProfile(t *testing.T) {
+	ctx := context.Background()
+	e, _ := swmNew(t, chtNewStand(t, chtOK), false)
+	e.write("go.mod", "module x\n")
+	e.load = func(repo string) (*config.Config, error) {
+		cfg, err := e.config(repo)
+		cfg.RepoDir, cfg.RepoExec = repo, []string{"profiles.local.base_url"}
+		return cfg, err
+	}
+	e.restart()
+	if r := e.svc.SwarmReady(ctx, e.root); r.Needs != "" || !strings.Contains(r.Unavailable, "profiles.local.base_url") {
+		t.Fatalf("рой: %+v", r)
+	}
+	if _, err := e.svc.CreateSwarmBase(ctx, e.root, []string{"go.mod"}); err == nil || !strings.Contains(err.Error(), "profiles.local.base_url") {
+		t.Fatalf("создание: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(e.root, ".git")); err == nil {
+		t.Fatal("репозиторий создан")
 	}
 }
 

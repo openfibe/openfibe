@@ -120,21 +120,28 @@ func leftOut(dir, p string, secret func(string) bool) (path, reason string) {
 
 // CreateFirstCommit создаёт в dir репозиторий, если его нет, и первый коммит из файлов
 // files — показанных пользователю. Список сверяется заново: появившееся после показа не
-// входит, пропавшее и ставшее исключением пропускается.
+// входит, пропавшее и ставшее исключением пропускается. Добавленное после показа в индекс
+// самим пользователем — ошибка: список надо показать заново.
 func CreateFirstCommit(ctx context.Context, dir string, files []string, secret func(string) bool) error {
 	fc, err := PlanFirstCommit(ctx, dir, secret)
 	if err != nil {
 		return err
+	}
+	shown := make(map[string]bool, len(files))
+	for _, p := range files {
+		shown[p] = true
+	}
+	// Коммит берёт индекс целиком: непоказанное в нём молча не коммитится.
+	for _, p := range fc.Files {
+		if !shown[p] && !slices.Contains(fc.fresh, p) {
+			return fmt.Errorf("the list of files changed after it was shown: %s is staged now; check the list again", p)
+		}
 	}
 	env := ownEnv()
 	if fc.State == StateOutside {
 		if _, err := firstGit(ctx, dir, env, nil, "init", "-q"); err != nil {
 			return err
 		}
-	}
-	shown := make(map[string]bool, len(files))
-	for _, p := range files {
-		shown[p] = true
 	}
 	var spec bytes.Buffer
 	for _, p := range fc.fresh {

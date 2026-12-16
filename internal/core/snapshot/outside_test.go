@@ -1,8 +1,11 @@
 package snapshot_test
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
+
+	"github.com/openfibe/openfibe/internal/core/snapshot"
 )
 
 // session-rollback «Проект вне git»: секретов и зависимостей в снимке нет, пока их не
@@ -39,5 +42,37 @@ func TestTakeInsideGitKeepsRules(t *testing.T) {
 	r := snpOpen(t, dir)
 	if got := snpEntries(t, r, snpTake(t, r, "").Tree, ".env", "node_modules/i.js"); got[".env"].Blob == "" || got["node_modules/i.js"].Blob == "" {
 		t.Fatalf("entries = %v", got)
+	}
+}
+
+// session-rollback «Данные приложения внутри проекта»: открыта домашняя папка.
+func TestTakeSkipsAppData(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FIBE_SNAPSHOTS", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root, err := snapshot.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snpWrite(t, home, "a.txt", "x", 0o644)
+	snpWrite(t, home, ".gitignore", "!.local\n!sessions.db\n", 0o644)
+	snpWrite(t, home, ".local/share/fibe/sessions.db", "x", 0o600)
+	snpWrite(t, home, ".local/share/other/b.txt", "x", 0o644)
+	for name, dir := range map[string]string{"default": root, "custom": filepath.Join(home, "snaps")} {
+		t.Run(name, func(t *testing.T) {
+			r, err := snapshot.Open(context.Background(), dir, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := snpTake(t, r, "")
+			got := snpEntries(t, r, first.Tree, "a.txt", ".local/share/other/b.txt", ".local/share/fibe/sessions.db")
+			if got["a.txt"].Mode == "" || got[".local/share/other/b.txt"].Mode == "" || got[".local/share/fibe/sessions.db"].Mode != "" {
+				t.Fatalf("снимок: %+v", got)
+			}
+			if again := snpTake(t, r, ""); again.Tree != first.Tree {
+				t.Fatal("снимок включает собственное хранилище")
+			}
+		})
 	}
 }

@@ -84,6 +84,29 @@ test("a failed creation shows the reason and keeps the task", async () => {
   expect(box().value).toBe("fix it");
 });
 
+test("a long list is shown in full on request", async () => {
+  const Files = Array.from({ length: 250 }, (_, i) => `f${i}.py`);
+  show({ SwarmBase: vi.fn().mockResolvedValue({ ...PLAN, Files }) });
+  const d = await ask();
+  const list = await within(d).findByRole("list", { name: "Files in the first commit" });
+  expect(list.textContent).not.toContain("f249.py");
+  await userEvent.click(within(list).getByRole("button", { name: "Show all 250" }));
+  expect(within(list).getAllByRole("listitem")).toHaveLength(250);
+});
+
+test("a list that changed after it was shown is read again", async () => {
+  const base = vi.fn().mockResolvedValueOnce(PLAN).mockResolvedValue({ ...PLAN, State: "empty", Files: ["main.py", "late.py"] });
+  const create = vi.fn().mockRejectedValueOnce(new Error("the list changed")).mockResolvedValue({ Unavailable: "" });
+  show({ SwarmBase: base, CreateSwarmBase: create });
+  const d = await ask();
+  await within(d).findByRole("list", { name: "Files in the first commit" });
+  await userEvent.click(within(d).getByRole("button", { name: "Create repository" }));
+  await within(d).findByText("late.py");
+  expect(within(d).getByRole("alert").textContent).toBe("the list changed");
+  await userEvent.click(within(d).getByRole("button", { name: "Create first commit" }));
+  expect(create).toHaveBeenLastCalledWith(tstState("s").Session.Repo, ["main.py", "late.py"]);
+});
+
 test("without the git program a notice says how to install it until git appears", async () => {
   const ready = vi.fn().mockResolvedValueOnce({ Unavailable: "git is not installed", Needs: "git" }).mockResolvedValue({ Unavailable: "" });
   show({ SwarmReady: ready });
