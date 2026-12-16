@@ -158,6 +158,9 @@ func TestTurnSettings(t *testing.T) {
 		t.Errorf("программа уведомлений пользователя не выключена: %v", p.Config["notify"])
 	}
 	l, _ := codextest.AppLaunch(t)
+	if real, _ := filepath.EvalSymlinks(p.Cwd); l.Dir == p.Cwd || l.Dir == real {
+		t.Errorf("процесс запущен в каталоге проекта %q", l.Dir)
+	}
 	env := strings.Join(l.Env, "\n")
 	if strings.Contains(string(raw), "forced_login_method") || strings.Contains(env, "sk-one") {
 		t.Error("способ входа или ключ попали в codex")

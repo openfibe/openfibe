@@ -80,7 +80,7 @@ type TurnResult struct {
 // RunTurn ведёт один ход: процесс на ход, как у claude (design §6). Отмена ctx снимает
 // всю группу процессов: такую сессию диалог не продолжает.
 func RunTurn(ctx context.Context, o TurnOptions) (TurnResult, error) {
-	c, err := dial(ctx, o.Program, o.Dir, o.Tools)
+	c, err := dial(ctx, o.Program, o.Tools)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -322,7 +322,7 @@ type Model struct {
 
 // Models спрашивает у codex видимые модели; модель при этом не вызывается.
 func Models(ctx context.Context, program string) ([]Model, error) {
-	c, err := dial(ctx, program, os.TempDir(), nil)
+	c, err := dial(ctx, program, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -395,8 +395,9 @@ type client struct {
 	stop      error // ход нельзя продолжать
 }
 
-// dial запускает codex app-server и здоровается с ним.
-func dial(ctx context.Context, program, dir string, srv *mcpserve.Server) (*client, error) {
+// dial запускает codex app-server и здоровается с ним. Каталог запуска — не проект:
+// его .codex/config.toml на сам процесс влиять не должен, каталог сессии — в её параметрах.
+func dial(ctx context.Context, program string, srv *mcpserve.Server) (*client, error) {
 	where, err := find(program, appDirs())
 	if err != nil {
 		return nil, err
@@ -439,7 +440,7 @@ func dial(ctx context.Context, program, dir string, srv *mcpserve.Server) (*clie
 	}()
 	go func() {
 		defer close(c.exited)
-		res, runErr := proc.RunPipe(pctx, dir, appEnv(token), r, 0, out, where.path, "app-server")
+		res, runErr := proc.RunPipe(pctx, os.TempDir(), appEnv(token), r, 0, out, where.path, "app-server")
 		_ = r.Close() // запись в ввод вышедшего процесса больше не ждёт
 		text := strings.TrimSpace(string(res.Stderr))
 		if text == "" && runErr != nil {
