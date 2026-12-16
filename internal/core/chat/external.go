@@ -319,6 +319,12 @@ func (r *turnRun) claudeFlush() error {
 	p := cl.pending
 	cl.pending = nil
 	cl.mu.Unlock()
+	return r.claudeRecord(p)
+}
+
+// claudeRecord записывает ответ модели p или его часть.
+func (r *turnRun) claudeRecord(p *claudeMessage) error {
+	cl := r.cl
 	// Снятый процесс ещё может допечатать ответ: после остановки он не в счёт.
 	if p == nil || len(p.blocks) == 0 || r.ctx.Err() != nil {
 		return nil
@@ -345,9 +351,10 @@ func (r *turnRun) claudeFlush() error {
 	for _, c := range callsOf(m.Content) {
 		cl.recorded[c.ID] = m.ID
 	}
-	if !part {
+	if !part && !cl.counted {
 		cl.steps++
 	}
+	window := r.model.window
 	limit := r.s.opts.MaxSteps > 0 && cl.steps >= r.s.opts.MaxSteps && len(callsOf(m.Content)) > 0
 	cl.cond.Broadcast()
 	cl.mu.Unlock()
@@ -357,7 +364,7 @@ func (r *turnRun) claudeFlush() error {
 	if part {
 		return r.claudeLimit(limit)
 	}
-	u := contextUse([]history.Message{m}, nil, r.model.name, r.model.window)
+	u := contextUse([]history.Message{m}, nil, r.model.name, window)
 	msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
 	if err != nil {
 		return err
@@ -367,7 +374,7 @@ func (r *turnRun) claudeFlush() error {
 	return r.claudeLimit(limit)
 }
 
-// claudeLimit снимает claude, если ответов модели набралось до предела.
+// claudeLimit снимает программу, если ответов модели набралось до предела.
 func (r *turnRun) claudeLimit(limit bool) error {
 	cl := r.cl
 	if limit {

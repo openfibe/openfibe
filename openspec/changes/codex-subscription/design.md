@@ -80,7 +80,7 @@ codex exec --json --ephemeral --ignore-user-config --ignore-rules
 
 ### 6. Диалог: `codex app-server`
 
-Процесс на ход, как у Claude. Порядок: `initialize` → `account/read` → `config/read` → `thread/start` или `thread/resume` → `turn/start` → уведомления → `turn/completed`. Остановка — `turn/interrupt`, затем снятие группы процессов.
+Процесс на ход, как у Claude. Порядок: `initialize` → `account/read` → `config/read` → `thread/start` или `thread/resume` → `turn/start` → уведомления → `turn/completed`. Остановка — снятие группы процессов, без `turn/interrupt`: сессия после остановки всё равно не продолжается.
 
 Конфиг пользователя сервер читает всегда. Поэтому по ответу `config/read` каждый чужой `mcp_servers.<имя>` выключается в параметрах сессии (`enabled=false`), к ним добавляются настройки из решения 2 и `model_provider="openai"`. Ошибка или молчание дольше 10 с — нет хода.
 
@@ -89,7 +89,7 @@ codex exec --json --ephemeral --ignore-user-config --ignore-rules
 | Уведомление | Действие |
 |---|---|
 | `item/agentMessage/delta`, `item/reasoning/summaryTextDelta` | текст и размышления в ленту |
-| `item/started` с `mcpToolCall` | запись `tool_use` с номером элемента |
+| `item/started` с `mcpToolCall` | запись `tool_use` с номером элемента; вызов с приставкой `exec-` приходит после учёта своего ответа и пишется сразу, прямой — до него и пишется вместе с ответом |
 | `item/completed` с `agentMessage` | запись текста |
 | `thread/tokenUsage/updated` | `last` — заполнение, `modelContextWindow` — окно, счёт шагов |
 | `error` с `willRetry: false`, `turn/completed` с `failed` | сбой хода |
@@ -102,7 +102,7 @@ codex exec --json --ephemeral --ignore-user-config --ignore-rules
 
 `mcpserve` берёт номер вызова из `claudecode/toolUseId`, а без него — из `callId`.
 
-Связь диалога с сессией остаётся в таблице `claude_links`: поле профиля уже отличает, чья это сессия. Миграции базы нет; тип в коде получает общее имя.
+Связь диалога с сессией остаётся в таблице `claude_links`: поле профиля уже отличает, чья это сессия. Миграции базы нет; тип `ClaudeLink` имя сохраняет, чтобы тесты Claude не менялись.
 
 Картинки сообщения пишутся во временный каталог хода (`0700`) и передаются как `localImage`.
 

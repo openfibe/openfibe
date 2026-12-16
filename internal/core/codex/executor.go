@@ -25,9 +25,9 @@ import (
 // tokenEnv — переменная с токеном инструментов: аргументы процесса видны всем.
 const tokenEnv = "FIBE_MCP_TOKEN"
 
-// toolTimeoutSec — срок одного вызова у codex: команда может ждать очереди, а
-// настоящие сроки держат роль и terminal.
-const toolTimeoutSec = 24 * 60 * 60
+// toolTimeoutSec — срок одного вызова у codex, как у claude: в диалоге вопрос ждёт
+// человека внутри вызова, а настоящие сроки держат роль и terminal.
+const toolTimeoutSec = 7 * 24 * 60 * 60
 
 const roleInstructions = `You are an OpenFibe agent working in a working copy of a repository.
 Work with the project only through the tools of the "fibe" MCP server: your own shell and patch tools are disabled. Paths are relative to the root of the working copy.

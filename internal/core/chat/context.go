@@ -90,7 +90,7 @@ func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile,
 
 // window возвращает окно модели: из профиля, иначе от сервера (удачный ответ запоминается).
 func (s *Service) window(ctx context.Context, p config.Profile) int {
-	if isClaude(p) {
+	if isExternal(p) {
 		return s.claudeWindow(p)
 	}
 	// Сервис по API окно не сообщает, а ключ на /v1/models отдавать незачем.
@@ -160,7 +160,7 @@ func (s *Service) known(ctx context.Context, id string) (window int, paid bool) 
 	if !ok || p.ContextWindow > 0 {
 		return p.ContextWindow, paid
 	}
-	if isClaude(p) {
+	if isExternal(p) {
 		return s.claudeWindow(p), paid
 	}
 	s.mu.Lock()
@@ -281,7 +281,7 @@ func (r *turnRun) compact(msgs []history.Message, request []native.Message, summ
 	}
 	r.s.emit(r.d, Event{Kind: EventCompaction, Compaction: &c})
 	r.s.emitUsage(r.d)
-	if isClaude(r.model.profile) {
+	if isExternal(r.model.profile) {
 		// Сжатие нужно, чтобы следующий ход начал сессию с пересказом покороче.
 		if err := r.s.opts.Store.DropClaudeLink(context.Background(), r.d.id); err != nil {
 			return nil, err
@@ -302,8 +302,12 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.
 		return nil, spent, ErrNothingToCompact
 	}
 	var summary string
-	if isClaude(r.model.profile) {
-		text, u, err := r.claudeSummary(transcript(head))
+	if isExternal(r.model.profile) {
+		ask := r.claudeSummary
+		if isCodex(r.model.profile) {
+			ask = r.codexSummary
+		}
+		text, u, err := ask(transcript(head))
 		if err != nil {
 			return nil, spent, fmt.Errorf("summarize the dialogue: %w", err)
 		}

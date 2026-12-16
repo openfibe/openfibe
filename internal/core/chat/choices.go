@@ -33,7 +33,7 @@ type SkillChoice struct {
 	Description string
 }
 
-// Models — локальные профили и профили Claude из конфигурации репозитория, по имени.
+// Models — профили, которые ведут диалог, из конфигурации репозитория, по имени.
 func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error) {
 	cfg, err := s.opts.Config(repo)
 	if err != nil {
@@ -49,6 +49,8 @@ func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error
 			}
 		case isClaude(p):
 			c.Claude, c.Unavailable = true, s.claudeMissing(p)
+		case isCodex(p):
+			c.Unavailable = codexMissing(p)
 		case p.Kind == config.KindAPI:
 			_, c.Unavailable = s.apiKey(ctx, p)
 		default:
@@ -67,6 +69,12 @@ func isClaude(p config.Profile) bool {
 	}
 	return p.Kind == config.KindCLITemplate && strings.EqualFold(filepath.Base(p.Program), "claude")
 }
+
+// isCodex — профиль подписки ChatGPT: ход ведёт codex.
+func isCodex(p config.Profile) bool { return p.Kind == config.KindCodexSub }
+
+// isExternal — ход ведёт внешняя программа: она помнит диалог своей сессией.
+func isExternal(p config.Profile) bool { return isClaude(p) || isCodex(p) }
 
 // searches — ищет ли модель профиля через свой сервис (stand-profiles «Поле
 // профиля web_search»): поле, иначе Claude и API Anthropic.

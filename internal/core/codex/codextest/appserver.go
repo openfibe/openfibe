@@ -21,6 +21,7 @@ type App struct {
 	NoResume    bool // прежняя сессия не находится
 	Models      string
 	Ask         bool // прислать клиенту запрос разрешения перед ходом
+	ReadImages  bool // прочитать картинки сообщения: запрос image в Requests
 	Turns       []Turn
 }
 
@@ -165,6 +166,9 @@ func (s Script) app() {
 			a.reply(id, fmt.Sprintf(`{"thread":{"id":%q},"model":"fake"}`, p.ThreadID))
 		case "turn/start":
 			a.reply(id, `{"turn":{"id":"turn","status":"inProgress"}}`)
+			if a.ReadImages {
+				a.images(msg.Params)
+			}
 			if turns >= len(a.Turns) {
 				fail(fmt.Errorf("no script for turn %d", turns))
 			}
@@ -175,6 +179,22 @@ func (s Script) app() {
 		}
 	}
 	os.Exit(0)
+}
+
+func (a *appServer) images(params json.RawMessage) {
+	var p struct{ Input []struct{ Type, Path string } }
+	_ = json.Unmarshal(params, &p)
+	for _, x := range p.Input {
+		if x.Type != "localImage" {
+			continue
+		}
+		data, err := os.ReadFile(x.Path)
+		if err != nil {
+			fail(err)
+		}
+		raw, _ := json.Marshal(data)
+		a.note(Request{Method: "image", Params: raw})
+	}
 }
 
 func (a *appServer) play(t Turn) {

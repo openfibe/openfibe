@@ -40,12 +40,13 @@ const claudeRecordWait = 3 * time.Second
 // errNoClaudeSession — продолжить сессию claude не удалось: она не началась.
 var errNoClaudeSession = errors.New("the claude session did not start")
 
-// claudeRun — состояние одного запуска claude.
+// claudeRun — состояние одного запуска внешней программы: claude или codex.
 type claudeRun struct {
-	link   history.ClaudeLink
-	stop   context.CancelCauseFunc // снимает процесс
-	calls  sync.Mutex              // вызовы инструментов идут по одному, как у локальной модели
-	stderr []byte
+	program string // имя программы в причинах сбоя
+	link    history.ClaudeLink
+	stop    context.CancelCauseFunc // снимает процесс
+	calls   sync.Mutex              // вызовы инструментов идут по одному, как у локальной модели
+	stderr  []byte
 
 	mu       sync.Mutex
 	err      error // ход нельзя продолжать
@@ -58,6 +59,7 @@ type claudeRun struct {
 	flushed  claudeFlushed // последний записанный ответ API
 	model    string        // имя модели у claude, для окна из итога
 	steps    int
+	counted  bool // шаги считает движок, а не запись ответов
 	limit    bool
 	result   *claudeResult
 }
@@ -111,14 +113,22 @@ func (s *Service) claudeMissing(p config.Profile) string {
 	return ""
 }
 
-// claudeWindow — окно модели claude: из профиля, иначе сообщённое claude прежде.
+// claudeWindow — окно модели claude или codex: из профиля, иначе сообщённое программой прежде.
 func (s *Service) claudeWindow(p config.Profile) int {
 	if p.ContextWindow > 0 {
 		return p.ContextWindow
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.windows["claude "+p.Model]
+	return s.windows[windowKey(p)]
+}
+
+// windowKey — ключ окна, которое сообщила внешняя программа.
+func windowKey(p config.Profile) string {
+	if isCodex(p) {
+		return "codex " + p.Model
+	}
+	return "claude " + p.Model
 }
 
 func newSessionID() string {
@@ -128,12 +138,13 @@ func newSessionID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// claudeLoop ведёт ход с Claude; пустое состояние — ход ждёт ответа человека.
-func (r *turnRun) claudeLoop() (history.TurnState, string) {
-	state, reason, err := r.claudeOnce(false)
+// claudeLoop ведёт ход запусками once внешней программы; пустое состояние — ход
+// ждёт ответа человека.
+func (r *turnRun) claudeLoop(once func(fresh bool) (history.TurnState, string, error)) (history.TurnState, string) {
+	state, reason, err := once(false)
 	if errors.Is(err, errNoClaudeSession) && r.ctx.Err() == nil {
-		// Сессию продолжить не вышло (её удалили или claude обновился): новая.
-		state, reason, err = r.claudeOnce(true)
+		// Сессию продолжить не вышло (её удалили или программа обновилась): новая.
+		state, reason, err = once(true)
 	}
 	if err != nil {
 		return history.TurnFailed, err.Error()
@@ -205,7 +216,7 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	turnCtx := r.ctx
 	runCtx, stop := context.WithCancelCause(turnCtx)
 	defer stop(nil)
-	cl := &claudeRun{link: link, stop: stop, recorded: map[string]int64{}, answered: map[string]bool{}, steps: r.steps(msgs)}
+	cl := &claudeRun{program: "claude", link: link, stop: stop, recorded: map[string]int64{}, answered: map[string]bool{}, steps: r.steps(msgs)}
 	cl.cond = sync.NewCond(&cl.mu)
 	r.cl, r.ctx = cl, runCtx
 	defer func() { r.cl, r.ctx = nil, turnCtx }()
@@ -273,10 +284,10 @@ func (r *turnRun) claudeOutcome(turnCtx, runCtx context.Context, resume bool, ru
 		if runErr != nil {
 			msg = strings.TrimSpace(runErr.Error() + ": " + msg)
 		}
-		return history.TurnFailed, "claude stopped without a result: " + msg, nil
+		return history.TurnFailed, cl.program + " stopped without a result: " + msg, nil
 	}
 	if result.isError {
-		return history.TurnFailed, "claude: " + firstNonEmpty(result.text, result.subtype), nil
+		return history.TurnFailed, cl.program + ": " + firstNonEmpty(result.text, result.subtype), nil
 	}
 	return history.TurnDone, "", nil
 }
@@ -535,12 +546,15 @@ func (r *turnRun) claudeLearnWindow(n int) {
 		return
 	}
 	r.s.mu.Lock()
-	r.s.windows["claude "+r.model.profile.Model] = n
+	r.s.windows[windowKey(r.model.profile)] = n
 	r.s.mu.Unlock()
-	if r.model.window == n {
+	r.cl.mu.Lock()
+	same := r.model.window == n
+	r.model.window = n
+	r.cl.mu.Unlock()
+	if same {
 		return
 	}
-	r.model.window = n
 	msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
 	if err != nil {
 		return

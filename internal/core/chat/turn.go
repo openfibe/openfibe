@@ -68,7 +68,7 @@ type turnRun struct {
 	copy   chan struct{}
 	held   bool            // замок рабочей копии взят этим циклом
 	abort  error           // ход нельзя продолжать: снимок после действия не записан
-	cl     *claudeRun      // запуск claude; nil — ход ведёт локальная модель
+	cl     *claudeRun      // запуск claude или codex; nil — ход ведёт fibe сам
 	manual bool            // сжатие по кнопке (Compact), а не внутри хода
 	images *bool           // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
 	missed map[string]bool // правки во вложенных репозиториях, о которых уже сказано
@@ -101,6 +101,10 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	case isClaude(p):
 		// Claude ведёт свой цикл (§6): стенд и его активная модель не нужны.
 		if why := s.claudeMissing(p); why != "" {
+			return turnModel{}, errors.New(why)
+		}
+	case isCodex(p):
+		if why := codexMissing(p); why != "" {
 			return turnModel{}, errors.New(why)
 		}
 	case p.Kind == config.KindAPI:
@@ -292,7 +296,10 @@ func (r *turnRun) loop() (history.TurnState, string) {
 		return fail(err)
 	}
 	if isClaude(r.model.profile) {
-		return r.claudeLoop()
+		return r.claudeLoop(r.claudeOnce)
+	}
+	if isCodex(r.model.profile) {
+		return r.claudeLoop(r.codexOnce)
 	}
 	for {
 		msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
