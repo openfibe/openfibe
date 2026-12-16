@@ -12,4 +12,4 @@
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate gui-create-repository --strict`
+- [x] 3.1 `go build ./... && go vet ./... && go test -count=1 ./...`, `scripts/check-gui.sh`, `openspec validate gui-create-repository --strict`
