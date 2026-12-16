@@ -348,7 +348,7 @@ export function App() {
 
   return (
     <main className={`app${isMac() ? " mac" : ""}`}>
-      {/* Заголовок окна: проект, вкладки, поиск файла и экраны; пустое место тянет окно. */}
+      {/* Заголовок окна: открытие проекта, проекты и настройки справа; пустое место тянет окно. */}
       <header className="titlebar">
         <ProjectBar
           open={ws.projects}
@@ -368,31 +368,6 @@ export function App() {
           </button>
         )}
         <div className="title-actions">
-          <button
-            type="button"
-            className="find"
-            disabled={!project}
-            onClick={() => setQuick(true)}
-          >
-            Find file <kbd>{isMac() ? "⌘P" : "Ctrl+P"}</kbd>
-          </button>
-          <button
-            type="button"
-            aria-pressed={showEnv}
-            onClick={() => setScreen(showEnv ? "chat" : "env")}
-          >
-            Environment
-          </button>
-          <button
-            type="button"
-            aria-pressed={agentsOpen}
-            onClick={() => {
-              setAgentsOpen(!agentsOpen);
-              void backend.app.SetUIState(AGENTS_PANEL, !agentsOpen);
-            }}
-          >
-            {agentsHidden > 0 ? `Agents (${agentsHidden} working)` : "Agents"}
-          </button>
           <button
             type="button"
             className="icon"
@@ -421,23 +396,6 @@ export function App() {
           </button>
         </div>
       </header>
-      {/* Вторая строка заголовка: вкладки активного проекта. */}
-      <div className="tabsrow">
-        <TabBar
-          ref={bar}
-          tabs={visible}
-          active={tabs.active}
-          running={(id) => model.running(id)}
-          onActivate={(id) => {
-            toChat();
-            model.activate(id);
-          }}
-          onClose={(id, stop) =>
-            void model.close(id, stop).catch((err) => setError(String(err)))
-          }
-          onNew={() => void newChat()}
-        />
-      </div>
       {closing && (
         <CloseProjectDialog
           name={
@@ -542,9 +500,39 @@ export function App() {
             onCancel={() => setSidebarDrag(null)}
           />
         )}
+        {/* Правее левой панели: строка вкладок активного проекта и рабочая область под ней. */}
+        <div className="main">
+        <div className="tabsrow">
+          <TabBar
+            ref={bar}
+            tabs={visible}
+            active={tabs.active}
+            running={(id) => model.running(id)}
+            onActivate={(id) => {
+              toChat();
+              model.activate(id);
+            }}
+            onClose={(id, stop) =>
+              void model.close(id, stop).catch((err) => setError(String(err)))
+            }
+            onNew={() => void newChat()}
+          />
+          <button
+            type="button"
+            className="agents-toggle"
+            aria-pressed={agentsOpen}
+            onClick={() => {
+              setAgentsOpen(!agentsOpen);
+              void backend.app.SetUIState(AGENTS_PANEL, !agentsOpen);
+            }}
+          >
+            {agentsHidden > 0 ? `Agents (${agentsHidden} working)` : "Agents"}
+          </button>
+        </div>
+        <div className="workspace">
         <div className="center">
           {showSettings ? (
-            <SettingsScreen repo={project?.Root ?? ""} />
+            <SettingsScreen repo={project?.Root ?? ""} onEnvironment={() => setScreen("env")} />
           ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
@@ -597,6 +585,8 @@ export function App() {
               )}
             </div>
           )}
+        </div>
+        </div>
       </div>
       {quick && project && (
         <QuickOpen

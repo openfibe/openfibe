@@ -36,7 +36,8 @@ export function names(profiles: Profiles, lane: "" | "free" | "paid" = ""): stri
 // label — имя профиля с пометкой платного.
 export const label = (profiles: Profiles, name: string) => (profiles[name]?.lane === "paid" ? `${name} (paid)` : name);
 
-export function SettingsScreen({ repo }: { repo: string }) {
+// onEnvironment открывает экран проверки окружения: в заголовке окна входа в него нет.
+export function SettingsScreen({ repo, onEnvironment }: { repo: string; onEnvironment?: () => void }) {
   const backend = useBackend();
   const [s, setS] = useState<app.Settings | null>(null);
   const [error, setError] = useState("");
@@ -76,7 +77,20 @@ export function SettingsScreen({ repo }: { repo: string }) {
   const saveGlobal = (edits: Edit[]) => save(false, s?.Config.Global.File.Version ?? "", edits);
   const sandbox = useSandbox(repo, s, saveGlobal);
 
-  if (!s) return <section aria-label="Settings">{error ? <p role="alert">{error}</p> : "Reading the settings…"}</section>;
+  const envButton = onEnvironment && (
+    <p>
+      <button type="button" onClick={onEnvironment}>
+        Check environment
+      </button>
+    </p>
+  );
+  if (!s)
+    return (
+      <section aria-label="Settings">
+        {error ? <p role="alert">{error}</p> : "Reading the settings…"}
+        {envButton}
+      </section>
+    );
   const d = s.Config;
   const cfg = d.Effective;
   // Без проекта путь пуст и не совпадёт ни с одним источником: Source не бывает пустым.
@@ -93,6 +107,7 @@ export function SettingsScreen({ repo }: { repo: string }) {
       <SectionNav root={body} />
       <div className="settings-body" ref={body}>
         <h2>Settings</h2>
+        {envButton}
         {error && <p role="alert">{error}</p>}
         <Files s={s} repo={repo} onReload={() => void run(async () => {})} />
         {cfg ? (
