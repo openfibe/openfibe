@@ -16,6 +16,8 @@ export interface ProjectBarProps {
   status?(root: string): TabStatus;
 }
 
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 export function ProjectBar({
   open,
   active,
@@ -27,23 +29,43 @@ export function ProjectBar({
   const backend = useBackend();
   const [recent, setRecent] = useState<app.Project[]>([]);
   const [error, setError] = useState("");
+  // outside — выбранный каталог вне git: окно спрашивает, создать ли в нём репозиторий.
+  const [outside, setOutside] = useState("");
+  const [creating, setCreating] = useState(false);
 
   const refresh = useCallback(
     async () => setRecent((await backend.app.RecentProjects()) ?? []),
     [backend],
   );
   useEffect(() => {
-    void refresh().catch((err) => setError(String(err)));
+    void refresh().catch((err) => setError(reason(err)));
   }, [refresh]);
 
   const openDir = async (dir: string) => {
     setError("");
+    setOutside("");
     try {
       const p = await backend.app.OpenProject(dir);
       onOpen(p);
       await refresh();
     } catch (err) {
-      setError(String(err));
+      // Сбой самой проверки ничего не добавляет к причине отказа.
+      const can = await backend.app.CanCreateRepository(dir).catch(() => false);
+      if (can) setOutside(dir);
+      else setError(reason(err));
+    }
+  };
+
+  const create = async () => {
+    setCreating(true);
+    try {
+      onOpen(await backend.app.CreateRepository(outside));
+      await refresh();
+    } catch (err) {
+      setError(reason(err));
+    } finally {
+      setCreating(false);
+      setOutside("");
     }
   };
 
@@ -107,6 +129,34 @@ export function ProjectBar({
         </select>
       )}
       {error && <span role="alert">{error}</span>}
+      {outside && (
+        <div
+          role="alertdialog"
+          aria-label="Create a git repository"
+          className="dialog"
+        >
+          <p>
+            “{outside}” is not a git repository, and OpenFibe works only in one.
+            Create it here? It starts with an empty commit; files already in the
+            folder stay as they are, uncommitted.
+          </p>
+          <button
+            type="button"
+            disabled={creating}
+            onClick={() => void create()}
+          >
+            Create repository
+          </button>
+          <button
+            type="button"
+            autoFocus
+            disabled={creating}
+            onClick={() => setOutside("")}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

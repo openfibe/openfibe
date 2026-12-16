@@ -130,6 +130,10 @@ allowed it. The app also shows files, diffs and runs, rolls back the chat's edit
 settings screen. It reads the same profiles and writes the same run journal as `fibe`. The app
 is a separate download: `fibe` works without it.
 
+A project is a folder inside a git repository. If you open a folder outside git, the app offers
+to create a repository there with an empty first commit; files already in the folder stay
+uncommitted.
+
 Releases since `v0.3.0` have an app archive for each platform next to the `fibe` ones, with
 the sums in the same `checksums.txt`:
 

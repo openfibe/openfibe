@@ -48,6 +48,9 @@ func (p *Projects) Open(ctx context.Context, dir string) (Project, error) {
 		return Project{}, fmt.Errorf("open project: %w", err)
 	}
 	res, err := gitx.Run(ctx, root, nil, nil, "rev-parse", "--is-inside-work-tree")
+	if why := gitRefusal(res.Stderr); res.ExitCode > 0 && why != "" {
+		return Project{}, fmt.Errorf("open project %s: %s", root, why)
+	}
 	if res.ExitCode > 0 || (err == nil && strings.TrimSpace(string(res.Stdout)) != "true") {
 		return Project{}, fmt.Errorf("open project: not a git repository: %s", root)
 	}
@@ -70,6 +73,37 @@ func (p *Projects) Open(ctx context.Context, dir string) (Project, error) {
 		return Project{}, fmt.Errorf("open project: %w", err)
 	}
 	return x, nil
+}
+
+// gitRefusal — причина, по которой git не принял каталог: первая строка его ответа
+// (чужой владелец, «голый» репозиторий); "" — каталог просто не репозиторий.
+func gitRefusal(stderr []byte) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(string(stderr)), "\n")
+	if strings.Contains(line, "not a git repository") {
+		return ""
+	}
+	return strings.TrimPrefix(line, "fatal: ")
+}
+
+// CanCreate сообщает, что dir лежит вне git и в нём можно создать репозиторий.
+func (p *Projects) CanCreate(ctx context.Context, dir string) (bool, error) {
+	root, err := store.RepoKey(dir)
+	if err != nil {
+		return false, err
+	}
+	return gitx.CanInit(ctx, root)
+}
+
+// Create создаёт в dir репозиторий с пустым первым коммитом и открывает его.
+func (p *Projects) Create(ctx context.Context, dir string) (Project, error) {
+	root, err := store.RepoKey(dir)
+	if err != nil {
+		return Project{}, fmt.Errorf("create repository: %w", err)
+	}
+	if err := gitx.Init(ctx, root); err != nil {
+		return Project{}, err
+	}
+	return p.Open(ctx, root)
 }
 
 // Recent — недавние проекты, последний открытый первым.

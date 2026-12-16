@@ -20,6 +20,14 @@ import * as json$0 from "../../../../../../encoding/json/models.js";
 import * as $models from "./models.js";
 
 /**
+ * CanCreateRepository — после отказа OpenProject: dir лежит вне git, и окно может
+ * предложить создать в нём репозиторий.
+ */
+export function CanCreateRepository(dir: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2035254964, dir);
+}
+
+/**
  * CheckEnv — экран окружения для проекта repo ("" — без проекта).
  */
 export function CheckEnv(repo: string): $CancellablePromise<$models.EnvReport> {
@@ -31,6 +39,14 @@ export function CheckEnv(repo: string): $CancellablePromise<$models.EnvReport> {
  */
 export function CreateProfiles(): $CancellablePromise<string> {
     return $Call.ByID(12234796);
+}
+
+/**
+ * CreateRepository создаёт репозиторий в dir и открывает его; зовётся только с
+ * согласия пользователя.
+ */
+export function CreateRepository(dir: string): $CancellablePromise<$models.Project> {
+    return $Call.ByID(2942481754, dir);
 }
 
 export function OpenProject(dir: string): $CancellablePromise<$models.Project> {
