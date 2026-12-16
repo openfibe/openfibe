@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
@@ -258,6 +259,12 @@ func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Chec
 // семейством и окном. Ключ локальному серверу не отправляется.
 func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]native.ServiceModel, error) {
 	return native.ListModels(ctx, a.httpClient, baseURL, config.FormatAnthropic, "")
+}
+
+// CodexModels — модели, которые называет codex (программа или "" — найти самой),
+// без обращения к модели и без скрытых (change codex-subscription, design §10).
+func (a *SettingsAPI) CodexModels(ctx context.Context, program string) ([]codex.Model, error) {
+	return codex.Models(ctx, program)
 }
 
 // SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно

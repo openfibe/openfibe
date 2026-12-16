@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 )
 
@@ -79,6 +80,23 @@ func (c *Client) Check(ctx context.Context, p config.Profile) Check {
 			r.OK = true
 			r.Detail = "the server answers; active model " + r.Active
 		}
+		return r
+	}
+	// Профиль ChatGPT: код входа через ChatGPT и вход (design §5), без обращения
+	// к модели; вывод codex наружу не идёт — в нём бывает почта.
+	if p.Kind == config.KindCodexSub {
+		r := Check{Paid: p.Lane == config.LanePaid}
+		path, err := codex.Find(p.Program)
+		if err != nil {
+			r.Detail = err.Error()
+			return r
+		}
+		if err := codex.Status(ctx, p.Program); err != nil {
+			r.Detail = err.Error()
+			return r
+		}
+		r.OK = true
+		r.Detail = "found " + path + "; signed in with ChatGPT; no paid call was made"
 		return r
 	}
 	prog := p.Program

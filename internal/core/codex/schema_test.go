@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/openfibe/openfibe/internal/core/planner"
-	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/selector"
 )
 
@@ -105,40 +104,8 @@ func TestStrictSchemaPlannerUnchanged(t *testing.T) {
 	}
 }
 
-// codex-subscription 2.2 «Замечание без строки»: у схемы ревьюера все поля
-// обязательны на каждом уровне, лишние запрещены, file и line допускают null.
-func TestStrictSchemaReview(t *testing.T) {
-	v := strict(t, review.ReviewJSONSchema)
-	if v["additionalProperties"] != false {
-		t.Fatalf("top additionalProperties: %v", v["additionalProperties"])
-	}
-	if rs := requiredSet(t, v); !rs["verdict"] || !rs["summary"] || !rs["findings"] {
-		t.Fatalf("top required: %v", rs)
-	}
-	items := object(t, v, "properties", "findings", "items")
-	if items["additionalProperties"] != false {
-		t.Fatalf("finding additionalProperties: %v", items["additionalProperties"])
-	}
-	rs := requiredSet(t, items)
-	for _, name := range propNames(t, items) {
-		if !rs[name] {
-			t.Fatalf("finding field %q not required", name)
-		}
-	}
-	file := object(t, items, "properties", "file")
-	if !allowsNull(t, file) {
-		t.Fatalf("file does not allow null: %v", file)
-	}
-	line := object(t, items, "properties", "line")
-	if !allowsNull(t, line) {
-		t.Fatalf("line does not allow null: %v", line)
-	}
-	// Обязательные поля null не получают.
-	severity := object(t, items, "properties", "severity")
-	if allowsNull(t, severity) {
-		t.Fatalf("required severity allows null: %v", severity)
-	}
-}
+// Тест TestStrictSchemaReview («Замечание без строки») живёт во внешнем пакете
+// (schema_review_test.go): review тянет stand, а stand теперь зовёт codex.
 
 // Судья: вложенные объекты кандидатов строгие, поля уже обязательны.
 func TestStrictSchemaJudge(t *testing.T) {

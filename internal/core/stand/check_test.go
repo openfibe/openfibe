@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 	"github.com/openfibe/openfibe/internal/core/config"
 )
 
@@ -65,6 +66,31 @@ func TestCheckLocalProfile(t *testing.T) {
 	r = c.Check(context.Background(), config.Profile{Name: "s", Kind: config.KindLocalStand, BaseURL: "http://127.0.0.1:1"})
 	if r.OK || r.Detail == "" {
 		t.Errorf("сервер недоступен: %+v", r)
+	}
+}
+
+// Сценарий «Готовый профиль» (change codex-subscription, «Проверка профиля ChatGPT»):
+// проверка сообщает, что программа найдена и вход выполнен, без платного вызова;
+// почта и токены в ответе не показываются.
+func TestCheckCodexProfile(t *testing.T) {
+	bin := codextest.Install(t, codextest.Script{})
+	r := NewClient(nil).Check(context.Background(), config.Profile{Name: "gpt", Kind: config.KindCodexSub, Lane: config.LanePaid, Program: bin, Model: "gpt-6"})
+	if !r.OK || !r.Paid || !strings.Contains(r.Detail, bin) || !strings.Contains(r.Detail, "no paid call") || strings.Contains(r.Detail, "someone@example.com") {
+		t.Errorf("годный: %+v", r)
+	}
+	if _, called := codextest.Exec(t); called {
+		t.Error("проверка запустила codex exec")
+	}
+	// Сценарий «Вход не выполнен»: причина называет команду входа, вызова нет.
+	bin = codextest.Install(t, codextest.Script{Login: "Not logged in\n"})
+	r = NewClient(nil).Check(context.Background(), config.Profile{Name: "gpt", Kind: config.KindCodexSub, Lane: config.LanePaid, Program: bin})
+	if r.OK || !strings.Contains(r.Detail, "codex login") {
+		t.Errorf("без входа: %+v", r)
+	}
+	// Сценарий «Программа не установлена»: заданная программа не найдена.
+	r = NewClient(nil).Check(context.Background(), config.Profile{Name: "gpt", Kind: config.KindCodexSub, Lane: config.LanePaid, Program: filepath.Join(t.TempDir(), "no-codex")})
+	if r.OK || !strings.Contains(r.Detail, "not installed or not on PATH") {
+		t.Errorf("нет программы: %+v", r)
 	}
 }
 
