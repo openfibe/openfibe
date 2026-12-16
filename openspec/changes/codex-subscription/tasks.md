@@ -13,15 +13,15 @@
 
 - [x] 2.1 Тесты и код номера вызова в `mcpserve`: `claudecode/toolUseId`, без него `callId`. Проверка: `go test ./internal/core/mcpserve`
 - [x] 2.2 Тесты и код `strictSchema` на схемах судьи, ревьюера и планировщика; разбор `null`. Проверка: `go test ./internal/core/codex ./internal/core/review`
-- [ ] 2.3 Тесты и код запуска `codex.Executor`: аргументы и окружение по design §2, токена нет в аргументах, `forced_login_method` нет нигде, задание в stdin. Проверка: `go test ./internal/core/codex`
-- [ ] 2.4 Тесты и код инструментов роли: «Файл секретов», «Роль только чтения», «Имя инструмента вне списка», «Песочница прогона» на заглушке среды, очередь команд. Проверка: `go test ./internal/core/codex`
-- [ ] 2.5 Тесты и код итога: успех, «Лимит подписки у судьи», «Повтор после обрыва связи», «Процесс упал», срок, отмена, поздний вызов после снятия, снятие при `command_execution` и `file_change` в потоке. Проверка: `go test -race ./internal/core/codex`
-- [ ] 2.6 Тесты и код ветки `Dispatch.Codex` и сборки в `run.DefaultExecutor`; прогон `--balanced` с судьёй `codex_sub` и прогон `--quality` с платным кандидатом `codex_sub` на заглушке. Проверка: `go test ./internal/core/executor ./internal/core/run`
+- [x] 2.3 Тесты и код запуска `codex.Executor`: аргументы и окружение по design §2, токена нет в аргументах, `forced_login_method` нет нигде, задание в stdin. Проверка: `go test ./internal/core/codex`
+- [x] 2.4 Тесты и код инструментов роли: «Файл секретов», «Роль только чтения», «Имя инструмента вне списка», «Песочница прогона» на заглушке среды, очередь команд. Проверка: `go test ./internal/core/codex`
+- [x] 2.5 Тесты и код итога: успех, «Лимит подписки у судьи», «Повтор после обрыва связи», «Процесс упал», срок, отмена, поздний вызов после снятия, снятие при `command_execution` и `file_change` в потоке. Проверка: `go test -race ./internal/core/codex`
+- [x] 2.6 Тесты и код ветки `Dispatch.Codex` и сборки в `run.DefaultExecutor`; прогон `--balanced` с судьёй `codex_sub` и прогон `--quality` с платным кандидатом `codex_sub` на заглушке. Проверка: `go test ./internal/core/executor ./internal/core/run`
 
 ## 3. Судья и планировщик режима
 
 - [x] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
-- [ ] 3.2 Тесты и код `run`: «GPT судит, Claude пишет», «Планировщик у cheap», судья `repair`, `fibe select`, «Судья другого семейства, чем платный кандидат»; параметры видны в `report.json` и `bench compare`. Проверка: `go test ./internal/core/run ./internal/core/bench`
+- [x] 3.2 Тесты и код `run`: «GPT судит, Claude пишет», «Планировщик у cheap», судья `repair`, `fibe select`, «Судья другого семейства, чем платный кандидат»; параметры видны в `report.json` и `bench compare`. Проверка: `go test ./internal/core/run ./internal/core/bench`
 - [ ] 3.3 Тесты и код `doctor`: «Все платные роли на ChatGPT», «Назначен codex без входа», «codex не назначен», прежние сценарии `claude` без изменений. Проверка: `go test ./internal/core/run ./cmd/fibe`
 - [ ] 3.4 README, `docs/reference.md`, `examples/`: профиль `codex_sub`, вход, `judge` и `planner`, проверенная версия, личный `AGENTS.md`, рекомендация OpenAI об автоматизации, прежние версии `fibe`. Проверка: `go test` примеров зелёный
 

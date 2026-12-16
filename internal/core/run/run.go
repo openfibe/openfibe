@@ -418,10 +418,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// 2. Валидация Cross-Family Rule ДО создания worktree и расхода токенов:
 	// платный профиль пишет зонды, судья проверяет код кандидатов (design §8).
 	if spec.Slider != SliderCheap {
-		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "paid"); err != nil {
+		if err := swarm.ValidateCrossFamily(localProf.Family, judgeProf.Family, "judge"); err != nil {
 			return nil, err
 		}
-		if err := swarm.ValidateCrossFamily(localProf.Family, judgeProf.Family, "judge"); err != nil {
+		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "probe_author"); err != nil {
 			return nil, err
 		}
 	}
