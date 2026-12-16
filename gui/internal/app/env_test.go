@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 )
 
 // envShell пишет исполняемый скрипт-шелл и возвращает его путь.
@@ -268,6 +270,106 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 	}
 	if len(st.reqs) != 0 {
 		t.Fatalf("requests to the repository's address: %v", st.reqs)
+	}
+}
+
+func envHas(t *testing.T, r EnvReport, name string) bool {
+	t.Helper()
+	for _, it := range r.Items {
+		if it.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// envConfig — общий конфиг со стендом и заданными дополнительными профилями.
+func envConfig(t *testing.T, url, extra string) string {
+	t.Helper()
+	global := t.TempDir()
+	cfg := "default_local: stand\nprofiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: " + url + "\n    model: m\n" + extra
+	if err := os.WriteFile(filepath.Join(global, "profiles.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return global
+}
+
+// desktop-app «Профилей ChatGPT нет»: профилей codex_sub нет — строки codex нет,
+// строка claude как раньше.
+func TestCheckEnvNoChatGPTProfiles(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL, ""),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	if envHas(t, r, "codex") {
+		t.Fatalf("report without codex_sub profiles mentions codex: %+v", r.Items)
+	}
+	if !envHas(t, r, "claude") {
+		t.Fatal("claude row disappeared without codex_sub profiles")
+	}
+}
+
+// desktop-app «Вход в codex не выполнен»: строка есть, codex не готов, команда
+// входа названа; почта из вывода не проходит.
+func TestCheckEnvCodexNotLoggedIn(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{Login: "Not logged in\n"})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	it := envItem(t, r, "codex")
+	if it.OK || !strings.Contains(it.Detail, "codex login") {
+		t.Fatalf("codex = %+v", it)
+	}
+}
+
+// Вход выполнен: строка готова с путём; проверка codex к модели не обращается.
+func TestCheckEnvCodexSignedIn(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	st := &envStand{}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	if it := envItem(t, r, "codex"); !it.OK || it.Detail != fake {
+		t.Fatalf("codex = %+v, want path %s", it, fake)
+	}
+	if strings.Join(st.reqs, ",") != "GET /v1/models" {
+		t.Fatalf("requests = %v", st.reqs)
+	}
+}
+
+// desktop-app «Только ChatGPT»: платный профиль — codex_sub, claude не установлен
+// и ни один профиль его не запускает — строку claude экран не предлагает.
+func TestCheckEnvOnlyChatGPT(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go"})})
+	if envHas(t, r, "claude") {
+		t.Fatalf("claude row suggested without any claude profile: %+v", r.Items)
+	}
+	if it := envItem(t, r, "codex"); !it.OK {
+		t.Fatalf("codex = %+v", it)
+	}
+}
+
+// Профиль claude в конфиге есть — строка claude показывается и с подсказкой.
+func TestCheckEnvCodexWithClaudeProfile(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"+
+			"  sonnet:\n    kind: claude_sub\n    family: claude\n    lane: paid\n    model: sonnet\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go"})})
+	c := envItem(t, r, "claude")
+	if c.OK || c.Fix == "" {
+		t.Fatalf("claude = %+v", c)
 	}
 }
 
