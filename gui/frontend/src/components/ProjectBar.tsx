@@ -57,6 +57,23 @@ export function ProjectBar({
   const others = recent.filter((r) => !open.some((o) => o.Root === r.Root));
   return (
     <nav aria-label="Projects" className="projects">
+      <button type="button" onClick={() => void pick()}>
+        Open project…
+      </button>
+      {others.length > 0 && (
+        <select
+          aria-label="Recent projects"
+          value=""
+          onChange={(e) => e.target.value && void openDir(e.target.value)}
+        >
+          <option value="">Recent…</option>
+          {others.map((r) => (
+            <option key={r.Root} value={r.Root}>
+              {r.Root}
+            </option>
+          ))}
+        </select>
+      )}
       {open.map((p) => {
         const st = p.Root !== active && status ? status(p.Root) : "idle";
         return (
@@ -91,23 +108,6 @@ export function ProjectBar({
           </span>
         );
       })}
-      <button type="button" onClick={() => void pick()}>
-        Open project…
-      </button>
-      {others.length > 0 && (
-        <select
-          aria-label="Recent projects"
-          value=""
-          onChange={(e) => e.target.value && void openDir(e.target.value)}
-        >
-          <option value="">Recent…</option>
-          {others.map((r) => (
-            <option key={r.Root} value={r.Root}>
-              {r.Root}
-            </option>
-          ))}
-        </select>
-      )}
       {error && <span role="alert">{error}</span>}
     </nav>
   );

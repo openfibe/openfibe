@@ -76,6 +76,13 @@ const press = async (k: string, mods: { shift?: boolean; ctrl?: boolean } = {}) 
   });
 };
 
+// openEnv открывает экран окружения: вход в него — из настроек.
+const openEnv = async () => {
+  const { default: userEvent } = await import("@testing-library/user-event");
+  if (!screen.queryByRole("button", { name: "Check environment" })) await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Check environment" }));
+};
+
 // desktop-app «Оформление и клавиатура»: вкладки, остановка, создание — с клавиатуры.
 test("tabs switch, stop and open from the keyboard", async () => {
   const { backend, selected } = await withTabs();
@@ -268,7 +275,8 @@ test("the settings screen opens from the header for the active project", async (
   expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
   expect(backend.settings.Load).toHaveBeenCalledWith("/p");
   expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  await openEnv();
+  expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
   expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-pressed")).toBe("false");
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -296,8 +304,8 @@ test("the helpers warning opens the settings and is gone once they are fixed", a
 });
 
 // add-gui 5.10: из настроек и окружения в диалог возвращает «Back to chats» и
-// щелчок по вкладке; поиск файла открывается кнопкой в заголовке.
-test("back to chats, a tab click and find file in the title bar", async () => {
+// щелчок по вкладке; поиск файла открывается с клавиатуры, кнопки в заголовке нет.
+test("back to chats, a tab click and find file from the keyboard", async () => {
   await withTabs();
   const { default: userEvent } = await import("@testing-library/user-event");
   expect(screen.queryByRole("button", { name: "← Back to chats" })).toBeNull();
@@ -307,13 +315,14 @@ test("back to chats, a tab click and find file in the title bar", async () => {
   expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
   expect(screen.queryByRole("button", { name: "← Back to chats" })).toBeNull();
 
-  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  await openEnv();
   expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
   await userEvent.click(screen.getByRole("tab", { name: /second/ }));
   expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
   expect(screen.getByRole("tab", { name: /second/ }).getAttribute("aria-selected")).toBe("true");
 
-  await userEvent.click(screen.getByRole("button", { name: /^Find file/ }));
+  expect(screen.queryByRole("button", { name: /^Find file/ })).toBeNull();
+  await press("p");
   expect(screen.getByRole("dialog", { name: "Open file" })).toBeTruthy();
 });
 
@@ -322,13 +331,13 @@ test("a keyboard tab switch and a history pick leave the settings and environmen
   const { tstSession } = await import("./test/state");
   await withTabs({}, {}, {}, { List: vi.fn().mockResolvedValue([tstSession("s1", "first", "/p")]) });
   const { default: userEvent } = await import("@testing-library/user-event");
-  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  await openEnv();
   expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
   await press("2");
   expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
   expect(screen.getByRole("tab", { name: /second/ }).getAttribute("aria-selected")).toBe("true");
 
-  await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+  await openEnv();
   expect(await screen.findByRole("region", { name: "Environment" })).toBeTruthy();
   const history = screen.getByRole("region", { name: "History" });
   const { within } = await import("@testing-library/react");

@@ -445,11 +445,9 @@ button.link:hover:not(:disabled) {
 .title-actions {
   display: flex;
   flex: none;
+  margin-left: auto;
   gap: 6px;
   align-items: center;
-}
-.title-actions .find kbd {
-  margin-left: 6px;
 }
 .title-actions .icon {
   display: grid;
@@ -544,7 +542,7 @@ button.link:hover:not(:disabled) {
   }
 }
 
-/* Вторая строка заголовка: вкладки активного проекта. Окно за неё не тянется. */
+/* Строка вкладок активного проекта — правее левой панели. Окно за неё не тянется. */
 .tabsrow {
   display: flex;
   flex: none;
@@ -553,6 +551,13 @@ button.link:hover:not(:disabled) {
   background: var(--bar);
   border-bottom: 1px solid var(--border);
   user-select: none;
+}
+/* Кнопка панели агентов — у правого края строки вкладок. */
+.tabsrow .agents-toggle {
+  flex: none;
+  align-self: center;
+  height: 26px;
+  margin-left: 8px;
 }
 
 /* Вкладки диалогов. */
@@ -767,6 +772,19 @@ button.link:hover:not(:disabled) {
 
 /* ——— Тело окна ——— */
 .body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+/* Правее левой панели: вкладки сверху, под ними центр и правая панель. */
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.workspace {
   display: flex;
   flex: 1;
   min-height: 0;
