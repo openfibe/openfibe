@@ -1985,6 +1985,7 @@ td.probe.compile_error {
   background: none;
   color: var(--fg);
   text-align: left;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 .agent > button:hover:not(:disabled),
@@ -2004,13 +2005,14 @@ td.probe.compile_error {
 .agent .agent-state {
   color: var(--muted);
 }
-.agent.state-running .agent-state {
+/* Цвет состояния — только своей строки (дочерний селектор), вложенные строки не красятся. */
+.agent.state-running > .agent-state {
   color: var(--accent);
 }
-.agent.state-failed .agent-state {
+.agent.state-failed > .agent-state {
   color: var(--danger);
 }
-.agent.state-done .agent-state {
+.agent.state-done > .agent-state {
   color: var(--ok);
 }
 .agent .paid {
@@ -2035,6 +2037,7 @@ td.probe.compile_error {
   background: none;
   color: var(--fg);
   text-align: left;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 .run-agents > button:hover:not(:disabled),
@@ -2048,34 +2051,44 @@ td.probe.compile_error {
 .run-agents > .agent-state {
   color: var(--muted);
 }
-.agent.run.state-running .agent-state {
+.agent.run.state-running .run-agents > .agent-state {
   color: var(--accent);
+}
+/* Цвет законченного прогона (runTone): победитель зелёный, failed красный. */
+.agent.run.tone-ok .run-agents > .agent-state {
+  color: var(--ok);
+}
+.agent.run.tone-failed .run-agents > .agent-state {
+  color: var(--danger);
 }
 .run-agents > .agent-list.nested {
   flex: 1 1 100%;
 }
-/* Длинный текст запроса — одна строка с многоточием; полный — в подсказке. */
-.agent.request > button {
-  white-space: nowrap;
-}
-/* Итог — не сжимается и не прокручивается: граница сверху, виден при любой прокрутке. */
+/* Итог — не сжимается и не прокручивается: граница сверху, прижат к низу панели,
+   виден при любой прокрутке (и без истории). */
 .agents-totals {
   flex: none;
-  margin-top: 8px;
+  margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+/* Полосы — колонками (имя, вызовы, токены), числа — табличные. */
 .agents-totals p {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: 0 6px;
   margin: 0;
   color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
 }
-.agents-totals p:first-child {
-  color: var(--fg-3);
-}
+/* Подробности — на всю строку и не растягивают панель: длинные слова переносятся. */
 .agent-details {
+  flex: 1 1 100%;
+  min-width: 0;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
 .agent-details h3 {
   font-size: 1rem;

@@ -118,12 +118,16 @@ export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?
   );
 }
 
-// Totals — итог диалога по полосам: всегда на виду, вне прокрутки; точные числа —
-// в подсказке.
+// Totals — итог диалога по полосам: всегда на виду, вне прокрутки; обе полосы —
+// колонками (имя, вызовы, токены); точные числа — в подсказке.
 function Totals({ usage }: { usage: SessionView["usage"] }) {
   const lane = (name: string, s: history.Spend) => (
     <p title={`${formatTokens(s.input_tokens)} in / ${formatTokens(s.output_tokens)} out`}>
-      {name} {calls(s.calls)} · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
+      <span>{name}</span>
+      <span>{calls(s.calls)}</span>
+      <span>
+        · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
+      </span>
     </p>
   );
   return (
