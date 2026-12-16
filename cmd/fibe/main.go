@@ -101,8 +101,9 @@ func formatEvent(ev run.Event) string {
 		}
 		line += " " + ev.Candidate.Duration.Round(time.Second).String()
 		return line
-	case run.EventAgentProgress, run.EventStageUsage:
-		// Ход и токены агента — для приложения: в терминале они утопили бы строки шагов.
+	case run.EventAgentProgress, run.EventStageUsage, run.EventRunUsage:
+		// Ход агента, токены шага и счёт вызовов — для приложения: в терминале
+		// они утопили бы строки шагов (cli-run «Счёт вызовов не печатается»).
 		return ""
 	case run.EventReviewStart:
 		return fmt.Sprintf("[%s] reviewer %d [%s] start", ts, ev.Index, ev.Reviewer)

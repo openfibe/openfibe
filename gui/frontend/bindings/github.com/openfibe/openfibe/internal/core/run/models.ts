@@ -122,6 +122,11 @@ export interface Event {
     "PaidCalls": number;
 
     /**
+     * Usage — для run_usage: снимок счёта задачи (платная полоса вместе с планировщиком).
+     */
+    "Usage": Usage;
+
+    /**
      * Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
      */
     "Reviewer": string;
@@ -181,6 +186,12 @@ export enum EventKind {
      * (advisory-reviewers, design §5).
      */
     EventReviewDone = "review_done",
+
+    /**
+     * EventRunUsage — счёт вызовов и токенов прогона по полосам после каждого
+     * изменения (cli-run «Счёт прогона в событиях и отчёте»); терминал не печатает.
+     */
+    EventRunUsage = "run_usage",
 };
 
 /**
@@ -314,6 +325,12 @@ export interface RunReport {
     "paid_calls": number;
     "local_in_tokens": number;
     "local_out_tokens": number;
+
+    /**
+     * Usage — счёт вызовов и токенов прогона по полосам на момент записи отчёта
+     * (cli-run «Счёт прогона в событиях и отчёте»); у отчётов без счёта поля нет.
+     */
+    "usage"?: Usage | null;
     "wall_sec": number;
     "run_dir": string;
 
@@ -360,6 +377,15 @@ export enum Slider {
     SliderBalanced = "balanced",
     SliderQuality = "quality",
 };
+
+/**
+ * Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+ */
+export interface Spend {
+    "calls": number;
+    "input_tokens": number;
+    "output_tokens": number;
+}
 
 /**
  * Stage — шаг прогона, о начале которого сообщает stage_start.
@@ -424,4 +450,12 @@ export interface TestAuthorReport {
      */
     "files"?: string[] | null;
     "attempts": testauthor$0.Attempt[] | null;
+}
+
+/**
+ * Usage — счёт вызовов и токенов прогона по платной и бесплатной полосе.
+ */
+export interface Usage {
+    "paid": Spend;
+    "free": Spend;
 }

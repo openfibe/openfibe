@@ -1,5 +1,6 @@
 import { SessionSync, applyEvent, fromState, streamingText, type SessionView } from "./session";
 import type { ChatEvent, chat, history, native } from "../api/models";
+import { tstSpend, tstUsage } from "../test/state";
 
 // FakeCore повторяет ядро: Seq растёт на каждое событие, части ответа копятся
 // по Index и Kind, законченный ответ их сбрасывает.
@@ -43,7 +44,7 @@ class FakeCore {
       Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false },
       Compactions: [],
       Agents: [],
-      Usage: { PaidTurns: 0, Models: [] },
+      Usage: tstUsage(),
       Revert: null,
       Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Proposals: null, Progress: null },
       SandboxReady: false,
@@ -196,8 +197,8 @@ test("pending cards come and go by id, the queue is replaced", () => {
 test("a usage event replaces the dialog usage", () => {
   const core = new FakeCore();
   let v = fromState(core.state("s1"));
-  expect(v.usage).toEqual({ PaidTurns: 0, Models: [] });
-  const u = { PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9, Searches: 0 }] };
+  expect(v.usage).toEqual(tstUsage());
+  const u = tstUsage({ PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9, Searches: 0 }], Paid: tstSpend(7, 412300, 18000), Free: tstSpend(23, 1900000, 96000), Unrecorded: 2 });
   const r = applyEvent(v, { SessionID: "s1", Seq: 1, Kind: "usage", Usage: u });
   expect(r.reload).toBe(false);
   v = r.view;
@@ -213,6 +214,20 @@ test("a tab closed while the snapshot loads stays silent", async () => {
   await flush();
   expect(views).toEqual([]);
   expect(sync.current()).toBeNull();
+});
+
+// gui-agents-panel-history: событие run_usage — нарастающий счёт: в шаги прогона оно не
+// входит, а счёт своего прогона обновляет.
+test("a run_usage event updates its run and leaves the progress untouched", () => {
+  const core = new FakeCore();
+  let v = fromState(core.state("s1"));
+  v = { ...v, swarm: { ...v.swarm, Runs: [{ ID: 4, State: "running" }, { ID: 5, State: "queued" }] as never } };
+  v = applyEvent(v, { SessionID: "s1", Seq: 1, Kind: "run_progress", RunID: 4, RunEvent: { Kind: "stage_start", Stage: "plan", Time: "" } as never }).view;
+  const withStep = v.swarm;
+  v = applyEvent(v, { SessionID: "s1", Seq: 2, Kind: "run_progress", RunID: 4, RunEvent: { Kind: "run_usage", Time: "", Usage: { paid: { calls: 1, input_tokens: 10, output_tokens: 1 }, free: { calls: 0, input_tokens: 0, output_tokens: 0 } } } as never }).view;
+  expect(v.swarm.Progress).toEqual(withStep.Progress);
+  expect(v.swarm.Runs?.[0].Usage?.paid).toEqual({ calls: 1, input_tokens: 10, output_tokens: 1 });
+  expect(v.swarm.Runs?.[1]).toEqual(withStep.Runs?.[1]);
 });
 
 test("the last actions of run agents survive a snapshot reload", async () => {

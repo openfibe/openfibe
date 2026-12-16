@@ -54,7 +54,7 @@ func TestUsageSearches(t *testing.T) {
 		{Role: "assistant", Model: "opus", Content: json.RawMessage(`[{"type":"tool_use","id":"e","name":"WebSearch","input":{}},{"type":"tool_use","id":"f","name":"read_file","input":{}}]`)},
 		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"server_tool_use web_search"}]`)},
 	}
-	u := usageOf(nil, msgs, nil, nil)
+	u := usageOf(nil, msgs, nil, nil, nil)
 	got := map[string]int{}
 	for _, m := range u.Models {
 		got[m.Model] = m.Searches

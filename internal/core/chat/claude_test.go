@@ -494,7 +494,8 @@ func TestClaudeUsage(t *testing.T) {
 	want := chat.Usage{PaidTurns: 2, Models: []chat.ModelUsage{
 		{Model: "local", Turns: 3, InputTokens: 3 * 17, OutputTokens: 3 * 7},
 		{Model: "opus", Paid: true, Turns: 2, InputTokens: 2 * 123, OutputTokens: 2 * 9},
-	}}
+	}, Paid: history.Spend{Calls: 2, InputTokens: 2 * 123, OutputTokens: 2 * 9},
+		Free: history.Spend{Calls: 3, InputTokens: 3 * 17, OutputTokens: 3 * 7}}
 	if got := c.open(c.id).Usage; !reflect.DeepEqual(got, want) {
 		t.Fatalf("учёт:\n got %+v\nwant %+v", got, want)
 	}
@@ -511,6 +512,7 @@ func TestClaudeUsage(t *testing.T) {
 	want.Models[1].Turns = 3
 	want.Models[1].InputTokens += 50
 	want.Models[1].OutputTokens += 6
+	want.Paid = history.Spend{Calls: 3, InputTokens: want.Models[1].InputTokens, OutputTokens: want.Models[1].OutputTokens}
 	if got := c.open(c.id).Usage; !reflect.DeepEqual(got, want) {
 		t.Fatalf("учёт после сжатия:\n got %+v\nwant %+v", got, want)
 	}

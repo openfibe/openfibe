@@ -139,6 +139,9 @@ func (s *Service) execRun(queued history.Run) {
 	s.mu.Unlock()
 	d.mu.Lock()
 	r, saveErr := s.endRun(ctx, d, r.ID, rep, paid, err, context.Cause(runCtx))
+	if saveErr == nil {
+		s.emitUsage(d)
+	}
 	d.mu.Unlock()
 	if saveErr != nil || errors.Is(context.Cause(runCtx), ErrClosed) {
 		// Итог не записан или приложение закрывается: оркестратор узнает его со
@@ -196,6 +199,11 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		r.RunDir = filepath.Join(x.Repo, ".fibe", "runs", r.TaskID)
 	}
 	r.State, r.StartedAt, r.EndedAt, r.Error = history.RunRunning, time.Now().UTC(), time.Time{}, ""
+	if !reselect {
+		// Новый прогон начинается с нулевого счёта; повтору судьи поле не принадлежит
+		// (gui-agents-panel-history, design §3).
+		r.Usage = &history.RunUsage{}
+	}
 	if err := s.saveRun(ctx, d, r); err != nil {
 		return r, run.DoSpec{}, nil, err
 	}
@@ -213,11 +221,20 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	return r, spec, nil, nil
 }
 
-// onRunEvent переносит события прогона в поток диалога.
+// onRunEvent переносит события прогона в поток диалога. Событие run_usage счёт
+// в базу пишет и в Steps не кладёт (карточке он не нужен), но в поток пересылает.
 func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 	return func(ev run.Event) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if ev.Kind == run.EventRunUsage {
+			s.saveRunUsage(d, job.run, ev.Usage)
+			if !d.deleted {
+				s.emit(d, Event{Kind: EventRunProgress, RunID: job.run, RunEvent: &ev})
+				s.emitUsage(d)
+			}
+			return
+		}
 		s.mu.Lock()
 		p := &job.progress
 		if ev.Kind == run.EventAgentProgress {
@@ -235,6 +252,22 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 			s.emit(d, Event{Kind: EventRunProgress, RunID: job.run, RunEvent: &ev})
 		}
 	}
+}
+
+// saveRunUsage пишет счёт прогона в базу от свежего GetRun, чтобы endRun и
+// recoverRuns не затёрли потраченное; сбой записи прогон не останавливает.
+// d.mu взят.
+func (s *Service) saveRunUsage(d *dialog, id int64, u run.Usage) {
+	ctx := context.Background()
+	r, err := s.opts.Store.GetRun(ctx, d.id, id)
+	if err != nil {
+		return
+	}
+	lane := func(sp run.Spend) history.Spend {
+		return history.Spend{Calls: sp.Calls, InputTokens: sp.InputTokens, OutputTokens: sp.OutputTokens}
+	}
+	r.Usage = &history.RunUsage{Paid: lane(u.Paid), Free: lane(u.Free)}
+	_ = s.opts.Store.UpdateRun(ctx, r)
 }
 
 // progress — копия хода идущего прогона диалога id; nil — у диалога прогон не идёт.
@@ -268,7 +301,8 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	}
 	r.EndedAt, r.Error = time.Now().UTC(), ""
 	if rep == nil {
-		r.PaidCalls = paid
+		// Повтор выбора судьи, сорвавшийся до вызовов, прежних вызовов не стирает.
+		r.PaidCalls = max(r.PaidCalls, paid)
 	} else {
 		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
 		if rep.RunDir != "" {

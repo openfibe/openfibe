@@ -416,6 +416,7 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Usage, err = s.usage(ctx, id, st.Turns, st.Messages, st.Compactions); err != nil {
 		return State{}, err
 	}
+	st.Compactions = slices.DeleteFunc(st.Compactions, vain) // сжатия не было, был только расход
 	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {
 		return State{}, err
 	} else if ok {

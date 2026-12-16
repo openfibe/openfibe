@@ -19,7 +19,7 @@ export function tstState(id: string, over: Partial<chat.State> = {}): chat.State
     Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false },
     Compactions: [],
     Agents: [],
-    Usage: { PaidTurns: 0, Models: [] },
+    Usage: tstUsage(),
     Revert: null,
     Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Proposals: null, Progress: null },
     SandboxReady: false,
@@ -28,8 +28,14 @@ export function tstState(id: string, over: Partial<chat.State> = {}): chat.State
   };
 }
 
-export function tstTurn(n: number, state: string): history.Turn {
-  return { SessionID: "", Number: n, State: state, Reason: "", StartedAt: "", EndedAt: "" } as history.Turn;
+export const tstSpend = (calls = 0, input = 0, output = 0): history.Spend => ({ calls, input_tokens: input, output_tokens: output });
+
+export function tstUsage(over: Partial<chat.Usage> = {}): chat.Usage {
+  return { PaidTurns: 0, Models: [], Paid: tstSpend(), Free: tstSpend(), Unrecorded: 0, ...over };
+}
+
+export function tstTurn(n: number, state: string, extra: Partial<history.Turn> = {}): history.Turn {
+  return { SessionID: "", Number: n, State: state, Reason: "", StartedAt: "", EndedAt: "", ...extra } as history.Turn;
 }
 
 export function tstMessage(id: number, role: string, text: string, extra: Partial<history.Message> = {}): history.Message {

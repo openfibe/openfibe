@@ -1,9 +1,12 @@
-// Панель агентов активного диалога (задача 4.10): оркестратор, субагенты, прогоны роя.
-import { useEffect, useState } from "react";
+// Панель агентов активного диалога (gui-agents-panel-history, design §5): верх — что
+// работает или ждёт, история — законченное, новое сверху. Разбиение — в agents/tree.
+import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../api/backend";
-import { dialogAgents, duration, known, runNodes, working, type AgentRow, type RunNode } from "../agents/tree";
+import { calls, compact, duration, known, panelTree, runNodes, runTone, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
+import type { history } from "../api/models";
 import type { SessionView } from "../chat/session";
+import type { OpenRun } from "../swarm/SwarmCard";
 
 // AGENTS_PANEL — ключ ui_state: видна ли панель (по умолчанию видна).
 export const AGENTS_PANEL = "agents_panel";
@@ -17,82 +20,167 @@ export const STATE_TEXT: Record<AgentRow["state"], string> = {
   idle: "idle",
 };
 
-const finished = (a: AgentRow) => a.state !== "running" && a.state !== "waiting" && a.state !== "idle";
+// Состояние прогона словами; у proposed — ожидание пользователя.
+const RUN_TEXT: Record<string, string> = {
+  proposed: "waiting for you",
+  queued: "waiting for its turn",
+  trying: "trying the toolchain",
+  running: "running",
+};
+
+export const paidCalls = (n: number) => `${n} paid call${n === 1 ? "" : "s"}`;
 
 export function workingAgents(view: SessionView): number {
   return working(view, runNodes(view));
 }
 
-export function AgentsPanel({ view }: { view: SessionView }) {
-  const runs = runNodes(view, view.recent);
-  const own = dialogAgents(view);
+export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?: OpenRun }) {
+  // Дерево строится один раз на вид: панель перерисовывается на каждый чанк ответа и раз в секунду.
+  const nodes = useMemo(() => runNodes(view, view.recent), [view]);
+  const tree = useMemo(() => panelTree(view, nodes), [view, nodes]);
   const [selected, setSelected] = useState("");
   // Длительность идущих агентов тикает раз в секунду.
   const [now, setNow] = useState(() => Date.now());
-  const busy = working(view, runs) > 0;
+  const busy = working(view, nodes) > 0;
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [busy]);
 
-  const [main, ...subs] = own;
-  const live = subs.filter((a) => !finished(a));
-  const done = subs.filter(finished);
-  const all = [...own, ...runs.flatMap((r) => r.rows)];
-  const pick = all.find((a) => a.key === selected);
-  const row = (a: AgentRow) => <Row key={a.key} a={a} now={now} selected={a.key === selected} onSelect={() => setSelected(a.key === selected ? "" : a.key)} />;
+  const toggle = (key: string) => setSelected((s) => (s === key ? "" : key));
+  const sel = (key: string) => selected === key;
+  const empty = !tree.active.request && tree.active.subs.length === 0 && tree.active.runs.length === 0;
 
   return (
     <aside className="agents" aria-label="Agents">
-      <ul className="agent-list" aria-label="Chat agents">
-        {main && row(main)}
-        {live.map(row)}
-      </ul>
-      {done.length > 0 && (
-        <details className="agents-done">
-          <summary>Finished agents ({done.length})</summary>
-          <ul aria-label="Finished agents">{done.map(row)}</ul>
-        </details>
+      <div className="agents-top">
+        <ul className="agent-list" aria-label="Active agents">
+          {tree.active.request && (
+            <li key={tree.active.request.key} className={`agent request agent-group state-${tree.active.request.state}`}>
+              <ReqBody r={tree.active.request} now={now} sel={sel} toggle={toggle} />
+              {sel(tree.active.request.key) && <Details view={view} a={tree.active.request} now={now} />}
+              {tree.active.subs.length > 0 && (
+                <ul className="agent-list nested" aria-label="Subagents">
+                  {tree.active.subs.map((a) => (
+                    <li key={a.key} className={`agent state-${a.state}`}>
+                      <AgentBody a={a} now={now} sel={sel} toggle={toggle} />
+                      {sel(a.key) && <Details view={view} a={a} now={now} />}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          )}
+          {tree.active.runs.map((r) => (
+            <RunRow key={r.key} r={r} now={now} sel={sel} toggle={toggle} view={view} onOpenRun={onOpenRun} />
+          ))}
+        </ul>
+        {empty && <p className="muted">Nothing is running</p>}
+      </div>
+      {tree.history.length > 0 && (
+        <div className="agents-history">
+          <h4 className="agents-finished">Finished</h4>
+          <ul className="agent-list" aria-label="Finished">
+            {tree.history.map((h) => {
+              if (h.kind === "group")
+                return (
+                  <li key={h.request.key} className={`agent request agent-group state-${h.request.state}`}>
+                    <ReqBody r={h.request} now={now} sel={sel} toggle={toggle} />
+                    {sel(h.request.key) && <Details view={view} a={h.request} now={now} />}
+                    {(h.subs.length > 0 || h.runs.length > 0) && (
+                      <ul className="agent-list nested">
+                        {h.subs.map((a) => (
+                          <li key={a.key} className={`agent state-${a.state}`}>
+                            <AgentBody a={a} now={now} sel={sel} toggle={toggle} />
+                            {sel(a.key) && <Details view={view} a={a} now={now} />}
+                          </li>
+                        ))}
+                        {h.runs.map((r) => (
+                          <RunRow key={r.key} r={r} now={now} sel={sel} toggle={toggle} view={view} onOpenRun={onOpenRun} />
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              if (h.kind === "sub")
+                return (
+                  <li key={h.row.key} className={`agent state-${h.row.state}`}>
+                    <AgentBody a={h.row} now={now} sel={sel} toggle={toggle} />
+                    {sel(h.row.key) && <Details view={view} a={h.row} now={now} />}
+                  </li>
+                );
+              return <RunRow key={h.row.key} r={h.row} now={now} sel={sel} toggle={toggle} view={view} onOpenRun={onOpenRun} />;
+            })}
+          </ul>
+        </div>
       )}
-      {runs.map((r) => (
-        <RunBlock key={r.run.ID} node={r} row={row} />
-      ))}
-      {pick && <Details view={view} a={pick} now={now} />}
+      <Totals usage={view.usage} />
     </aside>
   );
 }
 
-function RunBlock({ node, row }: { node: RunNode; row: (a: AgentRow) => React.ReactNode }) {
-  const r = node.run;
-  const head = `Swarm run #${r.ID} · ${r.State}${node.stage ? ` · ${node.stage}` : ""}`;
-  const list = (
-    <ul className="agent-list" aria-label={`Agents of swarm run ${r.ID}`}>
-      {node.rows.map(row)}
-    </ul>
+// Totals — итог диалога по полосам: всегда на виду, вне прокрутки; обе полосы —
+// колонками (имя, вызовы, токены); точные числа — в подсказке.
+function Totals({ usage }: { usage: SessionView["usage"] }) {
+  const lane = (name: string, s: history.Spend) => (
+    <p title={`${formatTokens(s.input_tokens)} in / ${formatTokens(s.output_tokens)} out`}>
+      <span>{name}</span>
+      <span>{calls(s.calls)}</span>
+      <span>
+        · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
+      </span>
+    </p>
   );
-  // Идущий прогон раскрыт, закончившиеся — свёрнуты.
-  if (r.State === "running" || r.State === "trying") {
-    return (
-      <section className="run-agents" aria-label={`Swarm run ${r.ID}`}>
-        <h3>{head}</h3>
-        {list}
-      </section>
-    );
-  }
   return (
-    <details className="run-agents">
-      <summary>{head}</summary>
-      {node.rows.length > 0 ? list : <p className="muted">The run's agents are in its report.</p>}
-    </details>
+    <section className="agents-totals" aria-label="Totals">
+      {lane("Paid", usage.Paid)}
+      {lane("Free", usage.Free)}
+      {usage.Unrecorded > 0 && <p className="muted">{unrecorded(usage.Unrecorded)}</p>}
+    </section>
   );
 }
 
-function Row({ a, now, selected, onSelect }: { a: AgentRow; now: number; selected: boolean; onSelect: () => void }) {
+interface RowProps {
+  now: number;
+  sel: (key: string) => boolean;
+  toggle: (key: string) => void;
+}
+
+// ReqBody — содержимое строки запроса; li и подробности — у вызывающего.
+function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
+  const ended = known(r.ended);
+  return (
+    <>
+      <button
+        type="button"
+        aria-pressed={sel(r.key)}
+        aria-expanded={sel(r.key)}
+        aria-label={[r.label, r.text].filter(Boolean).join(": ")}
+        title={r.text}
+        onClick={() => toggle(r.key)}
+      >
+        {r.label && <span className="agent-label">{r.label}</span>}
+        {r.text && <span className="agent-title"> {r.text}</span>}
+      </button>
+      <span className="agent-state"> {STATE_TEXT[r.state]}</span>
+      {r.model && <span className="agent-model"> {r.model}</span>}
+      {r.paid && <span className="paid"> paid</span>}
+      {r.action && <span className="agent-action"> {r.action}</span>}
+      {r.context.known && <span className="agent-context"> {r.context.label}</span>}
+      <span className="agent-time"> {duration(r.started, r.ended, now)}</span>
+      {ended && r.tokens && <span className="agent-tokens"> {formatTokens(r.tokens.input)} in / {formatTokens(r.tokens.output)} out</span>}
+      {r.reverted && <span className="reverted"> reverted</span>}
+    </>
+  );
+}
+
+// AgentBody — содержимое строки субагента; li и подробности — у вызывающего.
+function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
   const ended = known(a.ended);
   return (
-    <li className={`agent state-${a.state}`}>
-      <button type="button" aria-pressed={selected} aria-label={`${a.label}${a.title ? `: ${a.title}` : ""}`} onClick={onSelect}>
+    <>
+      <button type="button" aria-pressed={sel(a.key)} aria-expanded={sel(a.key)} aria-label={`${a.label}${a.title ? `: ${a.title}` : ""}`} onClick={() => toggle(a.key)}>
         <span className="agent-label">{a.label}</span>
         {a.title && <span className="agent-title"> {a.title}</span>}
       </button>
@@ -100,17 +188,103 @@ function Row({ a, now, selected, onSelect }: { a: AgentRow; now: number; selecte
       <span className="agent-model"> {a.model || "model unknown"}</span>
       {a.paid && <span className="paid"> paid</span>}
       {a.action && <span className="agent-action"> {a.action}</span>}
-      {/* Агент роя, который о контексте не сообщает, строки о нём не получает; у агента диалога окно ещё не измерено. */}
-      {(a.context.known || a.key.startsWith("agent:")) && <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>}
+      {/* Контекст — только у работающих: у агента роя, который о нём не сообщает, строки нет;
+          закончившийся субагент показывает токены, а не контекст. */}
+      {(a.context.known || (a.key.startsWith("agent:") && (a.state === "running" || a.state === "waiting" || a.state === "idle"))) && (
+        <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>
+      )}
       {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
       <span className="agent-time"> {duration(a.started, a.ended, now)}</span>
       {ended && <span className="agent-tokens"> {a.tokens ? `${formatTokens(a.tokens.input)} in / ${formatTokens(a.tokens.output)} out` : "tokens unknown"}</span>}
       {a.gate && <span className="agent-gate"> {a.gate}</span>}
+    </>
+  );
+}
+
+// RunRow — строка прогона роя: у идущего — состояние и шаг с агентами под ним,
+// у закончившегося — статус отчёта и длительность.
+function RunRow({ r, now, sel, toggle, view, onOpenRun }: RowProps & { r: RunRow; view: SessionView; onOpenRun?: OpenRun }) {
+  const live = RUN_TEXT[r.state] !== undefined;
+  // Статус отчёта — только у законченного: сорванный повтор выбора судьи хранит статус прежнего.
+  const state = live ? RUN_TEXT[r.state] : r.state === "finished" && r.status ? r.status : r.state;
+  const tone = runTone(r);
+  return (
+    <li className={`agent run state-${r.state}${tone ? ` tone-${tone}` : ""}`}>
+      <section className="run-agents" aria-label={`Swarm run ${r.id}`}>
+        <button
+          type="button"
+          aria-pressed={sel(r.key)}
+          aria-expanded={sel(r.key)}
+          aria-label={`Swarm run #${r.id}${r.task ? `: ${r.task}` : ""}`}
+          title={r.task}
+          onClick={() => toggle(r.key)}
+        >
+          <span className="agent-label">Swarm run #{r.id}</span>
+          {r.task && <span className="agent-title"> {r.task}</span>}
+        </button>
+        <span className="agent-state"> {state}</span>
+        {live && r.stage && <span className="agent-model"> {r.stage}</span>}
+        {/* Прогон, который не начинался, длительности не показывает. */}
+        {known(r.started) && <span className="agent-time"> {duration(r.started, r.ended, now)}</span>}
+        {sel(r.key) && <RunDetails r={r} onOpenRun={onOpenRun} />}
+        {r.rows.length > 0 && (
+          <ul className="agent-list nested" aria-label={`Agents of swarm run ${r.id}`}>
+            {r.rows.map((a) => (
+              <li key={a.key} className={`agent state-${a.state}`}>
+                <AgentBody a={a} now={now} sel={sel} toggle={toggle} />
+                {sel(a.key) && <Details view={view} a={a} now={now} />}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </li>
   );
 }
 
-function Details({ view, a, now }: { view: SessionView; a: AgentRow; now: number }) {
+// RunDetails — задача, счёт по полосам (или платные вызовы без токенов), ошибка и отчёт.
+function RunDetails({ r, onOpenRun }: { r: RunRow; onOpenRun?: OpenRun }) {
+  const lane = (name: string, s: { calls: number; input_tokens: number; output_tokens: number }) => (
+    <p title={`${s.input_tokens.toLocaleString("en-US")} in / ${s.output_tokens.toLocaleString("en-US")} out`}>
+      {name} {s.calls} {s.calls === 1 ? "call" : "calls"} · {formatTokens(s.input_tokens)} in / {formatTokens(s.output_tokens)} out
+    </p>
+  );
+  return (
+    <section className="agent-details" aria-label="Agent details">
+      {r.task && <p className="run-text">{r.task}</p>}
+      {/* Прогон, который не начинался, ничего не потратил. */}
+      {known(r.started) &&
+        (r.usage ? (
+          <>
+            {lane("Paid", r.usage.paid)}
+            {lane("Free", r.usage.free)}
+          </>
+        ) : (
+          <p>{paidCalls(r.paidCalls)}, tokens were not recorded</p>
+        ))}
+      {r.error && <p className="error">{r.error}</p>}
+      {r.state === "finished" && r.runDir && onOpenRun && (
+        <div className="card-actions">
+          <button type="button" onClick={() => onOpenRun(r.taskID)}>
+            Open report
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type Row = AgentRow | RequestRow;
+
+function Details({ view, a, now }: { view: SessionView; a: Row; now: number }) {
+  if ("text" in a)
+    return (
+      <section className="agent-details" aria-label="Agent details">
+        <h3>{a.label || "Request"}</h3>
+        {a.text && <p className="req-text">{a.text}</p>}
+        {a.reason && <p>{a.reason}</p>}
+      </section>
+    );
   return (
     <section className="agent-details" aria-label="Agent details">
       <h3>{a.label}</h3>
@@ -118,7 +292,7 @@ function Details({ view, a, now }: { view: SessionView; a: AgentRow; now: number
       <p>
         {STATE_TEXT[a.state]} · {duration(a.started, a.ended, now)}
       </p>
-      {a.agent === undefined && a.key === "agent:0" && <p className="muted">The orchestrator's work is the chat itself.</p>}
+      {a.key === "agent:0" && <p className="muted">The orchestrator's work is the chat itself.</p>}
       {a.agent !== undefined && <SubagentTranscript view={view} a={a} />}
       {a.key.startsWith("run:") && (
         <>
