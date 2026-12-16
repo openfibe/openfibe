@@ -1902,10 +1902,12 @@ td.probe.compile_error {
 
 /* Агенты. */
 .agents {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   padding: 12px;
-  overflow: auto;
+  overflow: hidden;
   font-size: 0.923rem;
 }
 .right > * + .agents {
@@ -1922,10 +1924,45 @@ td.probe.compile_error {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* Верх — что работает или ждёт: своя прокрутка, не выше 60% панели. */
+.agents-top {
+  flex: none;
+  max-height: 60%;
+  overflow-y: auto;
+}
+/* История законченного: остальное место, своя прокрутка. */
+.agents-history {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.agents-finished {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 6px;
+  color: var(--muted);
+  font-size: 0.846rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.agents-finished::before,
+.agents-finished::after {
+  flex: 1;
+  border-top: 1px solid var(--border);
+  content: "";
+}
 .agent-list {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* Вложенные строки — с отступом и тонкой линией слева. */
+.agent-list.nested {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
 }
 .agent {
   display: flex;
@@ -1979,17 +2016,47 @@ td.probe.compile_error {
 .agent .paid {
   margin: 0;
 }
-.agents-done,
+/* Строка прогона — та же раскладка, что у .agent, внутри своей секции. */
 .run-agents {
-  margin-top: 10px;
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  min-width: 0;
 }
-.run-agents h3,
-.agents-done > summary,
-.run-agents > summary {
-  margin: 0 0 6px;
+.run-agents > button {
+  flex: 1 1 100%;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.run-agents > button:hover:not(:disabled),
+.run-agents > button[aria-pressed="true"] {
+  background: none;
+  color: var(--accent);
+}
+.run-agents > span {
+  color: var(--muted-2);
+}
+.run-agents > .agent-state {
   color: var(--muted);
-  font-size: 0.923rem;
-  font-weight: 600;
+}
+.agent.run.state-running .agent-state {
+  color: var(--accent);
+}
+.run-agents > .agent-list.nested {
+  flex: 1 1 100%;
+}
+/* Длинный текст запроса — одна строка с многоточием; полный — в подсказке. */
+.agent.request > button {
+  white-space: nowrap;
 }
 .agent-details {
   margin-top: 12px;

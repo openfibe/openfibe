@@ -14,7 +14,8 @@ test("a run that tries its toolchain is shown open, like a running one, and coun
     </BackendContext.Provider>,
   );
   const sec = screen.getByRole("region", { name: "Swarm run 4" });
-  expect(sec.textContent).toContain("Swarm run #4 · trying");
+  expect(sec.textContent).toContain("Swarm run #4");
+  expect(sec.textContent).toContain("trying the toolchain");
   expect(workingAgents(v)).toBe(1);
   expect(workingAgents(runView("proposed", [], []))).toBe(0);
 });

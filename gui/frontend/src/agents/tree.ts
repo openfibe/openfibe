@@ -361,7 +361,8 @@ function runRow(r: history.Run, nodes: RunNode[]): RunRow {
     error: r.Error,
     runDir: r.RunDir,
     taskID: r.TaskID,
-    rows: node?.rows ?? [],
+    // Агенты — только у идущего прогона; строка законченного — без них.
+    rows: ACTIVE_RUN[r.State] ? node?.rows ?? [] : [],
   };
 }
 
