@@ -166,7 +166,7 @@ func TestStrictSchemaJudge(t *testing.T) {
 
 // Необязательное поле с enum допускает null и в enum, и в типе.
 func TestStrictSchemaOptionalEnumAllowsNull(t *testing.T) {
-	v := strict(t, `{"type":"object","properties":{"a":{"type":"string","enum":["x","y"]},"b":{"type":"integer"}},"required":["a"]}`)
+	v := strict(t, `{"type":"object","properties":{"a":{"type":"string","enum":["x","y"]},"b":{"type":"integer"},"c":{"type":"string","enum":["x","y"]}},"required":["a"]}`)
 	a := object(t, v, "properties", "a")
 	if allowsNull(t, a) {
 		t.Fatalf("required field a allows null: %v", a)
@@ -174,6 +174,9 @@ func TestStrictSchemaOptionalEnumAllowsNull(t *testing.T) {
 	b := object(t, v, "properties", "b")
 	if !allowsNull(t, b) {
 		t.Fatalf("optional b does not allow null: %v", b)
+	}
+	if c := object(t, v, "properties", "c"); !allowsNull(t, c) {
+		t.Fatalf("optional enum c does not allow null: %v", c)
 	}
 }
 

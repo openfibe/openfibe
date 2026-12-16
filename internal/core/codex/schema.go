@@ -1,5 +1,3 @@
-// Package codex — роли роя на программе codex (codex-subscription): запуск
-// exec, клиент app-server, строгая схема ответа.
 package codex
 
 import (
