@@ -31,6 +31,7 @@ type Script struct {
 	Steps      []Step // шаги codex exec
 	Exit       int
 	LeakEnv    string // напечатать эту переменную в stdout и stderr перед шагами
+	App        App    // codex app-server
 	Dir        string // заполняет Install: сюда пишется Launch
 }
 
@@ -98,6 +99,9 @@ func Main() {
 		}
 		fmt.Fprint(os.Stderr, s.Login)
 		os.Exit(s.LoginExit)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "app-server" {
+		s.app()
 	}
 	s.exec()
 }
@@ -192,6 +196,12 @@ func Exec(t testing.TB) (Launch, bool) { return launch(t, "exec.json") }
 
 // Login — запуск codex login status.
 func Login(t testing.TB) (Launch, bool) { return launch(t, "login.json") }
+
+// AppLaunch — запуск codex app-server.
+func AppLaunch(t testing.TB) (Launch, bool) { return launch(t, "app-launch.json") }
+
+// Dir — каталог журналов установленной подделки.
+func Dir() string { return filepath.Dir(os.Getenv(scriptEnv)) }
 
 func launch(t testing.TB, name string) (Launch, bool) {
 	t.Helper()

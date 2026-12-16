@@ -190,7 +190,12 @@ func tomlString(s string) string {
 // processEnv — окружение codex: без ключей API, с токеном инструментов; запросы
 // к инструментам не идут через прокси пользователя.
 func processEnv(dir, token string) []string {
-	env := append(Env(os.Environ()), sandbox.HostEnv(dir)...)
+	return appEnv(token, sandbox.HostEnv(dir)...)
+}
+
+// appEnv — то же без привязки к рабочей копии: диалог идёт в самом проекте.
+func appEnv(token string, more ...string) []string {
+	env := append(Env(os.Environ()), more...)
 	noProxy := os.Getenv("NO_PROXY")
 	if noProxy == "" {
 		noProxy = os.Getenv("no_proxy")
@@ -200,6 +205,13 @@ func processEnv(dir, token string) []string {
 	}
 	noProxy += "127.0.0.1"
 	return append(env, "NO_PROXY="+noProxy, "no_proxy="+noProxy, tokenEnv+"="+token)
+}
+
+func hideToken(s, token string) string {
+	if token == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, token, "***")
 }
 
 // roleRun — один запуск роли.
@@ -316,7 +328,7 @@ func (r *roleRun) event(line []byte) {
 }
 
 func (r *roleRun) result(ctx context.Context, pr proc.Result, runErr error, token string, took time.Duration) (executor.ExecResult, error) {
-	hide := func(s string) string { return strings.ReplaceAll(s, token, "***") }
+	hide := func(s string) string { return hideToken(s, token) }
 	res := executor.ExecResult{ExitCode: pr.ExitCode, Duration: took, RawOutput: []byte(hide(r.raw.String())),
 		Turns: r.calls + 1, InputTokens: r.in, OutputTokens: r.out}
 	fail := func(text string) (executor.ExecResult, error) {
