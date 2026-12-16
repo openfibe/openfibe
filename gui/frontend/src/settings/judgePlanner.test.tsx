@@ -67,9 +67,11 @@ test("a judge of the candidates' family is refused with the reason", async () =>
 test("the paid model caption names the roles it runs, with the judge and planner in mind", async () => {
   const { card } = await show();
   const balanced = await card("Balanced");
-  expect(balanced.getByText("Paid model runs: planner, judge, paid candidate, probes and escalation.")).toBeTruthy();
+  expect(balanced.getByText("Paid model runs: planner, judge, test author, probes and escalation.")).toBeTruthy();
   await userEvent.selectOptions(balanced.getByLabelText("Judge"), "gpt");
-  expect(balanced.getByText("Paid model runs: planner, paid candidate, probes and escalation.")).toBeTruthy();
+  expect(balanced.getByText("Paid model runs: planner, test author, probes and escalation.")).toBeTruthy();
+  expect((await card("Power")).getByText("Paid model runs: planner, judge, test author, extra candidate, probes and escalation.")).toBeTruthy();
+  expect((await card("Cheap")).getByText("Paid model runs: planner.")).toBeTruthy();
 });
 
 test("cheap with its own planner leaves the paid model no role and no caption", async () => {

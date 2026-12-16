@@ -70,14 +70,19 @@ function reviewerProblems(list: string[], profiles: Profiles, local: string): st
   return out;
 }
 
-// paidRoles — какие роли ведёт платная модель: судья и планировщик уходят с неё,
-// как только заданы свои (spec run-modes «Роль без отдельного профиля»).
-function paidRoles(name: string, judge: string, planner: string): string {
+// paidRoles — какие роли ведёт платная модель (ход роя в internal/core/run): судья и
+// планировщик уходят с неё, как только заданы свои (spec run-modes «Роль без
+// отдельного профиля»), зонды — при probes: never.
+function paidRoles(name: string, d: Draft): string {
   const roles: string[] = [];
-  if (!planner) roles.push("planner");
-  if (name === "cheap") return join(roles);
-  if (!judge) roles.push("judge");
-  roles.push(...(name === "balanced" ? ["paid candidate", "probes", "escalation"] : ["paid candidate", "escalation"]));
+  if (!d.planner) roles.push("planner");
+  if (name !== "cheap") {
+    if (!d.judge) roles.push("judge");
+    roles.push("test author");
+    if (name === "quality") roles.push("extra candidate");
+    if (name === "quality" || d.probes !== "never") roles.push("probes");
+    roles.push("escalation");
+  }
   return join(roles);
 }
 
@@ -114,6 +119,7 @@ function ModeCard({
   const params = PARAMS[mode.name] ?? [];
   const reviewed = params.includes("reviewers");
   const judged = params.includes("judge");
+  const roles = paidRoles(mode.name, d);
   const put = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
 
   const problems: string[] = [];
@@ -168,12 +174,7 @@ function ModeCard({
       <p className="muted">{spends(mode)}</p>
       {pick("local", "Candidates model", names(profiles, "free"))}
       {pick("paid", "Paid model", names(profiles, "paid"))}
-      {(() => {
-        // Подпись: какие роли остались на платной модели при заданных судье и
-        // планировщике (спека app-settings «Судья и планировщик режима»).
-        const roles = paidRoles(mode.name, d.judge, d.planner);
-        return roles ? <p className="muted">Paid model runs: {roles}.</p> : null;
-      })()}
+      {roles && <p className="muted">Paid model runs: {roles}.</p>}
       <label>
         Candidates <input inputMode="numeric" value={d.candidates} onChange={put("candidates")} />
       </label>
