@@ -1979,6 +1979,11 @@ td.probe.compile_error {
   padding-left: 8px;
   border-left: 1px solid var(--border);
 }
+/* Под строкой, во всю её ширину: иначе длинное название распирает список. */
+.agent > .agent-list.nested {
+  flex: 1 1 100%;
+  min-width: 0;
+}
 .agent {
   display: flex;
   flex-wrap: wrap;

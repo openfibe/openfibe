@@ -476,6 +476,27 @@ func TestChatSwarmDeleteAndAbsent(t *testing.T) {
 
 // Повтор выбора, ждавший очереди при закрытии, после запуска подтверждается
 // заново, и сдвиг HEAD ему не мешает: патчи сохранены.
+// Повтор выбора судьи сорвался до вызовов (отчёта и событий нет): известные платные
+// вызовы прогона остаются.
+func TestChatSwarmReselectFailureKeepsPaidCalls(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	id := e.create()
+	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		return &run.RunReport{TaskID: spec.TaskID, Status: run.StatusJudgeUnavailable, PaidCalls: 4}, nil
+	})
+	g.sel = func(context.Context, run.SelectSpec) (*run.RunReport, error) {
+		return nil, errors.New("paid call budget is spent")
+	}
+	r := swmPropose(e, id, "почини")
+	e.must(e.svc.ConfirmSwarm(context.Background(), id, r.ID))
+	swmWaitRun(e, id, r.ID, history.RunFinished)
+	e.must(e.svc.ReselectSwarm(context.Background(), id, r.ID))
+	if got := swmWaitRun(e, id, r.ID, history.RunFailed); got.PaidCalls != 4 {
+		t.Errorf("платных вызовов после сорванного повтора %d, нужно 4", got.PaidCalls)
+	}
+}
+
 func TestChatSwarmReselectAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)

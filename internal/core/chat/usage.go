@@ -29,8 +29,8 @@ type ModelUsage struct {
 }
 
 // usageOf считает расход по ходам, сообщениям, сжатиям, субагентам и прогонам
-// роя (таблица design §4 gui-agents-panel-history): вызов — ход, ручное сжатие и
-// субагент; полоса хода — по платности хода, не модели сообщения.
+// роя (таблица design §4 gui-agents-panel-history): вызов — ход, ручное сжатие с
+// моделью, в том числе сорвавшееся, и субагент; полоса хода — по платности хода, не модели сообщения.
 func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run) Usage {
 	var u Usage
 	at := map[string]int{}
@@ -67,7 +67,7 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 		turn(t.Model, t.Paid)
 	}
 	for _, c := range comps {
-		if c.Manual {
+		if c.Manual && c.Model != "" { // без модели сжала первая ступень: вызова не было
 			lane(c.Paid).Calls++
 			turn(c.Model, c.Paid)
 		}

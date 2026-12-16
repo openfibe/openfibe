@@ -301,7 +301,8 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	}
 	r.EndedAt, r.Error = time.Now().UTC(), ""
 	if rep == nil {
-		r.PaidCalls = paid
+		// Повтор выбора судьи, сорвавшийся до вызовов, прежних вызовов не стирает.
+		r.PaidCalls = max(r.PaidCalls, paid)
 	} else {
 		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
 		if rep.RunDir != "" {

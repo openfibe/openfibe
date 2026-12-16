@@ -205,7 +205,8 @@ function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
 // у закончившегося — статус отчёта и длительность.
 function RunRow({ r, now, sel, toggle, view, onOpenRun }: RowProps & { r: RunRow; view: SessionView; onOpenRun?: OpenRun }) {
   const live = RUN_TEXT[r.state] !== undefined;
-  const state = live ? RUN_TEXT[r.state] : r.status || r.state;
+  // Статус отчёта — только у законченного: сорванный повтор выбора судьи хранит статус прежнего.
+  const state = live ? RUN_TEXT[r.state] : r.state === "finished" && r.status ? r.status : r.state;
   const tone = runTone(r);
   return (
     <li className={`agent run state-${r.state}${tone ? ` tone-${tone}` : ""}`}>
@@ -251,18 +252,18 @@ function RunDetails({ r, onOpenRun }: { r: RunRow; onOpenRun?: OpenRun }) {
   return (
     <section className="agent-details" aria-label="Agent details">
       {r.task && <p className="run-text">{r.task}</p>}
-      {r.usage ? (
-        <>
-          {lane("Paid", r.usage.paid)}
-          {lane("Free", r.usage.free)}
-        </>
-      ) : (
-        <p>
-          {paidCalls(r.paidCalls)}, tokens were not recorded
-        </p>
-      )}
+      {/* Прогон, который не начинался, ничего не потратил. */}
+      {known(r.started) &&
+        (r.usage ? (
+          <>
+            {lane("Paid", r.usage.paid)}
+            {lane("Free", r.usage.free)}
+          </>
+        ) : (
+          <p>{paidCalls(r.paidCalls)}, tokens were not recorded</p>
+        ))}
       {r.error && <p className="error">{r.error}</p>}
-      {r.runDir && onOpenRun && (
+      {r.state === "finished" && r.runDir && onOpenRun && (
         <div className="card-actions">
           <button type="button" onClick={() => onOpenRun(r.taskID)}>
             Open report

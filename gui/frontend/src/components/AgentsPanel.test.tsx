@@ -141,7 +141,8 @@ test("a finished run shows its task, lanes and a button that opens the report", 
   await userEvent.click(screen.getByRole("button", { name: /Swarm run #4/ }));
   const details = screen.getByRole("region", { name: "Agent details" });
   expect(details.textContent).toContain("fix the swarm");
-  expect(details.textContent).toContain("7 calls");
+  expect(details.textContent).toContain("Paid 7 calls");
+  expect(details.textContent).toContain("Free 3 calls");
   const open = within(details).getByRole("button", { name: "Open report" });
   await userEvent.click(open);
   expect(onOpenRun).toHaveBeenCalledWith("t4");
@@ -286,6 +287,30 @@ test("a proposed run shows no duration before it starts", () => {
   const row = screen.getByRole("button", { name: "Swarm run #4: fix it" }).closest("li")!;
   expect(row.textContent).not.toContain("unknown");
   expect(row.textContent).toContain("waiting for you");
+});
+
+// Подробности прогона — по его состоянию: не начатый ничего не потратил, отчёт есть
+// только у законченного, сорванный повтор судьи не выдаёт статус прежнего отчёта.
+test("run details follow the state of the run", async () => {
+  const open = async (r: object) => {
+    const run = { ID: 4, SessionID: "s", Task: "fix it", RunDir: "/runs/4", TaskID: "t4", PaidCalls: 0, ...r } as unknown as history.Run;
+    const { unmount } = show(fromState(tstState("s", { Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Proposals: null, Progress: null, Runs: [run] } })), {}, vi.fn() as unknown as OpenRun);
+    const button = screen.getByRole("button", { name: "Swarm run #4: fix it" });
+    await userEvent.click(button);
+    const text = button.closest("li")!.textContent!;
+    const report = screen.queryByRole("button", { name: "Open report" }) !== null;
+    unmount();
+    return { text, report };
+  };
+  const usage = { paid: { calls: 3, input_tokens: 10, output_tokens: 1 }, free: { calls: 6, input_tokens: 20, output_tokens: 2 } };
+  const proposed = await open({ State: "proposed" });
+  expect(proposed.text).not.toContain("not recorded");
+  const running = await open({ State: "running", StartedAt: at(0), Usage: usage });
+  expect(running.text).toContain("Paid 3 calls");
+  const interrupted = await open({ State: "interrupted", Status: "JUDGE_UNAVAILABLE", StartedAt: at(0), EndedAt: at(60), Usage: usage });
+  expect(interrupted.text).toContain("interrupted");
+  expect(interrupted.text).not.toContain("JUDGE_UNAVAILABLE");
+  expect([proposed.report, running.report, interrupted.report]).toEqual([false, false, false]);
 });
 
 // Закончивший субагент — только токены, без контекста.

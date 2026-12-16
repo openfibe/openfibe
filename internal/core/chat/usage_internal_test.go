@@ -77,6 +77,7 @@ func TestUsageCompactionAndOldTurns(t *testing.T) {
 	comps := []history.Compaction{
 		{Model: "opus", Paid: true, Manual: true, InputTokens: 100, OutputTokens: 10},
 		{Model: "opus", Paid: true, Manual: false, InputTokens: 200, OutputTokens: 20},
+		{Manual: true}, // сжала первая ступень: модель не звали
 	}
 	u := usageOf(turns, nil, comps, nil, nil)
 	if u.Paid.Calls != 1 || u.Paid.InputTokens != 300 || u.Paid.OutputTokens != 30 {
@@ -94,6 +95,7 @@ func TestUsageRunsWithoutAccounting(t *testing.T) {
 	runs := []history.Run{
 		{State: history.RunFinished, PaidCalls: 4, StartedAt: at}, // начатый без счёта
 		{State: history.RunRejected, PaidCalls: 9},                // не начинался
+		{State: history.RunProposed, PaidCalls: 9},                // предложен, не начинался
 		{State: history.RunQueued, PaidCalls: 9},                  // ждёт, не начинался
 	}
 	u := usageOf(nil, nil, nil, nil, runs)
