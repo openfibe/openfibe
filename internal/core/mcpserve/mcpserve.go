@@ -241,17 +241,23 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 			Meta      struct {
-				ToolUseID string `json:"claudecode/toolUseId"`
+				ToolUseID string          `json:"claudecode/toolUseId"`
+				CallID    json.RawMessage `json:"callId"`
 			} `json:"_meta"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
 			return nil, &rpcError{Code: -32602, Message: "tools/call needs a tool name"}
 		}
+		// Номер вызова: у claude — claudecode/toolUseId, у codex — callId.
+		toolUseID := p.Meta.ToolUseID
+		if toolUseID == "" && len(p.Meta.CallID) > 0 {
+			_ = json.Unmarshal(p.Meta.CallID, &toolUseID)
+		}
 		input := p.Arguments
 		if len(input) == 0 || string(input) == "null" {
 			input = json.RawMessage(`{}`)
 		}
-		res := s.call(ctx, Call{Name: p.Name, Input: input, ToolUseID: p.Meta.ToolUseID})
+		res := s.call(ctx, Call{Name: p.Name, Input: input, ToolUseID: toolUseID})
 		content := []map[string]string{{"type": "text", "text": res.Content}}
 		if res.Image != nil {
 			content = append(content, map[string]string{"type": "image", "mimeType": res.Image.MediaType,

@@ -639,3 +639,29 @@ func TestReviewExecRequestShape(t *testing.T) {
 		t.Errorf("правила базы не попали в запрос")
 	}
 }
+
+// codex-subscription 2.2 «Замечание без строки»: строгая схема требует file и
+// line, модель присылает null — замечание попадает в отчёт без места,
+// состояние ревьюера — done.
+func TestReviewFindingWithNullPlace(t *testing.T) {
+	repo, base := rvInitRepo(t, false)
+	exec := &rvStubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		return executor.ExecResult{StructuredOutput: json.RawMessage(
+			`{"verdict":"concerns","summary":"s","findings":[{"severity":"low","file":null,"line":null,"text":"t"}]}`)}, nil
+	}}
+	reviews := Run(context.Background(), repo, exec, nil, rvOpts(base,
+		rvProfile("gpt", config.KindClaudeSub, "gemini", config.LaneFree)))
+	if len(reviews) != 1 {
+		t.Fatalf("ожидали 1 запись, получили %d", len(reviews))
+	}
+	if reviews[0].State != StateDone {
+		t.Fatalf("состояние %q, reason %q", reviews[0].State, reviews[0].Reason)
+	}
+	if len(reviews[0].Findings) != 1 {
+		t.Fatalf("замечаний %d, ожидали 1", len(reviews[0].Findings))
+	}
+	f := reviews[0].Findings[0]
+	if f.File != "" || f.Line != 0 || f.Text != "t" || f.Severity != SeverityLow {
+		t.Fatalf("замечание %+v", f)
+	}
+}
