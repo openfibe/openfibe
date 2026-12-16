@@ -6,6 +6,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/store"
 )
 
@@ -77,7 +78,11 @@ func (s *Service) CreateSwarmBase(ctx context.Context, repo string, files []stri
 		return SwarmReady{}, err
 	}
 	defer unlock()
-	if _, err := s.swarmConfig(ctx, key); err != nil {
+	cfg, err := s.swarmConfig(key)
+	if err == nil {
+		err = run.CheckRepoTrust(ctx, cfg)
+	}
+	if err != nil {
 		return SwarmReady{}, fmt.Errorf("create the repository for the swarm: %w", err)
 	}
 	if err := gitx.CreateFirstCommit(ctx, key, files, tools.IsSecret); err != nil {

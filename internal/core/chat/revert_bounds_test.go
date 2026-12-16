@@ -93,3 +93,22 @@ func TestNestedRepositoryEditIsNamed(t *testing.T) {
 		t.Fatalf("предупреждения: %q", got)
 	}
 }
+
+// Предупреждения нет, когда правка не удалась и когда имя записано в другом регистре.
+func TestNestedRepositoryNoticeOnlyForRealEdits(t *testing.T) {
+	e, id := rvtEnv(t, chtCalls(
+		chtCall("w1", "edit_file", `{"path":"sub/x.go","old_string":"нет такого","new_string":"new"}`),
+		chtCall("w2", "write_file", `{"path":"readme.md","content":"new"}`)), chtText("ok"))
+	e.must(os.MkdirAll(filepath.Join(e.root, "sub"), 0o755))
+	e.write("sub/x.go", "old")
+	e.write("Readme.md", "old")
+	choGit(t, filepath.Join(e.root, "sub"), "init", "-q")
+	rvtTurn(e, id, 1, "go", 0)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, ev := range e.events {
+		if ev.Kind == chat.EventNotice {
+			t.Errorf("лишнее предупреждение: %q", ev.Notice)
+		}
+	}
+}

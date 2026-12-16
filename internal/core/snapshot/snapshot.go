@@ -288,7 +288,8 @@ func (r *Repo) take(ctx context.Context, keep string, force []string, before *Sn
 			return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 		}
 		taken := splitZ(res.Stdout)
-		snap.Missed = slices.DeleteFunc(add, func(p string) bool { return slices.Contains(taken, p) })
+		// Имя в другом регистре или юникоде git записывает по-своему: одного ответа мало.
+		snap.Missed = slices.DeleteFunc(add, func(p string) bool { return slices.Contains(taken, p) || !r.inNested(p) })
 	}
 	if before == nil {
 		if snap.omitted, err = r.ignored(ctx); err != nil {
@@ -326,6 +327,16 @@ func (r *Repo) ignored(ctx context.Context) (map[string]bool, error) {
 		}
 	}
 	return out, nil
+}
+
+// inNested — над путём p внутри проекта есть каталог со своим .git.
+func (r *Repo) inNested(p string) bool {
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(r.project, filepath.FromSlash(d), ".git")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // covers — запись set, в которую входит путь p: он сам или каталог над ним; "" — нет.

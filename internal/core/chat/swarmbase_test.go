@@ -91,6 +91,25 @@ func TestSwarmBaseForeignProfile(t *testing.T) {
 	}
 }
 
+// Репозиторий с коммитами: закоммиченный профиль рой не выключает, как и прежде.
+func TestSwarmReadyTrackedProfile(t *testing.T) {
+	e, _ := swmNew(t, chtNewStand(t, chtOK), false)
+	git := swmGit(e)
+	e.must(os.MkdirAll(filepath.Join(e.root, ".fibe"), 0o755))
+	e.write(".fibe/profiles.yaml", "default_local: local\n")
+	git("add", "-f", ".fibe/profiles.yaml")
+	git("commit", "-qm", "profile")
+	e.load = func(repo string) (*config.Config, error) {
+		cfg, err := e.config(repo)
+		cfg.RepoDir, cfg.RepoExec = repo, []string{"toolchain.setup"}
+		return cfg, err
+	}
+	e.restart()
+	if r := e.svc.SwarmReady(context.Background(), e.root); r != (chat.SwarmReady{}) {
+		t.Fatalf("рой: %+v", r)
+	}
+}
+
 // desktop-app «Проект без программы git», «Правка без git», «Git поставлен».
 func TestChatWithoutGitProgram(t *testing.T) {
 	ctx := context.Background()

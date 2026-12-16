@@ -71,8 +71,11 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 	if need == NeedGit {
 		return needWhy, false
 	}
-	// До создания репозитория: в нём неотслеживаемый .fibe/profiles.yaml считается своим.
-	cfg, err := s.swarmConfig(ctx, repo)
+	cfg, err := s.swarmConfig(repo)
+	if err == nil && needWhy != "" {
+		// До создания репозитория: в нём неотслеживаемый .fibe/profiles.yaml считается своим.
+		err = run.CheckRepoTrust(ctx, cfg)
+	}
 	if err != nil {
 		return "the swarm is not available: " + err.Error(), false
 	}
@@ -103,8 +106,8 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 	return why, true
 }
 
-// swarmConfig — настройки проекта для роя; чужие программы и адреса в них — ошибка.
-func (s *Service) swarmConfig(ctx context.Context, repo string) (*config.Config, error) {
+// swarmConfig — настройки проекта для роя; nil — источника настроек нет.
+func (s *Service) swarmConfig(repo string) (*config.Config, error) {
 	if s.opts.Config == nil {
 		return nil, nil
 	}
@@ -112,7 +115,7 @@ func (s *Service) swarmConfig(ctx context.Context, repo string) (*config.Config,
 	if err != nil {
 		return nil, fmt.Errorf("read the config: %w", err)
 	}
-	return cfg, run.CheckRepoTrust(ctx, cfg)
+	return cfg, nil
 }
 
 // projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).
