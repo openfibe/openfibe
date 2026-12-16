@@ -238,6 +238,13 @@ export const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
 
 export const unrecorded = (n: number) => `Tokens of ${n} earlier run${n === 1 ? "" : "s"} were not recorded`;
 
+// runTone — цвет строки законченного прогона: статус с победителем зелёный, failed
+// красный, остальное — обычное; определяется только своей строкой.
+export function runTone(r: { state: string; status: string }): "ok" | "failed" | "" {
+  if (r.state === "failed") return "failed";
+  return r.state === "finished" && (r.status === "READY_FOR_REVIEW" || r.status === "READY_FOR_REVIEW_UNJUDGED") ? "ok" : "";
+}
+
 // ——— Дерево панели (gui-agents-panel-history, design §5): верх — что работает или ждёт,
 // история — законченное, новое сверху. Логика разбиения — здесь, компонент только рисует.
 

@@ -263,6 +263,57 @@ test("a judge without data shows state and time; after the end tokens are unknow
   expect(item.textContent).toContain("30s");
 });
 
+// Субагенты идущего запроса — вложенный список внутри строки запроса, как в истории.
+test("working subagents stand in a nested list inside the request row", () => {
+  const v = fromState(
+    tstState("s", {
+      Turns: [tstTurn(1, "running", { StartedAt: at(0) })],
+      Messages: [tstMessage(1, "user", "readme please", { Turn: 1 })],
+      Agents: [agent(), agent({ ID: 7, Role: "explore", Title: "find commands", State: "running", Action: "read_file a.go" })],
+    }),
+  );
+  show(v);
+  const subs = within(screen.getByRole("list", { name: "Subagents" })).getAllByRole("listitem");
+  expect(subs[0].textContent).toContain("find commands");
+  // Работающий субагент показывает контекст; закончившийся — только токены.
+  expect(subs[0].textContent).toContain("context unknown");
+});
+
+// Прогон, который не начинался, длительности не показывает.
+test("a proposed run shows no duration before it starts", () => {
+  const run = { ID: 4, SessionID: "s", State: "proposed", Task: "fix it" } as unknown as history.Run;
+  show(fromState(tstState("s", { Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Proposals: null, Progress: null, Runs: [run] } })));
+  const row = screen.getByRole("button", { name: "Swarm run #4: fix it" }).closest("li")!;
+  expect(row.textContent).not.toContain("unknown");
+  expect(row.textContent).toContain("waiting for you");
+});
+
+// Закончивший субагент — только токены, без контекста.
+test("a finished subagent shows tokens, not context", () => {
+  const v = fromState(
+    tstState("s", {
+      Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(50) })],
+      Messages: [tstMessage(1, "user", "ask", { Turn: 1 })],
+      Agents: [agent({ State: "done" }), doneSub(6, "list the callers")],
+    }),
+  );
+  show(v);
+  const item = within(screen.getByRole("list", { name: "Finished" })).getAllByRole("listitem")[1];
+  expect(item.textContent).not.toContain("context");
+  expect(item.textContent).toContain("1,200 in / 90 out");
+});
+
+// Строка прогона говорит, над чем он работает; подробности не повторяют заголовок.
+test("the run row names its task and the details do not repeat the heading", async () => {
+  const run = { ID: 4, SessionID: "s", State: "finished", Status: "READY_FOR_REVIEW", Task: "fix the swarm", StartedAt: at(0), EndedAt: at(60) } as unknown as history.Run;
+  show(fromState(tstState("s", { Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Proposals: null, Progress: null, Runs: [run] } })));
+  const btn = screen.getByRole("button", { name: "Swarm run #4: fix the swarm" });
+  expect(btn.getAttribute("title")).toBe("fix the swarm");
+  expect(btn.closest("li")!.textContent).toContain("READY_FOR_REVIEW");
+  await userEvent.click(btn);
+  expect(screen.queryByRole("heading", { name: "Swarm run #4" })).toBeNull();
+});
+
 // desktop-app «Итог вызовов в панели агентов»: сокращённые числа и точные в подсказке.
 test("totals show the lanes with compact numbers and exact hints", () => {
   const v = fromState(tstState("s", { Usage: tstUsage({ Paid: tstSpend(7, 412300, 18000), Free: tstSpend(23, 1900000, 96000) }) }));

@@ -2,7 +2,7 @@ import type { chat, history, run } from "../api/models";
 import { applyEvent, fromState, type SessionView } from "../chat/session";
 import { at, candDone, candGate, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
 import { tstMessage, tstState, tstTurn } from "../test/state";
-import { calls, compact, dialogAgents, duration, gateText, panelTree, runNodes, unrecorded, working } from "./tree";
+import { calls, compact, dialogAgents, duration, gateText, panelTree, runNodes, runTone, unrecorded, working } from "./tree";
 
 // desktop-app «Рой в панели»: три кандидата — три строки с ракурсом, действием и контекстом.
 test("three candidates make three rows with lens, action and context", () => {
@@ -469,4 +469,14 @@ test("the request text is the first text block, service notes do not join it", (
   };
   expect(text(msgs([{ type: "text", text: "readme" }, { type: "text", text: "the swarm finished: READY_FOR_REVIEW" }]))).toBe("readme");
   expect(text(msgs([{ type: "image", image: "a" }, { type: "text", text: "look" }, { type: "text", text: "reverted" }]))).toBe("look");
+});
+
+// Цвет законченного прогона определяется только своей строкой: статус с победителем —
+// зелёный, failed — красный, остальное — обычное.
+test("runTone colors a finished run by its own state and status", () => {
+  expect(runTone({ state: "finished", status: "READY_FOR_REVIEW" })).toBe("ok");
+  expect(runTone({ state: "finished", status: "READY_FOR_REVIEW_UNJUDGED" })).toBe("ok");
+  expect(runTone({ state: "failed", status: "" })).toBe("failed");
+  expect(runTone({ state: "finished", status: "JUDGE_UNAVAILABLE" })).toBe("");
+  expect(runTone({ state: "running", status: "" })).toBe("");
 });

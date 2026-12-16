@@ -2,7 +2,7 @@
 // работает или ждёт, история — законченное, новое сверху. Разбиение — в agents/tree.
 import { useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
-import { calls, compact, duration, known, panelTree, runNodes, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
+import { calls, compact, duration, known, panelTree, runNodes, runTone, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
 import type { history } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -54,13 +54,22 @@ export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?
     <aside className="agents" aria-label="Agents">
       <div className="agents-top">
         <ul className="agent-list" aria-label="Active agents">
-          {tree.active.request && <ReqRow key={tree.active.request.key} r={tree.active.request} now={now} sel={sel} toggle={toggle} view={view} />}
-          {tree.active.subs.map((a) => (
-            <li key={a.key} className={`agent nested state-${a.state}`}>
-              <AgentBody a={a} now={now} sel={sel} toggle={toggle} />
-              {sel(a.key) && <Details view={view} a={a} now={now} />}
+          {tree.active.request && (
+            <li key={tree.active.request.key} className={`agent request agent-group state-${tree.active.request.state}`}>
+              <ReqBody r={tree.active.request} now={now} sel={sel} toggle={toggle} />
+              {sel(tree.active.request.key) && <Details view={view} a={tree.active.request} now={now} />}
+              {tree.active.subs.length > 0 && (
+                <ul className="agent-list nested" aria-label="Subagents">
+                  {tree.active.subs.map((a) => (
+                    <li key={a.key} className={`agent state-${a.state}`}>
+                      <AgentBody a={a} now={now} sel={sel} toggle={toggle} />
+                      {sel(a.key) && <Details view={view} a={a} now={now} />}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
-          ))}
+          )}
           {tree.active.runs.map((r) => (
             <RunRow key={r.key} r={r} now={now} sel={sel} toggle={toggle} view={view} onOpenRun={onOpenRun} />
           ))}
@@ -132,16 +141,7 @@ interface RowProps {
   toggle: (key: string) => void;
 }
 
-// ReqRow — строка запроса пользователя: текст, состояние, модель, платность, длительность.
-function ReqRow({ r, now, sel, toggle, view }: RowProps & { r: RequestRow; view: SessionView }) {
-  return (
-    <li className={`agent request state-${r.state}`}>
-      <ReqBody r={r} now={now} sel={sel} toggle={toggle} />
-      {sel(r.key) && <Details view={view} a={r} now={now} />}
-    </li>
-  );
-}
-
+// ReqBody — содержимое строки запроса; li и подробности — у вызывающего.
 function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
   const ended = known(r.ended);
   return (
@@ -182,8 +182,11 @@ function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
       <span className="agent-model"> {a.model || "model unknown"}</span>
       {a.paid && <span className="paid"> paid</span>}
       {a.action && <span className="agent-action"> {a.action}</span>}
-      {/* Агент роя, который о контексте не сообщает, строки о нём не получает; у агента диалога окно ещё не измерено. */}
-      {(a.context.known || a.key.startsWith("agent:")) && <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>}
+      {/* Контекст — только у работающих: у агента роя, который о нём не сообщает, строки нет;
+          закончившийся субагент показывает токены, а не контекст. */}
+      {(a.context.known || (a.key.startsWith("agent:") && (a.state === "running" || a.state === "waiting" || a.state === "idle"))) && (
+        <span className="agent-context"> {a.context.known ? a.context.label : "context unknown"}</span>
+      )}
       {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
       <span className="agent-time"> {duration(a.started, a.ended, now)}</span>
       {ended && <span className="agent-tokens"> {a.tokens ? `${formatTokens(a.tokens.input)} in / ${formatTokens(a.tokens.output)} out` : "tokens unknown"}</span>}
@@ -197,15 +200,25 @@ function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
 function RunRow({ r, now, sel, toggle, view, onOpenRun }: RowProps & { r: RunRow; view: SessionView; onOpenRun?: OpenRun }) {
   const live = RUN_TEXT[r.state] !== undefined;
   const state = live ? RUN_TEXT[r.state] : r.status || r.state;
+  const tone = runTone(r);
   return (
-    <li className={`agent run state-${r.state}`}>
+    <li className={`agent run state-${r.state}${tone ? ` tone-${tone}` : ""}`}>
       <section className="run-agents" aria-label={`Swarm run ${r.id}`}>
-        <button type="button" aria-pressed={sel(r.key)} aria-expanded={sel(r.key)} aria-label={`Swarm run #${r.id}`} onClick={() => toggle(r.key)}>
+        <button
+          type="button"
+          aria-pressed={sel(r.key)}
+          aria-expanded={sel(r.key)}
+          aria-label={`Swarm run #${r.id}${r.task ? `: ${r.task}` : ""}`}
+          title={r.task}
+          onClick={() => toggle(r.key)}
+        >
           <span className="agent-label">Swarm run #{r.id}</span>
+          {r.task && <span className="agent-title"> {r.task}</span>}
         </button>
         <span className="agent-state"> {state}</span>
         {live && r.stage && <span className="agent-model"> {r.stage}</span>}
-        <span className="agent-time"> {duration(r.started, r.ended, now)}</span>
+        {/* Прогон, который не начинался, длительности не показывает. */}
+        {known(r.started) && <span className="agent-time"> {duration(r.started, r.ended, now)}</span>}
         {sel(r.key) && <RunDetails r={r} onOpenRun={onOpenRun} />}
         {r.rows.length > 0 && (
           <ul className="agent-list nested" aria-label={`Agents of swarm run ${r.id}`}>
@@ -231,7 +244,6 @@ function RunDetails({ r, onOpenRun }: { r: RunRow; onOpenRun?: OpenRun }) {
   );
   return (
     <section className="agent-details" aria-label="Agent details">
-      <h3>Swarm run #{r.id}</h3>
       {r.task && <p className="run-text">{r.task}</p>}
       {r.usage ? (
         <>
