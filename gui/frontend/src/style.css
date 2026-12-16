@@ -2082,6 +2082,10 @@ td.probe.compile_error {
   color: var(--muted-2);
   font-variant-numeric: tabular-nums;
 }
+/* Пометка о прогонах без счёта — обычная строка, не колонки. */
+.agents-totals p.muted {
+  display: block;
+}
 /* Подробности — на всю строку и не растягивают панель: длинные слова переносятся. */
 .agent-details {
   flex: 1 1 100%;
