@@ -151,7 +151,7 @@ func (c *Config) Uses(name string) []string {
 		if s == nil {
 			continue
 		}
-		for _, f := range []struct{ key, val string }{{"local", s.Local}, {"paid", s.Paid}, {"orchestrator", s.Orchestrator}} {
+		for _, f := range []struct{ key, val string }{{"local", s.Local}, {"paid", s.Paid}, {"orchestrator", s.Orchestrator}, {"judge", s.Judge}, {"planner", s.Planner}} {
 			if f.val == name {
 				out = append(out, "modes."+mode+"."+f.key)
 			}

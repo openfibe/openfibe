@@ -5,8 +5,9 @@
 ## 1. Проверка фактов и профиль
 
 - [x] 1.1 Живая проверка фактов из `proposal.md` на установленном `codex` с входом владельца и его согласия на расход подписки: `exec` с MCP-сервером и выключенным терминалом; отказ `apply_patch`; `callId` в вызове; строгая схема; `login status`; `config/read`, `thread/start`, `thread/resume`, `model/list` у `app-server`; конфиг пользователя не изменился. Проверка: версия и итог по каждому факту записаны в `proposal.md`, потоки без личных данных сохранены как `testdata`, расхождения внесены в спеку
-- [ ] 1.2 Тесты и код `config`: вид `codex_sub`, семейство `gpt` по умолчанию, полоса, отказы на `base_url`, `format`, `executor`, `web_search: true`, признак картинок. Проверка: `go test ./internal/core/config` со сценариями «Профиль подписки ChatGPT» и `stand-profiles`
-- [ ] 1.3 Тесты и код `codex.Status`: вход ChatGPT, вход по ключу (части ключа нет в тексте), нет входа, незнакомый ответ, нет программы; окружение без ключей API. Проверка: `go test ./internal/core/codex`
+- [x] 1.2 Тесты и код `config`: вид `codex_sub`, семейство `gpt` по умолчанию, полоса, отказы на `base_url`, `format`, `executor`, `web_search: true`, признак картинок. Проверка: `go test ./internal/core/config` со сценариями «Профиль подписки ChatGPT» и `stand-profiles`
+- [x] 1.3 Тесты и код `codex.Status`: вход ChatGPT, вход по ключу (части ключа нет в тексте), нет входа, незнакомый ответ, нет программы; окружение без ключей API. Проверка: `go test ./internal/core/codex`
+- [x] 1.4 Тесты и код `codex.Find`: сценарии «Где искать codex», команда входа с полным путём в причине отказа. Проверка: `go test ./internal/core/codex`
 
 ## 2. Рой на `codex exec`
 
@@ -19,7 +20,7 @@
 
 ## 3. Судья и планировщик режима
 
-- [ ] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
+- [x] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
 - [ ] 3.2 Тесты и код `run`: «GPT судит, Claude пишет», «Планировщик у cheap», судья `repair`, `fibe select`, «Судья другого семейства, чем платный кандидат»; параметры видны в `report.json` и `bench compare`. Проверка: `go test ./internal/core/run ./internal/core/bench`
 - [ ] 3.3 Тесты и код `doctor`: «Все платные роли на ChatGPT», «Назначен codex без входа», «codex не назначен», прежние сценарии `claude` без изменений. Проверка: `go test ./internal/core/run ./cmd/fibe`
 - [ ] 3.4 README, `docs/reference.md`, `examples/`: профиль `codex_sub`, вход, `judge` и `planner`, проверенная версия, личный `AGENTS.md`, рекомендация OpenAI об автоматизации, прежние версии `fibe`. Проверка: `go test` примеров зелёный

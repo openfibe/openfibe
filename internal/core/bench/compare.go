@@ -66,6 +66,8 @@ func modeWarnings(base, cur *config.Mode) []string {
 	diff("candidates", base.Candidates, cur.Candidates)
 	diff("max_paid_calls", base.MaxPaidCalls, cur.MaxPaidCalls)
 	diff("probes", base.Probes, cur.Probes)
+	diff("judge", base.Judge, cur.Judge)
+	diff("planner", base.Planner, cur.Planner)
 	return out
 }
 
