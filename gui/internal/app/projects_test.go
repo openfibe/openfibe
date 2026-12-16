@@ -120,3 +120,40 @@ func TestOpenRunsCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// «Согласие»: каталог вне git после создания репозитория открыт и стоит первым в недавних.
+func TestCreateRepository(t *testing.T) {
+	ctx := context.Background()
+	p := NewProjects(prjStore(t))
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	if ok, err := p.CanCreate(ctx, dir); !ok || err != nil {
+		t.Fatalf("CanCreate = %v, %v", ok, err)
+	}
+	x, err := p.Create(ctx, dir)
+	if err != nil || x.Root != dir {
+		t.Fatalf("Create = %+v, %v", x, err)
+	}
+	if r, _ := p.Recent(ctx); len(r) != 1 || r[0].Root != dir {
+		t.Fatalf("recent = %v", r)
+	}
+	if ok, err := p.CanCreate(ctx, dir); ok || err != nil {
+		t.Fatalf("CanCreate of a repository = %v, %v", ok, err)
+	}
+}
+
+// «Репозиторий появился, пока вопрос открыт»: ошибка, второго коммита нет, проект не открыт.
+func TestCreateRepositoryInsideGit(t *testing.T) {
+	ctx := context.Background()
+	p := NewProjects(prjStore(t))
+	dir := relGitRepo(t)
+	before := prjList(t, dir)
+	if _, err := p.Create(ctx, dir); err == nil {
+		t.Fatal("Create in a repository succeeded")
+	}
+	if after := prjList(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("files appeared: %v", after)
+	}
+	if r, _ := p.Recent(ctx); len(r) != 0 {
+		t.Fatalf("recent = %v", r)
+	}
+}

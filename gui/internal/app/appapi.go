@@ -28,6 +28,18 @@ func (a *AppAPI) OpenProject(ctx context.Context, dir string) (Project, error) {
 	return a.projects.Open(ctx, dir)
 }
 
+// CanCreateRepository — после отказа OpenProject: dir лежит вне git, и окно может
+// предложить создать в нём репозиторий.
+func (a *AppAPI) CanCreateRepository(ctx context.Context, dir string) (bool, error) {
+	return a.projects.CanCreate(ctx, dir)
+}
+
+// CreateRepository создаёт репозиторий в dir и открывает его; зовётся только с
+// согласия пользователя.
+func (a *AppAPI) CreateRepository(ctx context.Context, dir string) (Project, error) {
+	return a.projects.Create(ctx, dir)
+}
+
 func (a *AppAPI) RecentProjects(ctx context.Context) ([]Project, error) {
 	return a.projects.Recent(ctx)
 }

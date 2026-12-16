@@ -72,6 +72,27 @@ func (p *Projects) Open(ctx context.Context, dir string) (Project, error) {
 	return x, nil
 }
 
+// CanCreate сообщает, что dir лежит вне git и в нём можно создать репозиторий.
+func (p *Projects) CanCreate(ctx context.Context, dir string) (bool, error) {
+	root, err := store.RepoKey(dir)
+	if err != nil {
+		return false, err
+	}
+	return gitx.CanInit(ctx, root)
+}
+
+// Create создаёт в dir репозиторий с пустым первым коммитом и открывает его.
+func (p *Projects) Create(ctx context.Context, dir string) (Project, error) {
+	root, err := store.RepoKey(dir)
+	if err != nil {
+		return Project{}, fmt.Errorf("create repository: %w", err)
+	}
+	if err := gitx.Init(ctx, root); err != nil {
+		return Project{}, err
+	}
+	return p.Open(ctx, root)
+}
+
 // Recent — недавние проекты, последний открытый первым.
 func (p *Projects) Recent(ctx context.Context) ([]Project, error) {
 	roots, err := p.roots(ctx)
