@@ -5,13 +5,13 @@
 ## 1. Счёт прогона (`internal/core/run`, `internal/core/review`, `cmd/fibe`)
 
 - [ ] 1.1 Счёт в эмиттере и событие `run_usage` для всех агентов прогона; `go test ./internal/core/run ./internal/core/review` по сценариям «Счёт по полосам», «Пропущенный ревьюер», «Прерванный кандидат», «Критик-консультант», `-race` на параллельных кандидатах
-- [ ] 1.2 Поле `usage` в `report.json`, продолжение счёта в `fibe select`; `go test ./internal/core/run` по сценариям «Повтор судьи», «Повтор судьи по старому отчёту» и равенству с `plan_paid_calls + paid_calls`
+- [ ] 1.2 Поле `usage` в `report.json`, продолжение счёта в `fibe select`; `go test ./internal/core/run` по сценариям требования «Счёт прогона в событиях и отчёте»
 - [ ] 1.3 Терминал событие не печатает; `go test ./cmd/fibe` по сценарию «Счёт вызовов не печатается»
 
 ## 2. Счёт диалога (`internal/core/chat`, `internal/core/chat/history`)
 
 - [ ] 2.1 Схема 10: столбец `usage` у прогонов; `go test ./internal/core/chat/history` — переход со схемы 9, счёт после повторного открытия, отсутствие счёта отличается от нуля
-- [ ] 2.2 Прогон сохраняет последний счёт; `go test ./internal/core/chat` по сценариям `chat-swarm`
+- [ ] 2.2 Прогон сохраняет счёт при каждом изменении; `go test ./internal/core/chat` по сценариям `chat-swarm`
 - [ ] 2.3 Итог по полосам в `chat.Usage`, событие по ходу прогона; `go test ./internal/core/chat` по сценариям `chat-sessions`
 
 ## 3. Панель (`gui/`)
