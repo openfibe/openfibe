@@ -2058,6 +2058,20 @@ td.probe.compile_error {
 .agent.request > button {
   white-space: nowrap;
 }
+/* Итог — не сжимается и не прокручивается: граница сверху, виден при любой прокрутке. */
+.agents-totals {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.agents-totals p {
+  margin: 0;
+  color: var(--muted-2);
+}
+.agents-totals p:first-child {
+  color: var(--fg-3);
+}
 .agent-details {
   margin-top: 12px;
   padding-top: 12px;

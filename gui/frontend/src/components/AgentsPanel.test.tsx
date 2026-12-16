@@ -8,6 +8,7 @@ import { fakeBackend } from "../test/fakeBackend";
 import { at, candDone, candStart, progress, runView, stage } from "../test/runs";
 import { tstMessage, tstState, tstTurn } from "../test/state";
 import type { OpenRun } from "../swarm/SwarmCard";
+import { tstSpend, tstUsage } from "../test/state";
 import { AgentsPanel } from "./AgentsPanel";
 
 const ctx = (Used = 0, Window = 0) => ({ Used, Window, Threshold: 0, Compacting: false });
@@ -260,6 +261,57 @@ test("a judge without data shows state and time; after the end tokens are unknow
   const item = within(screen.getByRole("list", { name: "Finished" })).getByRole("listitem");
   expect(item.textContent).toContain("Swarm run #4");
   expect(item.textContent).toContain("30s");
+});
+
+// desktop-app «Итог вызовов в панели агентов»: сокращённые числа и точные в подсказке.
+test("totals show the lanes with compact numbers and exact hints", () => {
+  const v = fromState(tstState("s", { Usage: tstUsage({ Paid: tstSpend(7, 412300, 18000), Free: tstSpend(23, 1900000, 96000) }) }));
+  show(v);
+  const totals = screen.getByRole("region", { name: "Totals" });
+  const [paid, free] = totals.querySelectorAll("p");
+  expect(paid.textContent).toContain("Paid");
+  expect(paid.textContent).toContain("7 calls");
+  expect(paid.textContent).toContain("412k in / 18k out");
+  expect(paid.getAttribute("title")).toContain("412,300");
+  expect(free.textContent).toContain("Free");
+  expect(free.textContent).toContain("23 calls");
+  expect(free.textContent).toContain("1.9M in / 96k out");
+  expect(free.getAttribute("title")).toContain("1,900,000");
+});
+
+// «Итог виден всегда»: итог — вне прокручиваемых частей, при любой прокрутке на виду.
+test("totals stand outside the scrolled parts of the panel", () => {
+  show(fromState(tstState("s")));
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals.closest(".agents-top")).toBeNull();
+  expect(totals.closest(".agents-history")).toBeNull();
+  expect(totals.parentElement?.classList.contains("agents")).toBe(true);
+});
+
+// «Пустой диалог»: обе строки — ноль вызовов.
+test("an empty dialog shows zero calls in both lanes", () => {
+  show(fromState(tstState("s")));
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals.textContent).toContain("0 calls");
+});
+
+// «Прогоны без счёта»: сколько прогонов учтены не полностью.
+test("unrecorded runs are named under the totals", () => {
+  show(fromState(tstState("s", { Usage: tstUsage({ Unrecorded: 2 }) })));
+  expect(screen.getByRole("region", { name: "Totals" }).textContent).toContain("Tokens of 2 earlier runs were not recorded");
+});
+
+// «Итог по ходу прогона»: судья закончил — счёт вырос до окончания прогона.
+test("totals grow as the dialog usage event arrives", async () => {
+  const { rerender } = show(fromState(tstState("s")));
+  expect(screen.getByRole("region", { name: "Totals" }).textContent).toContain("0 calls");
+  rerender(
+    <BackendContext.Provider value={fakeBackend()}>
+      <AgentsPanel view={fromState(tstState("s", { Usage: tstUsage({ Paid: tstSpend(1, 900, 80) }) }))} />
+    </BackendContext.Provider>,
+  );
+  expect(screen.getByRole("region", { name: "Totals" }).textContent).toContain("1 call");
+  expect(screen.getByRole("region", { name: "Totals" }).textContent).toContain("900 in / 80 out");
 });
 
 test("durations of working agents tick", async () => {

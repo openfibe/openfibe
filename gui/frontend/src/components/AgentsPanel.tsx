@@ -2,8 +2,9 @@
 // работает или ждёт, история — законченное, новое сверху. Разбиение — в agents/tree.
 import { useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
-import { duration, known, panelTree, runNodes, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
+import { calls, compact, duration, known, panelTree, runNodes, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
+import type { history } from "../api/models";
 import type { SessionView } from "../chat/session";
 import type { OpenRun } from "../swarm/SwarmCard";
 
@@ -103,7 +104,25 @@ export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?
           </ul>
         </div>
       )}
+      <Totals usage={view.usage} />
     </aside>
+  );
+}
+
+// Totals — итог диалога по полосам: всегда на виду, вне прокрутки; точные числа —
+// в подсказке.
+function Totals({ usage }: { usage: SessionView["usage"] }) {
+  const lane = (name: string, s: history.Spend) => (
+    <p title={`${formatTokens(s.input_tokens)} in / ${formatTokens(s.output_tokens)} out`}>
+      {name} {calls(s.calls)} · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
+    </p>
+  );
+  return (
+    <section className="agents-totals" aria-label="Totals">
+      {lane("Paid", usage.Paid)}
+      {lane("Free", usage.Free)}
+      {usage.Unrecorded > 0 && <p className="muted">{unrecorded(usage.Unrecorded)}</p>}
+    </section>
   );
 }
 

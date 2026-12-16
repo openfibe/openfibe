@@ -224,6 +224,20 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
   });
 }
 
+// ——— Числа итога (desktop-app «Итог вызовов в панели агентов»).
+
+// compact — от тысячи: от 10k целые тысячи, ниже — один знак; от миллиона — один знак.
+export function compact(n: number): string {
+  if (n >= 1_000_000) return `${Math.floor(n / 100_000) / 10}M`;
+  if (n >= 10_000) return `${Math.floor(n / 1000)}k`;
+  if (n >= 1_000) return `${Math.floor(n / 100) / 10}k`;
+  return String(n);
+}
+
+export const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
+
+export const unrecorded = (n: number) => `Tokens of ${n} earlier run${n === 1 ? " was" : "s were"} not recorded`;
+
 // ——— Дерево панели (gui-agents-panel-history, design §5): верх — что работает или ждёт,
 // история — законченное, новое сверху. Логика разбиения — здесь, компонент только рисует.
 

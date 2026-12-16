@@ -2,7 +2,7 @@ import type { chat, history, run } from "../api/models";
 import { applyEvent, fromState, type SessionView } from "../chat/session";
 import { at, candDone, candGate, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
 import { tstMessage, tstState, tstTurn } from "../test/state";
-import { dialogAgents, duration, gateText, panelTree, runNodes, working } from "./tree";
+import { calls, compact, dialogAgents, duration, gateText, panelTree, runNodes, unrecorded, working } from "./tree";
 
 // desktop-app «Рой в панели»: три кандидата — три строки с ракурсом, действием и контекстом.
 test("three candidates make three rows with lens, action and context", () => {
@@ -427,4 +427,30 @@ test("history is ordered by the last end of each group", () => {
   const first = t.history[0];
   expect(first.kind).toBe("group");
   expect(first.kind === "group" && first.request.key).toBe("turn:1");
+});
+
+// desktop-app «Сокращённые числа»: от тысячи — целые тысячи (от 10k) или один знак,
+// от миллиона — один знак; граница 999 999 не даёт 1000k.
+test("compact numbers: 412k and 1.9M, one decimal below 10k, no 1000k at the border", () => {
+  expect(compact(412300)).toBe("412k");
+  expect(compact(1900000)).toBe("1.9M");
+  expect(compact(1234)).toBe("1.2k");
+  expect(compact(1500)).toBe("1.5k");
+  expect(compact(1000)).toBe("1k");
+  expect(compact(10000)).toBe("10k");
+  expect(compact(999)).toBe("999");
+  expect(compact(999999)).toBe("999k");
+  expect(compact(2000000)).toBe("2M");
+});
+
+test("calls are counted in words: one call, two calls", () => {
+  expect(calls(1)).toBe("1 call");
+  expect(calls(2)).toBe("2 calls");
+  expect(calls(0)).toBe("0 calls");
+});
+
+// desktop-app «Прогоны без счёта».
+test("unrecorded runs are named: one run was, two runs were", () => {
+  expect(unrecorded(1)).toBe("Tokens of 1 earlier run was not recorded");
+  expect(unrecorded(2)).toBe("Tokens of 2 earlier runs were not recorded");
 });
