@@ -10,9 +10,9 @@
 
 ## 2. Счёт диалога (`internal/core/chat`, `internal/core/chat/history`)
 
-- [ ] 2.1 Схема 10: столбец `usage` у прогонов; `go test ./internal/core/chat/history` — переход со схемы 9, счёт после повторного открытия, отсутствие счёта отличается от нуля
-- [ ] 2.2 Прогон сохраняет счёт при каждом изменении; `go test ./internal/core/chat` по сценариям `chat-swarm`
-- [ ] 2.3 Итог по полосам в `chat.Usage`, событие по ходу прогона; `go test ./internal/core/chat` по сценариям `chat-sessions`
+- [x] 2.1 Схема 10: столбец `usage` у прогонов; `go test ./internal/core/chat/history` — переход со схемы 9, счёт после повторного открытия, отсутствие счёта отличается от нуля
+- [x] 2.2 Прогон сохраняет счёт при каждом изменении; `go test ./internal/core/chat` по сценариям `chat-swarm`
+- [x] 2.3 Итог по полосам в `chat.Usage`, событие по ходу прогона; `go test ./internal/core/chat` по сценариям `chat-sessions`
 
 ## 3. Панель (`gui/`)
 
