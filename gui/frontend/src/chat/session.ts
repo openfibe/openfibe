@@ -24,6 +24,18 @@ export interface SessionView {
   seq: number;
 }
 
+// usageOf — итог диалога по полосам (gui-agents-panel-history, design §4); нет данных — нули.
+function usageOf(u: chat.Usage | null | undefined): chat.Usage {
+  const spend = (s?: history.Spend | null): history.Spend => s ?? { calls: 0, input_tokens: 0, output_tokens: 0 };
+  return {
+    PaidTurns: u?.PaidTurns ?? 0,
+    Models: u?.Models ?? [],
+    Paid: spend(u?.Paid),
+    Free: spend(u?.Free),
+    Unrecorded: u?.Unrecorded ?? 0,
+  };
+}
+
 export function fromState(st: chat.State): SessionView {
   return {
     session: st.Session,
@@ -35,7 +47,7 @@ export function fromState(st: chat.State): SessionView {
     context: st.Context,
     compactions: st.Compactions ?? [],
     agents: st.Agents ?? [],
-    usage: { PaidTurns: st.Usage?.PaidTurns ?? 0, Models: st.Usage?.Models ?? [] },
+    usage: usageOf(st.Usage),
     revert: st.Revert,
     swarm: st.Swarm,
     sandboxReady: !!st.SandboxReady,
@@ -78,6 +90,12 @@ function upsertRun(swarm: chat.SwarmState, r: history.Run, p?: chat.SwarmProposa
 }
 
 function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat.SwarmState {
+  // Счёт прогона (run_usage) — нарастающий итог, не шаг: он обновляет сам прогон.
+  if (ev.Kind === "run_usage") {
+    if (!ev.Usage) return swarm;
+    const usage = ev.Usage;
+    return { ...swarm, Runs: (swarm.Runs ?? []).map((r) => (r.ID === runID ? { ...r, Usage: usage } : r)) };
+  }
   const cur: chat.RunProgress =
     swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
   if (ev.Kind === "agent_progress") {
@@ -145,7 +163,7 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Context) next.context = ev.Context;
       break;
     case "usage":
-      if (ev.Usage) next.usage = { PaidTurns: ev.Usage.PaidTurns, Models: ev.Usage.Models ?? [] };
+      if (ev.Usage) next.usage = usageOf(ev.Usage);
       break;
     case "agent":
       if (ev.Agent) {

@@ -23,6 +23,20 @@ const (
 	RunInterrupted RunState = "interrupted" // остановлен или оборван вместе с приложением
 )
 
+// Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+type Spend struct {
+	Calls        int `json:"calls"`
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+}
+
+// RunUsage — счёт вызовов и токенов прогона по платной и бесплатной полосе
+// (gui-agents-panel-history, design §3); форма та же, что у run.Usage.
+type RunUsage struct {
+	Paid Spend `json:"paid"`
+	Free Spend `json:"free"`
+}
+
 // Run — прогон роя, предложенный в диалоге.
 type Run struct {
 	ID        int64
@@ -43,6 +57,9 @@ type Run struct {
 	RunDir    string
 	Error     string
 	PaidCalls int
+	// Usage — счёт вызовов и токенов прогона; nil — счёта нет (прогон вела
+	// версия приложения без счёта).
+	Usage     *RunUsage
 	Noted     bool // итог передан оркестратору
 	CreatedAt time.Time
 	QueuedAt  time.Time // подтверждение: порядок очереди
@@ -70,11 +87,15 @@ func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
 		if err != nil {
 			return err
 		}
+		usage, err := jsonRunUsage(r.Usage)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, task, reason, slider, base, dirty, state,
-			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial)
-			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','',?,?)`,
+			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage)
+			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','',?,?,?)`,
 			r.SessionID, r.Card, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt),
-			string(r.Toolchain), string(r.Trial))
+			string(r.Toolchain), string(r.Trial), usage)
 		if err != nil {
 			return err
 		}
@@ -95,13 +116,25 @@ func nonNil(v []string) []string {
 }
 
 const runColumns = `id, session_id, card, task, reason, slider, base, dirty, state, task_id, status, run_dir,
-	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial`
+	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage`
+
+// jsonRunUsage — строка столбца usage: пустая — счёта нет.
+func jsonRunUsage(u *RunUsage) (string, error) {
+	if u == nil {
+		return "", nil
+	}
+	raw, err := json.Marshal(u)
+	if err != nil {
+		return "", fmt.Errorf("run usage: %w", err)
+	}
+	return string(raw), nil
+}
 
 func scanRun(scan func(...any) error) (Run, error) {
 	var r Run
-	var dirty, created, queued, started, ended, toolchain, trial string
+	var dirty, created, queued, started, ended, toolchain, trial, usage string
 	err := scan(&r.ID, &r.SessionID, &r.Card, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
-		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial)
+		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage)
 	if err != nil {
 		return Run{}, err
 	}
@@ -113,6 +146,13 @@ func scanRun(scan func(...any) error) (Run, error) {
 	}
 	if trial != "" {
 		r.Trial = json.RawMessage(trial)
+	}
+	if usage != "" {
+		var u RunUsage
+		if err := json.Unmarshal([]byte(usage), &u); err != nil {
+			return Run{}, fmt.Errorf("run %d: usage: %w", r.ID, err)
+		}
+		r.Usage = &u
 	}
 	if r.CreatedAt, err = parseTime(created); err != nil {
 		return Run{}, err
@@ -176,14 +216,18 @@ func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 	if err != nil {
 		return err
 	}
+	usage, err := jsonRunUsage(r.Usage)
+	if err != nil {
+		return err
+	}
 	return s.tx(ctx, "update swarm run", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
 			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?,
-			toolchain = ?, trial = ?
+			toolchain = ?, trial = ?, usage = ?
 			WHERE id = ? AND session_id = ?`,
 			r.Card, r.Task, r.Slider, r.Base, string(dirty), r.State, r.TaskID, r.Status, r.RunDir, r.Error, r.PaidCalls, r.Noted,
 			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt),
-			string(r.Toolchain), string(r.Trial), r.ID, r.SessionID)
+			string(r.Toolchain), string(r.Trial), usage, r.ID, r.SessionID)
 		if err != nil {
 			return err
 		}

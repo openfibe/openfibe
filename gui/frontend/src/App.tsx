@@ -593,7 +593,7 @@ export function App() {
                 <JournalView repo={project.Root} onClose={closePane} />
               )}
               {agentsOpen && activeTab?.view && (
-                <AgentsPanel key={activeTab.id} view={activeTab.view} />
+                <AgentsPanel key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
               )}
             </div>
           )}

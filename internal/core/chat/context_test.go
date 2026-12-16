@@ -385,9 +385,49 @@ func TestChatCompactStopped(t *testing.T) {
 		t.Fatal("сжатие не остановилось")
 	}
 	time.Sleep(100 * time.Millisecond)
-	if state := e.open(id); len(state.Compactions) != 0 || len(state.Queue) != 1 || state.Context.Compacting {
+	state := e.open(id)
+	if len(state.Compactions) != 0 || len(state.Queue) != 1 || state.Context.Compacting {
 		t.Errorf("после остановки: %+v", state)
 	}
+	// Вызов модели был: остановленное сжатие — в счёте вместе с пятью ходами.
+	if calls := state.Usage.Paid.Calls + state.Usage.Free.Calls; calls != 6 {
+		t.Errorf("вызовов после остановленного сжатия %d, нужно 6: %+v", calls, state.Usage)
+	}
+}
+
+// Сводка длиннее истории: сжатия нет, но вызов и его токены — в счёте, а следующий
+// ход видит историю целиком.
+func TestChatCompactInVain(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
+		if chtIsSummary(r) {
+			return chtText(strings.Repeat("длинная сводка ", 2000))
+		}
+		return chtText("ответ")
+	})
+	e := chtNew(t, st, nil)
+	id := e.create()
+	for i := 1; i <= 5; i++ {
+		e.send(id, fmt.Sprintf("вопрос %d", i))
+		e.ended(id, i)
+	}
+	before := e.open(id).Usage
+	if err := e.svc.Compact(ctx, id); !errors.Is(err, chat.ErrNothingToCompact) {
+		t.Fatalf("сжатие без выигрыша: %v", err)
+	}
+	state := e.open(id)
+	calls := func(u chat.Usage) int { return u.Paid.Calls + u.Free.Calls }
+	tokens := func(u chat.Usage) int { return u.Paid.InputTokens + u.Free.InputTokens }
+	if calls(state.Usage) != calls(before)+1 || tokens(state.Usage) <= tokens(before) {
+		t.Errorf("расход: было %+v, стало %+v", before, state.Usage)
+	}
+	if len(state.Compactions) != 0 {
+		t.Errorf("несостоявшееся сжатие в снимке: %+v", state.Compactions)
+	}
+	e.send(id, "вопрос 6")
+	e.ended(id, 6)
+	reqs := st.all()
+	chtContains(t, "запрос после неудачного сжатия", chtBody(reqs[len(reqs)-1]), "вопрос 1", "вопрос 5", "вопрос 6")
 }
 
 // Хвост не начинается с результата: его вызов ушёл в сводку.

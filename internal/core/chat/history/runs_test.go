@@ -247,7 +247,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; PRAGMA user_version = 8"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; PRAGMA user_version = 8"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -258,7 +258,94 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if err != nil || got.Task != "старый" || len(got.Toolchain) != 0 || len(got.Trial) != 0 {
 		t.Fatalf("после миграции: %+v %v", got, err)
 	}
-	if history.SchemaVersion != 9 {
+	if got.Usage != nil {
+		t.Errorf("прогон прежней версии со счётом: %+v", got.Usage)
+	}
+	if history.SchemaVersion != 10 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
+	}
+}
+
+// Миграция 9 → 10 (gui-agents-panel-history, design §3): база прежней версии
+// открывается, прогон сохраняется прогоном без счёта.
+func TestRunsMigrateFromV9(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{Title: "old"})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "старый", Slider: "cheap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN usage; PRAGMA user_version = 9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = hstOpen(t, path)
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || got.Task != "старый" || got.Usage != nil {
+		t.Fatalf("после миграции: %+v %v", got, err)
+	}
+	if history.SchemaVersion != 10 {
+		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
+	}
+}
+
+// Счёт прогона переживает закрытие и открытие хранилища («Счёт переживает
+// перезапуск»): полный и нулевой счёт читаются теми же числами.
+func TestRunUsageSurvivesReopen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "t", Slider: "cheap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &history.RunUsage{Paid: history.Spend{Calls: 5, InputTokens: 1000, OutputTokens: 100},
+		Free: history.Spend{Calls: 4, InputTokens: 300, OutputTokens: 30}}
+	r.Usage = want
+	if err := s.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = hstOpen(t, path)
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || got.Usage == nil || *got.Usage != *want {
+		t.Fatalf("после перезапуска: %+v %v", got, err)
+	}
+}
+
+// Отсутствие счёта отличается от нулевого: прогон без записи счёта — Usage nil,
+// прогон с записанным нулевым счётом — ненулевой указатель на нулевой счёт.
+func TestRunUsageNilDiffersFromZero(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	x := hstSession(t, s, history.Session{})
+	r, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Task: "t", Slider: "cheap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetRun(ctx, x.ID, r.ID); err != nil || got.Usage != nil {
+		t.Fatalf("прогон без записи счёта: %+v %v", got, err)
+	}
+	r.Usage = &history.RunUsage{}
+	if err := s.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(ctx, x.ID, r.ID)
+	if err != nil || got.Usage == nil || *got.Usage != (history.RunUsage{}) {
+		t.Fatalf("нулевой счёт: %+v %v", got, err)
 	}
 }

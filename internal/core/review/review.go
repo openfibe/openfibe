@@ -97,6 +97,9 @@ type Options struct {
 	IgnoreRepoSettings bool
 	// Spend забирает один платный вызов; false — бюджет исчерпан.
 	Spend func() bool
+	// OnStart получает номер допущенного ревьюера с 1 после допуска и до запуска;
+	// пропущенные ревьюеры его не получают (cli-run «Пропущенный ревьюер»).
+	OnStart func(index int)
 	// OnProgress получает ход агента ревьюера с номером в списке с 1.
 	OnProgress func(index int, p executor.AgentProgress)
 	// OnDone получает готовую запись ревьюера (и пропущенного) с тем же номером.
@@ -172,6 +175,9 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, prober Prober
 		if ws == nil {
 			done(i)
 			continue
+		}
+		if opts.OnStart != nil {
+			opts.OnStart(i + 1)
 		}
 		timeout := reviewTimeout(prof, opts.AgentTimeout)
 		wg.Add(1)

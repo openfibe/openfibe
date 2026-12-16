@@ -197,9 +197,10 @@ func live(msgs []history.Message) []history.Message {
 	return slices.DeleteFunc(slices.Clone(msgs), func(m history.Message) bool { return m.RevertedBy != 0 })
 }
 
-// liveCompactions — сжатия без убранного откатом.
+// liveCompactions — сжатия, по которым модель видит историю: без убранного откатом
+// и без записей об одном расходе.
 func liveCompactions(all []history.Compaction) []history.Compaction {
-	return slices.DeleteFunc(slices.Clone(all), func(c history.Compaction) bool { return c.RevertedBy != 0 })
+	return slices.DeleteFunc(slices.Clone(all), func(c history.Compaction) bool { return c.RevertedBy != 0 || vain(c) })
 }
 
 // withText дописывает к содержимому сообщения пользователя текстовый блок.

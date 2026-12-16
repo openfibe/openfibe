@@ -665,3 +665,26 @@ func TestReviewFindingWithNullPlace(t *testing.T) {
 		t.Fatalf("замечание %+v", f)
 	}
 }
+
+// gui-agents-panel-history, cli-run «Пропущенный ревьюер»: OnStart получают только
+// допущенные ревьюеры, с номером в списке с 1.
+func TestReviewOnStartOnlyForAdmitted(t *testing.T) {
+	repo, base := rvInitRepo(t, false)
+	exec := &rvStubExec{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		return rvApprove(), nil
+	}}
+	var mu sync.Mutex
+	var started []int
+	opts := rvOpts(base,
+		rvProfile("opus", config.KindClaudeSub, "claude", config.LanePaid),
+		rvProfile("glm", config.KindAPI, "glm", config.LaneFree))
+	opts.OnStart = func(index int) {
+		mu.Lock()
+		started = append(started, index)
+		mu.Unlock()
+	}
+	Run(context.Background(), repo, exec, nil, opts)
+	if len(started) != 1 || started[0] != 2 {
+		t.Fatalf("OnStart получили %v, ожидаем только допущенного ревьюера №2", started)
+	}
+}

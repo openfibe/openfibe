@@ -158,6 +158,9 @@ type BestOfNOptions struct {
 	OnCandidateGate func(index int, lens Lens, waiting bool)
 	// OnCandidateDone вызывается после runOne без ошибки.
 	OnCandidateDone func(CandidateResult)
+	// OnExecResult получает ответ исполнителя сразу после его вызова (через Base — и у
+	// repair с эскалацией), до диффа и гейта: прерывание не теряет токены. nil — не нужен.
+	OnExecResult func(profile config.Profile, res executor.ExecResult)
 	// OnProgress получает ход агента кандидата (а через Base — repair и
 	// эскалации); nil — не нужен. Вызывается из горутин кандидатов.
 	OnProgress func(index int, lens Lens, p executor.AgentProgress)
@@ -417,6 +420,9 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 		CheckDuration: opts.CheckDuration,
 	})
+	if opts.OnExecResult != nil {
+		opts.OnExecResult(profile, execRes)
+	}
 	if err != nil {
 		// Заражение копии исполнителя — не системная ошибка роя, а дисквалификация
 		// кандидата (design add-sandbox §13): копия уже уведена в карантин,

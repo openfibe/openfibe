@@ -219,6 +219,12 @@ export interface Run {
     "PaidCalls": number;
 
     /**
+     * Usage — счёт вызовов и токенов прогона; nil — счёта нет (прогон вела
+     * версия приложения без счёта).
+     */
+    "Usage": RunUsage | null;
+
+    /**
      * итог передан оркестратору
      */
     "Noted": boolean;
@@ -283,6 +289,15 @@ export enum RunState {
 };
 
 /**
+ * RunUsage — счёт вызовов и токенов прогона по платной и бесплатной полосе
+ * (gui-agents-panel-history, design §3); форма та же, что у run.Usage.
+ */
+export interface RunUsage {
+    "paid": Spend;
+    "free": Spend;
+}
+
+/**
  * Session — диалог.
  */
 export interface Session {
@@ -302,6 +317,15 @@ export interface Session {
     "ParentID": string;
     "CreatedAt": string;
     "UpdatedAt": string;
+}
+
+/**
+ * Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+ */
+export interface Spend {
+    "calls": number;
+    "input_tokens": number;
+    "output_tokens": number;
 }
 
 /**

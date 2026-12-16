@@ -51,7 +51,7 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 	for _, name := range in.names {
 		profiles = append(profiles, in.config.Profiles[name])
 	}
-	if err := saveJoin(in.save, report, nil); err != nil {
+	if err := saveStamped(em, in.save, report, nil); err != nil {
 		return err
 	}
 	em.start(StageReview)
@@ -77,7 +77,17 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 			return true
 		},
 		OnDone: func(index int, r review.Review) {
+			// Токены ревьюера входят в счёт его полосы; у пропущенного их нет.
+			em.addTokens(r.Lane == config.LanePaid, r.InputTokens, r.OutputTokens)
 			em.emit(Event{Kind: EventReviewDone, Index: index, Review: &r})
+		},
+		// Допущенный ревьюер бесплатной полосы — начатый вызов; review_start приходит
+		// и для пропущенных, поэтому счёт ведётся здесь. Платный ревьюер уже учтён
+		// Spend → em.spend: вторым, бесплатным вызовом он не считается.
+		OnStart: func(index int) {
+			if profiles[index-1].Lane != config.LanePaid {
+				em.startFreeCall()
+			}
 		},
 	}
 	if progress := em.progress(RoleReviewer); progress != nil {

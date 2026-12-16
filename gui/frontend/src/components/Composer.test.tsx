@@ -5,7 +5,7 @@ import { BackendContext } from "../api/backend";
 import type { chat } from "../api/models";
 import { fromState, type SessionView } from "../chat/session";
 import { fakeBackend, type FakeBackend } from "../test/fakeBackend";
-import { tstSession, tstState, tstTurn } from "../test/state";
+import { tstSession, tstState, tstTurn, tstUsage } from "../test/state";
 import { Composer } from "./Composer";
 
 const MODELS: chat.ModelChoice[] = [
@@ -111,11 +111,11 @@ test("a model with web search is marked search in the list and near the field", 
 // chat-sessions «Число поисков» (chat-web): число поисков рядом с токенами модели.
 test("context details show web searches by model", async () => {
   show(view({
-    Usage: { PaidTurns: 1, Models: [
+    Usage: tstUsage({ PaidTurns: 1, Models: [
       { Model: "haiku-api", Paid: true, Turns: 1, InputTokens: 900, OutputTokens: 30, Searches: 3 },
       { Model: "opus", Paid: true, Turns: 1, InputTokens: 10, OutputTokens: 5, Searches: 1 },
       { Model: "local", Paid: false, Turns: 1, InputTokens: 10, OutputTokens: 5, Searches: 0 },
-    ] },
+    ] }),
   }));
   await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));
   const rows = within(screen.getByRole("list", { name: "Tokens by model" })).getAllByRole("listitem").map((li) => li.textContent);
@@ -313,10 +313,10 @@ test("far from the threshold there is no warning, and compaction waits for the t
 test("context details show paid turns and tokens by model", async () => {
   show(view({
     Agents: [{ ID: 0, Model: "opus", Paid: true } as never],
-    Usage: { PaidTurns: 2, Models: [
+    Usage: tstUsage({ PaidTurns: 2, Models: [
       { Model: "local", Paid: false, Turns: 3, InputTokens: 51000, OutputTokens: 2100, Searches: 0 },
       { Model: "opus", Paid: true, Turns: 2, InputTokens: 246, OutputTokens: 18, Searches: 0 },
-    ] },
+    ] }),
   }));
   await userEvent.click(screen.getByRole("button", { name: "Context: unknown" }));
   const details = screen.getByRole("dialog", { name: "Context details" });

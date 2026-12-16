@@ -258,19 +258,19 @@ func (r *turnRun) compact(msgs []history.Message, request []native.Message, summ
 	c := history.Compaction{SessionID: r.d.id, UpTo: msgs[len(msgs)-1].ID, Manual: r.manual}
 	if summarize {
 		short, spent, err := r.summarize(out)
-		if err != nil && !errors.Is(err, ErrNothingToCompact) {
-			return nil, err
-		}
-		if err == nil {
-			out = short
-			// Сводку делала модель: её расход — в учёт (6.4).
+		if !errors.Is(err, ErrNothingToCompact) {
+			// Сводку делала модель: её расход — в учёт (6.4), удалась она или нет.
 			c.Model, c.Paid = r.model.name, r.model.profile.Lane == config.LanePaid
 			c.InputTokens = spent.InputTokens + spent.CacheCreationInputTokens + spent.CacheReadInputTokens
 			c.OutputTokens = spent.OutputTokens
+			if err != nil {
+				return nil, errors.Join(err, r.spentInVain(c))
+			}
+			out = short
 		}
 	}
 	if size(out) >= size(request) {
-		return nil, ErrNothingToCompact
+		return nil, errors.Join(ErrNothingToCompact, r.spentInVain(c))
 	}
 	c.Content = mustJSON(out)
 	r.d.mu.Lock()
@@ -288,6 +288,32 @@ func (r *turnRun) compact(msgs []history.Message, request []native.Message, summ
 		}
 	}
 	return out, nil
+}
+
+// vainContent — содержимое записи о сводке, которая не пригодилась: у удавшегося
+// сжатия сообщения есть всегда.
+const vainContent = "[]"
+
+// vain — запись держит только расход: историю она не сжимает.
+func vain(c history.Compaction) bool { return string(c.Content) == vainContent }
+
+// spentInVain записывает расход сводки, которая сорвалась или ничего не сжала;
+// модель не звали — записывать нечего.
+func (r *turnRun) spentInVain(c history.Compaction) error {
+	if c.Model == "" {
+		return nil
+	}
+	c.Content = json.RawMessage(vainContent)
+	r.d.mu.Lock()
+	defer r.d.mu.Unlock()
+	if r.d.deleted {
+		return nil
+	}
+	if _, err := r.s.opts.Store.AddCompaction(context.Background(), c); err != nil {
+		return err
+	}
+	r.s.emitUsage(r.d)
+	return nil
 }
 
 // summarize заменяет всё, кроме хвоста, сводкой той же модели.
@@ -309,7 +335,7 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.
 		}
 		text, u, err := ask(transcript(head))
 		if err != nil {
-			return nil, spent, fmt.Errorf("summarize the dialogue: %w", err)
+			return nil, u, fmt.Errorf("summarize the dialogue: %w", err)
 		}
 		summary, spent = strings.TrimSpace(text), u
 	} else {

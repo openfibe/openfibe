@@ -13,5 +13,7 @@ export {
 export type {
     Event,
     RunReport,
-    TestAuthorReport
+    Spend,
+    TestAuthorReport,
+    Usage
 } from "./models.js";

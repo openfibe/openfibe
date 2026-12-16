@@ -229,6 +229,10 @@ type ProbeOptions struct {
 	// Sandbox — среда исполнения ячеек зондов (design add-sandbox §6);
 	// nil — машина пользователя.
 	Sandbox sandbox.Env
+	// OnExecResult получает ответ исполнителя сразу после вызова автора зондов, в том
+	// числе при отказе и ошибке: токены отказавшего агента не теряются (cli-run
+	// «Счёт вызовов и токенов прогона»). nil — не нужен.
+	OnExecResult func(executor.ExecResult)
 }
 
 // probeAuthorPrompt строит промпт автора зондов.
@@ -275,6 +279,9 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		Timeout: opts.Timeout,
 		Sandbox: opts.Sandbox,
 	})
+	if opts.OnExecResult != nil {
+		opts.OnExecResult(execRes)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("run probe_author: %w", err)
 	}
@@ -638,6 +645,9 @@ type JudgeOptions struct {
 	// IgnoreRepoSettings — не читать настройки репозитория claude
 	// (design sandbox-repo-trust §4).
 	IgnoreRepoSettings bool
+	// OnExecResult получает ответ исполнителя сразу после вызова судьи, в том числе
+	// при отказе и ошибке: токены отказавшего агента не теряются. nil — не нужен.
+	OnExecResult func(executor.ExecResult)
 }
 
 // buildJudgePrompt строит промпт судьи-компаратора.
@@ -715,6 +725,9 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		Sandbox:            opts.Sandbox,
 		IgnoreRepoSettings: opts.IgnoreRepoSettings,
 	})
+	if opts.OnExecResult != nil {
+		opts.OnExecResult(execRes)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("call judge: %w", err)
 	}
