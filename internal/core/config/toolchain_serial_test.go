@@ -67,16 +67,16 @@ func TestToolchainValidateExported(t *testing.T) {
 }
 
 // Change swarm-unknown-toolchain 1.4: примеры ключа toolchain из раздела «Toolchains»
-// README загружаются загрузчиком конфига; среди них есть пример с serial.
+// справочника docs/reference.md загружаются загрузчиком конфига; среди них есть пример с serial.
 func TestReadmeToolchainExamplesLoad(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "README.md"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "reference.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(data)
 	start := strings.Index(text, "\n### Toolchains\n")
 	if start < 0 {
-		t.Fatal("README has no Toolchains section")
+		t.Fatal("docs/reference.md has no Toolchains section")
 	}
 	section := text[start+1:]
 	if end := strings.Index(section[len("### Toolchains\n"):], "\n#"); end >= 0 {
@@ -99,7 +99,7 @@ func TestReadmeToolchainExamplesLoad(t *testing.T) {
 		rest = rest[j+3:]
 	}
 	if len(blocks) == 0 {
-		t.Fatal("no toolchain example in README")
+		t.Fatal("no toolchain example in docs/reference.md")
 	}
 	serial := false
 	for _, b := range blocks {
@@ -107,11 +107,11 @@ func TestReadmeToolchainExamplesLoad(t *testing.T) {
 		rexWrite(t, RepoPath(repo), b)
 		cfg, err := Load("", repo)
 		if err != nil {
-			t.Fatalf("README example does not load: %v\n%s", err, b)
+			t.Fatalf("reference example does not load: %v\n%s", err, b)
 		}
 		serial = serial || cfg.Toolchain.Serial
 	}
 	if !serial {
-		t.Fatal("README has no toolchain example with serial: true")
+		t.Fatal("docs/reference.md has no toolchain example with serial: true")
 	}
 }
