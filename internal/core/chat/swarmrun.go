@@ -139,6 +139,9 @@ func (s *Service) execRun(queued history.Run) {
 	s.mu.Unlock()
 	d.mu.Lock()
 	r, saveErr := s.endRun(ctx, d, r.ID, rep, paid, err, context.Cause(runCtx))
+	if saveErr == nil {
+		s.emitUsage(d)
+	}
 	d.mu.Unlock()
 	if saveErr != nil || errors.Is(context.Cause(runCtx), ErrClosed) {
 		// Итог не записан или приложение закрывается: оркестратор узнает его со
@@ -228,6 +231,7 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 			s.saveRunUsage(d, job.run, ev.Usage)
 			if !d.deleted {
 				s.emit(d, Event{Kind: EventRunProgress, RunID: job.run, RunEvent: &ev})
+				s.emitUsage(d)
 			}
 			return
 		}

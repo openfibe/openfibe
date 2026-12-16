@@ -8,9 +8,14 @@ import (
 
 // Usage — расход диалога (add-gui 6.4): ходы платных моделей и токены каждой модели.
 // Токены убранных откатом сообщений в счёте: они уже потрачены.
+// Paid и Free — итог вызовов по полосам (gui-agents-panel-history, design §4);
+// Unrecorded — число начатых прогонов роя без счёта, учтённых по PaidCalls.
 type Usage struct {
-	PaidTurns int
-	Models    []ModelUsage // в порядке первого появления
+	PaidTurns  int
+	Models     []ModelUsage // в порядке первого появления
+	Paid       history.Spend
+	Free       history.Spend
+	Unrecorded int
 }
 
 // ModelUsage — расход одной модели диалога: оркестратора, сводок и субагентов.
@@ -23,8 +28,10 @@ type ModelUsage struct {
 	Searches     int // поиски через сервис модели (chat-web), с убранными откатом
 }
 
-// usageOf считает расход по ходам, сообщениям, сжатиям и субагентам.
-func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent) Usage {
+// usageOf считает расход по ходам, сообщениям, сжатиям, субагентам и прогонам
+// роя (таблица design §4 gui-agents-panel-history): вызов — ход, ручное сжатие и
+// субагент; полоса хода — по платности хода, не модели сообщения.
+func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run) Usage {
 	var u Usage
 	at := map[string]int{}
 	model := func(name string) *ModelUsage {
@@ -47,11 +54,21 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 		m.Turns++
 		m.Paid = m.Paid || paid
 	}
+	lane := func(paid bool) *history.Spend {
+		if paid {
+			return &u.Paid
+		}
+		return &u.Free
+	}
+	paidOf := map[int]bool{}
 	for _, t := range turns {
+		paidOf[t.Number] = t.Paid
+		lane(t.Paid).Calls++
 		turn(t.Model, t.Paid)
 	}
 	for _, c := range comps {
 		if c.Manual {
+			lane(c.Paid).Calls++
 			turn(c.Model, c.Paid)
 		}
 	}
@@ -61,6 +78,9 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 			x.InputTokens += m.InputTokens + m.CachedTokens
 			x.OutputTokens += m.OutputTokens
 			x.Searches += searchCount(m.Content)
+			l := lane(paidOf[m.Turn])
+			l.InputTokens += m.InputTokens + m.CachedTokens
+			l.OutputTokens += m.OutputTokens
 		}
 	}
 	for _, c := range comps {
@@ -69,12 +89,31 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 			x.InputTokens += c.InputTokens
 			x.OutputTokens += c.OutputTokens
 		}
+		lane(c.Paid).InputTokens += c.InputTokens
+		lane(c.Paid).OutputTokens += c.OutputTokens
 	}
 	for _, a := range agents {
 		if a.Model != "" {
 			x := model(a.Model)
 			x.InputTokens += a.InputTokens
 			x.OutputTokens += a.OutputTokens
+			u.Free.InputTokens += a.InputTokens // субагент — бесплатный вызов (explore идёт только на default_local)
+			u.Free.OutputTokens += a.OutputTokens
+			u.Free.Calls++
+		}
+	}
+	for _, r := range runs {
+		switch {
+		case r.Usage != nil:
+			u.Paid.Calls += r.Usage.Paid.Calls
+			u.Paid.InputTokens += r.Usage.Paid.InputTokens
+			u.Paid.OutputTokens += r.Usage.Paid.OutputTokens
+			u.Free.Calls += r.Usage.Free.Calls
+			u.Free.InputTokens += r.Usage.Free.InputTokens
+			u.Free.OutputTokens += r.Usage.Free.OutputTokens
+		case !r.StartedAt.IsZero():
+			u.Paid.Calls += r.PaidCalls
+			u.Unrecorded++
 		}
 	}
 	return u
@@ -86,7 +125,11 @@ func (s *Service) usage(ctx context.Context, id string, turns []history.Turn, ms
 	if err != nil {
 		return Usage{}, err
 	}
-	return usageOf(turns, msgs, comps, agents), nil
+	runs, err := s.opts.Store.Runs(ctx, id)
+	if err != nil {
+		return Usage{}, err
+	}
+	return usageOf(turns, msgs, comps, agents, runs), nil
 }
 
 // emitUsage рассылает расход диалога; сбой чтения расход не рассылает. d.mu взят.
