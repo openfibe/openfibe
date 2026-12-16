@@ -142,7 +142,6 @@ export function ProjectBar({
           </p>
           <button
             type="button"
-            autoFocus
             disabled={creating}
             onClick={() => void create()}
           >
@@ -150,6 +149,7 @@ export function ProjectBar({
           </button>
           <button
             type="button"
+            autoFocus
             disabled={creating}
             onClick={() => setOutside("")}
           >

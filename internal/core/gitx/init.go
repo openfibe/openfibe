@@ -40,10 +40,23 @@ func CanInit(ctx context.Context, dir string) (bool, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return false, fmt.Errorf("check directory: %w", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-		return false, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	// Запись .git в dir или выше — репозиторий есть, даже если git его не видит:
+	// повреждённый каталог .git он молча пропускает и ищет дальше.
+	top, err := filepath.Abs(dir)
+	if err != nil {
 		return false, fmt.Errorf("check directory: %w", err)
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {
+			return false, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("check directory: %w", err)
+		}
+		up := filepath.Dir(top)
+		if up == top {
+			break
+		}
+		top = up
 	}
 	// «Голый» репозиторий — тоже репозиторий: ownConfig запретил бы его видеть.
 	res, err := Run(ctx, dir, initEnv(), nil, "-c", "safe.bareRepository=all", "rev-parse", "--git-dir")

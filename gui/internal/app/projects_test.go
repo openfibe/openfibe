@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -155,5 +156,37 @@ func TestCreateRepositoryInsideGit(t *testing.T) {
 	}
 	if r, _ := p.Recent(ctx); len(r) != 0 {
 		t.Fatalf("recent = %v", r)
+	}
+}
+
+// «Каталог, который git отверг»: в отказе причина git, а не «не репозиторий», и предложения нет.
+func TestOpenProjectRejectedByGit(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct{ bare, foreign bool }{
+		"bare":          {bare: true},
+		"another owner": {foreign: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewProjects(prjStore(t))
+			dir, want := relGitRepo(t), "dubious ownership"
+			if c.bare {
+				want = "bare repository"
+				dir, _ = filepath.EvalSymlinks(t.TempDir())
+				if out, err := exec.Command("git", "-C", dir, "init", "-q", "--bare").CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v: %s", err, out)
+				}
+			}
+			if c.foreign {
+				t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+			}
+			_, err := p.Open(ctx, dir)
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), dir) ||
+				strings.Contains(err.Error(), "not a git repository") || strings.Contains(err.Error(), "\n") {
+				t.Fatalf("Open = %v", err)
+			}
+			if ok, err := p.CanCreate(ctx, dir); ok || err != nil {
+				t.Fatalf("CanCreate = %v, %v", ok, err)
+			}
+		})
 	}
 }

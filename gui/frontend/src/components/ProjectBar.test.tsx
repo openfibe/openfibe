@@ -106,6 +106,8 @@ test("a directory outside git becomes a repository after a consent", async () =>
   const { onOpen } = mountOutsideGit({ CreateRepository: create });
   await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
   expect((await screen.findByRole("alertdialog")).textContent).toContain("/tmp/x");
+  // Лишний Enter после системного окна выбора ничего не создаёт.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(create).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Create repository" }));

@@ -166,6 +166,17 @@ func TestInitRefused(t *testing.T) {
 			}
 			return sub
 		},
+		"below a broken .git directory": func(t *testing.T, dir string) string {
+			iniGit(t, dir, "init", "-q")
+			if err := os.Remove(filepath.Join(dir, ".git", "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+			sub := filepath.Join(dir, "a", "b")
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return sub
+		},
 	}
 	for name, prepare := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -198,11 +209,12 @@ func iniTree(t *testing.T, dir string) string {
 	return b.String()
 }
 
-// Чужой владелец: git отвечает тем же кодом 128, что и вне репозитория.
+// Чужой владелец: git отвечает тем же кодом 128, что и вне репозитория. Репозиторий
+// «голый»: записи .git нет, и ответ даёт только git.
 func TestCanInitDubiousOwnership(t *testing.T) {
 	iniConfig(t, iniUser)
 	dir := t.TempDir()
-	iniGit(t, dir, "init", "-q")
+	iniGit(t, dir, "init", "-q", "--bare")
 	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
 	if iniCan(t, dir) {
 		t.Fatal("CanInit = true for a repository of another owner")
