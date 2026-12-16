@@ -287,6 +287,12 @@ func (em *emitter) execTokens() func(executor.ExecResult) {
 	return func(r executor.ExecResult) { em.addTokens(true, r.InputTokens, r.OutputTokens) }
 }
 
+// candTokens — ответ исполнителя кандидата, дожима или эскалации: токены входят в счёт
+// по полосе профиля, чем бы дальше ни кончились дифф и гейт.
+func (em *emitter) candTokens(prof config.Profile, r executor.ExecResult) {
+	em.addTokens(prof.Lane == config.LanePaid, r.InputTokens, r.OutputTokens)
+}
+
 // modelOf — модель профиля; у профиля без модели — его имя.
 func modelOf(prof config.Profile) string {
 	if prof.Model != "" {
@@ -309,9 +315,6 @@ func (em *emitter) candGate(index int, lens swarm.Lens, waiting bool) {
 }
 
 func (em *emitter) candDone(c swarm.CandidateResult) {
-	// Токены кандидата, дожима и эскалации — по его полосе; исполнитель, не
-	// вернувший токенов, в счёт не попадает.
-	em.addTokens(c.Lane == config.LanePaid, c.InputTokens, c.OutputTokens)
 	em.emit(Event{Kind: EventCandidateDone, Index: c.Index, Lens: c.Lens, Candidate: &c})
 }
 

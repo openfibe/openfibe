@@ -679,6 +679,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		OnCandidateStart: em.candStart,
 		OnCandidateGate:  em.candGate,
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
+		OnExecResult:     em.candTokens,
 		OnProgress:       em.progress(RoleCandidate),
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
@@ -691,14 +692,6 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	em.start(StageSwarm)
 	candidates, err := runner.RunBestOfN(ctx, swarmOpts)
 	report.Candidates = candidates
-	// Кандидат с прерванным гейтом сохранён роем при ошибке, и OnCandidateDone для
-	// него не звался: его токены входят в счёт здесь, ровно один раз (у остальных
-	// они вошли в candDone).
-	for _, c := range candidates {
-		if c.GateInterrupted {
-			em.addTokens(c.Lane == config.LanePaid, c.InputTokens, c.OutputTokens)
-		}
-	}
 	// Проверка отмены — первая: до классификации ошибки роя и до любых новых шагов.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return interruptedReport(em, report, ctxErr, t0)
@@ -857,10 +850,6 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			Feedback:  feedback,
 		})
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			// Дожим, вернувшийся в момент сигнала, в том числе с ошибкой: токены
-			// того, что исполнитель успел вернуть, входят в счёт по полосе
-			// результата, событие итога не порождается.
-			em.addTokens(rep.Lane == config.LanePaid, rep.InputTokens, rep.OutputTokens)
 			return interruptedReport(em, report, ctxErr, t0)
 		}
 		if rErr == nil {
@@ -907,9 +896,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				}
 			}
 		} else {
-			// Ошибка repair(1) не прерывает прогон: фиксируем её в отчёте; токены
-			// результата, вернувшегося вместе с ошибкой, входят в счёт.
-			em.addTokens(rep.Lane == config.LanePaid, rep.InputTokens, rep.OutputTokens)
+			// Ошибка repair(1) не прерывает прогон: фиксируем её в отчёте.
 			report.RepairError = rErr.Error()
 		}
 	}
@@ -938,17 +925,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Оплаченный патч не теряем: эскалация, вернувшаяся целиком в момент
 				// сигнала, или эскалация с прерванным гейтом попадает в отчёт
-				// (design §4); событие итога при прерывании не порождается,
-				// а токены вернувшегося результата входят в счёт.
+				// (design §4); событие итога при прерывании не порождается.
 				if eErr == nil || esc.GateInterrupted {
 					report.Escalation = &esc
 				}
-				em.addTokens(true, esc.InputTokens, esc.OutputTokens)
 				return interruptedReport(em, report, ctxErr, t0)
 			}
 			if eErr != nil {
-				// Результат, вернувшийся вместе с ошибкой, оплачен: токены входят в счёт.
-				em.addTokens(true, esc.InputTokens, esc.OutputTokens)
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
 				return report, saveStamped(em, saveArtifacts, report, fmt.Errorf("paid escalation escalate(1): %w", eErr))

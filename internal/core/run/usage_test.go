@@ -471,6 +471,32 @@ func TestRunUsagePaidCandidateGateInterruptedKeepsTokens(t *testing.T) {
 	}
 }
 
+// «Счёт вызовов и токенов прогона»: бесплатный кандидат ответил, а его гейт прерван —
+// токены, которые вернул исполнитель, остаются в счёте.
+func TestRunUsageFreeCandidateGateInterruptedKeepsTokens(t *testing.T) {
+	t.Parallel()
+	repoDir := initDemoRepo(t)
+	started := filepath.Join(t.TempDir(), "free-gate-started")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ppCancelOnFile(started, cancel)
+	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		writeFix(req)
+		ppSetFlag(req)
+		return executor.ExecResult{InputTokens: 1000, OutputTokens: 50}, nil
+	}}
+	rec := &eventRecorder{}
+	spec := uxSpec(repoDir, "u-free-gate")
+	spec.N = 1
+	spec.GateCmd = ppGate(started)
+	spec.OnEvent = rec.handle
+	rep, err := NewEngine(ex, uxProber()).RunTask(ctx, spec)
+	assertInterrupted(t, repoDir, "u-free-gate", rep, err)
+	if got, want := lastUsage(t, rec), (Usage{Free: Spend{Calls: 1, InputTokens: 1000, OutputTokens: 50}}); got != want || rep.Usage == nil || *rep.Usage != want {
+		t.Fatalf("счёт событий %+v, отчёта %+v, ожидаем %+v", got, rep.Usage, want)
+	}
+}
+
 // Эскалация с прерванным гейтом: токены платного результата входят в счёт один раз.
 func TestRunUsageEscalationGateInterruptedKeepsTokens(t *testing.T) {
 	t.Parallel()
