@@ -43,7 +43,9 @@
 
 ## 6. Сквозная проверка
 
-- [ ] 6.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate codex-subscription --strict`
+- [x] 6.1 Полный гейт: корневой модуль с `-race`, `scripts/check-gui.sh`, `openspec validate codex-subscription --strict`
+
+  Итог 2026-12-16 на слитой с `main` голове: `go build`, `go vet`, `go test -race ./...` и `scripts/check-gui.sh` зелёные (единственное падение, устаревшее ожидание `TestCodexTurn` после слияния, исправлено и прогнано отдельно).
 - [x] 6.2 Живая проверка с входом владельца и его согласия на расход подписки: `fibe do --quality` на учебном репозитории с `paid: opus`, `judge` и `planner` на `codex_sub`; то же с `codex_sub` в `paid`; ревьюер `codex_sub`; диалог с правкой файла, вопросом, картинкой, остановкой и вторым ходом. Проверка: отчёты и состояния хода записаны в этом файле, `~/.codex/config.toml` не изменился
 
   Итог 2026-12-16, `codex-cli 0.178.0-alpha.5` из ChatGPT.app, план Plus, модель по умолчанию, учебный пакет на Go «кэш со сроком жизни»; платный Claude — `sonnet`, а не `opus`, ради расхода:
