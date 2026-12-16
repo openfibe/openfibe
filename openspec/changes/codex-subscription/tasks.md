@@ -20,7 +20,7 @@
 
 ## 3. Судья и планировщик режима
 
-- [ ] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
+- [x] 3.1 Тесты и код `judge` и `planner` в `config`: сценарии `run-modes`, порядок ошибок, режим без новых ключей даёт прежний JSON. Проверка: `go test ./internal/core/config`
 - [ ] 3.2 Тесты и код `run`: «GPT судит, Claude пишет», «Планировщик у cheap», судья `repair`, `fibe select`, «Судья другого семейства, чем платный кандидат»; параметры видны в `report.json` и `bench compare`. Проверка: `go test ./internal/core/run ./internal/core/bench`
 - [ ] 3.3 Тесты и код `doctor`: «Все платные роли на ChatGPT», «Назначен codex без входа», «codex не назначен», прежние сценарии `claude` без изменений. Проверка: `go test ./internal/core/run ./cmd/fibe`
 - [ ] 3.4 README, `docs/reference.md`, `examples/`: профиль `codex_sub`, вход, `judge` и `planner`, проверенная версия, личный `AGENTS.md`, рекомендация OpenAI об автоматизации, прежние версии `fibe`. Проверка: `go test` примеров зелёный
