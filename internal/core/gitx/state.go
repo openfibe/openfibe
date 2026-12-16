@@ -52,8 +52,10 @@ func ownEnv() []string {
 
 // StateOf определяет состояние каталога dir; каталог, который git отверг, — *RejectedError.
 func StateOf(ctx context.Context, dir string) (State, error) {
-	if _, err := os.Stat(dir); err != nil {
+	if info, err := os.Stat(dir); err != nil {
 		return "", fmt.Errorf("check directory: %w", err)
+	} else if !info.IsDir() {
+		return "", fmt.Errorf("check directory: %s is not a directory", dir)
 	}
 	if Installed() != nil {
 		return StateMissing, nil

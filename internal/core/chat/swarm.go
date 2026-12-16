@@ -37,7 +37,7 @@ type SwarmState struct {
 	// причина остаётся, хотя оркестратор может предложить рой вместе с набором.
 	Unavailable string
 	// Needs — чего из git не хватает рою: причина — Unavailable.
-	Needs SwarmNeed
+	Needs SwarmNeed `json:",omitempty"`
 	Runs  []history.Run
 	// Proposals — данные карточек прогонов с предложенным набором (proposed, trying) по номеру прогона.
 	Proposals map[int64]SwarmProposal

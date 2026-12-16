@@ -130,9 +130,11 @@ allowed it. The app also shows files, diffs and runs, rolls back the chat's edit
 settings screen. It reads the same profiles and writes the same run journal as `fibe`. The app
 is a separate download: `fibe` works without it.
 
-A project is a folder inside a git repository. If you open a folder outside git, the app offers
-to create a repository there with an empty first commit; files already in the folder stay
-uncommitted.
+A project is any folder; it does not have to be a git repository. The `git` program itself must
+be installed: the app keeps its rollback copies with it, and without `git` a chat can only read
+files. The swarm works from a commit, so when you hand it a task in a folder without a
+repository, the app explains why, shows the files of the first commit and creates both if you
+agree. Files that may hold secrets, dependencies and files over 10 MiB are left out.
 
 Releases since `v0.3.0` have an app archive for each platform next to the `fibe` ones, with
 the sums in the same `checksums.txt`:

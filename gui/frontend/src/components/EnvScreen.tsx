@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
+import { isMac } from "../shortcuts";
 
 export function EnvScreen({ repo }: { repo: string }) {
   const backend = useBackend();
@@ -54,6 +55,11 @@ export function EnvScreen({ repo }: { repo: string }) {
       {noProfiles && (
         <button type="button" onClick={() => void create()}>
           Create config from example
+        </button>
+      )}
+      {isMac() && items.some((it) => it.Name === "git" && !it.OK) && (
+        <button type="button" onClick={() => void backend.app.InstallGit().catch((err) => setError(String(err)))}>
+          Install git
         </button>
       )}
       <button type="button" onClick={() => void check()}>

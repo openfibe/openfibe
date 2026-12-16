@@ -20,8 +20,8 @@ const (
 
 // SwarmReady — можно ли передать задачу рою кнопкой.
 type SwarmReady struct {
-	Unavailable string // причина; "" — можно
-	Needs       SwarmNeed
+	Unavailable string    // причина; "" — можно
+	Needs       SwarmNeed `json:",omitempty"`
 }
 
 // whyGit — зачем рою git: словами пользователя, без HEAD и коммитов.

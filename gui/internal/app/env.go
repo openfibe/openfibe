@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/run"
 )
@@ -109,6 +110,7 @@ type EnvDeps struct {
 	GlobalDir string                       // каталог общего конфига fibe
 	Repo      string                       // проект; "" — только общий конфиг
 	LookPath  func(string) (string, error) // nil — exec.LookPath
+	Installed func() error                 // git — не заглушка macOS; nil — gitx.Installed
 	Timeout   time.Duration                // ответ модели; 0 — 3 с
 }
 
@@ -118,6 +120,9 @@ func CheckEnv(ctx context.Context, d EnvDeps) EnvReport {
 	if d.LookPath == nil {
 		d.LookPath = exec.LookPath
 	}
+	if d.Installed == nil {
+		d.Installed = gitx.Installed
+	}
 	if d.Timeout <= 0 {
 		d.Timeout = 3 * time.Second
 	}
@@ -126,13 +131,16 @@ func CheckEnv(ctx context.Context, d EnvDeps) EnvReport {
 	cfg, profiles := loadProfiles(d.GlobalDir, d.Repo, path)
 	r.Items = append(r.Items, profiles, checkModel(ctx, cfg, d.Timeout))
 	for _, p := range []struct{ name, fix string }{
-		{"git", "install git and make sure it is in PATH"},
+		{"git", gitFix},
 		{"go", "install Go from https://go.dev/dl/ and make sure it is in PATH"},
 		{"claude", "install Claude Code to use paid models: https://claude.com/claude-code"},
 	} {
 		it := EnvItem{Name: p.name}
 		if found, err := d.LookPath(p.name); err == nil {
 			it.OK, it.Detail = true, found
+			if p.name == "git" && d.Installed() != nil {
+				it.OK, it.Detail, it.Fix = false, found+" only offers to install the developer tools", p.fix
+			}
 		} else {
 			it.Detail, it.Fix = "not found in PATH", p.fix
 		}
