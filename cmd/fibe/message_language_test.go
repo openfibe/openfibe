@@ -26,6 +26,8 @@ var xlTranslated = []string{
 	"internal/core/bench",
 	"internal/core/chat",
 	"internal/core/chat/history",
+	"internal/core/codex",
+	"internal/core/codex/codextest",
 	"internal/core/config",
 	"internal/core/executor",
 	"internal/core/files",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gitx"
@@ -21,6 +22,7 @@ func DefaultExecutor(keys secrets.KeyGetter, version string) executor.Executor {
 	return executor.Dispatch{
 		CLI:    executor.NewCLIExecutor(""),
 		Native: native.New(native.Options{Keys: keys, Version: version}),
+		Codex:  codex.New(),
 	}
 }
 

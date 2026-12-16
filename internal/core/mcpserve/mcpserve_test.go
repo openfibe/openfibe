@@ -194,6 +194,31 @@ func TestToolCallReachesHandler(t *testing.T) {
 	}
 }
 
+// codex-subscription 2.1: codex шлёт номер вызова в _meta.callId, а не в
+// claudecode/toolUseId; при обоих — берётся toolUseId, ни одного — пусто.
+func TestCallIDFallback(t *testing.T) {
+	var got Call
+	s := start(t, func(ctx context.Context, c Call) Result {
+		got = c
+		return Result{Content: "ok"}
+	})
+	// Только callId (codex): номер доходит до обработчика.
+	_, _ = post(t, s, s.Token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{"callId":"item_3"}}}`)
+	if got.ToolUseID != "item_3" {
+		t.Fatalf("callId %q, want item_3", got.ToolUseID)
+	}
+	// Оба: toolUseId важнее.
+	_, _ = post(t, s, s.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{"claudecode/toolUseId":"toolu_1","callId":"item_3"}}}`)
+	if got.ToolUseID != "toolu_1" {
+		t.Fatalf("toolUseId %q, want toolu_1", got.ToolUseID)
+	}
+	// Ни одного: пусто, вызов идёт.
+	_, _ = post(t, s, s.Token, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{"callId":null}}}`)
+	if got.ToolUseID != "" {
+		t.Fatalf("empty callId %q, want empty", got.ToolUseID)
+	}
+}
+
 // Сценарий 6.2: после хода сервер закрыт — идущий вызов отменён, новые не принимаются.
 func TestCloseEndsCallsAndRefusesNew(t *testing.T) {
 	entered := make(chan struct{})

@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as codex$0 from "../../../internal/core/codex/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -47,6 +50,14 @@ export function Check(repo: string, name: string): $CancellablePromise<stand$0.C
  */
 export function CheckEditor(editor: string): $CancellablePromise<void> {
     return $Call.ByID(3717135507, editor);
+}
+
+/**
+ * CodexModels — видимые модели codex без обращения к модели (codex-subscription 5.1).
+ * name — профиль проекта repo, чью программу спросить; "" — найти codex самим.
+ */
+export function CodexModels(repo: string, name: string): $CancellablePromise<codex$0.Model[] | null> {
+    return $Call.ByID(3341839259, repo, name);
 }
 
 /**

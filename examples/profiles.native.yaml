@@ -41,6 +41,8 @@ gate_timeout_min: 10
 #     candidates: 3
 #     max_paid_calls: 5      # fibe do ceiling with the planner, 4-8; fibe run gets one less
 #     probes: auto           # auto | always
+#     judge: claude-sonnet   # another paid profile for the judge, e.g. gpt below (default: paid)
+#     planner: claude-sonnet # the same for the planner of fibe do; every mode has it
 #     reviewers: [claude-sonnet]  # 1-3 profiles that review the winning patch; paid ones spend
 #                                 # max_paid_calls last; families distinct from the candidates'
 #   quality:
@@ -76,10 +78,17 @@ profiles:
         optimal_jobs: 3       # how many candidates the server handles in parallel
 
   # The paid lane (judge, probe author, planner, escalation) is a Claude subscription
-  # through `claude -p`. The native executor is not supported for it.
+  # through `claude -p` or a ChatGPT subscription through `codex`. The native executor is not
+  # supported for it.
   claude-sonnet:
     kind: claude_sub
     family: claude
     lane: paid
     model: sonnet
     timeout_min: 10
+
+  # A ChatGPT subscription: install Codex CLI or the ChatGPT app and run `codex login`.
+  # gpt:
+  #   kind: codex_sub
+  #   model: gpt-6            # optional: without it codex picks the model
+  #   timeout_min: 15

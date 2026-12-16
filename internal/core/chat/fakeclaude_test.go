@@ -16,11 +16,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 )
 
 const fakeEnv = "FIBE_FAKE_CLAUDE"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "app-server" {
+		codextest.Main()
+	}
 	if dir := os.Getenv(fakeEnv); dir != "" {
 		os.Exit(fakeClaude(dir))
 	}

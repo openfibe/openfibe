@@ -94,13 +94,13 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		schema = planner.SchemaForProjects(projects)
 	}
 
-	// Профили — режима ползунка; платный профиль планировщика берётся
-	// при любом ползунке (дизайн §5.8: «Планировщик — Sonnet», и в --cheap).
+	// Профили — режима ползунка; планировщик работает на профиле planner
+	// (а без него — на платном) при любом ползунке, и в --cheap.
 	localProf, _, err := resolveProfiles(spec.Config, spec.Slider)
 	if err != nil {
 		return nil, nil, err
 	}
-	paidProf, err := plannerProfile(spec.Config, spec.Slider)
+	plannerProf, err := plannerProfile(spec.Config, spec.Slider)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -157,7 +157,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	// Попыток не больше потолка режима: у cheap он 1, ретраев не бывает.
 	maxAttempts := min(3, mode.MaxPaidCalls)
 
-	em.startAgent(StagePlan, paidProf)
+	em.startAgent(StagePlan, plannerProf)
 	used, inTokens, outTokens := 0, 0, 0
 	var lastErrs []string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -176,7 +176,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 				Projects:      planner.Offered(projects),
 				ProjectsTotal: len(projects),
 			}),
-			Profile:            paidProf,
+			Profile:            plannerProf,
 			Mode:               executor.ModeReadOnly,
 			JSONSchema:         schema,
 			Timeout:            spec.AgentTimeout,

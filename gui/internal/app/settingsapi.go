@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
@@ -258,6 +259,27 @@ func (a *SettingsAPI) checkAPI(ctx context.Context, p config.Profile) stand.Chec
 // семейством и окном. Ключ локальному серверу не отправляется.
 func (a *SettingsAPI) ServerModels(ctx context.Context, baseURL string) ([]native.ServiceModel, error) {
 	return native.ListModels(ctx, a.httpClient, baseURL, config.FormatAnthropic, "")
+}
+
+// CodexModels — видимые модели codex без обращения к модели (codex-subscription 5.1).
+// name — профиль проекта repo, чью программу спросить; "" — найти codex самим.
+func (a *SettingsAPI) CodexModels(ctx context.Context, repo, name string) ([]codex.Model, error) {
+	if name == "" {
+		return codex.Models(ctx, "")
+	}
+	cfg, err := config.Load(a.globalDir, repo)
+	if err != nil {
+		return nil, err
+	}
+	// Чужой конфиг не решает, что запустится: доверие — до программы.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		return nil, err
+	}
+	p, ok := cfg.Profiles[name]
+	if !ok || p.Kind != config.KindCodexSub {
+		return nil, fmt.Errorf("profile %q is not a ChatGPT model", name)
+	}
+	return codex.Models(ctx, p.Program)
 }
 
 // SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно

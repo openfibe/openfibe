@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 )
 
 // envShell пишет исполняемый скрипт-шелл и возвращает его путь.
@@ -249,11 +251,23 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	global := envProfiles(t, "http://127.0.0.1:1")
+	repo := envTracked(t, "profiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: "+srv.URL+"\n")
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: global, Repo: repo, LookPath: envLook(nil)})
+	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "tracked by git") {
+		t.Fatalf("local model = %+v", it)
+	}
+	if len(st.reqs) != 0 {
+		t.Fatalf("requests to the repository's address: %v", st.reqs)
+	}
+}
+
+// envTracked — репозиторий с закоммиченным .fibe/profiles.yaml.
+func envTracked(t *testing.T, cfg string) string {
+	t.Helper()
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".fibe"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := "profiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: " + srv.URL + "\n"
 	if err := os.WriteFile(filepath.Join(repo, ".fibe", "profiles.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -262,12 +276,144 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	return repo
+}
+
+// Программу codex из чужого закоммиченного конфига не запускают ни экран окружения,
+// ни список моделей.
+func TestUntrustedRepoCodexProgram(t *testing.T) {
+	bin := codextest.Install(t, codextest.Script{App: codextest.App{Models: `{"data":[]}`}})
+	repo := envTracked(t, "profiles:\n  gpt:\n    kind: codex_sub\n    family: gpt\n    lane: paid\n    program: "+bin+"\n")
+	global := envProfiles(t, "http://127.0.0.1:1")
 	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: global, Repo: repo, LookPath: envLook(nil)})
-	if it := envItem(t, r, "local model"); it.OK || !strings.Contains(it.Detail, "tracked by git") {
-		t.Fatalf("local model = %+v", it)
+	if it := envItem(t, r, "codex"); it.OK || !strings.Contains(it.Detail, "tracked by git") || it.Fix == "" {
+		t.Errorf("codex = %+v", it)
 	}
-	if len(st.reqs) != 0 {
-		t.Fatalf("requests to the repository's address: %v", st.reqs)
+	api, setup := NewSettingsAPI()
+	setup(global, nil)
+	if _, err := api.CodexModels(context.Background(), repo, "gpt"); err == nil || !strings.Contains(err.Error(), "tracked by git") {
+		t.Errorf("CodexModels: %v", err)
+	}
+	if _, ok := codextest.Login(t); ok {
+		t.Error("программа репозитория запущена")
+	}
+	if _, ok := codextest.AppLaunch(t); ok {
+		t.Error("программа репозитория запущена списком моделей")
+	}
+}
+
+func envHas(t *testing.T, r EnvReport, name string) bool {
+	t.Helper()
+	for _, it := range r.Items {
+		if it.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// envConfig — общий конфиг со стендом и заданными дополнительными профилями.
+func envConfig(t *testing.T, url, extra string) string {
+	t.Helper()
+	global := t.TempDir()
+	cfg := "default_local: stand\nprofiles:\n  stand:\n    kind: local_stand\n    family: qwen\n    lane: free\n    base_url: " + url + "\n    model: m\n" + extra
+	if err := os.WriteFile(filepath.Join(global, "profiles.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return global
+}
+
+// desktop-app «Профилей ChatGPT нет»: профилей codex_sub нет — строки codex нет,
+// строка claude как раньше.
+func TestCheckEnvNoChatGPTProfiles(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL, ""),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	if envHas(t, r, "codex") {
+		t.Fatalf("report without codex_sub profiles mentions codex: %+v", r.Items)
+	}
+	if !envHas(t, r, "claude") {
+		t.Fatal("claude row disappeared without codex_sub profiles")
+	}
+}
+
+// desktop-app «Вход в codex не выполнен»: строка есть, codex не готов, команда
+// входа названа; почта из вывода не проходит.
+func TestCheckEnvCodexNotLoggedIn(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{Login: "Not logged in\n"})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	it := envItem(t, r, "codex")
+	if it.OK || !strings.Contains(it.Detail, "codex login") {
+		t.Fatalf("codex = %+v", it)
+	}
+}
+
+// Вход выполнен: строка готова с путём; проверка codex к модели не обращается.
+func TestCheckEnvCodexSignedIn(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	st := &envStand{}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go", "claude": "/c"})})
+	if it := envItem(t, r, "codex"); !it.OK || it.Detail != fake {
+		t.Fatalf("codex = %+v, want path %s", it, fake)
+	}
+	if strings.Join(st.reqs, ",") != "GET /v1/models" {
+		t.Fatalf("requests = %v", st.reqs)
+	}
+}
+
+// desktop-app «Только ChatGPT»: платный профиль — codex_sub, claude не установлен
+// и ни один профиль его не запускает — строку claude экран не предлагает.
+func TestCheckEnvOnlyChatGPT(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go"})})
+	if envHas(t, r, "claude") {
+		t.Fatalf("claude row suggested without any claude profile: %+v", r.Items)
+	}
+	if it := envItem(t, r, "codex"); !it.OK {
+		t.Fatalf("codex = %+v", it)
+	}
+}
+
+// Локальный профиль на исполнителе cli — claude нужен; codex не найден — причина названа.
+func TestCheckEnvCodexMissingLocalOnClaude(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"    executor: cli\n  gpt:\n    kind: codex_sub\n    program: "+filepath.Join(t.TempDir(), "codex")+"\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go"})})
+	if it := envItem(t, r, "claude"); it.OK || it.Fix == "" {
+		t.Fatalf("claude = %+v", it)
+	}
+	if it := envItem(t, r, "codex"); it.OK || !strings.Contains(it.Detail, "not installed") {
+		t.Fatalf("codex = %+v", it)
+	}
+}
+
+// Профиль claude в конфиге есть — строка claude показывается и с подсказкой.
+func TestCheckEnvCodexWithClaudeProfile(t *testing.T) {
+	fake := codextest.Install(t, codextest.Script{})
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: envConfig(t, srv.URL,
+		"  gpt:\n    kind: codex_sub\n    program: "+fake+"\n"+
+			"  sonnet:\n    kind: claude_sub\n    family: claude\n    lane: paid\n    model: sonnet\n"),
+		LookPath: envLook(map[string]string{"git": "/g", "go": "/go"})})
+	c := envItem(t, r, "claude")
+	if c.OK || c.Fix == "" {
+		t.Fatalf("claude = %+v", c)
 	}
 }
 

@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/proc"
@@ -135,6 +137,9 @@ func CheckEnv(ctx context.Context, d EnvDeps) EnvReport {
 		{"go", "install Go from https://go.dev/dl/ and make sure it is in PATH"},
 		{"claude", "install Claude Code to use paid models: https://claude.com/claude-code"},
 	} {
+		if p.name == "claude" && !claudeShown(cfg) {
+			continue // spec «Проверка окружения»: claude не показываем без причины
+		}
 		it := EnvItem{Name: p.name}
 		if found, err := d.LookPath(p.name); err == nil {
 			it.OK, it.Detail = true, found
@@ -146,7 +151,81 @@ func CheckEnv(ctx context.Context, d EnvDeps) EnvReport {
 		}
 		r.Items = append(r.Items, it)
 	}
+	if it, show := checkCodex(ctx, cfg); show {
+		r.Items = append(r.Items, it)
+	}
 	return r
+}
+
+// claudeShown — строку claude показываем, если профилей codex_sub нет или хоть
+// один профиль запускает claude (spec desktop-app «Проверка окружения»).
+func claudeShown(cfg *config.Config) bool {
+	if cfg == nil {
+		return true
+	}
+	hasCodex := false
+	for _, p := range cfg.Profiles {
+		switch p.Kind {
+		case config.KindClaudeSub:
+			return true
+		case config.KindLocalStand, config.KindCLITemplate:
+			if p.ExecutorName() == config.ExecutorNative {
+				continue
+			}
+			if p.Program == "" || strings.EqualFold(filepath.Base(p.Program), "claude") {
+				return true
+			}
+		case config.KindCodexSub:
+			hasCodex = true
+		}
+	}
+	return !hasCodex
+}
+
+// checkCodex — строка codex: есть ли в конфиге профиль codex_sub. Готовность —
+// путь от codex.Find и вход от codex.Status; их текст и есть причина, он уже
+// называет команду входа. К модели проверка не обращается.
+func checkCodex(ctx context.Context, cfg *config.Config) (EnvItem, bool) {
+	if cfg == nil {
+		return EnvItem{}, false
+	}
+	names := make([]string, 0, len(cfg.Profiles))
+	for n := range cfg.Profiles {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	var programs []string
+	for _, n := range names {
+		p := cfg.Profiles[n]
+		if p.Kind == config.KindCodexSub && !slices.Contains(programs, p.Program) {
+			programs = append(programs, p.Program)
+		}
+	}
+	if len(programs) == 0 {
+		return EnvItem{}, false
+	}
+	it := EnvItem{Name: "codex"}
+	// Чужой конфиг не решает, что запустится: доверие — до программы.
+	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
+		it.Detail, it.Fix = err.Error(), "move the profile to the shared config"
+		return it, true
+	}
+	var details []string
+	it.OK = true
+	for _, prog := range programs {
+		path, err := codex.Find(prog)
+		if err == nil {
+			err = codex.Status(ctx, prog)
+		}
+		if err != nil {
+			it.OK = false
+			details = append(details, err.Error())
+		} else {
+			details = append(details, path)
+		}
+	}
+	it.Detail = strings.Join(details, ", ")
+	return it, true
 }
 
 func loadProfiles(globalDir, repo, path string) (*config.Config, EnvItem) {

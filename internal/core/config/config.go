@@ -20,6 +20,7 @@ type Kind string
 const (
 	KindLocalStand  Kind = "local_stand"
 	KindClaudeSub   Kind = "claude_sub"
+	KindCodexSub    Kind = "codex_sub"
 	KindAPI         Kind = "api"
 	KindCLITemplate Kind = "cli_template"
 )
@@ -301,6 +302,9 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 	}
 	for name, prof := range cfg.Profiles {
 		if err := checkAPIProfile(name, &prof); err != nil {
+			return nil, err
+		}
+		if err := checkCodexSubProfile(name, &prof); err != nil {
 			return nil, err
 		}
 		switch prof.Executor {

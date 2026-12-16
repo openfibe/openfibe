@@ -135,20 +135,20 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, repErr)
 	}
 
-	// 7. Cross-Family: семейство автора патчей и платный судья из разных семейств.
-	// Судья — платный профиль режима прогона; у отчёта без судьи (cheap) и
+	// 7. Cross-Family: семейство автора патчей и судья из разных семейств.
+	// Судья — профиль judge режима прогона; у отчёта без судьи (cheap) и
 	// без ползунка — как прежде, режима balanced.
 	judgeMode := report.Slider
 	if judgeMode != SliderQuality {
 		judgeMode = SliderBalanced
 	}
-	_, paidProf, pErr := resolveProfiles(spec.Config, judgeMode)
-	if pErr != nil {
-		return nil, pErr
-	}
 	mode, mErr := spec.Config.Mode(string(judgeMode))
 	if mErr != nil {
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, mErr)
+	}
+	judgeProf, pErr := judgeProfile(spec.Config, judgeMode)
+	if pErr != nil {
+		return nil, pErr
 	}
 	authorFamily := ""
 	if report.Stand != nil {
@@ -157,7 +157,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	if authorFamily == "" && len(report.Candidates) > 0 {
 		authorFamily = report.Candidates[0].Family // первый кандидат всегда локальный
 	}
-	if xErr := swarm.ValidateCrossFamily(authorFamily, paidProf.Family, "judge"); xErr != nil {
+	if xErr := swarm.ValidateCrossFamily(authorFamily, judgeProf.Family, "judge"); xErr != nil {
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, xErr)
 	}
 
@@ -183,13 +183,13 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		em.disableUsage()
 	}
 
-	em.startAgent(StageJudge, paidProf)
+	em.startAgent(StageJudge, judgeProf)
 	verdict, err := selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 		TaskID:             spec.TaskID,
 		TaskPrompt:         taskPrompt,
 		FrozenBase:         report.FrozenSHA,
 		AuthorFamily:       authorFamily,
-		JudgeProfile:       paidProf,
+		JudgeProfile:       judgeProf,
 		Groups:             groups,
 		Timeout:            spec.AgentTimeout,
 		IgnoreRepoSettings: report.Sandbox != nil,

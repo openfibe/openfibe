@@ -83,14 +83,27 @@ func RunNoLinger(ctx context.Context, dir string, env []string, stdin []byte, gr
 // RunStream — Run, у которого стандартный вывод идёт в out по мере появления
 // (поток claude, add-gui 6.3); Result.Stdout пуст.
 func RunStream(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, out io.Writer, name string, args ...string) (Result, error) {
+	return start(ctx, dir, env, input(stdin), grace, false, out, name, args...)
+}
+
+// RunPipe — RunStream, у которого ввод процесс читает из stdin по мере записи
+// (codex app-server). Файл закрывает вызывающий, когда процесс вышел.
+func RunPipe(ctx context.Context, dir string, env []string, stdin *os.File, grace time.Duration, out io.Writer, name string, args ...string) (Result, error) {
 	return start(ctx, dir, env, stdin, grace, false, out, name, args...)
 }
 
-func run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, name string, args ...string) (Result, error) {
-	return start(ctx, dir, env, stdin, grace, noLinger, nil, name, args...)
+func input(stdin []byte) io.Reader {
+	if stdin == nil {
+		return nil
+	}
+	return bytes.NewReader(stdin)
 }
 
-func start(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, out io.Writer, name string, args ...string) (Result, error) {
+func run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, name string, args ...string) (Result, error) {
+	return start(ctx, dir, env, input(stdin), grace, noLinger, nil, name, args...)
+}
+
+func start(ctx context.Context, dir string, env []string, stdin io.Reader, grace time.Duration, noLinger bool, out io.Writer, name string, args ...string) (Result, error) {
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
@@ -105,7 +118,7 @@ func start(ctx context.Context, dir string, env []string, stdin []byte, grace ti
 		cmd.Env = env
 	}
 	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+		cmd.Stdin = stdin
 	}
 	stdout, stderr := output{tee: out}, output{}
 	var err error

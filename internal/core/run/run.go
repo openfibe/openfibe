@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
@@ -384,6 +385,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if err != nil {
 		return nil, err
 	}
+	// Судья — профиль judge режима (design §8); у cheap судьи нет.
+	var judgeProf config.Profile
+	if spec.Slider != SliderCheap {
+		judgeProf, err = judgeProfile(spec.Config, spec.Slider)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Переопределение исполнителя действует только на локальную полосу;
 	// всё, что строится из localProf, получает его без отдельных правок.
 	if spec.ExecutorOverride != "" {
@@ -415,9 +424,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		optimalJobs = 1
 	}
 
-	// 2. Валидация Cross-Family Rule ДО создания worktree и расхода токенов.
+	// 2. Валидация Cross-Family Rule ДО создания worktree и расхода токенов:
+	// платный профиль пишет зонды, судья проверяет код кандидатов (design §8).
 	if spec.Slider != SliderCheap {
-		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "judge"); err != nil {
+		if err := swarm.ValidateCrossFamily(localProf.Family, judgeProf.Family, "judge"); err != nil {
+			return nil, err
+		}
+		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "probe_author"); err != nil {
 			return nil, err
 		}
 	}
@@ -773,13 +786,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			}
 
 			if report.PaidCalls < spec.MaxPaidCalls {
-				em.startAgent(StageJudge, paidProf)
+				em.startAgent(StageJudge, judgeProf)
 				verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
 					FrozenBase:   frozenSHA,
 					AuthorFamily: localProf.Family,
-					JudgeProfile: paidProf,
+					JudgeProfile: judgeProf,
 					Groups:       groups,
 					Probes:       probes,
 					Timeout:      spec.AgentTimeout,
@@ -868,13 +881,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					}
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
-					em.startAgent(StageJudge, paidProf)
+					em.startAgent(StageJudge, judgeProf)
 					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 						TaskID:       spec.TaskID + "-repair",
 						TaskPrompt:   spec.TaskPrompt,
 						FrozenBase:   frozenSHA,
 						AuthorFamily: localProf.Family,
-						JudgeProfile: paidProf,
+						JudgeProfile: judgeProf,
 						Groups:       repGroups,
 						Timeout:      spec.AgentTimeout,
 						Sandbox:      spec.Sandbox,
@@ -1124,11 +1137,39 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			add("cli:"+bin, true, path)
 		case bin == "claude" && native && opts.Cheap:
 			add("cli:"+bin, true, "not found in PATH; not needed for --cheap with the native executor")
+		case bin == "claude" && native && doctorClaudeNotNeeded(cfg):
+			add("cli:"+bin, true, "not found in PATH; not needed: no paid-lane role runs claude")
 		case bin == "claude" && native:
 			add("cli:"+bin, false, `not found in PATH; without it only "fibe run" and "fibe bench" with --cheap work (check that mode with "fibe doctor --cheap")`)
 		default:
 			add("cli:"+bin, false, "not found in PATH")
 		}
+	}
+
+	// codex проверяется, когда его ведёт хотя бы одна платная роль (design §9);
+	// модель не вызывается — только наличие и вход.
+	if progs := doctorCodexPrograms(cfg, opts.Cheap); len(progs) > 0 {
+		ok := true
+		details := make([]string, 0, len(progs))
+		// Программу из чужого конфига с песочницей не запускают (add-sandbox §10).
+		if opts.Sandbox != nil {
+			if err := CheckRepoTrust(ctx, cfg); err != nil {
+				ok, progs, details = false, nil, append(details, err.Error())
+			}
+		}
+		for _, prog := range progs {
+			path, err := codex.Find(prog)
+			if err == nil {
+				err = codex.Status(ctx, prog)
+			}
+			if err != nil {
+				ok = false
+				details = append(details, err.Error())
+			} else {
+				details = append(details, path)
+			}
+		}
+		add("cli:codex", ok, strings.Join(details, ", "))
 	}
 
 	if tc != nil {
@@ -1208,6 +1249,84 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 	return rep
 }
 
+// doctorCodexPrograms — программы codex_sub среди действующих платных ролей
+// (paid, планировщик, судья, ревьюеры balanced и quality; design §9). С
+// --cheap платные роли не проверяются: fibe run --cheap их не зовёт.
+func doctorCodexPrograms(cfg *config.Config, cheap bool) []string {
+	if cfg == nil || cheap {
+		return nil
+	}
+	var programs []string
+	add := func(name string) {
+		p, ok := cfg.Profiles[name]
+		if !ok || p.Kind != config.KindCodexSub {
+			return
+		}
+		if !slices.Contains(programs, p.Program) {
+			programs = append(programs, p.Program)
+		}
+	}
+	for _, m := range doctorRoles(cfg) {
+		add(m.Paid)
+		add(m.JudgeProfile())
+		add(m.PlannerProfile())
+		for _, r := range m.Reviewers {
+			add(r)
+		}
+	}
+	return programs
+}
+
+// doctorClaudeNotNeeded — все платные роли balanced и quality заданы и ни одна
+// не запускает claude (spec stand-profiles «Все платные роли на ChatGPT»).
+func doctorClaudeNotNeeded(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	roles := doctorRoles(cfg)
+	if len(roles) == 0 {
+		return false
+	}
+	runsClaude := func(name string) bool {
+		p, ok := cfg.Profiles[name]
+		if !ok {
+			return false
+		}
+		switch p.Kind {
+		case config.KindClaudeSub:
+			return true
+		case config.KindCLITemplate:
+			return p.Program == "" || strings.EqualFold(filepath.Base(p.Program), "claude")
+		default:
+			return false
+		}
+	}
+	for _, m := range roles {
+		if m.Paid == "" {
+			return false // платной роли нет вовсе — прежняя проверка
+		}
+		for _, role := range append([]string{m.Paid, m.JudgeProfile(), m.PlannerProfile()}, m.Reviewers...) {
+			if runsClaude(role) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// doctorRoles — действующие параметры режимов balanced и quality.
+func doctorRoles(cfg *config.Config) []config.Mode {
+	var roles []config.Mode
+	for _, name := range []string{config.ModeBalanced, config.ModeQuality} {
+		m, err := cfg.Mode(name)
+		if err != nil {
+			continue
+		}
+		roles = append(roles, m)
+	}
+	return roles
+}
+
 // createDoctorWorkspace создаёт временную рабочую копию коммита HEAD для гейта
 // doctor с песочницей (design add-sandbox §10): каталог команды — копия, которую
 // можно увести в карантин. Не репозиторий или отсутствие коммита HEAD — ошибка,
@@ -1265,8 +1384,8 @@ func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf con
 	return localProf, paidProf, nil
 }
 
-// plannerProfile — платный профиль режима slider: планировщик работает в
-// платной полосе при любом ползунке, у cheap — платным профилем режима cheap.
+// plannerProfile — профиль планировщика режима slider (planner, а без него —
+// платный профиль режима): при любом ползунке, в платной полосе.
 func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if cfg == nil || len(cfg.Profiles) == 0 {
 		return config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
@@ -1275,9 +1394,26 @@ func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if err != nil {
 		return config.Profile{}, err
 	}
-	p, ok := cfg.Profiles[m.Paid]
+	p, ok := cfg.Profiles[m.PlannerProfile()]
 	if !ok {
-		return config.Profile{}, fmt.Errorf("paid profile %q for the planner not found in the config", m.Paid)
+		return config.Profile{}, fmt.Errorf("planner profile %q not found in the config", m.PlannerProfile())
+	}
+	return p, nil
+}
+
+// judgeProfile — судья режима slider (judge, а без него — платный профиль режима);
+// у cheap судьи нет: вызывающий не зовёт её для дешёвого ползунка.
+func judgeProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
+	if cfg == nil || len(cfg.Profiles) == 0 {
+		return config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
+	}
+	m, err := cfg.Mode(string(slider))
+	if err != nil {
+		return config.Profile{}, err
+	}
+	p, ok := cfg.Profiles[m.JudgeProfile()]
+	if !ok {
+		return config.Profile{}, fmt.Errorf("judge profile %q not found in the config", m.JudgeProfile())
 	}
 	return p, nil
 }

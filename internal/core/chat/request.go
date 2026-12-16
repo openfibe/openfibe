@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -197,23 +198,68 @@ func openCalls(msgs []history.Message, turn int) []toolCall {
 	return out
 }
 
+// openCall — вызов id в сообщении с номером at: сам id в диалоге может повторяться.
+type openCall struct {
+	at int
+	id string
+}
+
+// callResults находит результат каждого вызова: первый после самого вызова и до
+// следующего вызова с тем же номером. Номера повторяются у серверов, которые их не
+// шлют: fibe нумерует вызовы заново в каждом ответе.
+func callResults(contents []json.RawMessage) (map[openCall]json.RawMessage, error) {
+	last := map[string]openCall{}
+	out := map[openCall]json.RawMessage{}
+	for i, c := range contents {
+		raw, err := blocksOf(c)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range raw {
+			var x block
+			if err := json.Unmarshal(b, &x); err != nil {
+				return nil, fmt.Errorf("read message block: %w", err)
+			}
+			switch x.Type {
+			case "tool_use":
+				last[x.ID] = openCall{i, x.ID}
+			case "tool_result":
+				if c, ok := last[x.ToolUseID]; ok && out[c] == nil {
+					out[c] = b
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
 // modelMessages собирает запрос из истории: соседние сообщения одной роли сливаются,
 // результаты инструментов идут раньше текста, незаконченным вызовам подставляется
-// «прервано», рассуждения другой модели не отправляются.
+// «прервано», рассуждения другой модели не отправляются. Результат ставится сразу за
+// своим вызовом, даже если записан позже: у внешней программы вызовы идут
+// одновременно; повторные и чужие результаты не отправляются.
 func modelMessages(msgs []history.Message, model string) ([]native.Message, error) {
 	var out []native.Message
 	var role string
 	var results, rest []json.RawMessage // блоки собираемого сообщения
-	var open []string                   // вызовы последнего ответа без результата
+	var open []openCall                 // вызовы последнего ответа без результата
 	contents := make([]json.RawMessage, len(msgs))
 	for i, m := range msgs {
 		contents[i] = m.Content
 	}
 	found := searchResults(contents) // для поиска другой модели (chat-web §5)
+	ready, err := callResults(contents)
+	if err != nil {
+		return nil, err
+	}
 	flush := func() {
 		if role == "user" {
-			for _, id := range open {
-				results = append(results, mustJSON(toolResult{Type: "tool_result", ToolUseID: id, Content: interruptedText, IsError: true}))
+			for _, c := range open {
+				if b := ready[c]; b != nil {
+					results = append(results, b)
+					continue
+				}
+				results = append(results, mustJSON(toolResult{Type: "tool_result", ToolUseID: c.id, Content: interruptedText, IsError: true}))
 			}
 			open = nil
 		}
@@ -222,7 +268,7 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 		}
 		results, rest = nil, nil
 	}
-	for _, m := range msgs {
+	for i, m := range msgs {
 		raw, err := blocksOf(m.Content)
 		if err != nil {
 			return nil, err
@@ -236,6 +282,13 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			}
 			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
 				continue
+			}
+			if x.Type == "tool_result" {
+				j := slices.IndexFunc(open, func(c openCall) bool { return c.id == x.ToolUseID })
+				if j < 0 { // вызов уже закрыт этим или другим результатом
+					continue
+				}
+				open = slices.Delete(open, j, j+1)
 			}
 			// Блоки поиска понимает только модель, которая их получила: другой — текст.
 			if m.Role == "assistant" && m.Model != model {
@@ -254,21 +307,15 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			flush()
 			role = m.Role
 		}
-		for i, x := range kinds {
+		for j, x := range kinds {
 			switch x.Type {
 			case "tool_use":
-				open = append(open, x.ID)
-				rest = append(rest, kept[i])
+				open = append(open, openCall{i, x.ID})
+				rest = append(rest, kept[j])
 			case "tool_result":
-				for j, id := range open {
-					if id == x.ToolUseID {
-						open = append(open[:j:j], open[j+1:]...)
-						break
-					}
-				}
-				results = append(results, kept[i])
+				results = append(results, kept[j])
 			default:
-				rest = append(rest, kept[i])
+				rest = append(rest, kept[j])
 			}
 		}
 	}

@@ -72,3 +72,27 @@ func TestCompareModeWarnings(t *testing.T) {
 		t.Fatalf("предупреждения: %q", c.Warnings)
 	}
 }
+
+// Отличия judge и planner называет compare (codex-subscription 3.2).
+func TestCompareJudgePlannerWarnings(t *testing.T) {
+	base := bcmpResult(run.SliderBalanced, bcmpTR("a", 1, 1, 10))
+	base.Mode = &config.Mode{Name: "balanced", Local: "s", Paid: "p", Judge: "gpt", Planner: "gpt"}
+	cur := bcmpResult(run.SliderBalanced, bcmpTR("a", 1, 1, 10))
+	m := *base.Mode
+	m.Judge, m.Planner = "", ""
+	cur.Mode = &m
+	c, err := Compare(base, cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.Warnings, "\n")
+	if len(c.Warnings) != 2 || !strings.Contains(got, "judge differs: baseline gpt, current ") || !strings.Contains(got, "planner differs: baseline gpt, current ") {
+		t.Fatalf("предупреждения: %q", c.Warnings)
+	}
+	// Одинаковые judge и planner — предупреждений нет.
+	cur.Mode = base.Mode
+	c, err = Compare(base, cur)
+	if err != nil || len(c.Warnings) != 0 {
+		t.Fatalf("одинаковые параметры: %+v %v", c.Warnings, err)
+	}
+}

@@ -33,6 +33,10 @@ type ModeSettings struct {
 	Orchestrator string `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
 	// Reviewers — ревьюеры итогового патча; только у balanced и quality.
 	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
+	// Judge — судья режима; только у balanced и quality.
+	Judge string `yaml:"judge,omitempty" json:"judge,omitempty"`
+	// Planner — планировщик режима.
+	Planner string `yaml:"planner,omitempty" json:"planner,omitempty"`
 }
 
 // Modes — раздел modes; nil — режим не настраивался.
@@ -61,8 +65,8 @@ type Mode struct {
 	Name string `json:"name"`
 	// Local — профиль кандидатов (бесплатная полоса).
 	Local string `json:"local"`
-	// Paid — платный профиль: планировщик, судья, зонды, платный кандидат,
-	// эскалация; у cheap — только планировщик.
+	// Paid — платный профиль: зонды, платный кандидат, эскалация, а без Judge и
+	// Planner — ещё судья и планировщик; у cheap — только планировщик.
 	Paid       string `json:"paid,omitempty"`
 	Candidates int    `json:"candidates"`
 	// MaxPaidCalls — потолок платных вызовов fibe do вместе с планировщиком;
@@ -73,6 +77,26 @@ type Mode struct {
 	Orchestrator string `json:"orchestrator,omitempty"`
 	// Reviewers — ревьюеры итогового патча в порядке конфига; пуст — ревьюеров нет.
 	Reviewers []string `json:"reviewers,omitempty"`
+	// Judge и Planner — судья и планировщик; пусто — платный профиль режима.
+	Judge   string `json:"judge,omitempty"`
+	Planner string `json:"planner,omitempty"`
+}
+
+// JudgeProfile — действующий судья: judge, а без него платный профиль режима
+// (spec run-modes «Роль без отдельного профиля»).
+func (m Mode) JudgeProfile() string {
+	if m.Judge != "" {
+		return m.Judge
+	}
+	return m.Paid
+}
+
+// PlannerProfile — действующий планировщик: planner, а без него платный профиль режима.
+func (m Mode) PlannerProfile() string {
+	if m.Planner != "" {
+		return m.Planner
+	}
+	return m.Paid
 }
 
 // RunCeiling — потолок платных вызовов fibe run: потолок режима без
@@ -90,9 +114,9 @@ const (
 
 // modeParams — параметры, которые есть у режима.
 var modeParams = map[string][]string{
-	ModeCheap:    {"local", "paid", "candidates", "orchestrator"},
-	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers"},
-	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers"},
+	ModeCheap:    {"local", "paid", "candidates", "orchestrator", "planner"},
+	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner"},
+	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner"},
 }
 
 // Mode возвращает действующие параметры режима name (cheap, balanced, quality;
@@ -141,6 +165,8 @@ func (c *Config) Mode(name string) (Mode, error) {
 		m.Probes = s.Probes
 	}
 	m.Orchestrator = s.Orchestrator
+	m.Judge = s.Judge
+	m.Planner = s.Planner
 	// Копия среза: вызывающий (бенч) может его обнулить, конфиг не портится.
 	if len(s.Reviewers) > 0 {
 		m.Reviewers = slices.Clone(s.Reviewers)
@@ -214,12 +240,27 @@ func validateModes(c *Config) error {
 			continue
 		}
 		field := func(f string) string { return "modes." + name + "." + f }
-		for f, prof := range map[string]string{"local": s.Local, "paid": s.Paid, "orchestrator": s.Orchestrator} {
+		for f, prof := range map[string]string{"local": s.Local, "paid": s.Paid, "orchestrator": s.Orchestrator, "judge": s.Judge, "planner": s.Planner} {
 			if prof == "" {
 				continue
 			}
 			if _, ok := c.Profiles[prof]; !ok {
 				return fmt.Errorf("%s: profile %q is not configured", field(f), prof)
+			}
+		}
+		// Судья и планировщик — только платная полоса и не api (spec run-modes
+		// «Режим не ослабляет гарантии»).
+		for _, role := range [][2]string{{"judge", s.Judge}, {"planner", s.Planner}} {
+			f, prof := role[0], role[1]
+			if prof == "" {
+				continue
+			}
+			p := c.Profiles[prof]
+			if p.Kind == KindAPI {
+				return fmt.Errorf("%s: profile %s is of kind api, this role must run on a paid subscription profile", field(f), prof)
+			}
+			if p.Lane != LanePaid {
+				return fmt.Errorf("%s: profile %s is in the %s lane, this role must run on a paid profile", field(f), prof, p.Lane)
 			}
 		}
 		if s.Candidates != nil && (*s.Candidates < minCandidates || *s.Candidates > maxCandidates) {
@@ -246,6 +287,13 @@ func validateModes(c *Config) error {
 		paid, pok := c.Profiles[m.Paid]
 		if ok && pok && local.Family != "" && local.Family == paid.Family {
 			return fmt.Errorf("modes.%s: candidates profile %s and paid profile %s are of the same family %s, the judge must be of another family", name, m.Local, m.Paid, local.Family)
+		}
+		// Cross-Family и для судьи (design §8): он проверяет код кандидатов.
+		if s.Judge != "" && ok {
+			cand := strings.TrimSpace(local.Family)
+			if cand != "" && strings.EqualFold(cand, strings.TrimSpace(c.Profiles[s.Judge].Family)) {
+				return fmt.Errorf("modes.%s: candidates profile %s and judge profile %s are of the same family %s, the judge must be of another family", name, m.Local, s.Judge, local.Family)
+			}
 		}
 		// Ревьюеры: 1–3 профиля, семейство задано, семейства попарно разные и не
 		// семейства кандидатов; семейство платного профиля допустимо (spec run-modes
