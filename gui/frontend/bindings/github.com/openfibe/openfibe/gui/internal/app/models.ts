@@ -102,7 +102,7 @@ export interface PathResult {
 }
 
 /**
- * Project — открытый проект: каталог внутри рабочей копии git.
+ * Project — открытый проект: любой каталог пользователя.
  */
 export interface Project {
     /**

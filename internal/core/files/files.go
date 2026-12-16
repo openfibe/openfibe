@@ -118,7 +118,16 @@ func List(ctx context.Context, root, dir string, showIgnored bool) (Listing, err
 		out = append(out, e)
 		gitPaths = append(gitPaths, filepath.ToSlash(filepath.Join(gitDir, d.Name())))
 	}
-	ignored, err := ignoredPaths(ctx, realRoot, gitDir, gitPaths)
+	noGit, err := outside(ctx, realRoot)
+	if err != nil {
+		return Listing{}, fmt.Errorf("list %s: %w", dir, err)
+	}
+	var ignored []bool
+	if noGit {
+		ignored = noisePaths(gitPaths)
+	} else {
+		ignored, err = ignoredPaths(ctx, realRoot, gitDir, gitPaths)
+	}
 	if err != nil {
 		return Listing{}, fmt.Errorf("list %s: %w", dir, err)
 	}
@@ -297,6 +306,13 @@ func Grep(ctx context.Context, root, query string, caseSensitive bool) (Matches,
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return Matches{}, fmt.Errorf("search: %w", err)
+	}
+	noGit, err := outside(ctx, realRoot)
+	if err != nil {
+		return Matches{}, fmt.Errorf("search: %w", err)
+	}
+	if noGit {
+		return grepWalk(ctx, realRoot, query, caseSensitive)
 	}
 	// Настройки пользователя не меняют вид вывода: пути от каталога, без колонок и цвета;
 	// с -z git пути не кавычит.

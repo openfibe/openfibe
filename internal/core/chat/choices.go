@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/files"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -110,6 +111,17 @@ const maxFileChoices = 50000
 // Files — файлы рабочей копии repo для подсказки после «@»: отслеживаемые и новые,
 // без игнорируемых и файлов секретов, по имени.
 func (s *Service) Files(ctx context.Context, repo string) ([]string, error) {
+	st, err := gitx.StateOf(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list files: %w", err)
+	}
+	if st == gitx.StateMissing || st == gitx.StateOutside {
+		all, err := files.Walk(ctx, repo, maxFileChoices)
+		if err != nil {
+			return nil, fmt.Errorf("list files: %w", err)
+		}
+		return slices.DeleteFunc(all, tools.IsSecret), nil
+	}
 	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if res.ExitCode > 0 {
 		return nil, fmt.Errorf("list files: %s", strings.TrimSpace(string(res.Stderr)))

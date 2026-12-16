@@ -28,6 +28,14 @@ func CheckRepoTrust(ctx context.Context, cfg *config.Config) error {
 	if cfg == nil || len(cfg.RepoExec) == 0 {
 		return nil
 	}
+	// Вне репозитория (и без git) свой файл не отличить от пришедшего с чужим архивом.
+	st, err := gitx.StateOf(ctx, cfg.RepoDir)
+	if err != nil {
+		return err
+	}
+	if st == gitx.StateOutside || st == gitx.StateMissing {
+		return fmt.Errorf(".fibe/profiles.yaml of a folder without a git repository sets %s: move the profile to the shared config (~/.config/fibe/profiles.yaml)", strings.Join(cfg.RepoExec, ", "))
+	}
 	tracked, err := gitx.NewRepo(cfg.RepoDir).TracksFibeConfig(ctx)
 	if err != nil {
 		return err

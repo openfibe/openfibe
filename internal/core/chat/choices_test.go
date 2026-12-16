@@ -116,10 +116,21 @@ func TestFileChoices(t *testing.T) {
 	}
 }
 
+// desktop-app «Папка вне git»: подсказка есть, секретов и зависимостей в ней нет.
 func TestFileChoicesNotGit(t *testing.T) {
 	e := chtNew(t, chtNewStand(t, chtOK), nil)
-	if _, err := e.svc.Files(context.Background(), t.TempDir()); err == nil {
-		t.Error("каталог вне git: нет ошибки")
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "node_modules"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"main.py", ".env", "node_modules/i.js"} {
+		if err := os.WriteFile(filepath.Join(dir, p), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := e.svc.Files(context.Background(), dir)
+	if err != nil || !reflect.DeepEqual(got, []string{"main.py"}) {
+		t.Errorf("файлы: %q, %v", got, err)
 	}
 }
 

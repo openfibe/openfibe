@@ -273,3 +273,21 @@ func TestRepoTrustSelectTrackedConfig(t *testing.T) {
 		t.Fatalf("прогон без песочницы: %v, %+v", err, rep)
 	}
 }
+
+// chat-sessions «Конфиг в папке вне git»: свой файл не отличить от чужого архива.
+func TestRepoTrustOutsideGit(t *testing.T) {
+	dir := t.TempDir()
+	cfg := rtConfig(t, dir, rtEvil, rtUntracked)
+	for _, installed := range []bool{true, false} {
+		if !installed {
+			t.Setenv("PATH", t.TempDir())
+		}
+		err := CheckRepoTrust(context.Background(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "without a git repository") || !strings.Contains(err.Error(), "profiles.basalt.base_url") || !strings.Contains(err.Error(), "~/.config/fibe/profiles.yaml") {
+			t.Errorf("git installed %v: %v", installed, err)
+		}
+	}
+	if err := CheckRepoTrust(context.Background(), rtConfig(t, dir, "default_local: basalt\n", rtUntracked)); err != nil {
+		t.Errorf("a harmless config: %v", err)
+	}
+}

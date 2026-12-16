@@ -112,7 +112,7 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return res, errors.Join(failed, restoreFiles(context.WithoutCancel(ctx), repo, before.Tree, res.Files))
 	}
 	bg := context.WithoutCancel(ctx)
-	after, err := repo.Take(bg, keep, res.Files)
+	after, err := repo.TakeAfter(bg, keep, res.Files, before)
 	if err != nil {
 		return res, fmt.Errorf("applied, but the snapshot after failed, so it cannot be reverted: %w", err)
 	}

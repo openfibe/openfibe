@@ -66,6 +66,9 @@ func Run(ctx context.Context, dir string, env []string, stdin []byte, args ...st
 
 // rawGit — единственное место кода с вызовом proc.Run для git.
 func rawGit(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (proc.Result, error) {
+	if err := Installed(); err != nil {
+		return proc.Result{ExitCode: -1}, err
+	}
 	return proc.Run(ctx, dir, env, stdin, proc.DefaultGracePeriod, "git", args...)
 }
 
