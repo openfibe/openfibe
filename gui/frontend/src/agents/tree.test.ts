@@ -1,8 +1,8 @@
-import type { history, run } from "../api/models";
-import { applyEvent, fromState } from "../chat/session";
+import type { chat, history, run } from "../api/models";
+import { applyEvent, fromState, type SessionView } from "../chat/session";
 import { at, candDone, candGate, candStart, progress, reviewDone, reviewStart, runView, stage, stageUsage, T0 } from "../test/runs";
-import { tstState } from "../test/state";
-import { dialogAgents, duration, gateText, runNodes, working } from "./tree";
+import { tstMessage, tstState, tstTurn } from "../test/state";
+import { dialogAgents, duration, gateText, panelTree, runNodes, working } from "./tree";
 
 // desktop-app «Рой в панели»: три кандидата — три строки с ракурсом, действием и контекстом.
 test("three candidates make three rows with lens, action and context", () => {
@@ -213,4 +213,218 @@ test("a candidate names its wait for a command, for the check, and the running c
   // Прогон остановлен до итога: кандидат больше ничего не ждёт.
   const stopped = runNodes(runView("stopped", [stage("swarm", 0), candStart(2, "contract", 1), candGate(2, 5, true)], []))[0].rows[0];
   expect([stopped.state, stopped.action, stopped.queue]).toEqual(["stopped", "", ""]);
+});
+// ——— Дерево панели: верх и история (desktop-app «Панель агентов»).
+
+const ctx0 = { Used: 0, Window: 0, Threshold: 0, Compacting: false };
+const ag = (over: Partial<chat.AgentState>): chat.AgentState => ({
+  ID: 7, Turn: 1, Role: "explore", Title: "find commands", Model: "qwen", Paid: false, State: "running", Action: "", Result: "",
+  Context: ctx0, InputTokens: 0, OutputTokens: 0, StartedAt: T0, EndedAt: "", ...over,
+});
+const sw = (runs: history.Run[]): chat.SwarmState => ({ Slider: "balanced", Ceilings: null, Unavailable: "", Proposals: null, Progress: null, Runs: runs });
+const r4 = (over: Record<string, unknown>): history.Run => ({ ID: 4, SessionID: "s", State: "finished", CreatedAt: T0, ...over } as unknown as history.Run);
+const view = (over: Partial<chat.State>): SessionView => fromState(tstState("s", over));
+
+// «Запрос закончился»: запрос с двумя закончившими субагентами — первый в истории,
+// субагенты под ним, верх говорит, что ничего не работает.
+test("a finished request heads the history with its finished subagents under it", () => {
+  const t = panelTree(
+    view({
+      Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(50), Model: "opus", Paid: true })],
+      Messages: [
+        tstMessage(1, "user", "add an install section", { Turn: 1 }),
+        tstMessage(2, "assistant", "done", { Turn: 1, InputTokens: 100, CachedTokens: 50, OutputTokens: 20 }),
+      ],
+      Agents: [ag({ ID: 0, Turn: 1, Role: "orchestrator", State: "done", StartedAt: at(0), EndedAt: at(50) }), ag({ ID: 7, Turn: 1, State: "done", EndedAt: at(20) }), ag({ ID: 8, Turn: 1, State: "done", EndedAt: at(30) })],
+    }),
+  );
+  expect(t.active).toEqual({ request: null, subs: [], runs: [] });
+  expect(t.history).toHaveLength(1);
+  const g = t.history[0];
+  expect(g.kind).toBe("group");
+  if (g.kind !== "group") return;
+  expect(g.request.text).toBe("add an install section");
+  expect(g.request.state).toBe("done");
+  expect(g.request.model).toBe("opus");
+  expect(g.request.paid).toBe(true);
+  expect(g.request.tokens).toEqual({ input: 150, output: 20 });
+  expect(g.subs.map((s) => [s.key, s.state])).toEqual([
+    ["agent:7", "done"],
+    ["agent:8", "done"],
+  ]);
+  expect(g.runs).toEqual([]);
+});
+
+// «Субагент закончил раньше запроса»: закончивший — первый в истории, второй сверху под запросом.
+test("a subagent that finished before its request goes to history alone", () => {
+  const t = panelTree(
+    view({
+      Turns: [tstTurn(1, "running", { StartedAt: at(0) })],
+      Messages: [tstMessage(1, "user", "readme please", { Turn: 1 })],
+      Agents: [ag({ ID: 0, Turn: 1, Role: "orchestrator", State: "running", StartedAt: at(0) }), ag({ ID: 7, Turn: 1, State: "done", EndedAt: at(10) }), ag({ ID: 8, Turn: 1, State: "running" })],
+    }),
+  );
+  expect(t.active.request?.text).toBe("readme please");
+  expect(t.active.subs.map((s) => s.key)).toEqual(["agent:8"]);
+  expect(t.history.map((h) => h.kind)).toEqual(["sub"]);
+  if (t.history[0].kind !== "sub") return;
+  expect(t.history[0].row.key).toBe("agent:7");
+});
+
+// «Прогон дольше запроса»: прогон идущего запроса — сверху; после окончания — под запросом,
+// а запрос — на первое место в истории.
+test("a run of a finished request stays on top until it ends, then joins it in history", () => {
+  const turns = [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })];
+  const msgs = [tstMessage(1, "user", "fix the swarm", { Turn: 1, CreatedAt: at(0) })];
+  const running = view({
+    Turns: turns, Messages: msgs,
+    Swarm: sw([r4({ Card: 1, State: "running", CreatedAt: at(5), StartedAt: at(6) })]),
+  });
+  let t = panelTree(running);
+  expect(t.active.request).toBeNull();
+  expect(t.active.runs.map((r) => [r.key, r.state])).toEqual([["run:4", "running"]]);
+  expect(t.history.map((h) => h.kind)).toEqual(["group"]);
+
+  const done = view({
+    Turns: turns, Messages: msgs,
+    Swarm: sw([r4({ Card: 1, State: "finished", Status: "READY_FOR_REVIEW", CreatedAt: at(5), StartedAt: at(6), EndedAt: at(30), Task: "fix the swarm", RunDir: "/runs/4", PaidCalls: 7 })]),
+  });
+  t = panelTree(done);
+  expect(t.active.runs).toEqual([]);
+  expect(t.history).toHaveLength(1);
+  const g = t.history[0];
+  expect(g.kind).toBe("group");
+  if (g.kind !== "group") return;
+  expect(g.request.text).toBe("fix the swarm");
+  expect(g.runs.map((r) => [r.key, r.state, r.status])).toEqual([["run:4", "finished", "READY_FOR_REVIEW"]]);
+  // Порядок группы — по последнему окончанию в ней: прогон окончился позже запроса.
+  expect(g.at).toBe(Date.parse(at(30)));
+});
+
+// «Прошлые запросы после перезапуска»: три законченных запроса — три строки, новые сверху.
+test("three finished requests form three history rows, newest first", () => {
+  const t = panelTree(
+    view({
+      Turns: [
+        tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) }),
+        tstTurn(2, "done", { StartedAt: at(10), EndedAt: at(60) }),
+        tstTurn(3, "done", { StartedAt: at(60), EndedAt: at(70) }),
+      ],
+      Messages: [tstMessage(1, "user", "one", { Turn: 1 }), tstMessage(2, "user", "two", { Turn: 2 }), tstMessage(3, "user", "three", { Turn: 3 })],
+    }),
+  );
+  expect(t.active.request).toBeNull();
+  expect(t.history.map((h) => (h.kind === "group" ? h.request.text : "?"))).toEqual(["three", "two", "one"]);
+});
+
+// «Прогон по кнопке»: прогон без карточки — отдельная строка истории, не под запросом.
+test("a run started by the button stands in history on its own", () => {
+  const t = panelTree(
+    view({
+      Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })],
+      Messages: [tstMessage(1, "user", "readme", { Turn: 1 })],
+      Swarm: sw([r4({ Card: 0, State: "finished", StartedAt: at(6), EndedAt: at(70) })]),
+    }),
+  );
+  // Прогон — первая строка истории; запрос хода 1 — отдельной группой, без прогонов.
+  expect(t.history.map((h) => h.kind)).toEqual(["run", "group"]);
+  if (t.history[0].kind !== "run") return;
+  expect(t.history[0].row.key).toBe("run:4");
+});
+
+// «Отклонённый прогон»: отклонённого прогона в панели нет.
+test("a rejected run is nowhere in the panel", () => {
+  const t = panelTree(view({ Swarm: sw([r4({ Card: 1, State: "rejected", StartedAt: at(1), EndedAt: at(2) })]) }));
+  expect(t.active.runs).toEqual([]);
+  expect(t.history).toEqual([]);
+});
+
+// «Запрос убран откатом»: оба убранных откатом запроса остаются в истории с пометкой.
+test("reverted requests stay in history marked", () => {
+  const t = panelTree(
+    view({
+      Turns: [
+        tstTurn(1, "stopped", { StartedAt: at(0), EndedAt: at(10) }),
+        tstTurn(2, "stopped", { StartedAt: at(10), EndedAt: at(30) }),
+      ],
+      Messages: [tstMessage(1, "user", "first", { Turn: 1, RevertedBy: 9 }), tstMessage(2, "user", "second", { Turn: 2, RevertedBy: 9 })],
+    }),
+  );
+  expect(t.history.map((h) => (h.kind === "group" ? [h.request.text, h.request.reverted] : []))).toEqual([
+    ["second", true],
+    ["first", true],
+  ]);
+});
+
+// «Запрос из одной картинки»: текст запроса — Image; текст вместе с картинкой — текст.
+test("a request of images only is named Image", () => {
+  const shots = [{ type: "image", image: "a" }, { type: "image", image: "b" }];
+  const v = view({
+    Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })],
+    Messages: [{ ...tstMessage(1, "user", ""), Turn: 1, Content: shots } as never],
+  });
+  const g = panelTree(v).history[0];
+  expect(g.kind === "group" && g.request.text).toBe("Image");
+  const mixed = { ...tstMessage(1, "user", "look", { Turn: 1 }), Content: [{ type: "image", image: "a" }, { type: "text", text: "look" }] } as never;
+  const v2 = view({ Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })], Messages: [mixed] });
+  const g2 = panelTree(v2).history[0];
+  expect(g2.kind === "group" && g2.request.text).toBe("look");
+});
+
+// «Запрос ждёт ответа»: состояние идущего запроса — из view.agents[0].
+test("a waiting request stays on top with the waiting state", () => {
+  const t = panelTree(
+    view({
+      Turns: [tstTurn(1, "running", { StartedAt: at(0) })],
+      Messages: [tstMessage(1, "user", "which scope?", { Turn: 1 })],
+      Agents: [ag({ ID: 0, Turn: 1, Role: "orchestrator", State: "waiting", Action: "", StartedAt: at(0) })],
+    }),
+  );
+  expect(t.active.request?.state).toBe("waiting");
+  expect(t.active.request?.label).toBe("Orchestrator");
+  expect(t.history).toEqual([]);
+});
+
+// Прогон, предложенный оркестратором, привязывается к последнему ходу, начатому не
+// позже его карточки; proposed стоит сверху с состоянием ожидания.
+test("a proposed run binds to the turn that started before its card", () => {
+  const t = panelTree(
+    view({
+      Turns: [
+        tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) }),
+        tstTurn(2, "running", { StartedAt: at(20) }),
+      ],
+      Swarm: sw([r4({ Card: 5, State: "proposed", CreatedAt: at(15) })]),
+    }),
+  );
+  expect(t.active.runs.map((r) => [r.key, r.state])).toEqual([["run:4", "proposed"]]);
+  // Карточка (at(15)) старше начала хода 2: когда прогон закончится, он встанет под запрос хода 1.
+  const done = panelTree(
+    view({
+      Turns: [
+        tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) }),
+        tstTurn(2, "done", { StartedAt: at(20), EndedAt: at(80) }),
+      ],
+      Swarm: sw([r4({ Card: 5, State: "finished", CreatedAt: at(15), EndedAt: at(90) })]),
+    }),
+  );
+  const gs = done.history.flatMap((h) => (h.kind === "group" ? [h as { request: { key: string }; runs: { key: string }[] }] : []));
+  expect(gs.find((g) => g.runs.length > 0)?.request.key).toBe("turn:1");
+});
+
+// Порядок истории — по времени последнего окончания в группе, новое сверху.
+test("history is ordered by the last end of each group", () => {
+  const t = panelTree(
+    view({
+      Turns: [
+        tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(40) }),
+        tstTurn(2, "done", { StartedAt: at(40), EndedAt: at(50) }),
+      ],
+      Swarm: sw([r4({ Card: 1, State: "finished", CreatedAt: at(5), EndedAt: at(70) })]),
+    }),
+  );
+  // Группа хода 1 закончилась прогоном в at(70) — она первая.
+  const first = t.history[0];
+  expect(first.kind).toBe("group");
+  expect(first.kind === "group" && first.request.key).toBe("turn:1");
 });

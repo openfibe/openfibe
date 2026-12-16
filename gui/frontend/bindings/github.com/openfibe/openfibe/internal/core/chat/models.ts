@@ -566,6 +566,8 @@ export interface SwarmTrial {
 /**
  * Usage — расход диалога (add-gui 6.4): ходы платных моделей и токены каждой модели.
  * Токены убранных откатом сообщений в счёте: они уже потрачены.
+ * Paid и Free — итог вызовов по полосам (gui-agents-panel-history, design §4);
+ * Unrecorded — число начатых прогонов роя без счёта, учтённых по PaidCalls.
  */
 export interface Usage {
     "PaidTurns": number;
@@ -574,4 +576,7 @@ export interface Usage {
      * в порядке первого появления
      */
     "Models": ModelUsage[] | null;
+    "Paid": history$0.Spend;
+    "Free": history$0.Spend;
+    "Unrecorded": number;
 }

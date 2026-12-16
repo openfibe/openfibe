@@ -16,6 +16,8 @@ export type {
     Revert,
     RevertPath,
     Run,
+    RunUsage,
     Session,
+    Spend,
     Turn
 } from "./models.js";

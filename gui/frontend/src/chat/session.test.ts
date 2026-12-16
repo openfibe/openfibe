@@ -1,5 +1,6 @@
 import { SessionSync, applyEvent, fromState, streamingText, type SessionView } from "./session";
 import type { ChatEvent, chat, history, native } from "../api/models";
+import { tstSpend, tstUsage } from "../test/state";
 
 // FakeCore повторяет ядро: Seq растёт на каждое событие, части ответа копятся
 // по Index и Kind, законченный ответ их сбрасывает.
@@ -43,7 +44,7 @@ class FakeCore {
       Context: { Used: 0, Window: 0, Threshold: 0, Compacting: false },
       Compactions: [],
       Agents: [],
-      Usage: { PaidTurns: 0, Models: [] },
+      Usage: tstUsage(),
       Revert: null,
       Swarm: { Slider: "balanced", Ceilings: null, Unavailable: "", Runs: [], Proposals: null, Progress: null },
       SandboxReady: false,
@@ -196,8 +197,8 @@ test("pending cards come and go by id, the queue is replaced", () => {
 test("a usage event replaces the dialog usage", () => {
   const core = new FakeCore();
   let v = fromState(core.state("s1"));
-  expect(v.usage).toEqual({ PaidTurns: 0, Models: [] });
-  const u = { PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9, Searches: 0 }] };
+  expect(v.usage).toEqual(tstUsage());
+  const u = tstUsage({ PaidTurns: 1, Models: [{ Model: "opus", Paid: true, Turns: 1, InputTokens: 123, OutputTokens: 9, Searches: 0 }], Paid: tstSpend(7, 412300, 18000), Free: tstSpend(23, 1900000, 96000), Unrecorded: 2 });
   const r = applyEvent(v, { SessionID: "s1", Seq: 1, Kind: "usage", Usage: u });
   expect(r.reload).toBe(false);
   v = r.view;
