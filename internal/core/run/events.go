@@ -37,6 +37,9 @@ const (
 	// EventReviewDone — готова запись ревьюера-советника, в том числе пропущенного
 	// (advisory-reviewers, design §5).
 	EventReviewDone EventKind = "review_done"
+	// EventRunUsage — счёт вызовов и токенов прогона по полосам после каждого
+	// изменения (cli-run «Счёт прогона в событиях и отчёте»); терминал не печатает.
+	EventRunUsage EventKind = "run_usage"
 )
 
 // AgentRole — роль агента прогона в событии agent_progress.
@@ -69,6 +72,19 @@ const (
 	StageReview Stage = "review"
 )
 
+// Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+type Spend struct {
+	Calls        int `json:"calls"`
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+}
+
+// Usage — счёт вызовов и токенов прогона по платной и бесплатной полосе.
+type Usage struct {
+	Paid Spend `json:"paid"`
+	Free Spend `json:"free"`
+}
+
 // Event — типизированное событие прогресса прогона задачи.
 // Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
 type Event struct {
@@ -95,6 +111,8 @@ type Event struct {
 	OutputTokens int
 	// PaidCalls — для paid_call: платных вызовов задачи к этому моменту.
 	PaidCalls int
+	// Usage — для run_usage: снимок счёта задачи (платная полоса вместе с планировщиком).
+	Usage Usage
 	// Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
 	Reviewer string
 	// Review — для review_done; Index — тот же номер.
@@ -102,24 +120,36 @@ type Event struct {
 }
 
 // emitter — последовательный эмиттер событий: мьютекс гарантирует, что вызовы
-// колбэка OnEvent не пересекаются во времени; nil-колбэк — no-op.
+// колбэка OnEvent не пересекаются во времени; nil-колбэк — no-op. Под тем же
+// мьютексом живёт счёт прогона: изменение счёта и отправка run_usage — один захват,
+// иначе параллельные кандидаты прислали бы итоги не по порядку.
 type emitter struct {
-	mu     sync.Mutex
-	fn     func(Event)
-	taskID string
-	paid   int // платные вызовы задачи, вместе с потраченными до этого эмиттера
+	mu          sync.Mutex
+	fn          func(Event)
+	taskID      string
+	paid        int   // платные вызовы задачи, вместе с потраченными до этого эмиттера
+	usageByLane Usage // счёт вызовов и токенов по полосам
+	track       bool  // счёт ведётся; выключается для отчёта без счёта (fibe select)
 }
 
 func newEmitter(fn func(Event), taskID string) *emitter {
-	return &emitter{fn: fn, taskID: taskID}
+	return &emitter{fn: fn, taskID: taskID, track: true}
 }
 
 func (em *emitter) emit(ev Event) {
-	if em == nil || em.fn == nil {
+	if em == nil {
 		return
 	}
 	em.mu.Lock()
 	defer em.mu.Unlock()
+	em.emitLocked(ev)
+}
+
+// emitLocked отправляет событие под уже захваченным мьютексом; nil-колбэк — no-op.
+func (em *emitter) emitLocked(ev Event) {
+	if em == nil || em.fn == nil {
+		return
+	}
 	ev.Time = time.Now()
 	ev.TaskID = em.taskID
 	em.fn(ev)
@@ -132,15 +162,99 @@ func (em *emitter) seedPaid(n int) {
 	em.mu.Unlock()
 }
 
+// seedUsage задаёт счёт, начатый до эмиттера (планировщик fibe do).
+func (em *emitter) seedUsage(u Usage) {
+	em.mu.Lock()
+	em.usageByLane = u
+	em.mu.Unlock()
+}
+
+// disableUsage выключает счёт: отчёт без счёта не продолжает и не начинает его
+// (cli-run «Повтор судьи по старому отчёту»).
+func (em *emitter) disableUsage() {
+	em.mu.Lock()
+	em.track = false
+	em.mu.Unlock()
+}
+
+// snapshotUsage — снимок текущего счёта.
+func (em *emitter) snapshotUsage() Usage {
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	return em.usageByLane
+}
+
+// stamp пишет в отчёт снимок счёта перед записью (design §2); у выключенного
+// счёта поле не появляется.
+func (em *emitter) stamp(rep *RunReport) {
+	if em == nil {
+		return
+	}
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	if !em.track {
+		return
+	}
+	u := em.usageByLane
+	rep.Usage = &u
+}
+
+// emitUsageLocked шлёт run_usage копией счёта под уже захваченным мьютексом.
+func (em *emitter) emitUsageLocked() {
+	if !em.track {
+		return
+	}
+	em.emitLocked(Event{Kind: EventRunUsage, Usage: em.usageByLane})
+}
+
 // spend учитывает начатый платный вызов в счётчике n (отчёта или планировщика)
-// и отмечает его событием с итогом задачи: счёт и событие не расходятся.
+// и отмечает его событиями: paid_call с итогом задачи и run_usage. Один захват
+// меняет и счётчик отчёта, и Usage.Paid.Calls, поэтому они не расходятся.
 func (em *emitter) spend(n *int) {
 	*n++
 	em.mu.Lock()
+	defer em.mu.Unlock()
 	em.paid++
-	total := em.paid
-	em.mu.Unlock()
-	em.emit(Event{Kind: EventPaidCall, PaidCalls: total})
+	if em.track {
+		em.usageByLane.Paid.Calls++
+	}
+	em.emitLocked(Event{Kind: EventPaidCall, PaidCalls: em.paid})
+	em.emitUsageLocked()
+}
+
+// startFreeCall учитывает начатый бесплатный вызов: автор тестов, repair(1),
+// кандидат бесплатной полосы, критик-консультант, допущенный ревьюер.
+func (em *emitter) startFreeCall() {
+	if em == nil {
+		return
+	}
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	if !em.track {
+		return
+	}
+	em.usageByLane.Free.Calls++
+	em.emitUsageLocked()
+}
+
+// addTokens учитывает токены вернувшегося агента полосы paid; без токенов
+// события нет (как у stage_usage). Счёт меняется и при nil-колбэке.
+func (em *emitter) addTokens(paid bool, in, out int) {
+	if em == nil || (in <= 0 && out <= 0) {
+		return
+	}
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	if !em.track {
+		return
+	}
+	s := &em.usageByLane.Free
+	if paid {
+		s = &em.usageByLane.Paid
+	}
+	s.InputTokens += in
+	s.OutputTokens += out
+	em.emitUsageLocked()
 }
 
 func (em *emitter) start(stage Stage) {
@@ -159,11 +273,18 @@ func (em *emitter) usage(stage Stage, in, out int) {
 	}
 }
 
-// judgeUsage — токены судьи; при отказе вердикта нет.
+// judgeUsage — токены судьи в событии шага; при отказе вердикта нет и события нет.
+// В счёт прогона токены судьи входят через execTokens, в том числе при отказе.
 func (em *emitter) judgeUsage(v *selector.JudgeVerdict) {
 	if v != nil {
 		em.usage(StageJudge, v.ExecResult.InputTokens, v.ExecResult.OutputTokens)
 	}
+}
+
+// execTokens — обработчик ответа платного агента (судья, автор зондов): токены
+// входят в счёт, даже если агент отказал и вердикта или матрицы нет.
+func (em *emitter) execTokens() func(executor.ExecResult) {
+	return func(r executor.ExecResult) { em.addTokens(true, r.InputTokens, r.OutputTokens) }
 }
 
 // modelOf — модель профиля; у профиля без модели — его имя.
@@ -176,6 +297,11 @@ func modelOf(prof config.Profile) string {
 
 func (em *emitter) candStart(index int, lens swarm.Lens, prof config.Profile) {
 	em.emit(Event{Kind: EventCandidateStart, Index: index, Lens: lens, Model: modelOf(prof), Paid: prof.Lane == config.LanePaid})
+	// Платный кандидат роя (--quality) учтён spend'ом при постановке ExtraPaidProfile;
+	// бесплатный — здесь, ровно один раз на запуск.
+	if prof.Lane != config.LanePaid {
+		em.startFreeCall()
+	}
 }
 
 func (em *emitter) candGate(index int, lens swarm.Lens, waiting bool) {
@@ -183,6 +309,9 @@ func (em *emitter) candGate(index int, lens swarm.Lens, waiting bool) {
 }
 
 func (em *emitter) candDone(c swarm.CandidateResult) {
+	// Токены кандидата, дожима и эскалации — по его полосе; исполнитель, не
+	// вернувший токенов, в счёт не попадает.
+	em.addTokens(c.Lane == config.LanePaid, c.InputTokens, c.OutputTokens)
 	em.emit(Event{Kind: EventCandidateDone, Index: c.Index, Lens: c.Lens, Candidate: &c})
 }
 

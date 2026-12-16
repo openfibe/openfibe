@@ -185,7 +185,9 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		em.spend(&used)
 		inTokens, outTokens = inTokens+res.InputTokens, outTokens+res.OutputTokens
+		// stage_usage несёт сумму попыток, а в счёт токены входят по одному разу.
 		em.usage(StagePlan, inTokens, outTokens)
+		em.addTokens(true, res.InputTokens, res.OutputTokens)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, nil, fmt.Errorf("planning interrupted after %d paid calls: %w", used, ctxErr)
 		}
@@ -359,6 +361,8 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	}
 
 	planPaid := 0
+	planUsage := Usage{}
+	hasPlanUsage := false
 	var saved *planner.Saved
 	if spec.Plan != nil {
 		// Сохранённый план перепроверяется валидатором и политикой на текущем дереве;
@@ -412,6 +416,10 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		saved = built
 		spec.Toolchain = tc
 		planPaid = saved.PaidCalls
+		// Счёт планировщика уходит в прогон рядом с PlanPaidCalls: эмиттер
+		// прогона начинает с него (design §1).
+		planUsage = em.snapshotUsage()
+		hasPlanUsage = true
 	}
 
 	// Текст задачи роя: task плана плюс исходная формулировка.
@@ -447,6 +455,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 			Class:         saved.Plan.Class,
 			EntryMode:     "do",
 			PlanPaidCalls: planPaid,
+			PlanUsage:     planUsagePtr(hasPlanUsage, planUsage),
 			Plan:          saved,
 			AgentTimeout:  spec.AgentTimeout,
 			GateTimeout:   spec.GateTimeout,
@@ -469,6 +478,14 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		return nil, fmt.Errorf("%w (paid calls for the plan: %d; plan saved: %s — retry without the planner: fibe do --plan %s)", err, planPaid, path, path)
 	}
 	return rep, err
+}
+
+// planUsagePtr — счёт планировщика для RunSpec; nil — планировщика не было.
+func planUsagePtr(has bool, u Usage) *Usage {
+	if !has {
+		return nil
+	}
+	return &u
 }
 
 // taskIDRe — допустимый идентификатор задачи: он становится частью путей

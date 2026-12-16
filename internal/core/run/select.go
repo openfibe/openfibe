@@ -175,6 +175,13 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	em.seedPaid(report.PlanPaidCalls + report.PaidCalls)
+	// Отчёт со счётом — эмиттер продолжает его; отчёт без счёта (прежняя версия)
+	// счёта не заводит: событий run_usage и поля usage не появляется.
+	if report.Usage != nil {
+		em.seedUsage(*report.Usage)
+	} else {
+		em.disableUsage()
+	}
 
 	em.startAgent(StageJudge, paidProf)
 	verdict, err := selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
@@ -186,6 +193,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		Groups:             groups,
 		Timeout:            spec.AgentTimeout,
 		IgnoreRepoSettings: report.Sandbox != nil,
+		OnExecResult:       em.execTokens(),
 	})
 	em.spend(&report.PaidCalls)
 	em.judgeUsage(verdict)
@@ -196,7 +204,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.JudgeUnavailable = fmt.Sprintf("interrupted: the judge call did not finish (%v)", ctx.Err())
 		report.Error = ""
 		interrupted := fmt.Errorf("fibe select %s interrupted: %w", spec.TaskID, ctx.Err())
-		if ret := saveJoin(saveSelectArtifacts, report, interrupted); errors.Is(ret, ErrSaveArtifacts) {
+		if ret := saveStamped(em, saveSelectArtifacts, report, interrupted); errors.Is(ret, ErrSaveArtifacts) {
 			// Сбой записи: task_done несёт текст возвращённой ошибки (прерывание + сбой сохранения).
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
@@ -210,7 +218,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			report.Status = StatusJudgeUnavailable
 			report.JudgeUnavailable = err.Error()
 			report.Error = ""
-			if ret := saveJoin(saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
+			if ret := saveStamped(em, saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
 				// Сбой записи делает штатный исход ошибкой: task_done несёт ошибку сохранения.
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
@@ -226,7 +234,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		report.JudgeUnavailable = ""
 		report.Error = err.Error()
 		// saveJoin при сбое записи присоединяет её к err; task_done несёт текст возвращённой ошибки.
-		if ret := saveJoin(saveSelectArtifacts, report, err); errors.Is(ret, ErrSaveArtifacts) {
+		if ret := saveStamped(em, saveSelectArtifacts, report, err); errors.Is(ret, ErrSaveArtifacts) {
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
 		}
@@ -256,7 +264,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 			wErr := fmt.Errorf("winner candidate #%d not found among the saved patches", verdict.WinnerIndex)
 			report.Error = wErr.Error()
 			// saveJoin при сбое записи присоединяет её к wErr; task_done несёт текст возвращённой ошибки.
-			if ret := saveJoin(saveSelectArtifacts, report, wErr); errors.Is(ret, ErrSaveArtifacts) {
+			if ret := saveStamped(em, saveSelectArtifacts, report, wErr); errors.Is(ret, ErrSaveArtifacts) {
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
 			}
@@ -273,7 +281,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		if bErr != nil {
 			report.Error = bErr.Error()
 			// saveJoin при сбое записи присоединяет её к bErr; task_done несёт текст возвращённой ошибки.
-			if ret := saveJoin(saveSelectArtifacts, report, bErr); errors.Is(ret, ErrSaveArtifacts) {
+			if ret := saveStamped(em, saveSelectArtifacts, report, bErr); errors.Is(ret, ErrSaveArtifacts) {
 				em.taskDone(report.Status, ret.Error())
 				return report, ret
 			}
@@ -304,7 +312,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		vErr := fmt.Errorf("invalid judge verdict: %q", verdict.Verdict)
 		report.Error = vErr.Error()
 		// saveJoin при сбое записи присоединяет её к vErr; task_done несёт текст возвращённой ошибки.
-		if ret := saveJoin(saveSelectArtifacts, report, vErr); errors.Is(ret, ErrSaveArtifacts) {
+		if ret := saveStamped(em, saveSelectArtifacts, report, vErr); errors.Is(ret, ErrSaveArtifacts) {
 			em.taskDone(report.Status, ret.Error())
 			return report, ret
 		}
@@ -312,7 +320,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		return report, vErr
 	}
 
-	if ret := saveJoin(saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
+	if ret := saveStamped(em, saveSelectArtifacts, report, nil); errors.Is(ret, ErrSaveArtifacts) {
 		em.taskDone(report.Status, ret.Error())
 		return report, ret
 	}

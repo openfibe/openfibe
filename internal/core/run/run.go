@@ -106,6 +106,8 @@ type RunSpec struct {
 	EntryMode string
 	// PlanPaidCalls — вызовы планировщика, потраченные до прогона (fibe do).
 	PlanPaidCalls int
+	// PlanUsage — счёт планировщика до прогона (fibe do); эмиттер начинает с него.
+	PlanUsage *Usage
 	// Plan — исполняемый план (пишется в plan.json каталога прогона; nil — плана нет).
 	Plan *planner.Saved
 	// Skills — имена --skill по порядку; SkillRoots — корни поиска скиллов
@@ -203,8 +205,11 @@ type RunReport struct {
 	PaidCalls      int             `json:"paid_calls"`
 	LocalInTokens  int             `json:"local_in_tokens"`
 	LocalOutTokens int             `json:"local_out_tokens"`
-	WallSeconds    float64         `json:"wall_sec"`
-	RunDir         string          `json:"run_dir"`
+	// Usage — счёт вызовов и токенов прогона по полосам на момент записи отчёта
+	// (cli-run «Счёт прогона в событиях и отчёте»); у отчётов без счёта поля нет.
+	Usage       *Usage  `json:"usage,omitempty"`
+	WallSeconds float64 `json:"wall_sec"`
+	RunDir      string  `json:"run_dir"`
 	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
@@ -346,6 +351,9 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	em.seedPaid(spec.PlanPaidCalls)
+	if spec.PlanUsage != nil {
+		em.seedUsage(*spec.PlanUsage)
+	}
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
 		// Строка журнала пишется при любом непустом отчёте, до task_done;
@@ -554,6 +562,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				continue
 			}
 			em.startAgent(StageTestAuthor, prof)
+			if prof.Lane != config.LanePaid {
+				em.startFreeCall()
+			}
 			a, aErr := testauthor.Run(ctx, repo, e.exec, testauthor.Options{
 				TaskID:       spec.TaskID,
 				TaskPrompt:   spec.TaskPrompt,
@@ -568,6 +579,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				Toolchain:    tc,
 			})
 			em.usage(StageTestAuthor, a.InputTokens, a.OutputTokens)
+			em.addTokens(prof.Lane == config.LanePaid, a.InputTokens, a.OutputTokens)
 			if prof.Lane == config.LanePaid {
 				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
 				em.spend(&report.PaidCalls)
@@ -577,7 +589,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			}
 			// Прерванная попытка в Attempts не добавляется.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(report, ctxErr, t0)
+				return interruptedReport(em, report, ctxErr, t0)
 			}
 			if aErr != nil {
 				stepErr = aErr
@@ -599,13 +611,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			wrapped := fmt.Errorf("test_author step: %w", stepErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveJoin(saveArtifacts, report, wrapped)
+			return report, saveStamped(em, saveArtifacts, report, wrapped)
 		}
 		if !accepted {
 			// Рой не запускается: статус NEEDS_HUMAN по умолчанию, ошибки выполнения нет.
 			report.Error = "test_author: no attempt was accepted"
 			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveJoin(saveArtifacts, report, nil)
+			return report, saveStamped(em, saveArtifacts, report, nil)
 		}
 		// Манифест перестраивается на новом frozenSHA: старый снят с базы без тестов
 		// и не защитил бы новые файлы от DQ_TEST_TAMPERED.
@@ -617,23 +629,23 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		})
 		if mErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(report, ctxErr, t0)
+				return interruptedReport(em, report, ctxErr, t0)
 			}
 			wrapped := fmt.Errorf("test_author step: %w", mErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveJoin(saveArtifacts, report, wrapped)
+			return report, saveStamped(em, saveArtifacts, report, wrapped)
 		}
 		newManifest, bErr := gate.BuildManifestFor(mWS.Path, nil, tc.IsTest, tc.Deps)
 		_ = mWS.Cleanup(context.Background())
 		if bErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(report, ctxErr, t0)
+				return interruptedReport(em, report, ctxErr, t0)
 			}
 			wrapped := fmt.Errorf("test_author step: %w", bErr)
 			report.Error = wrapped.Error()
 			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveJoin(saveArtifacts, report, wrapped)
+			return report, saveStamped(em, saveArtifacts, report, wrapped)
 		}
 		manifest = newManifest
 		// task.md перезаписывается дополненным текстом: fibe select без --spec
@@ -642,7 +654,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		_ = writeOrRemove(filepath.Join(report.RunDir, "task.md"), []byte(spec.TaskPrompt))
 		report.setArtifactSum("task.md", []byte(spec.TaskPrompt))
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return interruptedReport(report, ctxErr, t0)
+			return interruptedReport(em, report, ctxErr, t0)
 		}
 	}
 
@@ -679,9 +691,17 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	em.start(StageSwarm)
 	candidates, err := runner.RunBestOfN(ctx, swarmOpts)
 	report.Candidates = candidates
+	// Кандидат с прерванным гейтом сохранён роем при ошибке, и OnCandidateDone для
+	// него не звался: его токены входят в счёт здесь, ровно один раз (у остальных
+	// они вошли в candDone).
+	for _, c := range candidates {
+		if c.GateInterrupted {
+			em.addTokens(c.Lane == config.LanePaid, c.InputTokens, c.OutputTokens)
+		}
+	}
 	// Проверка отмены — первая: до классификации ошибки роя и до любых новых шагов.
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return interruptedReport(report, ctxErr, t0)
+		return interruptedReport(em, report, ctxErr, t0)
 	}
 	for _, c := range candidates {
 		if c.Lane != config.LanePaid {
@@ -692,7 +712,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if err != nil {
 		report.Error = err.Error()
 		report.WallSeconds = time.Since(t0).Seconds()
-		return report, saveJoin(saveArtifacts, report, err)
+		return report, saveStamped(em, saveArtifacts, report, err)
 	}
 
 	// 5. Отбор победителя (+ слепые зонды + judge) и при необходимости repair(1).
@@ -709,7 +729,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if err != nil {
 				report.Error = err.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				return report, saveJoin(saveArtifacts, report, err)
+				return report, saveStamped(em, saveArtifacts, report, err)
 			}
 		} else {
 			greenList := make([]swarm.CandidateResult, 0, len(groups))
@@ -739,6 +759,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Timeout:      spec.AgentTimeout,
 					GateTimeout:  spec.GateTimeout,
 					Sandbox:      spec.Sandbox,
+					OnExecResult: em.execTokens(),
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				em.spend(&report.PaidCalls)
@@ -746,7 +767,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					em.usage(StageProbes, probes.ExecResult.InputTokens, probes.ExecResult.OutputTokens)
 				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return interruptedReport(report, ctxErr, t0)
+					return interruptedReport(em, report, ctxErr, t0)
 				}
 				if err != nil {
 					// Любая ошибка шага зондов (отказ probe_author, сбор или оценка его ответа)
@@ -770,20 +791,21 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Probes:       probes,
 					Timeout:      spec.AgentTimeout,
 					Sandbox:      spec.Sandbox,
+					OnExecResult: em.execTokens(),
 				})
 				em.spend(&report.PaidCalls)
 				em.judgeUsage(verdict)
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return interruptedReport(report, ctxErr, t0)
+					return interruptedReport(em, report, ctxErr, t0)
 				}
 				if err != nil {
 					if errors.Is(err, selector.ErrAgentUnavailable) {
 						// Недоступность судьи — штатный исход: патчи сохранены, выбор допрогонит fibe select.
-						return e.judgeUnavailable(report, err, t0)
+						return e.judgeUnavailable(em, report, err, t0)
 					}
 					report.Error = err.Error()
 					report.WallSeconds = time.Since(t0).Seconds()
-					return report, saveJoin(saveArtifacts, report, err)
+					return report, saveStamped(em, saveArtifacts, report, err)
 				}
 				// Вердикт судьи роя попадает в отчёт сразу: при отказе, ошибке или
 				// прерывании на шаге repair он не теряется (его заменит только
@@ -809,9 +831,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.Judge = verdict
 			// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
 			if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
-				report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, paid.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox)
+				report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, paid.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox, em)
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return interruptedReport(report, ctxErr, t0)
+					return interruptedReport(em, report, ctxErr, t0)
 				}
 			}
 		}
@@ -824,6 +846,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
 		seedPatch, feedback := buildRepairInput(local, verdict)
 		em.startAgent(StageRepair, localProf)
+		if localProf.Lane != config.LanePaid {
+			em.startFreeCall()
+		}
 		repairBase := swarmOpts
 		repairBase.OnProgress = em.progress(RoleRepair)
 		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
@@ -832,7 +857,11 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			Feedback:  feedback,
 		})
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return interruptedReport(report, ctxErr, t0)
+			// Дожим, вернувшийся в момент сигнала, в том числе с ошибкой: токены
+			// того, что исполнитель успел вернуть, входят в счёт по полосе
+			// результата, событие итога не порождается.
+			em.addTokens(rep.Lane == config.LanePaid, rep.InputTokens, rep.OutputTokens)
+			return interruptedReport(em, report, ctxErr, t0)
 		}
 		if rErr == nil {
 			em.candDone(rep)
@@ -860,24 +889,27 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 						Groups:       repGroups,
 						Timeout:      spec.AgentTimeout,
 						Sandbox:      spec.Sandbox,
+						OnExecResult: em.execTokens(),
 					})
 					em.spend(&report.PaidCalls)
 					em.judgeUsage(verdict)
 					if ctxErr := ctx.Err(); ctxErr != nil {
-						return interruptedReport(report, ctxErr, t0)
+						return interruptedReport(em, report, ctxErr, t0)
 					}
 					if err != nil {
 						if errors.Is(err, selector.ErrAgentUnavailable) {
-							return e.judgeUnavailable(report, err, t0)
+							return e.judgeUnavailable(em, report, err, t0)
 						}
 						report.Error = err.Error()
 						report.WallSeconds = time.Since(t0).Seconds()
-						return report, saveJoin(saveArtifacts, report, err)
+						return report, saveStamped(em, saveArtifacts, report, err)
 					}
 				}
 			}
 		} else {
-			// Ошибка repair(1) не прерывает прогон: фиксируем её в отчёте.
+			// Ошибка repair(1) не прерывает прогон: фиксируем её в отчёте; токены
+			// результата, вернувшегося вместе с ошибкой, входят в счёт.
+			em.addTokens(rep.Lane == config.LanePaid, rep.InputTokens, rep.OutputTokens)
 			report.RepairError = rErr.Error()
 		}
 	}
@@ -906,16 +938,20 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Оплаченный патч не теряем: эскалация, вернувшаяся целиком в момент
 				// сигнала, или эскалация с прерванным гейтом попадает в отчёт
-				// (design §4); событие итога при прерывании не порождается.
+				// (design §4); событие итога при прерывании не порождается,
+				// а токены вернувшегося результата входят в счёт.
 				if eErr == nil || esc.GateInterrupted {
 					report.Escalation = &esc
 				}
-				return interruptedReport(report, ctxErr, t0)
+				em.addTokens(true, esc.InputTokens, esc.OutputTokens)
+				return interruptedReport(em, report, ctxErr, t0)
 			}
 			if eErr != nil {
+				// Результат, вернувшийся вместе с ошибкой, оплачен: токены входят в счёт.
+				em.addTokens(true, esc.InputTokens, esc.OutputTokens)
 				report.Error = eErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				return report, saveJoin(saveArtifacts, report, fmt.Errorf("paid escalation escalate(1): %w", eErr))
+				return report, saveStamped(em, saveArtifacts, report, fmt.Errorf("paid escalation escalate(1): %w", eErr))
 			}
 			em.candDone(esc)
 			report.Escalation = &esc
@@ -929,9 +965,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				report.Judge = verdict
 				// Бесплатный кросс-семейный критик-консультант (ModeReadOnly, без veto).
 				if swarm.ValidateCrossFamily(paidProf.Family, localProf.Family, "advisory_critic") == nil {
-					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox)
+					report.AdvisoryCritic = runAdvisoryCritic(ctx, repo, e.exec, localProf, spec.TaskID, frozenSHA, esc.Patch, spec.AgentTimeout, spec.IsolatedSnapshot, spec.Sandbox, em)
 					if ctxErr := ctx.Err(); ctxErr != nil {
-						return interruptedReport(report, ctxErr, t0)
+						return interruptedReport(em, report, ctxErr, t0)
 					}
 				}
 			}
@@ -966,12 +1002,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				ProbeFiles:  probeFiles,
 			})
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(report, ctxErr, t0)
+				return interruptedReport(em, report, ctxErr, t0)
 			}
 			if bErr != nil {
 				report.Error = bErr.Error()
 				report.WallSeconds = time.Since(t0).Seconds()
-				return report, saveJoin(saveArtifacts, report, bErr)
+				return report, saveStamped(em, saveArtifacts, report, bErr)
 			}
 			report.Branch = branch
 			report.BranchCommits = commits
@@ -999,7 +1035,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	report.WallSeconds = time.Since(t0).Seconds()
-	return report, saveJoin(saveArtifacts, report, nil)
+	return report, saveStamped(em, saveArtifacts, report, nil)
 }
 
 // DoctorReport хранит результат проверки окружения и стенда (fibe doctor).
@@ -1386,7 +1422,7 @@ func interruptCheck(ctx context.Context) error {
 // пустые записи незавершённых кандидатов убираются, артефакты сохраняются;
 // возвращается ошибка, оборачивающая ошибку контекста (при сбое записи к ней
 // присоединяется ошибка сохранения — errors.Is(err, context.Canceled) сохраняется).
-func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunReport, error) {
+func interruptedReport(em *emitter, report *RunReport, ctxErr error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusInterrupted
 	report.Error = fmt.Sprintf("run interrupted: %v", ctxErr)
 	report.JudgeUnavailable = ""
@@ -1399,19 +1435,19 @@ func interruptedReport(report *RunReport, ctxErr error, t0 time.Time) (*RunRepor
 	}
 	report.Candidates = kept
 	report.WallSeconds = time.Since(t0).Seconds()
-	return report, saveJoin(saveArtifacts, report, fmt.Errorf("run interrupted: %w", ctxErr))
+	return report, saveStamped(em, saveArtifacts, report, fmt.Errorf("run interrupted: %w", ctxErr))
 }
 
 // judgeUnavailable фиксирует штатный исход при отказе платного судьи: статус JUDGE_UNAVAILABLE,
 // причина в отчёте, артефакты сохранены; repair(1) и эскалация не запускаются.
 // Вердикт судьи роя сохраняется: fibe select допрогонит выбор с уже оплаченным разбором.
 // Сбой записи делает исход ошибкой выполнения: отчёт на диске не соответствует реальности.
-func (e *Engine) judgeUnavailable(report *RunReport, err error, t0 time.Time) (*RunReport, error) {
+func (e *Engine) judgeUnavailable(em *emitter, report *RunReport, err error, t0 time.Time) (*RunReport, error) {
 	report.Status = StatusJudgeUnavailable
 	report.JudgeUnavailable = err.Error()
 	report.Error = ""
 	report.WallSeconds = time.Since(t0).Seconds()
-	return report, saveJoin(saveArtifacts, report, nil)
+	return report, saveStamped(em, saveArtifacts, report, nil)
 }
 
 // winnerAccepted определяет, что после судьи/repair уже есть принятое решение
@@ -1431,8 +1467,10 @@ func advisoryCriticPrompt(patch string) string {
 
 // runAdvisoryCritic запускает бесплатного локального критика-консультанта
 // (ModeReadOnly, без права veto) по эскалированному патчу. Ошибка критика не валит
-// зелёную эскалацию: фиксируется как предупреждение в AdvisoryCritic.
-func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Executor, prof config.Profile, taskID, frozenSHA, patch string, timeout time.Duration, isolated bool, env sandbox.Env) string {
+// зелёную эскалацию: фиксируется как предупреждение в AdvisoryCritic. Вызов
+// считается в em после создания копии (копия не создана — вызова не было),
+// токены входят в счёт, если исполнитель их вернул.
+func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Executor, prof config.Profile, taskID, frozenSHA, patch string, timeout time.Duration, isolated bool, env sandbox.Env, em *emitter) string {
 	ws, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:           taskID,
 		Name:             "advisory-critic",
@@ -1444,6 +1482,7 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 	}
 	defer func() { _ = ws.Cleanup(context.Background()) }()
 
+	em.startFreeCall()
 	res, err := exec.Run(ctx, executor.ExecRequest{
 		WorkDir: ws.Path,
 		Prompt:  advisoryCriticPrompt(patch),
@@ -1452,6 +1491,7 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 		Timeout: timeout,
 		Sandbox: env,
 	})
+	em.addTokens(false, res.InputTokens, res.OutputTokens)
 	if err != nil {
 		return fmt.Sprintf("advisory critic (no veto): execution error: %v", err)
 	}
@@ -1491,6 +1531,13 @@ func (r *RunReport) setArtifactSum(name string, data []byte) {
 		r.ArtifactSHA256 = make(map[string]string)
 	}
 	r.ArtifactSHA256[name] = sha256Hex(data)
+}
+
+// saveStamped пишет в отчёт снимок счёта (design §2) и сохраняет артефакты
+// через saveJoin.
+func saveStamped(em *emitter, save func(*RunReport) error, report *RunReport, err error) error {
+	em.stamp(report)
+	return saveJoin(save, report, err)
 }
 
 // saveJoin сохраняет артефакты функцией save и присоединяет ошибку записи к err
