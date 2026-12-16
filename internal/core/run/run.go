@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
@@ -1117,11 +1118,33 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			add("cli:"+bin, true, path)
 		case bin == "claude" && native && opts.Cheap:
 			add("cli:"+bin, true, "not found in PATH; not needed for --cheap with the native executor")
+		case bin == "claude" && native && doctorClaudeNotNeeded(cfg):
+			add("cli:"+bin, true, "not found in PATH; not needed: no paid-lane role runs claude")
 		case bin == "claude" && native:
 			add("cli:"+bin, false, `not found in PATH; without it only "fibe run" and "fibe bench" with --cheap work (check that mode with "fibe doctor --cheap")`)
 		default:
 			add("cli:"+bin, false, "not found in PATH")
 		}
+	}
+
+	// codex проверяется, когда его ведёт хотя бы одна платная роль (design §9);
+	// модель не вызывается — только наличие и вход.
+	if progs := doctorCodexPrograms(cfg, opts.Cheap); len(progs) > 0 {
+		ok := true
+		details := make([]string, 0, len(progs))
+		for _, prog := range progs {
+			path, err := codex.Find(prog)
+			if err == nil {
+				err = codex.Status(ctx, prog)
+			}
+			if err != nil {
+				ok = false
+				details = append(details, err.Error())
+			} else {
+				details = append(details, path)
+			}
+		}
+		add("cli:codex", ok, strings.Join(details, ", "))
 	}
 
 	if tc != nil {
@@ -1199,6 +1222,84 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 		}
 	}
 	return rep
+}
+
+// doctorCodexPrograms — программы codex_sub среди действующих платных ролей
+// (paid, планировщик, судья, ревьюеры balanced и quality; design §9). С
+// --cheap платные роли не проверяются: fibe run --cheap их не зовёт.
+func doctorCodexPrograms(cfg *config.Config, cheap bool) []string {
+	if cfg == nil || cheap {
+		return nil
+	}
+	var programs []string
+	add := func(name string) {
+		p, ok := cfg.Profiles[name]
+		if !ok || p.Kind != config.KindCodexSub {
+			return
+		}
+		if !slices.Contains(programs, p.Program) {
+			programs = append(programs, p.Program)
+		}
+	}
+	for _, m := range doctorRoles(cfg) {
+		add(m.Paid)
+		add(m.JudgeProfile())
+		add(m.PlannerProfile())
+		for _, r := range m.Reviewers {
+			add(r)
+		}
+	}
+	return programs
+}
+
+// doctorClaudeNotNeeded — все платные роли balanced и quality заданы и ни одна
+// не запускает claude (spec stand-profiles «Все платные роли на ChatGPT»).
+func doctorClaudeNotNeeded(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	roles := doctorRoles(cfg)
+	if len(roles) == 0 {
+		return false
+	}
+	runsClaude := func(name string) bool {
+		p, ok := cfg.Profiles[name]
+		if !ok {
+			return false
+		}
+		switch p.Kind {
+		case config.KindClaudeSub:
+			return true
+		case config.KindCLITemplate:
+			return p.Program == "" || strings.EqualFold(filepath.Base(p.Program), "claude")
+		default:
+			return false
+		}
+	}
+	for _, m := range roles {
+		if m.Paid == "" {
+			return false // платной роли нет вовсе — прежняя проверка
+		}
+		for _, role := range append([]string{m.Paid, m.JudgeProfile(), m.PlannerProfile()}, m.Reviewers...) {
+			if runsClaude(role) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// doctorRoles — действующие параметры режимов balanced и quality.
+func doctorRoles(cfg *config.Config) []config.Mode {
+	var roles []config.Mode
+	for _, name := range []string{config.ModeBalanced, config.ModeQuality} {
+		m, err := cfg.Mode(name)
+		if err != nil {
+			continue
+		}
+		roles = append(roles, m)
+	}
+	return roles
 }
 
 // createDoctorWorkspace создаёт временную рабочую копию коммита HEAD для гейта
