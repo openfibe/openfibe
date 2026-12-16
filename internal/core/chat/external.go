@@ -1,0 +1,425 @@
+package chat
+
+// Общая часть хода с внешней программой (codex-subscription 4.1, design §7):
+// выбор «продолжить или начать заново» с пересказом, вызов инструмента через
+// exec, ожидание карточки, запись и отметка «сессия знает до». Разбор потока
+// и запуск остаются у каждого движка свои.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/mcpserve"
+)
+
+// maxPriorText — предел пересказа прежних ходов в первом сообщении новой сессии.
+const maxPriorText = 400000
+
+const claudeIntro = "This conversation started before this session: earlier turns, possibly with another model. " +
+	"Here is the record so far; tool calls and their results are shown as text.\n\n--- record ---\n"
+
+const claudeContinue = "Continue the work from this point."
+
+var errDeclined = errors.New(declinedText)
+
+// errCardLeft — claude перестал ждать ответа на карточку.
+var errCardLeft = errors.New("claude stopped waiting for the answer")
+
+// claudeWait — вызов claude ждёт ответа на карточку (вопрос, рой).
+type claudeWait struct {
+	id string // tool_use карточки
+	ch chan claudeAnswer
+}
+
+// claudeAnswer — ответ на карточку для ждущего вызова; msg — записанный результат.
+type claudeAnswer struct {
+	content string
+	isError bool
+	msg     int64
+	stop    bool  // ход кончается: человек отказался отвечать
+	fail    error // ответ не записан: ход нельзя продолжать
+}
+
+// fingerprint — отпечаток системного промпта: другой промпт — новая сессия,
+// claude записывает промпт один раз и при продолжении шлёт записанный.
+func fingerprint(system string) string {
+	sum := sha256.Sum256([]byte(system))
+	return hex.EncodeToString(sum[:8])
+}
+
+// claudePlan решает, продолжить ли сессию claude, и собирает первое сообщение.
+// Продолжается сессия того же профиля и промпта, если ход с последним известным
+// ей сообщением кончился успешно, после него в диалоге только новые сообщения
+// человека и ничего из известного ей не откатили. Иначе — новая сессия: прежние
+// ходы пересказаны текстом (§6).
+func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool) (prompt string, images []json.RawMessage, link history.ClaudeLink, resume bool, err error) {
+	ctx := context.Background()
+	link, ok, err := r.s.opts.Store.ClaudeLink(ctx, r.d.id)
+	if err != nil {
+		return "", nil, link, false, err
+	}
+	ok = ok && !fresh && link.Model == r.model.name && link.Prompt == fp && link.Synced > 0 && !revertedSince(all, link)
+	if ok {
+		if ok, err = r.syncedDone(ctx, all, link.Synced); err != nil {
+			return "", nil, link, false, err
+		}
+	}
+	if ok {
+		var texts []string
+		plain := true
+		for _, m := range msgs {
+			if m.ID <= link.Synced {
+				continue
+			}
+			if m.Role != "user" || hasResult(m.Content) {
+				plain = false
+				break
+			}
+			texts = append(texts, textsOf(m.Content)...)
+			images = append(images, imageRefs(m.Content)...)
+		}
+		if plain && (len(texts) > 0 || len(images) > 0) {
+			return strings.Join(texts, "\n\n"), images, link, true, nil
+		}
+		images = nil
+	}
+	link = history.ClaudeLink{SessionID: r.d.id, Model: r.model.name, Prompt: fp}
+	for _, m := range all { // убранное до начала сессии ей неизвестно — его откаты не в счёт
+		link.Reverts = max(link.Reverts, m.RevertedBy)
+	}
+	// Хвост — новые сообщения человека этого хода; всё до него — пересказ.
+	cut := len(msgs)
+	for cut > 0 {
+		m := msgs[cut-1]
+		if m.Role != "user" || m.Turn != r.turn || hasResult(m.Content) {
+			break
+		}
+		cut--
+	}
+	var news []string
+	for _, m := range msgs[cut:] {
+		news = append(news, textsOf(m.Content)...)
+		images = append(images, imageRefs(m.Content)...)
+	}
+	if cut == 0 {
+		return strings.Join(news, "\n\n"), images, link, false, nil
+	}
+	request, _, err := r.assemble(msgs[:cut])
+	if err != nil {
+		return "", nil, link, false, err
+	}
+	prior := transcript(request)
+	if len(prior) > maxPriorText {
+		prior = "[earlier part omitted]\n\n" + prior[len(prior)-maxPriorText:]
+	}
+	text := claudeIntro + prior + "--- end of record ---\n\n"
+	if len(news) > 0 {
+		text += strings.Join(news, "\n\n")
+	} else if len(images) == 0 {
+		text += claudeContinue
+	}
+	return text, images, link, false, nil
+}
+
+// revertedSince — откат после начала сессии link убрал какое-то из известных ей
+// сообщений. Номера откатов растут, так что более ранние — не больше link.Reverts.
+func revertedSince(all []history.Message, link history.ClaudeLink) bool {
+	return slices.ContainsFunc(all, func(m history.Message) bool {
+		return m.ID <= link.Synced && m.RevertedBy > link.Reverts
+	})
+}
+
+// syncedDone — ход с последним известным сессии сообщением кончился успешно.
+// Сбой, остановка, предел шагов или падение приложения могли оборвать сессию
+// claude посреди вызова, и она не знает записанного после него.
+func (r *turnRun) syncedDone(ctx context.Context, all []history.Message, synced int64) (bool, error) {
+	i := slices.IndexFunc(all, func(m history.Message) bool { return m.ID == synced })
+	if i < 0 {
+		return false, nil
+	}
+	turns, err := r.s.opts.Store.Turns(ctx, r.d.id)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range turns {
+		if t.Number == all[i].Turn {
+			return t.State == history.TurnDone, nil
+		}
+	}
+	return false, nil
+}
+
+// hasResult — в сообщении есть результат инструмента.
+func hasResult(content json.RawMessage) bool {
+	raw, _ := blocksOf(content)
+	for _, b := range raw {
+		var x block
+		if json.Unmarshal(b, &x) == nil && x.Type == "tool_result" {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpCall исполняет вызов инструмента от claude.
+func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result {
+	cl := r.cl
+	if cl == nil {
+		return mcpserve.Result{Content: "the turn is over", IsError: true}
+	}
+	cl.calls.Lock()
+	defer cl.calls.Unlock()
+	msg, ok := r.claudeRecorded(ctx, c.ToolUseID)
+	if !ok {
+		return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
+	}
+	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
+	// Место действия в истории — последнее записанное сообщение, как у локального цикла.
+	cl.mu.Lock()
+	r.last = max(msg, cl.link.Synced)
+	cl.mu.Unlock()
+	if c.Name == "ask_user" || c.Name == "start_swarm" {
+		return r.claudeCard(ctx, call)
+	}
+	res, _ := r.exec(call)
+	content, err := r.toolContent(call.ID, res)
+	var saved history.Message
+	if err == nil {
+		saved, err = r.append(history.Message{Role: "user", Content: content})
+	}
+	cl.mu.Lock()
+	cl.answered[call.ID] = true
+	cl.mu.Unlock()
+	if err == nil {
+		err = r.claudeSynced(saved.ID)
+	}
+	if err != nil {
+		cl.fail(err)
+	}
+	if r.abort != nil {
+		cl.fail(r.abort)
+	}
+	r.act("")
+	out := mcpserve.Result{Content: res.Content, IsError: res.IsError}
+	if res.Image != nil {
+		if r.imagesShown() {
+			out.Image = &mcpserve.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}
+		} else {
+			out.Content += "\n[the image is not shown: the current model does not accept images]"
+		}
+	}
+	return out
+}
+
+// claudeCard показывает карточку и ждёт ответа на неё внутри вызова (§6).
+func (r *turnRun) claudeCard(ctx context.Context, call toolCall) mcpserve.Result {
+	cl := r.cl
+	w := &claudeWait{id: call.ID, ch: make(chan claudeAnswer, 1)}
+	r.d.mu.Lock()
+	r.d.wait = w
+	r.d.mu.Unlock()
+	res, waits := r.exec(call)
+	if !waits {
+		r.d.mu.Lock()
+		if r.d.wait == w {
+			r.d.wait = nil
+		}
+		r.d.mu.Unlock()
+		saved, err := r.append(history.Message{Role: "user", Content: resultContent(call.ID, res.Content, res.IsError)})
+		if err == nil {
+			err = r.claudeSynced(saved.ID)
+		}
+		if err != nil {
+			cl.fail(err)
+		}
+		cl.mu.Lock()
+		cl.answered[call.ID] = true
+		cl.mu.Unlock()
+		return mcpserve.Result{Content: res.Content, IsError: res.IsError}
+	}
+	select {
+	case a := <-w.ch:
+		cl.mu.Lock()
+		cl.answered[call.ID] = true
+		cl.mu.Unlock()
+		if err := r.claudeSynced(a.msg); err != nil {
+			cl.fail(err)
+		}
+		if a.fail != nil {
+			cl.fail(a.fail)
+		}
+		if a.stop {
+			cl.stop(errDeclined)
+		}
+		r.act("")
+		return mcpserve.Result{Content: a.content, IsError: a.isError}
+	case <-ctx.Done():
+		r.d.mu.Lock()
+		if r.d.wait == w {
+			r.d.wait = nil
+		}
+		r.d.mu.Unlock()
+		// claude бросил вызов: карточка открыта, ход ждёт ответа, а продолжит новая сессия.
+		cl.stop(errCardLeft)
+		return mcpserve.Result{Content: interruptedText, IsError: true}
+	}
+}
+
+// claudeRecorded ждёт, пока tool_use вызова будет в истории; сообщение с ним.
+func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
+	if id == "" {
+		return 0, false
+	}
+	cl := r.cl
+	deadline := time.Now().Add(claudeRecordWait)
+	wake := time.AfterFunc(claudeRecordWait, func() { cl.mu.Lock(); cl.cond.Broadcast(); cl.mu.Unlock() })
+	defer wake.Stop()
+	stopWake := context.AfterFunc(ctx, func() { cl.mu.Lock(); cl.cond.Broadcast(); cl.mu.Unlock() })
+	defer stopWake()
+	cl.mu.Lock()
+	for {
+		if msg, ok := cl.recorded[id]; ok {
+			cl.mu.Unlock()
+			return msg, true
+		}
+		if ctx.Err() != nil {
+			cl.mu.Unlock()
+			return 0, false
+		}
+		if !time.Now().Before(deadline) {
+			// Ответ ещё не закончен, а вызов уже пришёл: записать то, что есть.
+			pending := cl.pending != nil
+			cl.mu.Unlock()
+			if pending {
+				if err := r.claudeFlush(); err != nil {
+					cl.fail(err) // история не записана: ход продолжать нельзя
+					return 0, false
+				}
+			}
+			cl.mu.Lock()
+			msg, ok := cl.recorded[id]
+			cl.mu.Unlock()
+			return msg, ok
+		}
+		cl.cond.Wait()
+	}
+}
+
+// claudeFlush записывает собранный ответ модели в историю.
+func (r *turnRun) claudeFlush() error {
+	cl := r.cl
+	cl.mu.Lock()
+	p := cl.pending
+	cl.pending = nil
+	cl.mu.Unlock()
+	// Снятый процесс ещё может допечатать ответ: после остановки он не в счёт.
+	if p == nil || len(p.blocks) == 0 || r.ctx.Err() != nil {
+		return nil
+	}
+	m := history.Message{Role: "assistant", Content: mustJSON(p.blocks), Model: r.model.name,
+		InputTokens:  p.usage.InputTokens + p.usage.CacheCreationInputTokens,
+		CachedTokens: p.usage.CacheReadInputTokens, OutputTokens: p.usage.OutputTokens}
+	cl.mu.Lock()
+	part := p.id != "" && p.id == cl.flushed.id
+	if part {
+		// Продолжение уже записанного ответа: вход и шаг посчитаны с первой частью.
+		m.InputTokens, m.CachedTokens = 0, 0
+		m.OutputTokens = max(m.OutputTokens-cl.flushed.out, 0)
+		cl.flushed.out += m.OutputTokens
+	} else {
+		cl.flushed = claudeFlushed{id: p.id, out: m.OutputTokens}
+	}
+	cl.mu.Unlock()
+	m, err := r.append(m)
+	if err != nil {
+		return err
+	}
+	cl.mu.Lock()
+	for _, c := range callsOf(m.Content) {
+		cl.recorded[c.ID] = m.ID
+	}
+	if !part {
+		cl.steps++
+	}
+	limit := r.s.opts.MaxSteps > 0 && cl.steps >= r.s.opts.MaxSteps && len(callsOf(m.Content)) > 0
+	cl.cond.Broadcast()
+	cl.mu.Unlock()
+	if err := r.claudeSynced(m.ID); err != nil {
+		return err
+	}
+	if part {
+		return r.claudeLimit(limit)
+	}
+	u := contextUse([]history.Message{m}, nil, r.model.name, r.model.window)
+	msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
+	if err != nil {
+		return err
+	}
+	r.account(live(msgs), u)
+	r.emitContext(u)
+	return r.claudeLimit(limit)
+}
+
+// claudeLimit снимает claude, если ответов модели набралось до предела.
+func (r *turnRun) claudeLimit(limit bool) error {
+	cl := r.cl
+	if limit {
+		cl.mu.Lock()
+		cl.limit = true
+		cl.mu.Unlock()
+		cl.stop(errors.New("step limit"))
+	}
+	return nil
+}
+
+// claudeSynced отмечает, что сессия claude знает диалог до сообщения id.
+func (r *turnRun) claudeSynced(id int64) error {
+	cl := r.cl
+	cl.mu.Lock()
+	cl.link.Synced = max(cl.link.Synced, id)
+	link, started := cl.link, cl.started
+	cl.mu.Unlock()
+	if !started {
+		return nil
+	}
+	return r.s.opts.Store.SetClaudeLink(context.Background(), link)
+}
+
+// proceed продолжает ход после ответа на карточку: вызову claude, который её
+// ждёт, отдаёт записанный результат, иначе запускает цикл; d.mu взят.
+func (s *Service) proceed(d *dialog, toolUseID string, a claudeAnswer, model turnModel) {
+	if w := d.wait; w != nil && w.id == toolUseID {
+		d.wait = nil
+		d.main.State = AgentRunning
+		s.emitMain(d)
+		w.ch <- a
+		return
+	}
+	if a.stop {
+		return
+	}
+	s.launch(d, model)
+}
+
+// failCard — ответ на карточку не записан: ход кончается сбоем; d.mu взят.
+// Ход claude кончает его цикл, иначе — сразу.
+func (s *Service) failCard(d *dialog, toolUseID string, err error) error {
+	if w := d.wait; w != nil && w.id == toolUseID {
+		d.wait = nil
+		w.ch <- claudeAnswer{content: err.Error(), isError: true, fail: err}
+		return nil
+	}
+	return s.finish(d, history.TurnFailed, err.Error())
+}
+
+// waitsFor — вызов claude ждёт ответа на карточку с этим tool_use; d.mu взят.
+func (d *dialog) waitsFor(toolUseID string) bool {
+	return d.wait != nil && d.wait.id == toolUseID
+}
