@@ -450,7 +450,23 @@ test("calls are counted in words: one call, two calls", () => {
 });
 
 // desktop-app «Прогоны без счёта».
-test("unrecorded runs are named: one run was, two runs were", () => {
-  expect(unrecorded(1)).toBe("Tokens of 1 earlier run was not recorded");
+test("unrecorded runs are named: one run, two runs", () => {
+  expect(unrecorded(1)).toBe("Tokens of 1 earlier run were not recorded");
   expect(unrecorded(2)).toBe("Tokens of 2 earlier runs were not recorded");
+});
+
+// Служебные заметки ядра (итоги роя, откаты) дописываются к сообщению пользователя
+// отдельными text-блоками: в название запроса идёт только первый текст.
+test("the request text is the first text block, service notes do not join it", () => {
+  const msgs = (content: unknown[]) =>
+    view({
+      Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })],
+      Messages: [{ ...tstMessage(1, "user", ""), Turn: 1, Content: content } as never],
+    });
+  const text = (v: SessionView) => {
+    const g = panelTree(v).history[0];
+    return g.kind === "group" ? g.request.text : "";
+  };
+  expect(text(msgs([{ type: "text", text: "readme" }, { type: "text", text: "the swarm finished: READY_FOR_REVIEW" }]))).toBe("readme");
+  expect(text(msgs([{ type: "image", image: "a" }, { type: "text", text: "look" }, { type: "text", text: "reverted" }]))).toBe("look");
 });

@@ -236,7 +236,7 @@ export function compact(n: number): string {
 
 export const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
 
-export const unrecorded = (n: number) => `Tokens of ${n} earlier run${n === 1 ? " was" : "s were"} not recorded`;
+export const unrecorded = (n: number) => `Tokens of ${n} earlier run${n === 1 ? "" : "s"} were not recorded`;
 
 // ——— Дерево панели (gui-agents-panel-history, design §5): верх — что работает или ждёт,
 // история — законченное, новое сверху. Логика разбиения — здесь, компонент только рисует.
@@ -316,14 +316,15 @@ function busyRow(r: { state: RowState }): boolean {
   return r.state === "running" || r.state === "waiting" || r.state === "idle";
 }
 
-// requestText — текст запроса: первый текст сообщения пользователя хода;
-// из одних картинок — «Image».
+// requestText — текст запроса: ПЕРВЫЙ текст сообщения пользователя хода (служебные
+// заметки ядра — итоги роя, откаты — идут отдельными text-блоками и в название не
+// входят); из одних картинок — «Image».
 function requestText(v: SessionView, n: number): string {
   const m = v.messages.find((x) => x.Turn === n && x.Role === "user");
   if (!m) return "";
   const c = m.Content as unknown;
   const bs: { type?: string; text?: string }[] = typeof c === "string" ? [{ type: "text", text: c }] : Array.isArray(c) ? (c as { type?: string; text?: string }[]) : [];
-  const text = bs.filter((b) => b.type === "text" && b.text).map((b) => b.text ?? "").join(" ");
+  const text = bs.find((b) => b.type === "text" && b.text)?.text;
   if (text) return text;
   return bs.some((b) => b.type === "image") ? "Image" : "";
 }
