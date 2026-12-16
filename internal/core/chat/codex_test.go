@@ -129,7 +129,7 @@ func TestCodexTurn(t *testing.T) {
 			if st.Context.Used != 85000 || st.Context.Window != 200000 {
 				t.Errorf("контекст: %+v", st.Context)
 			}
-			wantUse := chat.Usage{PaidTurns: 1, Models: []chat.ModelUsage{{Model: "gpt", Paid: true, Turns: 1, InputTokens: 2 * 84000, OutputTokens: 2 * 1000}}}
+			wantUse := chat.Usage{PaidTurns: 1, Paid: history.Spend{Calls: 1, InputTokens: 2 * 84000, OutputTokens: 2 * 1000}, Models: []chat.ModelUsage{{Model: "gpt", Paid: true, Turns: 1, InputTokens: 2 * 84000, OutputTokens: 2 * 1000}}}
 			if !reflect.DeepEqual(st.Usage, wantUse) {
 				t.Errorf("учёт:\n got %+v\nwant %+v", st.Usage, wantUse)
 			}
