@@ -1,6 +1,7 @@
 // Типы ядра для окна: сгенерированные модели и событие диалога, которого генератор
 // не выводит (оно уходит в окно готовым JSON, см. gui/internal/app/forward.go).
 import type * as chat from "../../bindings/github.com/openfibe/openfibe/internal/core/chat/models";
+import type * as codex from "../../bindings/github.com/openfibe/openfibe/internal/core/codex/models";
 import type * as history from "../../bindings/github.com/openfibe/openfibe/internal/core/chat/history/models";
 import type * as native from "../../bindings/github.com/openfibe/openfibe/internal/core/native/models";
 import type * as run from "../../bindings/github.com/openfibe/openfibe/internal/core/run/models";
@@ -11,7 +12,7 @@ import type * as app from "../../bindings/github.com/openfibe/openfibe/gui/inter
 import type * as config from "../../bindings/github.com/openfibe/openfibe/internal/core/config/models";
 import type * as stand from "../../bindings/github.com/openfibe/openfibe/internal/core/stand/models";
 
-export type { app, chat, config, files, gitx, history, native, run, runs, stand };
+export type { app, chat, codex, config, files, gitx, history, native, run, runs, stand };
 
 export type ChatEventKind =
   | "session"
