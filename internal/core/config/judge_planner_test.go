@@ -32,6 +32,11 @@ profiles:
     family: qwen
     lane: paid
     model: x
+  qwen-upper:
+    kind: claude_sub
+    family: Qwen
+    lane: paid
+    model: x
   gpt:
     kind: codex_sub
     lane: paid
@@ -123,6 +128,7 @@ func TestModesJudgePlannerRejected(t *testing.T) {
 		want       []string
 	}{
 		{"судья семейства кандидатов", "  balanced:\n    judge: qwen-judge\n", []string{"modes.balanced", "stand", "qwen-judge", "same family"}},
+		{"семейство другим регистром", "  quality:\n    judge: qwen-upper\n", []string{"modes.quality", "stand", "qwen-upper", "same family"}},
 		{"бесплатный судья", "  balanced:\n    judge: stand\n", []string{"modes.balanced.judge", "paid"}},
 		{"бесплатный планировщик", "  quality:\n    planner: stand\n", []string{"modes.quality.planner", "paid"}},
 		{"профиль api судьёй", "  quality:\n    judge: api-judge\n", []string{"modes.quality.judge", "api-judge"}},

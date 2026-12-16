@@ -65,8 +65,8 @@ type Mode struct {
 	Name string `json:"name"`
 	// Local — профиль кандидатов (бесплатная полоса).
 	Local string `json:"local"`
-	// Paid — платный профиль: планировщик, судья, зонды, платный кандидат,
-	// эскалация; у cheap — только планировщик.
+	// Paid — платный профиль: зонды, платный кандидат, эскалация, а без Judge и
+	// Planner — ещё судья и планировщик; у cheap — только планировщик.
 	Paid       string `json:"paid,omitempty"`
 	Candidates int    `json:"candidates"`
 	// MaxPaidCalls — потолок платных вызовов fibe do вместе с планировщиком;
@@ -250,7 +250,8 @@ func validateModes(c *Config) error {
 		}
 		// Судья и планировщик — только платная полоса и не api (spec run-modes
 		// «Режим не ослабляет гарантии»).
-		for f, prof := range map[string]string{"judge": s.Judge, "planner": s.Planner} {
+		for _, role := range [][2]string{{"judge", s.Judge}, {"planner", s.Planner}} {
+			f, prof := role[0], role[1]
 			if prof == "" {
 				continue
 			}
@@ -289,8 +290,8 @@ func validateModes(c *Config) error {
 		}
 		// Cross-Family и для судьи (design §8): он проверяет код кандидатов.
 		if s.Judge != "" && ok {
-			jp := c.Profiles[s.Judge]
-			if local.Family != "" && local.Family == jp.Family {
+			cand := strings.TrimSpace(local.Family)
+			if cand != "" && strings.EqualFold(cand, strings.TrimSpace(c.Profiles[s.Judge].Family)) {
 				return fmt.Errorf("modes.%s: candidates profile %s and judge profile %s are of the same family %s, the judge must be of another family", name, m.Local, s.Judge, local.Family)
 			}
 		}
