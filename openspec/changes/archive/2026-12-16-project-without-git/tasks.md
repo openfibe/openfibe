@@ -12,9 +12,9 @@
 
 - [x] 2.1 Открытие любой папки, экран окружения, установка git, привязки — `go test ./...` в `gui/`
 - [x] 2.2 `ProjectBar` без вопроса, окно репозитория у роя, полоса о git — `vitest`
-- [x] 2.3 README
+- [ ] 2.3 README: абзац о папке вне git — после незакоммиченной переработки README в основном чекауте (текст — `2600be0:README.md`, «Desktop app»)
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 Гейт корня, `scripts/check-gui.sh`, `openspec validate project-without-git --strict`
+- [x] 3.1 Гейт корня, `scripts/check-gui.sh`, `openspec validate project-without-git --strict`
 - [ ] 3.2 Живая проверка собранного приложения: папка вне git, репозиторий без коммитов, запуск без git
