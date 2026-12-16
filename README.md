@@ -63,7 +63,7 @@ and Linux and their SHA-256 sums in `checksums.txt`. The platform is one of `lin
 `linux_arm64`, `darwin_amd64` (Intel Mac) and `darwin_arm64` (Apple silicon):
 
 ```sh
-version=0.2.0 platform=linux_amd64
+version=0.3.0 platform=linux_amd64
 url=https://github.com/openfibe/openfibe/releases/download/v$version
 curl -fLO "$url/fibe_${version}_$platform.tar.gz"
 curl -fLO "$url/checksums.txt"
