@@ -53,8 +53,8 @@ export function CheckEditor(editor: string): $CancellablePromise<void> {
 }
 
 /**
- * CodexModels — модели, которые называет codex (программа или "" — найти самой),
- * без обращения к модели и без скрытых (change codex-subscription, design §10).
+ * CodexModels — видимые модели программы codex ("" — найти её самим), без
+ * обращения к модели (codex-subscription 5.1).
  */
 export function CodexModels(program: string): $CancellablePromise<codex$0.Model[] | null> {
     return $Call.ByID(3341839259, program);
