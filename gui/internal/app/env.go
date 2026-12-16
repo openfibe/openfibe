@@ -168,7 +168,10 @@ func claudeShown(cfg *config.Config) bool {
 		switch p.Kind {
 		case config.KindClaudeSub:
 			return true
-		case config.KindCLITemplate:
+		case config.KindLocalStand, config.KindCLITemplate:
+			if p.ExecutorName() == config.ExecutorNative {
+				continue
+			}
 			if p.Program == "" || strings.EqualFold(filepath.Base(p.Program), "claude") {
 				return true
 			}
@@ -206,7 +209,9 @@ func checkCodex(ctx context.Context, cfg *config.Config) (EnvItem, bool) {
 	it.OK = true
 	for _, prog := range programs {
 		path, err := codex.Find(prog)
-		if err == nil {
+		if err != nil {
+			it.Fix = "install the ChatGPT app or Codex CLI to use ChatGPT models: https://github.com/openai/codex"
+		} else {
 			err = codex.Status(ctx, prog)
 		}
 		if err != nil {
