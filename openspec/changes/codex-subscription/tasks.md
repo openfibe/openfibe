@@ -11,8 +11,8 @@
 
 ## 2. Рой на `codex exec`
 
-- [ ] 2.1 Тесты и код номера вызова в `mcpserve`: `claudecode/toolUseId`, без него `callId`. Проверка: `go test ./internal/core/mcpserve`
-- [ ] 2.2 Тесты и код `strictSchema` на схемах судьи, ревьюера и планировщика; разбор `null`. Проверка: `go test ./internal/core/codex ./internal/core/review`
+- [x] 2.1 Тесты и код номера вызова в `mcpserve`: `claudecode/toolUseId`, без него `callId`. Проверка: `go test ./internal/core/mcpserve`
+- [x] 2.2 Тесты и код `strictSchema` на схемах судьи, ревьюера и планировщика; разбор `null`. Проверка: `go test ./internal/core/codex ./internal/core/review`
 - [ ] 2.3 Тесты и код запуска `codex.Executor`: аргументы и окружение по design §2, токена нет в аргументах, `forced_login_method` нет нигде, задание в stdin. Проверка: `go test ./internal/core/codex`
 - [ ] 2.4 Тесты и код инструментов роли: «Файл секретов», «Роль только чтения», «Имя инструмента вне списка», «Песочница прогона» на заглушке среды, очередь команд. Проверка: `go test ./internal/core/codex`
 - [ ] 2.5 Тесты и код итога: успех, «Лимит подписки у судьи», «Повтор после обрыва связи», «Процесс упал», срок, отмена, поздний вызов после снятия, снятие при `command_execution` и `file_change` в потоке. Проверка: `go test -race ./internal/core/codex`
@@ -27,7 +27,7 @@
 
 ## 4. Диалог на `codex app-server`
 
-- [ ] 4.1 Вынести из `chat/claude.go` общую часть по design §7 без смены поведения. Проверка: `go test -race ./internal/core/chat` зелёный, файлы `claude_*_test.go` не изменены
+- [x] 4.1 Вынести из `chat/claude.go` общую часть по design §7 без смены поведения. Проверка: `go test -race ./internal/core/chat` зелёный, файлы `claude_*_test.go` не изменены
 - [ ] 4.2 Тесты и код клиента `app-server`: запросы и ответы, уведомления, отказ на запрос сервера, незнакомое уведомление, обрыв процесса. Проверка: `go test -race ./internal/core/codex`
 - [ ] 4.3 Тесты и код начала сессии: «MCP-сервер пользователя в диалоге», «Список серверов не получен», вход по `account/read`. Проверка: `go test ./internal/core/codex`
 - [ ] 4.4 Тесты и код хода: текст по мере появления, «Вызов инструмента», «Вопрос пользователю», карточка роя, «Лимит подписки», «Предел шагов», «Остановка хода диалога», «Окно от codex», учёт платных ходов. Проверка: `go test -race ./internal/core/chat`
