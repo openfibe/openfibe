@@ -128,3 +128,19 @@ func TestUses(t *testing.T) {
 		t.Errorf("nobody: %v", got)
 	}
 }
+
+// Судья и планировщик режимов — тоже использование профиля (codex-subscription 3.2).
+func TestUsesJudgePlanner(t *testing.T) {
+	global := t.TempDir()
+	data := strings.Replace(wrGlobal, "  claude-opus:\n", "  gpt:\n    kind: codex_sub\n    family: gpt\n    lane: paid\n    model: gpt-5\n\n  claude-opus:\n", 1)
+	data = strings.Replace(data, "  quality:\n    paid: claude-opus\n", "  quality:\n    paid: claude-opus\n    judge: gpt\n    planner: gpt\n", 1)
+	dsWrite(t, GlobalPath(global), data)
+	cfg, err := Load(global, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Uses("gpt")
+	if !slices.Contains(got, "modes.quality.judge") || !slices.Contains(got, "modes.quality.planner") {
+		t.Errorf("gpt: %v", got)
+	}
+}

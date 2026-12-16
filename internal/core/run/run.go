@@ -376,6 +376,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if err != nil {
 		return nil, err
 	}
+	// Судья — профиль judge режима (design §8); у cheap судьи нет.
+	var judgeProf config.Profile
+	if spec.Slider != SliderCheap {
+		judgeProf, err = judgeProfile(spec.Config, spec.Slider)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Переопределение исполнителя действует только на локальную полосу;
 	// всё, что строится из localProf, получает его без отдельных правок.
 	if spec.ExecutorOverride != "" {
@@ -407,9 +415,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		optimalJobs = 1
 	}
 
-	// 2. Валидация Cross-Family Rule ДО создания worktree и расхода токенов.
+	// 2. Валидация Cross-Family Rule ДО создания worktree и расхода токенов:
+	// платный профиль пишет зонды, судья проверяет код кандидатов (design §8).
 	if spec.Slider != SliderCheap {
-		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "judge"); err != nil {
+		if err := swarm.ValidateCrossFamily(localProf.Family, paidProf.Family, "paid"); err != nil {
+			return nil, err
+		}
+		if err := swarm.ValidateCrossFamily(localProf.Family, judgeProf.Family, "judge"); err != nil {
 			return nil, err
 		}
 	}
@@ -759,13 +771,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			}
 
 			if report.PaidCalls < spec.MaxPaidCalls {
-				em.startAgent(StageJudge, paidProf)
+				em.startAgent(StageJudge, judgeProf)
 				verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
 					FrozenBase:   frozenSHA,
 					AuthorFamily: localProf.Family,
-					JudgeProfile: paidProf,
+					JudgeProfile: judgeProf,
 					Groups:       groups,
 					Probes:       probes,
 					Timeout:      spec.AgentTimeout,
@@ -850,13 +862,13 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					}
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
-					em.startAgent(StageJudge, paidProf)
+					em.startAgent(StageJudge, judgeProf)
 					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
 						TaskID:       spec.TaskID + "-repair",
 						TaskPrompt:   spec.TaskPrompt,
 						FrozenBase:   frozenSHA,
 						AuthorFamily: localProf.Family,
-						JudgeProfile: paidProf,
+						JudgeProfile: judgeProf,
 						Groups:       repGroups,
 						Timeout:      spec.AgentTimeout,
 						Sandbox:      spec.Sandbox,
@@ -1246,8 +1258,8 @@ func resolveProfiles(cfg *config.Config, slider Slider) (localProf, paidProf con
 	return localProf, paidProf, nil
 }
 
-// plannerProfile — платный профиль режима slider: планировщик работает в
-// платной полосе при любом ползунке, у cheap — платным профилем режима cheap.
+// plannerProfile — профиль планировщика режима slider (planner, а без него —
+// платный профиль режима): при любом ползунке, в платной полосе.
 func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if cfg == nil || len(cfg.Profiles) == 0 {
 		return config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
@@ -1256,9 +1268,26 @@ func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if err != nil {
 		return config.Profile{}, err
 	}
-	p, ok := cfg.Profiles[m.Paid]
+	p, ok := cfg.Profiles[m.PlannerProfile()]
 	if !ok {
-		return config.Profile{}, fmt.Errorf("paid profile %q for the planner not found in the config", m.Paid)
+		return config.Profile{}, fmt.Errorf("planner profile %q not found in the config", m.PlannerProfile())
+	}
+	return p, nil
+}
+
+// judgeProfile — судья режима slider (judge, а без него — платный профиль режима);
+// у cheap судьи нет: вызывающий не зовёт её для дешёвого ползунка.
+func judgeProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
+	if cfg == nil || len(cfg.Profiles) == 0 {
+		return config.Profile{}, errors.New("no profiles found in ~/.config/fibe/profiles.yaml or .fibe/profiles.yaml")
+	}
+	m, err := cfg.Mode(string(slider))
+	if err != nil {
+		return config.Profile{}, err
+	}
+	p, ok := cfg.Profiles[m.JudgeProfile()]
+	if !ok {
+		return config.Profile{}, fmt.Errorf("judge profile %q not found in the config", m.JudgeProfile())
 	}
 	return p, nil
 }
