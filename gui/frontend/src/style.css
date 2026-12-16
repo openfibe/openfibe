@@ -1935,6 +1935,7 @@ td.probe.compile_error {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  margin-bottom: 8px;
 }
 .agents-finished {
   display: flex;
@@ -2075,7 +2076,7 @@ td.probe.compile_error {
 /* Полосы — колонками (имя, вызовы, токены), числа — табличные. */
 .agents-totals p {
   display: grid;
-  grid-template-columns: max-content max-content 1fr;
+  grid-template-columns: 2.6em minmax(5em, max-content) 1fr;
   gap: 0 6px;
   margin: 0;
   color: var(--muted-2);
