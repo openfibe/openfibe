@@ -18,7 +18,8 @@
 ## 4. Рой
 
 - `SwarmState.Needs`: `""`, `"git"`, `"repository"`, `"commit"`. `swarmUnavailable` определяет его до набора инструментов; причина — текст для пользователя.
-- `Service.SwarmBase(ctx, repo) (SwarmBase, error)` — что войдёт в первый коммит: список берёт `git ls-files` временного репозитория над папкой, поэтому `.gitignore` действует; `Files`, `Left` (путь и причина: `secret`, `dependencies`, `large`), `Repository` — есть ли уже репозиторий.
+- `Service.SwarmReady(ctx, repo) SwarmReady` — причина и `Needs` для кнопки. Окно спрашивает его при открытии вкладки, в конце хода, после создания репозитория и по «Check again»: состояние git меняют и вне приложения.
+- `Service.SwarmBase(ctx, repo) (gitx.FirstCommit, error)` — что войдёт в первый коммит: список берёт `git ls-files` временного репозитория над папкой, поэтому `.gitignore` действует; `Files`, `Left` (путь и причина: `secret`, `dependencies`, `large`, `repository`), `State` — есть ли уже репозиторий.
 - `Service.CreateSwarmBase(ctx, repo, files)` — под замком рабочей копии: состояние перепроверяется, `git init` при `StateOutside`, `git add` показанных файлов, коммит. Файл, появившийся после показа, не входит; пропавший — пропускается. В репозитории без коммитов уже проиндексированное пользователем входит и показано.
 - Автор, подпись, хуки — как в D-109.
 - Кнопка «Hand to swarm» при `Needs` `repository` и `commit` включена и открывает окно; после создания задача остаётся в поле, и рой предлагается той же кнопкой. При `git` — выключена с причиной.

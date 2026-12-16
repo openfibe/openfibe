@@ -36,7 +36,9 @@ type SwarmState struct {
 	// Unavailable — почему рой не запустить кнопкой; "" — можно. В проекте без набора
 	// причина остаётся, хотя оркестратор может предложить рой вместе с набором.
 	Unavailable string
-	Runs        []history.Run
+	// Needs — чего из git не хватает рою: причина — Unavailable.
+	Needs SwarmNeed
+	Runs  []history.Run
 	// Proposals — данные карточек прогонов с предложенным набором (proposed, trying) по номеру прогона.
 	Proposals map[int64]SwarmProposal
 	// Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
@@ -73,6 +75,9 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 			return "the swarm is not available: read the config: " + err.Error(), false
 		}
 		cfg = c
+	}
+	if _, why := swarmNeed(ctx, repo); why != "" {
+		return why, false
 	}
 	// Несколько подпроектов — рой доступен: подпроект выбирает планировщик
 	// (swarm-subprojects).
@@ -152,7 +157,8 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 			st.Ceilings[name] = m.MaxPaidCalls
 		}
 	}
-	st.Unavailable, _ = s.swarmUnavailable(ctx, x.Repo)
+	ready := s.SwarmReady(ctx, x.Repo)
+	st.Unavailable, st.Needs = ready.Unavailable, ready.Needs
 	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
 		return SwarmState{}, err
 	}

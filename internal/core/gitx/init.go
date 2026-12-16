@@ -1,77 +1,177 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// CanInit сообщает, что каталог dir лежит вне git и в нём можно создать репозиторий.
-// Каталог, который git отверг по другой причине, — false без ошибки.
-func CanInit(ctx context.Context, dir string) (bool, error) {
-	if _, err := os.Stat(dir); err != nil {
-		return false, fmt.Errorf("check directory: %w", err)
-	}
-	// Запись .git в dir или выше — репозиторий есть, даже если git его не видит:
-	// повреждённый каталог .git он молча пропускает и ищет дальше.
-	top, err := filepath.Abs(dir)
-	if err != nil {
-		return false, fmt.Errorf("check directory: %w", err)
-	}
-	for {
-		if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {
-			return false, nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("check directory: %w", err)
-		}
-		up := filepath.Dir(top)
-		if up == top {
-			break
-		}
-		top = up
-	}
-	// «Голый» репозиторий — тоже репозиторий: ownConfig запретил бы его видеть.
-	res, err := Run(ctx, dir, ownEnv(), nil, "-c", "safe.bareRepository=all", "rev-parse", "--git-dir")
-	if err == nil {
-		return false, nil
-	}
-	if res.ExitCode <= 0 || ctx.Err() != nil {
-		return false, fmt.Errorf("git rev-parse: %w", err)
-	}
-	return strings.HasPrefix(string(res.Stderr), outsideGit), nil
+// MaxFirstFile — файлы больше в первый коммит сами не попадают.
+const MaxFirstFile = 10 << 20
+
+// Причины, по которым путь не входит в первый коммит.
+const (
+	LeftSecret       = "secret"
+	LeftDependencies = "dependencies"
+	LeftLarge        = "large"
+	LeftRepository   = "repository"
+)
+
+// ErrHasCommits — в проекте уже есть коммит: создавать нечего.
+var ErrHasCommits = errors.New("the project already has commits")
+
+// Left — путь, который в первый коммит не войдёт, и почему; каталог — с «/» на конце.
+type Left struct{ Path, Reason string }
+
+// FirstCommit — что войдёт в первый коммит каталога.
+type FirstCommit struct {
+	State State // StateOutside или StateEmpty
+	Files []string
+	Left  []Left
+	// fresh — файлы из Files, которых ещё нет в индексе.
+	fresh []string
 }
 
-// Init создаёт в dir репозиторий с одним пустым коммитом: рою нужен HEAD. Файлы
-// каталога остаются неотслеживаемыми. Каталог, где CanInit — false, — ошибка.
-func Init(ctx context.Context, dir string) error {
-	ok, err := CanInit(ctx, dir)
+// PlanFirstCommit перечисляет файлы первого коммита dir, ничего в нём не создавая.
+// secret узнаёт файлы секретов. Уже проиндексированное пользователем входит всегда.
+func PlanFirstCommit(ctx context.Context, dir string, secret func(string) bool) (FirstCommit, error) {
+	st, err := StateOf(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("create repository: %w", err)
+		return FirstCommit{}, fmt.Errorf("plan the first commit: %w", err)
 	}
-	if !ok {
-		return fmt.Errorf("create repository: git already finds a repository in %s or cannot read it", dir)
-	}
-	git := func(args ...string) (string, error) {
-		res, err := Run(ctx, dir, ownEnv(), nil, args...)
+	fc := FirstCommit{State: st}
+	env := ownEnv()
+	switch st {
+	case StateMissing:
+		return FirstCommit{}, fmt.Errorf("plan the first commit: %w", ErrNotInstalled)
+	case StateReady:
+		return FirstCommit{}, fmt.Errorf("plan the first commit: %w", ErrHasCommits)
+	case StateOutside:
+		// Список даёт git: так действуют .gitignore папки и общие правила пользователя.
+		tmp, err := os.MkdirTemp("", "fibe-first-")
 		if err != nil {
-			return "", fmt.Errorf("create repository in %s: %w (%s)", dir, err, strings.TrimSpace(string(res.Stderr)))
+			return FirstCommit{}, fmt.Errorf("plan the first commit: %w", err)
 		}
-		return strings.TrimSpace(string(res.Stdout)), nil
+		defer os.RemoveAll(tmp)
+		if _, err := firstGit(ctx, tmp, env, nil, "init", "-q", "--bare", "--template=", "."); err != nil {
+			return FirstCommit{}, err
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return FirstCommit{}, fmt.Errorf("plan the first commit: %w", err)
+		}
+		env = append(env, "GIT_DIR="+tmp, "GIT_WORK_TREE="+abs)
+	case StateEmpty:
+		out, err := firstGit(ctx, dir, env, nil, "ls-files", "-z", "--cached", "--", ":/")
+		if err != nil {
+			return FirstCommit{}, err
+		}
+		fc.Files = splitNul(out)
 	}
-	if _, err := git("init", "-q"); err != nil {
+	out, err := firstGit(ctx, dir, env, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return FirstCommit{}, err
+	}
+	left := map[string]string{}
+	for _, p := range splitNul(out) {
+		if p == ".fibe" || strings.HasPrefix(p, ".fibe/") {
+			continue
+		}
+		path, reason := leftOut(dir, p, secret)
+		if reason != "" {
+			left[path] = reason
+			continue
+		}
+		fc.fresh = append(fc.fresh, p)
+	}
+	for p, r := range left {
+		fc.Left = append(fc.Left, Left{Path: p, Reason: r})
+	}
+	slices.SortFunc(fc.Left, func(a, b Left) int { return strings.Compare(a.Path, b.Path) })
+	fc.Files = append(fc.Files, fc.fresh...)
+	slices.Sort(fc.Files)
+	return fc, nil
+}
+
+// leftOut — почему p не входит; каталог зависимостей назван целиком, а не по файлам.
+func leftOut(dir, p string, secret func(string) bool) (path, reason string) {
+	if strings.HasSuffix(p, "/") {
+		return p, LeftRepository // вложенный репозиторий git называет каталогом
+	}
+	parts := strings.Split(p, "/")
+	for i, name := range parts[:len(parts)-1] {
+		if IsNoiseDir(name) {
+			return strings.Join(parts[:i+1], "/") + "/", LeftDependencies
+		}
+	}
+	if secret(p) {
+		return p, LeftSecret
+	}
+	if info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p))); err == nil && info.Mode().IsRegular() && info.Size() > MaxFirstFile {
+		return p, LeftLarge
+	}
+	return p, ""
+}
+
+// CreateFirstCommit создаёт в dir репозиторий, если его нет, и первый коммит из файлов
+// files — показанных пользователю. Список сверяется заново: появившееся после показа не
+// входит, пропавшее и ставшее исключением пропускается.
+func CreateFirstCommit(ctx context.Context, dir string, files []string, secret func(string) bool) error {
+	fc, err := PlanFirstCommit(ctx, dir, secret)
+	if err != nil {
 		return err
+	}
+	env := ownEnv()
+	if fc.State == StateOutside {
+		if _, err := firstGit(ctx, dir, env, nil, "init", "-q"); err != nil {
+			return err
+		}
+	}
+	shown := make(map[string]bool, len(files))
+	for _, p := range files {
+		shown[p] = true
+	}
+	var spec bytes.Buffer
+	for _, p := range fc.fresh {
+		if shown[p] {
+			spec.WriteString(p + "\x00")
+		}
+	}
+	if spec.Len() > 0 {
+		if _, err := firstGit(ctx, dir, env, spec.Bytes(), "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
 	}
 	var commit []string
 	for _, key := range []string{"user.name", "user.email"} {
 		// Код 1 — настройки нет; остальные сбои покажет сам коммит.
-		if v, err := git("config", "--get", key); err != nil || v == "" {
+		if v, err := firstGit(ctx, dir, env, nil, "config", "--get", key); err != nil || strings.TrimSpace(string(v)) == "" {
 			commit = []string{"-c", "user.name=openfibe", "-c", "user.email=openfibe@local"}
 		}
 	}
-	_, err = git(append(commit, "commit", "-q", "--allow-empty", "-m", "Initial commit")...)
+	_, err = firstGit(ctx, dir, env, nil, append(commit, "commit", "-q", "--allow-empty", "-m", "Initial commit")...)
 	return err
+}
+
+func firstGit(ctx context.Context, dir string, env []string, stdin []byte, args ...string) ([]byte, error) {
+	res, err := Run(ctx, dir, env, stdin, args...)
+	if err != nil {
+		return nil, fmt.Errorf("create the first commit in %s: %w (%s)", dir, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return res.Stdout, nil
+}
+
+func splitNul(b []byte) []string {
+	var out []string
+	for p := range strings.SplitSeq(string(b), "\x00") {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

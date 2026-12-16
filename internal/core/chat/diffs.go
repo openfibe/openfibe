@@ -216,6 +216,9 @@ func (s *Service) WorkingChanges(ctx context.Context, repo string) (Changes, err
 		if ctx.Err() != nil {
 			return Changes{}, ctx.Err()
 		}
+		if errors.Is(err, gitx.ErrNotInstalled) {
+			return Changes{Unavailable: "git is not installed"}, nil
+		}
 		return Changes{Unavailable: "the project is not a git repository"}, nil
 	}
 	base := "HEAD"
