@@ -13,9 +13,9 @@ const MAX_REVIEWERS = 3;
 
 // Параметры режима, которые у него есть (modeParams в ядре).
 const PARAMS: Record<string, string[]> = {
-  cheap: ["local", "paid", "candidates", "orchestrator"],
-  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers"],
-  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers"],
+  cheap: ["local", "paid", "candidates", "orchestrator", "planner"],
+  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner"],
+  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner"],
 };
 
 export function ModesSection({
@@ -70,7 +70,20 @@ function reviewerProblems(list: string[], profiles: Profiles, local: string): st
   return out;
 }
 
-type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string };
+// paidRoles — какие роли ведёт платная модель: судья и планировщик уходят с неё,
+// как только заданы свои (spec run-modes «Роль без отдельного профиля»).
+function paidRoles(name: string, judge: string, planner: string): string {
+  const roles: string[] = [];
+  if (!planner) roles.push("planner");
+  if (name === "cheap") return join(roles);
+  if (!judge) roles.push("judge");
+  roles.push(...(name === "balanced" ? ["paid candidate", "probes", "escalation"] : ["paid candidate", "escalation"]));
+  return join(roles);
+}
+
+const join = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string; judge: string; planner: string };
 
 function ModeCard({
   title,
@@ -92,12 +105,15 @@ function ModeCard({
     max_paid_calls: String(mode.max_paid_calls),
     probes: mode.probes ?? "",
     orchestrator: mode.orchestrator ?? "",
+    judge: mode.judge ?? "",
+    planner: mode.planner ?? "",
   };
   const [d, setD] = useState<Draft>(orig);
   const origReviewers = mode.reviewers ?? [];
   const [reviewers, setReviewers] = useState<string[]>(origReviewers);
   const params = PARAMS[mode.name] ?? [];
   const reviewed = params.includes("reviewers");
+  const judged = params.includes("judge");
   const put = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
 
   const problems: string[] = [];
@@ -108,6 +124,11 @@ function ModeCard({
   const fam = profiles[d.local]?.family;
   if (mode.name !== "cheap" && fam && fam === profiles[d.paid]?.family) {
     problems.push(`The candidates (${d.local}) and the paid model (${d.paid}) are both of family ${fam}: the judge must be of another family.`);
+  }
+  // Судья семейства кандидатов ядро не примет (config.validateModes); у планировщика
+  // такого правила нет.
+  if (judged && fam && d.judge && fam === profiles[d.judge]?.family) {
+    problems.push(`The candidates (${d.local}) and the judge (${d.judge}) are both of family ${fam}: choose another family.`);
   }
 
   if (reviewed) problems.push(...reviewerProblems(reviewers, profiles, d.local));
@@ -126,7 +147,7 @@ function ModeCard({
     edits.push(reviewers.length > 0 ? setKey(key, reviewers) : delKey(key));
   }
 
-  const pick = (k: "local" | "paid" | "orchestrator", text: string, options: string[], none?: string) => (
+  const pick = (k: keyof Draft, text: string, options: string[], none?: string) => (
     <label>
       {text}{" "}
       <select value={d[k]} onChange={put(k)}>
@@ -147,6 +168,12 @@ function ModeCard({
       <p className="muted">{spends(mode)}</p>
       {pick("local", "Candidates model", names(profiles, "free"))}
       {pick("paid", "Paid model", names(profiles, "paid"))}
+      {(() => {
+        // Подпись: какие роли остались на платной модели при заданных судье и
+        // планировщике (спека app-settings «Судья и планировщик режима»).
+        const roles = paidRoles(mode.name, d.judge, d.planner);
+        return roles ? <p className="muted">Paid model runs: {roles}.</p> : null;
+      })()}
       <label>
         Candidates <input inputMode="numeric" value={d.candidates} onChange={put("candidates")} />
       </label>
@@ -165,6 +192,8 @@ function ModeCard({
         </label>
       )}
       {pick("orchestrator", "Orchestrator", names(profiles), "Not set")}
+      {judged && pick("judge", "Judge", names(profiles, "paid"), "Same as paid model")}
+      {pick("planner", "Planner", names(profiles, "paid"), "Same as paid model")}
       {reviewed && (
         <fieldset aria-label="Reviewers" className="mode-reviewers">
           <legend>Reviewers</legend>

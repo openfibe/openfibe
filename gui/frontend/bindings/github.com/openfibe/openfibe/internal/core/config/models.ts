@@ -135,6 +135,7 @@ export enum Kind {
 
     KindLocalStand = "local_stand",
     KindClaudeSub = "claude_sub",
+    KindCodexSub = "codex_sub",
     KindAPI = "api",
     KindCLITemplate = "cli_template",
 };
@@ -183,8 +184,8 @@ export interface Mode {
     "local": string;
 
     /**
-     * Paid — платный профиль: планировщик, судья, зонды, платный кандидат,
-     * эскалация; у cheap — только планировщик.
+     * Paid — платный профиль: зонды, платный кандидат, эскалация, а без Judge и
+     * Planner — ещё судья и планировщик; у cheap — только планировщик.
      */
     "paid"?: string;
     "candidates": number;
@@ -205,6 +206,12 @@ export interface Mode {
      * Reviewers — ревьюеры итогового патча в порядке конфига; пуст — ревьюеров нет.
      */
     "reviewers"?: string[] | null;
+
+    /**
+     * Judge и Planner — судья и планировщик; пусто — платный профиль режима.
+     */
+    "judge"?: string;
+    "planner"?: string;
 }
 
 /**
@@ -223,6 +230,16 @@ export interface ModeSettings {
      * Reviewers — ревьюеры итогового патча; только у balanced и quality.
      */
     "reviewers"?: string[] | null;
+
+    /**
+     * Judge — судья режима; только у balanced и quality.
+     */
+    "judge"?: string;
+
+    /**
+     * Planner — планировщик режима.
+     */
+    "planner"?: string;
 }
 
 /**
