@@ -270,3 +270,12 @@ func TestCheckEnvUntrustedRepoAddress(t *testing.T) {
 		t.Fatalf("requests to the repository's address: %v", st.reqs)
 	}
 }
+
+// desktop-app «Заглушка git на macOS»: git в PATH есть, но поставить его ещё нужно.
+func TestCheckEnvStubGit(t *testing.T) {
+	r := CheckEnv(context.Background(), EnvDeps{GlobalDir: t.TempDir(), LookPath: envLook(map[string]string{"git": "/usr/bin/git"}),
+		Installed: func() error { return errors.New("stub") }})
+	if g := envItem(t, r, "git"); g.OK || !strings.Contains(g.Fix, "xcode-select --install") {
+		t.Fatalf("git = %+v", g)
+	}
+}

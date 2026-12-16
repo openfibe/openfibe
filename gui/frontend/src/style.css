@@ -728,6 +728,20 @@ button.link:hover:not(:disabled) {
 [role="alertdialog"] p {
   flex-basis: 100%;
 }
+.swarm-repository {
+  max-height: 80vh;
+  overflow: auto;
+}
+.swarm-repository ul {
+  flex-basis: 100%;
+  max-height: 24vh;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.swarm-repository p {
+  overflow-wrap: anywhere;
+}
 .revert-dialog {
   display: block;
   width: min(620px, 92vw);

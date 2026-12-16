@@ -465,6 +465,31 @@ export interface State {
 }
 
 /**
+ * SwarmNeed — чего из git не хватает проекту, чтобы запустить рой.
+ */
+export enum SwarmNeed {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * программы git нет
+     */
+    NeedGit = "git",
+
+    /**
+     * папка вне репозитория
+     */
+    NeedRepository = "repository",
+
+    /**
+     * в репозитории нет коммитов
+     */
+    NeedCommit = "commit",
+};
+
+/**
  * SwarmProposal — данные карточки прогона с предложенным набором; считаются от базы прогона.
  */
 export interface SwarmProposal {
@@ -498,6 +523,17 @@ export interface SwarmProposal {
 }
 
 /**
+ * SwarmReady — можно ли передать задачу рою кнопкой.
+ */
+export interface SwarmReady {
+    /**
+     * причина; "" — можно
+     */
+    "Unavailable": string;
+    "Needs"?: SwarmNeed;
+}
+
+/**
  * SwarmState — переключатель и прогоны диалога.
  */
 export interface SwarmState {
@@ -513,6 +549,11 @@ export interface SwarmState {
      * причина остаётся, хотя оркестратор может предложить рой вместе с набором.
      */
     "Unavailable": string;
+
+    /**
+     * Needs — чего из git не хватает рою: причина — Unavailable.
+     */
+    "Needs"?: SwarmNeed;
     "Runs": history$0.Run[] | null;
 
     /**

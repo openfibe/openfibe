@@ -126,7 +126,14 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 	res := do()
 	// Снимок после — и при остановке: команда могла успеть что-то изменить.
 	bg := context.WithoutCancel(ctx)
-	after, afterErr := repo.Take(bg, keep, force)
+	after, afterErr := repo.TakeAfter(bg, keep, force, before)
+	if afterErr == nil && !res.IsError && len(after.Missed) > 0 && !r.missed[path] {
+		if r.missed == nil {
+			r.missed = map[string]bool{}
+		}
+		r.missed[path] = true
+		r.notice(fmt.Sprintf("%s is inside a separate git repository: this change cannot be reverted from the chat", path))
+	}
 	if afterErr == nil && after.Tree == before.Tree {
 		return res
 	}
@@ -480,7 +487,7 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 		}
 	}
 	res.Revert = rev
-	return s.applyRevert(ctx, d, repo, msgs, p.cur.Tree, writes, res, "revert", func(after string) error {
+	return s.applyRevert(ctx, d, repo, msgs, p.cur, writes, res, "revert", func(after string) error {
 		return s.opts.Store.FinishRevert(ctx, rev.ID, after)
 	})
 }
@@ -586,7 +593,7 @@ func (s *Service) Unrevert(ctx context.Context, id string, overwrite []string) (
 }
 
 // revertState — снимок перед повтором или отменой и записи путей отката до него и сейчас.
-func (s *Service) revertState(ctx context.Context, x history.Session, last history.Revert) (repo *snapshot.Repo, release func(), cur string, before, current map[string]snapshot.Entry, err error) {
+func (s *Service) revertState(ctx context.Context, x history.Session, last history.Revert) (repo *snapshot.Repo, release func(), cur snapshot.Snapshot, before, current map[string]snapshot.Entry, err error) {
 	if repo, err = s.snapshots(ctx, x.Repo); err != nil {
 		return
 	}
@@ -601,13 +608,12 @@ func (s *Service) revertState(ctx context.Context, x history.Session, last histo
 	for _, rp := range last.Paths {
 		paths = append(paths, rp.Path)
 	}
-	snap, err := repo.Take(ctx, keepRef(x.ID), nil)
+	cur, err = repo.Take(ctx, keepRef(x.ID), nil)
 	if err == nil {
-		cur = snap.Tree
 		before, err = repo.Entries(ctx, last.Before, paths)
 	}
 	if err == nil {
-		current, err = repo.Entries(ctx, cur, paths)
+		current, err = repo.Entries(ctx, cur.Tree, paths)
 	}
 	if err != nil {
 		release()
@@ -617,7 +623,7 @@ func (s *Service) revertState(ctx context.Context, x history.Session, last histo
 
 // applyRevert пишет пути, записывает изменения действием tool и, если всё записано,
 // зовёт finish со снимком после; d.mu взят.
-func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Repo, msgs []history.Message, before string, writes []snapshot.Write, res RevertResult, tool string, finish func(after string) error) (RevertResult, error) {
+func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Repo, msgs []history.Message, before snapshot.Snapshot, writes []snapshot.Write, res RevertResult, tool string, finish func(after string) error) (RevertResult, error) {
 	for _, w := range repo.Apply(ctx, writes) {
 		if w.Err != nil {
 			res.Failed = append(res.Failed, FailedPath{Path: w.Path, Error: w.Err.Error()})
@@ -628,11 +634,11 @@ func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Rep
 	slices.Sort(res.Written)
 	slices.Sort(res.Kept)
 	bg := context.WithoutCancel(ctx)
-	after, err := repo.Take(bg, keepRef(d.id), nil)
+	after, err := repo.TakeAfter(bg, keepRef(d.id), nil, before)
 	if err != nil {
 		return res, fmt.Errorf("snapshot after the revert: %w", err)
 	}
-	if after.Tree != before {
+	if after.Tree != before.Tree {
 		var last int64
 		if len(msgs) > 0 {
 			last = msgs[len(msgs)-1].ID
@@ -641,7 +647,7 @@ func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Rep
 		if err != nil {
 			return res, fmt.Errorf("record the revert: %w", err)
 		}
-		a := history.Action{SessionID: d.id, Message: last, Tool: tool, Before: before, After: after.Tree, Head: userHead(bg, x.Repo)}
+		a := history.Action{SessionID: d.id, Message: last, Tool: tool, Before: before.Tree, After: after.Tree, Head: userHead(bg, x.Repo)}
 		if _, err := s.opts.Store.AddAction(bg, a); err != nil {
 			return res, fmt.Errorf("record the revert: %w", err)
 		}

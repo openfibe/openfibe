@@ -8,7 +8,10 @@ import { lastTurn } from "../chat/tabs";
 import { contextInfo, formatTokens } from "../chat/contextUse";
 import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
 import { SEND_KEY, parseSendKey, usePref } from "../prefs";
+import { GitNotice } from "./GitNotice";
 import { HelpersNotice } from "./HelpersNotice";
+import { SwarmRepository } from "./SwarmRepository";
+import { useSwarmReady } from "./useSwarmReady";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
 
@@ -45,6 +48,7 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
   const paid = chosen ? chosen.Paid : !!view.agents[0]?.Paid;
 
   const perm = view.session.Permissions || "ask";
+  const swarm = useSwarmReady(view);
 
   // Переключатель меняется сразу; ядро подтвердит событием session. Снимок роя этим
   // событием не обновляется, поэтому он — только для диалога без записанной цены.
@@ -62,6 +66,7 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
 
   return (
     <>
+      {swarm.ready.Needs === "git" && <GitNotice onCheck={swarm.check} />}
       <HelpersNotice view={view} paid={paid} onOpenSettings={onOpenSettings} />
       <div className="composer" aria-label="Message composer" role="group">
         <div className="composer-bar">
@@ -125,7 +130,7 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
           <ContextMeter view={view} running={running} onError={fail} />
         </div>
         <Queue view={view} onError={fail} />
-        <Input key={id} view={view} running={running} swarm={view.swarm.Unavailable} codec={codec} onError={fail} onSent={() => setError("")} />
+        <Input key={id} view={view} running={running} swarm={swarm.ready} onSwarmReady={swarm.set} codec={codec} onError={fail} onSent={() => setError("")} />
         {error && (
           <p role="alert" className="error">
             {error}
@@ -238,13 +243,15 @@ function Input({
   view,
   running,
   swarm,
+  onSwarmReady,
   codec,
   onError,
   onSent,
 }: {
   view: SessionView;
   running: boolean;
-  swarm: string; // почему рой не запустить; "" — можно
+  swarm: chat.SwarmReady; // почему рой не запустить и чего из git не хватает
+  onSwarmReady: (r: chat.SwarmReady) => void;
   codec: Codec;
   onError: (e: unknown) => void;
   onSent: () => void;
@@ -371,6 +378,9 @@ function Input({
   };
 
   const [sending, setSending] = useState(false);
+  // Рою не хватает репозитория или коммита: кнопка объясняет и предлагает создать.
+  const creatable = swarm.Needs === "repository" || swarm.Needs === "commit";
+  const [creating, setCreating] = useState(false);
   // send отправляет текст сообщением или, по кнопке роя, предлагает его рою:
   // карточка прогона ждёт подтверждения. Рой картинок не берёт.
   const send = async (toSwarm = false) => {
@@ -488,15 +498,25 @@ function Input({
           ))}
         </ul>
       )}
+      {creating && (
+        <SwarmRepository
+          repo={repo}
+          onCancel={() => setCreating(false)}
+          onCreated={(r) => {
+            setCreating(false);
+            onSwarmReady(r);
+          }}
+        />
+      )}
       <div className="input-actions">
         <button type="button" disabled={(!text.trim() && images.length === 0) || sending} onClick={() => void send()}>
           {running ? "Queue" : "Send"}
         </button>
         <button
           type="button"
-          disabled={!text.trim() || sending || !!swarm || images.length > 0}
-          title={images.length > 0 ? "The swarm takes text only; remove the images to hand the task to the swarm" : swarm || "Propose this task to the swarm; it starts after you confirm"}
-          onClick={() => void send(true)}
+          disabled={!text.trim() || sending || (!!swarm.Unavailable && !creatable) || images.length > 0}
+          title={images.length > 0 ? "The swarm takes text only; remove the images to hand the task to the swarm" : swarm.Unavailable || "Propose this task to the swarm; it starts after you confirm"}
+          onClick={() => (creatable ? setCreating(true) : void send(true))}
         >
           Hand to swarm
         </button>

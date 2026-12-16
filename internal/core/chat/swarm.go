@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
@@ -36,7 +37,9 @@ type SwarmState struct {
 	// Unavailable — почему рой не запустить кнопкой; "" — можно. В проекте без набора
 	// причина остаётся, хотя оркестратор может предложить рой вместе с набором.
 	Unavailable string
-	Runs        []history.Run
+	// Needs — чего из git не хватает рою: причина — Unavailable.
+	Needs SwarmNeed `json:",omitempty"`
+	Runs  []history.Run
 	// Proposals — данные карточек прогонов с предложенным набором (proposed, trying) по номеру прогона.
 	Proposals map[int64]SwarmProposal
 	// Progress — ход идущего прогона диалога; nil — у диалога прогон не идёт.
@@ -64,20 +67,27 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 	if s.opts.Swarm == nil {
 		return "the swarm is not set up in this app", false
 	}
+	need, needWhy := swarmNeed(ctx, repo)
+	if need == NeedGit {
+		return needWhy, false
+	}
+	cfg, err := s.swarmConfig(repo)
+	if err == nil && needWhy != "" {
+		// До создания репозитория: в нём неотслеживаемый .fibe/profiles.yaml считается своим.
+		err = run.CheckRepoTrust(ctx, cfg)
+	}
+	if err != nil {
+		return "the swarm is not available: " + err.Error(), false
+	}
+	if needWhy != "" {
+		return needWhy, false
+	}
 	// Рой доступен по набору инструментов проекта (swarm-any-language): причина
 	// отказа — из определения набора, она называет ключ toolchain.
-	var cfg *config.Config
-	if s.opts.Config != nil {
-		c, err := s.opts.Config(repo)
-		if err != nil {
-			return "the swarm is not available: read the config: " + err.Error(), false
-		}
-		cfg = c
-	}
 	// Несколько подпроектов — рой доступен: подпроект выбирает планировщик
 	// (swarm-subprojects).
 	var pe *toolchain.ProjectsError
-	_, err := toolchain.Resolve(ctx, repo, cfg)
+	_, err = toolchain.Resolve(ctx, repo, cfg)
 	if err == nil || errors.As(err, &pe) {
 		return "", false
 	}
@@ -94,6 +104,18 @@ func (s *Service) swarmUnavailable(ctx context.Context, repo string) (why string
 		return "the swarm is not available: .fibe/profiles.yaml is tracked by git and the app does not edit it; set the toolchain key in it by hand", false
 	}
 	return why, true
+}
+
+// swarmConfig — настройки проекта для роя; nil — источника настроек нет.
+func (s *Service) swarmConfig(repo string) (*config.Config, error) {
+	if s.opts.Config == nil {
+		return nil, nil
+	}
+	cfg, err := s.opts.Config(repo)
+	if err != nil {
+		return nil, fmt.Errorf("read the config: %w", err)
+	}
+	return cfg, nil
 }
 
 // projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).
@@ -152,7 +174,8 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 			st.Ceilings[name] = m.MaxPaidCalls
 		}
 	}
-	st.Unavailable, _ = s.swarmUnavailable(ctx, x.Repo)
+	ready := s.SwarmReady(ctx, x.Repo)
+	st.Unavailable, st.Needs = ready.Unavailable, ready.Needs
 	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
 		return SwarmState{}, err
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 )
 
@@ -154,6 +155,22 @@ func (a *ChatAPI) RetryRevert(ctx context.Context, id string) (chat.RevertResult
 
 func (a *ChatAPI) Unrevert(ctx context.Context, id string, overwrite []string) (chat.RevertResult, error) {
 	return a.svc.Unrevert(ctx, id, overwrite)
+}
+
+// SwarmReady — можно ли передать задачу рою и чего из git не хватает.
+func (a *ChatAPI) SwarmReady(ctx context.Context, repo string) chat.SwarmReady {
+	return a.svc.SwarmReady(ctx, repo)
+}
+
+// SwarmBase — что войдёт в первый коммит проекта; ничего не создаёт.
+func (a *ChatAPI) SwarmBase(ctx context.Context, repo string) (gitx.FirstCommit, error) {
+	return a.svc.SwarmBase(ctx, repo)
+}
+
+// CreateSwarmBase создаёт репозиторий и первый коммит из показанных файлов; зовётся
+// только с согласия пользователя.
+func (a *ChatAPI) CreateSwarmBase(ctx context.Context, repo string, files []string) (chat.SwarmReady, error) {
+	return a.svc.CreateSwarmBase(ctx, repo, files)
 }
 
 func (a *ChatAPI) ProposeSwarm(ctx context.Context, id, task string) (history.Run, error) {

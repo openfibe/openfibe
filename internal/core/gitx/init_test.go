@@ -2,9 +2,11 @@ package gitx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,60 +34,6 @@ func iniConfig(t *testing.T, text string) {
 
 const iniUser = "[user]\n\tname = Ann\n\temail = ann@example.com\n"
 
-func iniCan(t *testing.T, dir string) bool {
-	t.Helper()
-	ok, err := CanInit(context.Background(), dir)
-	if err != nil {
-		t.Fatalf("CanInit: %v", err)
-	}
-	return ok
-}
-
-// desktop-app «Согласие»: один пустой коммит от имени пользователя, ветка — из его настроек.
-func TestInitEmptyDir(t *testing.T) {
-	iniConfig(t, iniUser+"[init]\n\tdefaultBranch = trunk\n")
-	dir := t.TempDir()
-	if !iniCan(t, dir) {
-		t.Fatal("CanInit = false for a directory outside git")
-	}
-	if err := Init(context.Background(), dir); err != nil {
-		t.Fatal(err)
-	}
-	if got := iniGit(t, dir, "rev-list", "--count", "HEAD"); got != "1" {
-		t.Fatalf("commits = %s", got)
-	}
-	if got := iniGit(t, dir, "log", "-1", "--format=%an <%ae>|%cn"); got != "Ann <ann@example.com>|Ann" {
-		t.Fatalf("author = %s", got)
-	}
-	if got := iniGit(t, dir, "symbolic-ref", "--short", "HEAD"); got != "trunk" {
-		t.Fatalf("branch = %s", got)
-	}
-	if iniCan(t, dir) {
-		t.Fatal("CanInit = true for a repository")
-	}
-}
-
-// desktop-app «В каталоге есть файлы».
-func TestInitKeepsFilesUntracked(t *testing.T) {
-	iniConfig(t, iniUser)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("KEY=1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Init(context.Background(), dir); err != nil {
-		t.Fatal(err)
-	}
-	if got := iniGit(t, dir, "ls-tree", "-r", "HEAD"); got != "" {
-		t.Fatalf("committed: %s", got)
-	}
-	if got := iniGit(t, dir, "status", "--porcelain"); got != "?? .env" {
-		t.Fatalf("status = %q", got)
-	}
-	if b, err := os.ReadFile(filepath.Join(dir, ".env")); err != nil || string(b) != "KEY=1\n" {
-		t.Fatalf(".env = %q, %v", b, err)
-	}
-}
-
 // desktop-app «Имя и почта git не заданы»: и когда нет только одного из них.
 func TestInitWithoutIdentity(t *testing.T) {
 	for name, cfg := range map[string]string{
@@ -96,7 +44,7 @@ func TestInitWithoutIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			iniConfig(t, cfg)
 			dir := t.TempDir()
-			if err := Init(context.Background(), dir); err != nil {
+			if err := iniCreate(t, dir); err != nil {
 				t.Fatal(err)
 			}
 			if got := iniGit(t, dir, "log", "-1", "--format=%an <%ae>"); got != "openfibe <openfibe@local>" {
@@ -117,7 +65,7 @@ func TestInitNoSigningNoHooks(t *testing.T) {
 	}
 	iniConfig(t, iniUser+"[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = /usr/bin/false\n[core]\n\thooksPath = "+hooks+"\n")
 	dir := t.TempDir()
-	if err := Init(context.Background(), dir); err != nil {
+	if err := iniCreate(t, dir); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(iniGit(t, dir, "cat-file", "commit", "HEAD"), "gpgsig") {
@@ -128,99 +76,6 @@ func TestInitNoSigningNoHooks(t *testing.T) {
 	}
 }
 
-// desktop-app «Каталог, который git отверг» и «Репозиторий появился, пока вопрос открыт».
-func TestInitRefused(t *testing.T) {
-	iniConfig(t, iniUser)
-	cases := map[string]func(t *testing.T, dir string) string{
-		"subdirectory of a repository": func(t *testing.T, dir string) string {
-			iniGit(t, dir, "init", "-q")
-			sub := filepath.Join(dir, "sub")
-			if err := os.Mkdir(sub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return sub
-		},
-		"bare repository": func(t *testing.T, dir string) string {
-			iniGit(t, dir, "init", "-q", "--bare")
-			return dir
-		},
-		"broken .git file": func(t *testing.T, dir string) string {
-			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /nowhere/x\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return dir
-		},
-		"broken .git directory": func(t *testing.T, dir string) string {
-			if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return dir
-		},
-		"below a broken .git file": func(t *testing.T, dir string) string {
-			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /nowhere/x\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			sub := filepath.Join(dir, "sub")
-			if err := os.Mkdir(sub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return sub
-		},
-		"below a broken .git directory": func(t *testing.T, dir string) string {
-			iniGit(t, dir, "init", "-q")
-			if err := os.Remove(filepath.Join(dir, ".git", "HEAD")); err != nil {
-				t.Fatal(err)
-			}
-			sub := filepath.Join(dir, "a", "b")
-			if err := os.MkdirAll(sub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return sub
-		},
-	}
-	for name, prepare := range cases {
-		t.Run(name, func(t *testing.T) {
-			top := t.TempDir()
-			dir := prepare(t, top)
-			before := iniTree(t, top)
-			if iniCan(t, dir) {
-				t.Error("CanInit = true")
-			}
-			if err := Init(context.Background(), dir); err == nil || !strings.Contains(err.Error(), dir) {
-				t.Errorf("Init = %v", err)
-			}
-			if after := iniTree(t, top); after != before {
-				t.Errorf("files changed:\n%s\nwas:\n%s", after, before)
-			}
-		})
-	}
-}
-
-func iniTree(t *testing.T, dir string) string {
-	t.Helper()
-	var b strings.Builder
-	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
-		b.WriteString(p + "\n")
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b.String()
-}
-
-// Чужой владелец: git отвечает тем же кодом 128, что и вне репозитория. Репозиторий
-// «голый»: записи .git нет, и ответ даёт только git.
-func TestCanInitDubiousOwnership(t *testing.T) {
-	iniConfig(t, iniUser)
-	dir := t.TempDir()
-	iniGit(t, dir, "init", "-q", "--bare")
-	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-	if iniCan(t, dir) {
-		t.Fatal("CanInit = true for a repository of another owner")
-	}
-}
-
 // GIT_DIR и GIT_INDEX_FILE вызывающего не уводят репозиторий в другое место.
 func TestInitIgnoresCallerRepository(t *testing.T) {
 	iniConfig(t, iniUser)
@@ -228,7 +83,7 @@ func TestInitIgnoresCallerRepository(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GIT_DIR", filepath.Join(other, "g"))
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, "index"))
-	if err := Init(context.Background(), dir); err != nil {
+	if err := iniCreate(t, dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git", "HEAD")); err != nil {
@@ -250,14 +105,157 @@ func TestInitReadOnlyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	if err := Init(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "ermission denied") {
+	if err := iniCreate(t, dir); err == nil || !strings.Contains(err.Error(), "ermission denied") {
 		t.Fatalf("Init = %v", err)
 	}
 }
 
-// Нет каталога — ошибка, а не «можно создать».
-func TestCanInitMissingDir(t *testing.T) {
-	if ok, err := CanInit(context.Background(), filepath.Join(t.TempDir(), "x")); ok || err == nil {
-		t.Fatalf("CanInit = %v, %v", ok, err)
+func iniSecret(p string) bool { return filepath.Base(p) == ".env" }
+
+func iniPlan(t *testing.T, dir string) FirstCommit {
+	t.Helper()
+	fc, err := PlanFirstCommit(context.Background(), dir, iniSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fc
+}
+
+// iniCreate — первый коммит из всего, что показал план.
+func iniCreate(t *testing.T, dir string) error {
+	t.Helper()
+	fc, err := PlanFirstCommit(context.Background(), dir, iniSecret)
+	if err != nil {
+		return err
+	}
+	return CreateFirstCommit(context.Background(), dir, fc.Files, iniSecret)
+}
+
+func iniWrite(t *testing.T, dir, name, text string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// desktop-app «Согласие», «Секреты и зависимости», «Файл появился после показа»:
+// план ничего не создаёт, в коммите — только показанное.
+func TestFirstCommitOutside(t *testing.T) {
+	iniConfig(t, iniUser+"[init]\n\tdefaultBranch = trunk\n")
+	dir := t.TempDir()
+	for _, p := range []string{"main.py", "a b/[x]*.txt", ".env", "web/node_modules/x/i.js", "web/node_modules/y.js", "log/x.log", ".fibe/runs/r", "gone.txt"} {
+		iniWrite(t, dir, p, "x\n")
+	}
+	iniWrite(t, dir, ".gitignore", "*.log\n")
+	iniWrite(t, dir, "big.bin", strings.Repeat("x", MaxFirstFile+1))
+	if err := os.Mkdir(filepath.Join(dir, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	iniGit(t, filepath.Join(dir, "inner"), "init", "-q")
+	iniWrite(t, dir, "inner/z", "x")
+	fc := iniPlan(t, dir)
+	if want := []string{".gitignore", "a b/[x]*.txt", "gone.txt", "main.py"}; !slices.Equal(fc.Files, want) || fc.State != StateOutside {
+		t.Fatalf("files = %q, %s", fc.Files, fc.State)
+	}
+	if want := []Left{{".env", LeftSecret}, {"big.bin", LeftLarge}, {"inner/", LeftRepository}, {"web/node_modules/", LeftDependencies}}; !slices.Equal(fc.Left, want) {
+		t.Fatalf("left = %+v", fc.Left)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		t.Fatal("the plan created a repository")
+	}
+	iniWrite(t, dir, "late.txt", "x")
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Подложенный в ответ путь секрета не проходит.
+	if err := CreateFirstCommit(context.Background(), dir, append(fc.Files, ".env", "../x"), iniSecret); err != nil {
+		t.Fatal(err)
+	}
+	if got := iniGit(t, dir, "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "HEAD"); got != ".gitignore\na b/[x]*.txt\nmain.py" {
+		t.Fatalf("committed:\n%s", got)
+	}
+	if got := iniGit(t, dir, "log", "--format=%an <%ae>|%cn|%D"); got != "Ann <ann@example.com>|Ann|HEAD -> trunk" {
+		t.Fatalf("log = %s", got)
+	}
+	if err := CreateFirstCommit(context.Background(), dir, fc.Files, iniSecret); !errors.Is(err, ErrHasCommits) {
+		t.Fatalf("second commit: %v", err)
+	}
+}
+
+// desktop-app «Репозиторий без коммитов»: ветка прежняя, проиндексированное пользователем
+// показано и входит, даже если похоже на секрет.
+func TestFirstCommitEmptyRepository(t *testing.T) {
+	iniConfig(t, iniUser)
+	dir := t.TempDir()
+	iniGit(t, dir, "init", "-q", "-b", "work")
+	iniWrite(t, dir, ".env", "x")
+	iniWrite(t, dir, "a.txt", "x")
+	iniGit(t, dir, "add", ".env")
+	fc := iniPlan(t, dir)
+	if fc.State != StateEmpty || !slices.Equal(fc.Files, []string{".env", "a.txt"}) || len(fc.Left) != 0 {
+		t.Fatalf("plan = %+v", fc)
+	}
+	if err := iniCreate(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := iniGit(t, dir, "ls-tree", "-r", "--name-only", "HEAD") + "|" + iniGit(t, dir, "symbolic-ref", "--short", "HEAD"); got != ".env\na.txt|work" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// desktop-app «Индекс изменился после показа»: непоказанное не коммитится молча.
+func TestFirstCommitStagedAfterShow(t *testing.T) {
+	iniConfig(t, iniUser)
+	dir := t.TempDir()
+	iniGit(t, dir, "init", "-q")
+	iniWrite(t, dir, "a.txt", "x")
+	fc := iniPlan(t, dir)
+	iniWrite(t, dir, ".env", "x")
+	iniGit(t, dir, "add", ".env")
+	err := CreateFirstCommit(context.Background(), dir, fc.Files, iniSecret)
+	if err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("err = %v", err)
+	}
+	if st := staOf(t, dir); st != StateEmpty {
+		t.Fatalf("state = %s", st)
+	}
+	if err := CreateFirstCommit(context.Background(), dir, iniPlan(t, dir).Files, iniSecret); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// desktop-app «Коммитить нечего».
+func TestFirstCommitNothing(t *testing.T) {
+	iniConfig(t, iniUser)
+	dir := t.TempDir()
+	if fc := iniPlan(t, dir); len(fc.Files) != 0 || len(fc.Left) != 0 {
+		t.Fatalf("plan = %+v", fc)
+	}
+	if err := iniCreate(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	if st := staOf(t, dir); st != StateReady {
+		t.Fatalf("state = %s", st)
+	}
+}
+
+// Повреждённый репозиторий: ни плана, ни вложенного репозитория.
+func TestFirstCommitBroken(t *testing.T) {
+	iniConfig(t, iniUser)
+	dir := t.TempDir()
+	iniGit(t, dir, "init", "-q")
+	if err := os.Remove(filepath.Join(dir, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	iniWrite(t, dir, "sub/a", "x")
+	if err := CreateFirstCommit(context.Background(), filepath.Join(dir, "sub"), []string{"a"}, iniSecret); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "sub", ".git")); err == nil {
+		t.Fatal("a nested repository appeared")
 	}
 }

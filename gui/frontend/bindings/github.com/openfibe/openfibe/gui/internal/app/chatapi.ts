@@ -22,6 +22,9 @@ import * as chat$0 from "../../../internal/core/chat/models.js";
 import * as history$0 from "../../../internal/core/chat/history/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as gitx$0 from "../../../internal/core/gitx/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as snapshot$0 from "../../../internal/core/snapshot/models.js";
 
 export function AcceptSwarmToolchain(id: string, runID: number): $CancellablePromise<void> {
@@ -57,6 +60,14 @@ export function ConfirmSwarm(id: string, runID: number): $CancellablePromise<voi
 
 export function Create(repo: string): $CancellablePromise<history$0.Session> {
     return $Call.ByID(1463763597, repo);
+}
+
+/**
+ * CreateSwarmBase создаёт репозиторий и первый коммит из показанных файлов; зовётся
+ * только с согласия пользователя.
+ */
+export function CreateSwarmBase(repo: string, files: string[] | null): $CancellablePromise<chat$0.SwarmReady> {
+    return $Call.ByID(4202526602, repo, files);
 }
 
 export function Decide(id: string, card: number, dec: chat$0.Decision): $CancellablePromise<void> {
@@ -207,6 +218,20 @@ export function Stop(id: string): $CancellablePromise<void> {
 
 export function StopSwarm(id: string, runID: number): $CancellablePromise<void> {
     return $Call.ByID(3314581487, id, runID);
+}
+
+/**
+ * SwarmBase — что войдёт в первый коммит проекта; ничего не создаёт.
+ */
+export function SwarmBase(repo: string): $CancellablePromise<gitx$0.FirstCommit> {
+    return $Call.ByID(2377165778, repo);
+}
+
+/**
+ * SwarmReady — можно ли передать задачу рою и чего из git не хватает.
+ */
+export function SwarmReady(repo: string): $CancellablePromise<chat$0.SwarmReady> {
+    return $Call.ByID(2188135486, repo);
 }
 
 export function Unqueue(id: string, queued: number): $CancellablePromise<void> {

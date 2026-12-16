@@ -115,7 +115,10 @@ export function RevertDialog({ view, message, onClose }: { view: SessionView; me
                 <p className="warning">Commits made after this message stay, and HEAD does not move.</p>
               )}
               {commandsAfter(view, message) && (
-                <p className="warning">Ignored files and new files over 10 MiB that commands changed are not reverted.</p>
+                <p className="warning">
+                  Ignored files, new files over 10 MiB, separate git repositories and, in a folder without git, secrets and dependency folders
+                  that commands changed are not reverted.
+                </p>
               )}
               {files.length === 0 && <p>This chat changed no files after this message.</p>}
               {clean.length > 0 && (

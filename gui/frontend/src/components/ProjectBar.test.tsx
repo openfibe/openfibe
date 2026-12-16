@@ -8,13 +8,13 @@ import { fakeBackend } from "../test/fakeBackend";
 const a = { Root: "/src/a", Name: "a" };
 const b = { Root: "/src/b", Name: "b" };
 
-test("a directory outside git is refused with the reason", async () => {
+test("a directory git rejects is refused with the reason", async () => {
   const onOpen = vi.fn();
   const backend = fakeBackend({
     dialogs: { PickDirectory: vi.fn().mockResolvedValue("/tmp/x") },
     app: {
       RecentProjects: vi.fn().mockResolvedValue([]),
-      OpenProject: vi.fn().mockRejectedValue(new Error("open project: not a git repository: /tmp/x")),
+      OpenProject: vi.fn().mockRejectedValue(new Error("open project: /tmp/x: detected dubious ownership")),
     },
   });
   render(
@@ -23,7 +23,7 @@ test("a directory outside git is refused with the reason", async () => {
     </BackendContext.Provider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("not a git repository: /tmp/x");
+  expect((await screen.findByRole("alert")).textContent).toBe("open project: /tmp/x: detected dubious ownership");
   expect(onOpen).not.toHaveBeenCalled();
 });
 
@@ -76,82 +76,4 @@ test("an open project closes from its own button", async () => {
   expect(screen.queryByRole("button", { name: "Close project b" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Close project a" }));
   expect(onClose).toHaveBeenCalledWith("/src/a");
-});
-
-// desktop-app «Создание репозитория»: OpenProject отказал, а CanCreateRepository разрешил.
-function mountOutsideGit(app: Record<string, unknown> = {}) {
-  const onOpen = vi.fn();
-  const err = new Error("open project: not a git repository: /tmp/x");
-  err.name = "RuntimeError";
-  const backend = fakeBackend({
-    dialogs: { PickDirectory: vi.fn().mockResolvedValue("/tmp/x") },
-    app: {
-      RecentProjects: vi.fn().mockResolvedValue([]),
-      OpenProject: vi.fn().mockRejectedValue(err),
-      CanCreateRepository: vi.fn().mockResolvedValue(true),
-      ...app,
-    },
-  });
-  render(
-    <BackendContext.Provider value={backend}>
-      <ProjectBar open={[]} active="" onOpen={onOpen} onSelect={() => {}} />
-    </BackendContext.Provider>,
-  );
-  return { backend, onOpen };
-}
-
-test("a directory outside git becomes a repository after a consent", async () => {
-  const x = { Root: "/tmp/x", Name: "x" };
-  const create = vi.fn().mockResolvedValue(x);
-  const { onOpen } = mountOutsideGit({ CreateRepository: create });
-  await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  expect((await screen.findByRole("alertdialog")).textContent).toContain("/tmp/x");
-  // Лишний Enter после системного окна выбора ничего не создаёт.
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(create).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Create repository" }));
-  await waitFor(() => expect(onOpen).toHaveBeenCalledWith(x));
-  expect(create).toHaveBeenCalledWith("/tmp/x");
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-});
-
-test("a cancelled question creates nothing", async () => {
-  const create = vi.fn();
-  const { onOpen } = mountOutsideGit({ CreateRepository: create });
-  await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  await screen.findByRole("alertdialog");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(create).not.toHaveBeenCalled();
-  expect(onOpen).not.toHaveBeenCalled();
-});
-
-test("a directory git rejects for another reason gets no question", async () => {
-  mountOutsideGit({ CanCreateRepository: vi.fn().mockResolvedValue(false) });
-  await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("open project: not a git repository: /tmp/x");
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-});
-
-test("a failed creation shows the reason and opens nothing", async () => {
-  const { onOpen } = mountOutsideGit({
-    CreateRepository: vi.fn().mockRejectedValue(new Error("create repository: permission denied")),
-  });
-  await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Create repository" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("create repository: permission denied");
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(onOpen).not.toHaveBeenCalled();
-});
-
-test("the question cannot be answered twice", async () => {
-  const create = vi.fn(() => new Promise(() => {}));
-  mountOutsideGit({ CreateRepository: create });
-  await userEvent.click(screen.getByRole("button", { name: "Open project…" }));
-  const yes = await screen.findByRole("button", { name: "Create repository" });
-  await userEvent.click(yes);
-  await userEvent.click(yes);
-  expect(create).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
 });
