@@ -90,6 +90,8 @@ function upsertRun(swarm: chat.SwarmState, r: history.Run, p?: chat.SwarmProposa
 }
 
 function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat.SwarmState {
+  // Счёт прогона (run_usage) — нарастающий итог для отчёта, не шаг прогона.
+  if (ev.Kind === "run_usage") return swarm;
   const cur: chat.RunProgress =
     swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
   if (ev.Kind === "agent_progress") {
