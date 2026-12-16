@@ -1,6 +1,6 @@
 // Панель агентов активного диалога (gui-agents-panel-history, design §5): верх — что
 // работает или ждёт, история — законченное, новое сверху. Разбиение — в agents/tree.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../api/backend";
 import { calls, compact, duration, known, panelTree, runNodes, runTone, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
@@ -35,11 +35,13 @@ export function workingAgents(view: SessionView): number {
 }
 
 export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?: OpenRun }) {
-  const tree = panelTree(view, view.recent);
+  // Дерево строится один раз на вид: панель перерисовывается на каждый чанк ответа и раз в секунду.
+  const nodes = useMemo(() => runNodes(view, view.recent), [view]);
+  const tree = useMemo(() => panelTree(view, nodes), [view, nodes]);
   const [selected, setSelected] = useState("");
   // Длительность идущих агентов тикает раз в секунду.
   const [now, setNow] = useState(() => Date.now());
-  const busy = working(view, runNodes(view)) > 0;
+  const busy = working(view, nodes) > 0;
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => setNow(Date.now()), 1000);

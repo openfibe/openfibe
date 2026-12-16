@@ -326,8 +326,8 @@ function busyRow(r: { state: RowState }): boolean {
 // requestText — текст запроса: ПЕРВЫЙ текст сообщения пользователя хода (служебные
 // заметки ядра — итоги роя, откаты — идут отдельными text-блоками и в название не
 // входят); из одних картинок — «Image».
-function requestText(v: SessionView, n: number): string {
-  const m = v.messages.find((x) => x.Turn === n && x.Role === "user");
+function requestText(msgs: history.Message[]): string {
+  const m = msgs.find((x) => x.Role === "user");
   if (!m) return "";
   const c = m.Content as unknown;
   const bs: { type?: string; text?: string }[] = typeof c === "string" ? [{ type: "text", text: c }] : Array.isArray(c) ? (c as { type?: string; text?: string }[]) : [];
@@ -337,32 +337,32 @@ function requestText(v: SessionView, n: number): string {
 }
 
 // turnTokens — сумма сообщений ассистента хода: вход вместе с кэшем.
-function turnTokens(v: SessionView, n: number): RequestRow["tokens"] {
+function turnTokens(msgs: history.Message[]): RequestRow["tokens"] {
   let input = 0;
   let output = 0;
-  for (const m of v.messages) {
-    if (m.Turn !== n || m.Role !== "assistant") continue;
+  for (const m of msgs) {
+    if (m.Role !== "assistant") continue;
     input += m.InputTokens + m.CachedTokens;
     output += m.OutputTokens;
   }
   return input || output ? { input, output } : null;
 }
 
-function requestRow(v: SessionView, t: history.Turn, isActive: boolean): RequestRow {
+function requestRow(v: SessionView, t: history.Turn, isActive: boolean, msgs: history.Message[]): RequestRow {
   const first = isActive ? v.agents.find((a) => a.ID === 0) : undefined;
   return {
     key: `turn:${t.Number}`,
     label: isActive ? "Orchestrator" : "",
-    text: requestText(v, t.Number),
+    text: requestText(msgs),
     state: first ? dialogState(first.State) : dialogState(t.State),
     model: t.Model,
     paid: t.Paid,
     action: first?.Action ?? "",
     context: first ? contextInfo(first.Context) : UNKNOWN,
-    tokens: turnTokens(v, t.Number),
+    tokens: turnTokens(msgs),
     started: t.StartedAt,
     ended: t.EndedAt,
-    reverted: v.messages.some((m) => m.Turn === t.Number && m.Role === "user" && m.RevertedBy),
+    reverted: msgs.some((m) => m.Role === "user" && m.RevertedBy),
     reason: t.Reason,
   };
 }
@@ -400,23 +400,40 @@ function boundTurn(v: SessionView, r: history.Run): history.Turn | null {
   return best;
 }
 
-export function panelTree(v: SessionView, recent: Record<string, string[]> = {}): PanelTree {
+// panelTree строит дерево панели. Узлы прогонов можно передать готовыми (окно считает
+// их один раз на вид); группировка по ходам — сообщений и субагентов диалога — делается
+// здесь один раз: панель перерисовывается на каждый чанк ответа.
+export function panelTree(v: SessionView, nodes: RunNode[] = runNodes(v, v.recent)): PanelTree {
   const turns = [...v.turns].sort((a, b) => a.Number - b.Number);
   // Идущий запрос — последний ход в состоянии running; ожидание ответа приходит в view.agents[0].
   const activeTurn = turns.filter((t) => t.State === "running").at(-1) ?? null;
-  const nodes = runNodes(v, recent);
   const raw = (v.swarm.Runs ?? []).filter((r) => r.State !== "rejected");
   const runs = raw.map((r) => runRow(r, nodes));
   // Привязка прогона к ходу — по данным прогона из снимка (у строки их нет).
   const bound = new Map(raw.map((r) => [r.ID, boundTurn(v, r)]));
-  const subsOf = (n: number) => v.agents.filter((a) => a.ID !== 0 && a.Turn === n).map(agentRow);
+  const msgsByTurn = new Map<number, history.Message[]>();
+  for (const m of v.messages) {
+    const list = msgsByTurn.get(m.Turn);
+    if (list) list.push(m);
+    else msgsByTurn.set(m.Turn, [m]);
+  }
+  const subsByTurn = new Map<number, AgentRow[]>();
+  for (const a of v.agents) {
+    if (a.ID === 0) continue;
+    const list = subsByTurn.get(a.Turn);
+    const row = agentRow(a);
+    if (list) list.push(row);
+    else subsByTurn.set(a.Turn, [row]);
+  }
+  const msgsOf = (n: number): history.Message[] => msgsByTurn.get(n) ?? [];
+  const subsOf = (n: number): AgentRow[] => subsByTurn.get(n) ?? [];
   const items: (HistoryItem & { seq: number })[] = [];
   let seq = 0;
   const push = (item: HistoryItem) => items.push({ ...item, seq: seq++ });
 
   for (const t of turns) {
     if (t === activeTurn) continue;
-    const request = requestRow(v, t, false);
+    const request = requestRow(v, t, false, msgsOf(t.Number));
     const subs = subsOf(t.Number).filter((a) => !busyRow(a));
     const own = runs.filter((r) => bound.get(r.id)?.Number === t.Number && !ACTIVE_RUN[r.state]);
     const at = Math.max(ms(request.ended), ...subs.map((s) => ms(s.ended)), ...own.map((r) => ms(r.ended)));
@@ -435,7 +452,7 @@ export function panelTree(v: SessionView, recent: Record<string, string[]> = {})
 
   return {
     active: {
-      request: activeTurn ? requestRow(v, activeTurn, true) : null,
+      request: activeTurn ? requestRow(v, activeTurn, true, msgsOf(activeTurn.Number)) : null,
       subs: activeTurn ? subsOf(activeTurn.Number).filter(busyRow) : [],
       runs: runs.filter((r) => ACTIVE_RUN[r.state]),
     },
