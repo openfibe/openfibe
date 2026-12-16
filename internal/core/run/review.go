@@ -21,6 +21,7 @@ func DefaultExecutor(keys secrets.KeyGetter, version string) executor.Executor {
 	return executor.Dispatch{
 		CLI:    executor.NewCLIExecutor(""),
 		Native: native.New(native.Options{Keys: keys, Version: version}),
+		Codex:  codex.New(),
 	}
 }
 

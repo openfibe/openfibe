@@ -54,7 +54,7 @@ type ExecRequest struct {
 	// чужого репозитория не исполняются на машине.
 	IgnoreRepoSettings bool
 	// OnProgress получает ход агента (add-gui, design §5.1); nil — никому не нужен.
-	// Зовёт только NativeExecutor, из своей горутины.
+	// Зовут NativeExecutor и исполнитель codex, из своих горутин.
 	OnProgress func(AgentProgress)
 	// Toolchain — набор инструментов проекта: команды и окружение terminal
 	// встроенного исполнителя (swarm-any-language); nil — набор go.

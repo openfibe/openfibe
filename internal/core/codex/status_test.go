@@ -2,13 +2,12 @@ package codex_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/codex"
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 )
 
 // Проверка входа (change codex-subscription, «Вход через ChatGPT» и
@@ -16,7 +15,7 @@ import (
 
 // Вход через ChatGPT выполнен: код 0, «Logged in using ChatGPT».
 func TestStatusLoggedIn(t *testing.T) {
-	bin := fakeLogin(t, "Logged in using ChatGPT\n", "0")
+	bin := fakeLogin(t, "Logged in using ChatGPT\n", 0)
 	if err := codex.Status(context.Background(), bin); err != nil {
 		t.Fatalf("Status: %v", err)
 	}
@@ -25,7 +24,7 @@ func TestStatusLoggedIn(t *testing.T) {
 // Сценарий «Вход по ключу API»: отказ с codex login, вывод codex наружу не попал.
 func TestStatusAPIKey(t *testing.T) {
 	const leak = "sk-proj-secret-fragment-42"
-	bin := fakeLogin(t, "API key configured - "+leak+"\n", "0")
+	bin := fakeLogin(t, "API key configured - "+leak+"\n", 0)
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("нужен отказ при входе по ключу API")
@@ -42,7 +41,7 @@ func TestStatusAPIKey(t *testing.T) {
 
 // Сценарий «Вход не выполнен»: «Not logged in», код 1 — отказ со словом codex login.
 func TestStatusNotLoggedIn(t *testing.T) {
-	bin := fakeLogin(t, "Not logged in\n", "1")
+	bin := fakeLogin(t, "Not logged in\n", 1)
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("нужен отказ без входа")
@@ -60,7 +59,7 @@ func TestStatusOtherLogins(t *testing.T) {
 		"Logged in using access token\n",
 		"Logged in using workload identity\nChatGPT principal ID: p-1\nAccount email: someone@example.com\n",
 	} {
-		bin := fakeLogin(t, out, "0")
+		bin := fakeLogin(t, out, 0)
 		err := codex.Status(context.Background(), bin)
 		if err == nil {
 			t.Errorf("%q принят за вход через ChatGPT", out)
@@ -74,7 +73,7 @@ func TestStatusOtherLogins(t *testing.T) {
 
 // Сценарий «Состояние входа не узнать»: незнакомый ответ — отказ, вывод наружу не попал.
 func TestStatusUnknown(t *testing.T) {
-	bin := fakeLogin(t, "some mystery output\n", "0")
+	bin := fakeLogin(t, "some mystery output\n", 0)
 	err := codex.Status(context.Background(), bin)
 	if err == nil {
 		t.Fatal("незнакомый ответ — отказ")
@@ -86,7 +85,7 @@ func TestStatusUnknown(t *testing.T) {
 
 // Сценарий «Состояние входа не узнать»: процесс не ответил за срок — отказ.
 func TestStatusTimeout(t *testing.T) {
-	bin := fakeLoginWith(t, map[string]string{fakeSleepEnv: "5s"})
+	bin := codextest.Install(t, codextest.Script{LoginSleep: 5 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := codex.Status(ctx, bin); err == nil {
@@ -107,39 +106,25 @@ func TestStatusMissing(t *testing.T) {
 
 // Сценарий «Ключ в окружении»: процесс codex не получает OPENAI_API_KEY и CODEX_API_KEY.
 func TestStatusStripsAPIKeysFromEnv(t *testing.T) {
-	log := filepath.Join(t.TempDir(), "env.txt")
-	bin := fakeLoginWith(t, map[string]string{fakeOutEnv: "Logged in using ChatGPT\n", fakeEnvLogEnv: log})
+	bin := codextest.Install(t, codextest.Script{})
 	t.Setenv("OPENAI_API_KEY", "sk-test-openai")
 	t.Setenv("CODEX_API_KEY", "sk-test-codex")
 	if err := codex.Status(context.Background(), bin); err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	env, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
+	login, ok := codextest.Login(t)
+	if !ok {
+		t.Fatal("codex login status не запускался")
 	}
+	env := strings.Join(login.Env, "\n")
 	for _, leak := range []string{"OPENAI_API_KEY", "CODEX_API_KEY"} {
-		if strings.Contains(string(env), leak) {
+		if strings.Contains(env, leak) {
 			t.Errorf("в окружении процесса codex осталась %s", leak)
 		}
 	}
 }
 
-func fakeLogin(t *testing.T, out, exit string) string {
+func fakeLogin(t *testing.T, out string, exit int) string {
 	t.Helper()
-	return fakeLoginWith(t, map[string]string{fakeOutEnv: out, fakeExitEnv: exit})
-}
-
-// fakeLoginWith поднимает заглушку codex: путь к тестовому бинарнику.
-func fakeLoginWith(t *testing.T, extra map[string]string) string {
-	t.Helper()
-	bin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(fakeCodexEnv, "1")
-	for k, v := range extra {
-		t.Setenv(k, v)
-	}
-	return bin
+	return codextest.Install(t, codextest.Script{Login: out, LoginExit: exit})
 }
