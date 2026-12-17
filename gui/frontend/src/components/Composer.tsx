@@ -227,7 +227,7 @@ function Queue({ view, onError }: { view: SessionView; onError: (e: unknown) => 
     <ul className="queue" aria-label="Queued messages">
       {view.queue.map((q) => (
         <li key={q.id}>
-          <span className="queued-text">{q.text}</span>
+          <span className="queued-text" title={q.text}>{q.text}</span>
           <button type="button" aria-label={`Remove queued message: ${q.text}`} onClick={() => backend.chat.Unqueue(view.session.ID, q.id).catch(onError)}>
             Remove
           </button>

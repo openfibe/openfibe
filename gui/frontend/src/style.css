@@ -1462,6 +1462,8 @@ code.wrap {
 .composer > .queue {
   flex-basis: 100%;
   order: 0;
+  /* без min-width: 0 flex-элемент растягивается по длине текста без переносов */
+  min-width: 0;
 }
 .input textarea {
   flex-basis: 100%;
@@ -1642,6 +1644,7 @@ code.wrap {
 }
 .queued-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
