@@ -165,15 +165,13 @@ func TestFetchNotFound(t *testing.T) {
 	}
 }
 
-// «Пределы»: объём больше 5 МБ, шесть перенаправлений, таймаут.
+// «Пределы»: объём больше 5 МБ, шесть перенаправлений.
 func TestFetchLimits(t *testing.T) {
 	big := strings.Repeat("a", 5<<20+1)
-	f, url := wfNew(t, Options{Timeout: 300 * time.Millisecond}, func(w http.ResponseWriter, r *http.Request) {
+	f, url := wfNew(t, Options{}, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/big":
 			wfServe("text/plain", big)(w, r)
-		case r.URL.Path == "/slow":
-			time.Sleep(time.Second)
 		case strings.HasPrefix(r.URL.Path, "/r/"):
 			n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/r/"))
 			if n == 0 {
@@ -192,6 +190,16 @@ func TestFetchLimits(t *testing.T) {
 	if _, err := f.Fetch(context.Background(), url+"/r/6", 0); err == nil || !strings.Contains(err.Error(), "more than 5 redirects") {
 		t.Errorf("6 redirects: %v", err)
 	}
+}
+
+// Короткий срок нужен только для проверки таймаута.
+func TestFetchTimeout(t *testing.T) {
+	f, url := wfNew(t, Options{Timeout: 300 * time.Millisecond}, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	})
 	if _, err := f.Fetch(context.Background(), url+"/slow", 0); err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("slow: %v", err)
 	}
