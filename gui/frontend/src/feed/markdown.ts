@@ -46,6 +46,10 @@ function linkAttrs(href: string): string {
   return `href="#" title="${esc}"`;
 }
 
+// Одиночный перевод строки в тексте пользователя — перенос: он писал в
+// несколько строк и ждёт их же в ленте. В ответах модели — как в Markdown.
+md.renderer.rules.softbreak = (_tokens, _idx, _options, env) => (env?.breaks ? "<br>\n" : "\n");
+
 md.renderer.rules.link_open = (tokens, idx) => `<a ${linkAttrs(attr(tokens[idx], "href"))}>`;
 
 // Пути с номером строки в обычном тексте становятся ссылками на файл.
@@ -89,9 +93,10 @@ function textToken(state: { Token: typeof Token }, content: string): Token {
 
 const ALLOWED_URI = /^(?:https?:|mailto:|#)/i;
 
-// renderMarkdown — безопасный HTML для текста модели или пользователя.
-export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(md.render(text), {
+// renderMarkdown — безопасный HTML для текста модели или пользователя;
+// breaks превращает одиночные переводы строк в <br>.
+export function renderMarkdown(text: string, breaks = false): string {
+  return DOMPurify.sanitize(md.render(text, { breaks }), {
     ALLOWED_URI_REGEXP: ALLOWED_URI,
     FORBID_TAGS: ["img", "style", "form", "input", "button", "iframe", "object", "embed", "svg", "math"],
     ALLOW_DATA_ATTR: true,

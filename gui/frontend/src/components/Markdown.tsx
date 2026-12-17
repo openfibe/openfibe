@@ -8,9 +8,9 @@ export interface OpenFile {
   (path: string, line?: number): void;
 }
 
-export function Markdown({ text, onOpenFile }: { text: string; onOpenFile?: OpenFile }) {
+export function Markdown({ text, onOpenFile, breaks = false }: { text: string; onOpenFile?: OpenFile; breaks?: boolean }) {
   const backend = useBackend();
-  const html = useMemo(() => renderMarkdown(text), [text]);
+  const html = useMemo(() => renderMarkdown(text, breaks), [text, breaks]);
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;

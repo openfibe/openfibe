@@ -97,7 +97,7 @@ function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: Sessio
     case "user":
       return (
         <div className="msg user">
-          {it.text && <Markdown text={it.text} onOpenFile={onOpenFile} />}
+          {it.text && <Markdown text={it.text} onOpenFile={onOpenFile} breaks />}
           {it.images && <ImageStrip session={view?.session.ID ?? ""} images={it.images} />}
           <MessageTools message={it.message} />
         </div>

@@ -74,3 +74,9 @@ test("a link with broken percent encoding still renders", () => {
   expect(links[1].getAttribute("data-file")).toBe("dir/a b.go");
   expect(links[1].getAttribute("data-line")).toBe("3");
 });
+
+// Текст пользователя в несколько строк остаётся в несколько строк; ответ модели — как в Markdown.
+test("breaks turn single newlines into line breaks", () => {
+  expect(mount(renderMarkdown("one\ntwo", true)).querySelectorAll("br")).toHaveLength(1);
+  expect(mount(renderMarkdown("one\ntwo")).querySelectorAll("br")).toHaveLength(0);
+});
