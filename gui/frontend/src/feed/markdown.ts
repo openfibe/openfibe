@@ -48,7 +48,12 @@ function linkAttrs(href: string): string {
 
 // Одиночный перевод строки в тексте пользователя — перенос: он писал в
 // несколько строк и ждёт их же в ленте. В ответах модели — как в Markdown.
-md.renderer.rules.softbreak = (_tokens, _idx, _options, env) => (env?.breaks ? "<br>\n" : "\n");
+// Флаг идёт через env отрисовки, а не через options.breaks общего экземпляра md.
+interface RenderEnv {
+  breaks?: boolean;
+}
+
+md.renderer.rules.softbreak = (_tokens, _idx, _options, env) => ((env as RenderEnv | undefined)?.breaks ? "<br>\n" : "\n");
 
 md.renderer.rules.link_open = (tokens, idx) => `<a ${linkAttrs(attr(tokens[idx], "href"))}>`;
 
@@ -96,7 +101,7 @@ const ALLOWED_URI = /^(?:https?:|mailto:|#)/i;
 // renderMarkdown — безопасный HTML для текста модели или пользователя;
 // breaks превращает одиночные переводы строк в <br>.
 export function renderMarkdown(text: string, breaks = false): string {
-  return DOMPurify.sanitize(md.render(text, { breaks }), {
+  return DOMPurify.sanitize(md.render(text, { breaks } satisfies RenderEnv), {
     ALLOWED_URI_REGEXP: ALLOWED_URI,
     FORBID_TAGS: ["img", "style", "form", "input", "button", "iframe", "object", "embed", "svg", "math"],
     ALLOW_DATA_ATTR: true,
