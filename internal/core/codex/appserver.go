@@ -31,13 +31,14 @@ var ErrNoSession = errors.New("the codex session was not found")
 
 // TurnOptions — один ход диалога на codex app-server.
 type TurnOptions struct {
-	Program string // поле program профиля
-	Dir     string
-	Model   string // "" — выбирает codex
-	System  string
-	Resume  string // прежняя сессия; "" — новая
-	Text    string
-	Images  []string // пути файлов
+	Sandbox, ApprovalPolicy string
+	Program                 string // поле program профиля
+	Dir                     string
+	Model                   string // "" — выбирает codex
+	System                  string
+	Resume                  string // прежняя сессия; "" — новая
+	Text                    string
+	Images                  []string // пути файлов
 	// Tools — сервер инструментов; nil — ход без инструментов, сессия не сохраняется.
 	Tools *mcpserve.Server
 	// OnStart — сессия началась; OnEvent — события хода по порядку. Зовутся из
@@ -105,7 +106,14 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	if err != nil {
 		return res, err
 	}
-	params := map[string]any{"cwd": o.Dir, "sandbox": "read-only", "approvalPolicy": "never",
+	policy := o.ApprovalPolicy
+	if policy == "" {
+		policy = "never"
+	}
+	if (o.Sandbox != "" && o.Sandbox != "read-only") || (policy != "never" && policy != "on-request") {
+		return res, errors.New("start codex session: unsupported native permissions")
+	}
+	params := map[string]any{"cwd": o.Dir, "sandbox": "read-only", "approvalPolicy": policy,
 		"modelProvider": "openai", "config": settings, "developerInstructions": o.System}
 	if o.Model != "" {
 		params["model"] = o.Model
@@ -117,13 +125,21 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	} else if o.Tools == nil {
 		params["ephemeral"] = true
 	}
-	var started struct{ Thread struct{ ID string } }
+	var started struct {
+		Thread         struct{ ID string }
+		Sandbox        struct{ Type string }
+		ApprovalPolicy string
+	}
 	if err := c.call(startTimeout, method, params, &started); err != nil {
 		var refused *rpcError
 		if o.Resume != "" && errors.As(err, &refused) {
 			return res, fmt.Errorf("%w: %w", ErrNoSession, err)
 		}
 		return res, fmt.Errorf("start codex session: %w", err)
+	}
+	if (started.Sandbox.Type != "" || o.Sandbox != "") && started.Sandbox.Type != "readOnly" ||
+		(started.ApprovalPolicy != "" || o.ApprovalPolicy != "") && started.ApprovalPolicy != policy {
+		return res, errors.New("start codex session: installed codex did not confirm the requested sandbox or approval policy")
 	}
 	if started.Thread.ID == "" {
 		return res, errors.New("start codex session: codex returned no session id")

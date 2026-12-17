@@ -52,7 +52,9 @@ func (r *turnRun) codexOnce(fresh bool) (history.TurnState, string, error) {
 		return "", "", err
 	}
 	msgs := live(all)
-	system := systemPrompt(r.model)
+	system := systemPrompt(r.model) + `
+
+Codex native sandbox and approval settings govern native actions. OpenFibe exposes separate MCP tools through fibe, subject to OpenFibe permissions and explicit environment and user restrictions. Native read-only alone does not establish that fibe cannot write. Use available fibe write_file, edit_file and terminal for authorized project work, including checks and requested Git operations. Let OpenFibe handle confirmation. Do not delegate available actions to the user. Respect tool errors and denials, report the specific reason and never bypass a restriction through another tool or command.`
 	prompt, images, link, resume, err := r.claudePlan(all, msgs, fingerprint(system), fresh)
 	if err != nil {
 		return "", "", err
@@ -92,6 +94,7 @@ func (r *turnRun) codexOnce(fresh bool) (history.TurnState, string, error) {
 		cx.tools = append(cx.tools, t.Name)
 	}
 	o := codex.TurnOptions{Program: r.model.profile.Program, Dir: r.model.repo, Model: r.model.profile.Model, System: system,
+		Sandbox: r.model.profile.CodexSandbox, ApprovalPolicy: r.model.profile.CodexApprovalPolicy,
 		Text: prompt, Images: paths, Tools: srv, OnStart: cx.start, OnEvent: cx.event}
 	if resume {
 		o.Resume = link.ClaudeID

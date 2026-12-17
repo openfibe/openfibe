@@ -255,6 +255,8 @@ export interface Modes {
  * Profile описывает модельный профиль OpenFibe.
  */
 export interface Profile {
+    "codex_sandbox"?: string;
+    "codex_approval_policy"?: string;
     "name": string;
     "kind": Kind;
     "family": string;

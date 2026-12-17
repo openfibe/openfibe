@@ -52,13 +52,22 @@ export function ChatGPTProfileForm({
   // Без модели codex берёт свою по умолчанию, но новый профиль без имени не создают.
   if (!problem && !d.model.trim() && (!profile || profile.model)) problem = " ";
 
+  const original = {
+    model: profile?.model ?? "",
+    codex_sandbox: profile?.codex_sandbox ?? "",
+    codex_approval_policy: profile?.codex_approval_policy ?? "",
+  };
+  const [sandbox, setSandbox] = useState(original.codex_sandbox);
+  const [approval, setApproval] = useState(original.codex_approval_policy);
   const submit = () => {
     if (editing !== undefined) {
-      onSave(fieldEdits(editing, ["model"] as const, { model: d.model }, { model: profile?.model ?? "" }), editing);
+      onSave(fieldEdits(editing, ["model", "codex_sandbox", "codex_approval_policy"] as const,
+        { model: d.model, codex_sandbox: sandbox, codex_approval_policy: approval }, original), editing);
       return;
     }
     const name = d.name.trim();
-    onSave([setKey(["profiles", name], { kind: "codex_sub", lane: "paid", family: "gpt", model: d.model.trim() })], name);
+    onSave([setKey(["profiles", name], { kind: "codex_sub", lane: "paid", family: "gpt", model: d.model.trim(),
+      ...(sandbox && { codex_sandbox: sandbox }), ...(approval && { codex_approval_policy: approval }) })], name);
   };
 
   return (
@@ -113,6 +122,24 @@ export function ChatGPTProfileForm({
           </div>
         </details>
       )}
+      <fieldset>
+        <legend>Codex orchestrator only</legend>
+        <label>Native sandbox
+          <select value={sandbox} onChange={(e) => setSandbox(e.target.value)}>
+            <option value="">Default (read-only)</option>
+            <option value="read-only">Read-only (require server confirmation)</option>
+          </select>
+        </label>
+        <label>Native approval policy
+          <select value={approval} onChange={(e) => setApproval(e.target.value)}>
+            <option value="">Default (never)</option>
+            <option value="never">Never</option>
+            <option value="on-request">On request</option>
+          </select>
+        </label>
+        <p className="muted">OpenFibe tools handle edits and commands under chat permissions. Swarm settings stay unchanged. Explicit settings require a compatible Codex server.</p>
+        {approval === "on-request" && <p role="alert">Warning: Codex may request elevated access. OpenFibe rejects native escalation. Use chat approvals for commands.</p>}
+      </fieldset>
       {busy && <p className="muted">Asking codex for its models…</p>}
       {failed && <p className="error">{failed}</p>}
       {problem.trim() && <p className="error">{problem}</p>}

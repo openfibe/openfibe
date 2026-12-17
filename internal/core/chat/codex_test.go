@@ -139,11 +139,77 @@ func TestCodexTurn(t *testing.T) {
 			if text, _ := c.input(1); text != "more" || len(c.sent("thread/start")) != 1 || len(c.sent("thread/resume")) != 1 {
 				t.Errorf("второй ход: %q", text)
 			}
+			for _, method := range []string{"thread/start", "thread/resume"} {
+				var params struct{ Sandbox, ApprovalPolicy, DeveloperInstructions string }
+				c.must(json.Unmarshal(c.sent(method)[0].Params, &params))
+				if params.Sandbox != "read-only" || params.ApprovalPolicy != "never" || !strings.Contains(params.DeveloperInstructions, "Native read-only alone") {
+					t.Fatalf("%s: неверные параметры прав", method)
+				}
+			}
 		})
 	}
 }
 
 // Сценарий «Вопрос пользователю».
+func TestCodexProjectPermissions(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{chat.PermAsk, chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
+		t.Run(mode, func(t *testing.T) {
+			box := &prmBox{on: true}
+			c := cxNew(t, codextest.App{Turns: []codextest.Turn{
+				cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-1", "terminal", `{"command":"touch marker"}`)}}, codextest.Reply{Text: "Done"}),
+			}}, fakeScript{}, box.options(t))
+			c.must(c.svc.SetPermissions(ctx, c.id, mode))
+			c.restart()
+			if c.open(c.id).Session.Permissions != mode {
+				t.Fatal("режим потерян")
+			}
+			c.send(c.id, "run")
+			if mode == chat.PermAsk {
+				card := c.card(c.id, 1)
+				c.must(c.svc.Decide(ctx, c.id, card.ID, chat.Decision{Allow: false}))
+			}
+			c.ended(c.id, 1)
+			_, err := os.Stat(c.path("marker"))
+			if (err == nil) != (mode == chat.PermAllow) || (mode == chat.PermSandbox) != (len(box.runs()) > 0) {
+				t.Fatalf("marker: %v, sandbox: %v", err, box.runs())
+			}
+			a, ok := codextest.Answers(c.log)["exec-1"]
+			if !ok || ((mode == chat.PermAsk || mode == chat.PermDeny) && !a.IsError) {
+				t.Fatalf("ответ: %+v", a)
+			}
+		})
+	}
+}
+
+func TestCodexProjectGit(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	calls := []codextest.AppCall{
+		cxCall("exec-1", "write_file", `{"path":"sub/file","content":"one"}`),
+		cxCall("exec-2", "edit_file", `{"path":"sub/file","old_string":"one","new_string":"two"}`),
+	}
+	for i, cmd := range []string{"git init -q", "git status", "git add sub/file", "git -c user.name=Test -c user.email=test@example.org commit -m test", "git show HEAD:sub/file"} {
+		calls = append(calls, cxCall(fmt.Sprintf("exec-%d", i+3), "terminal", fmt.Sprintf(`{"command":%q}`, cmd)))
+	}
+	var replies []codextest.Reply
+	for _, call := range calls {
+		replies = append(replies, codextest.Reply{Calls: []codextest.AppCall{call}})
+	}
+	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(append(replies, codextest.Reply{Text: "Done"})...)}}, fakeScript{}, nil)
+	c.must(c.svc.SetPermissions(context.Background(), c.id, chat.PermAllow))
+	rvtTurn(c.chtEnv, c.id, 1, "commit", 0)
+	answers := codextest.Answers(c.log)
+	for _, call := range calls {
+		if a, ok := answers[call.ID]; !ok || a.IsError {
+			t.Fatalf("%s: %+v", call.ID, answers)
+		}
+	}
+	if !strings.Contains(answers["exec-7"].Text, "two") {
+		t.Fatalf("git: %+v", answers)
+	}
+}
+
 func TestCodexQuestion(t *testing.T) {
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-q", "ask_user", clQuestion)}}, codextest.Reply{Text: "Blue it is."}),

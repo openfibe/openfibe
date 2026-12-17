@@ -9,7 +9,16 @@ import "fmt"
 // checkCodexSubProfile проверяет поля профиля codex_sub и ставит семейство по
 // умолчанию.
 func checkCodexSubProfile(name string, p *Profile) error {
+	if p.CodexSandbox != "" && p.CodexSandbox != "read-only" {
+		return fmt.Errorf("profile %s: codex_sandbox must be read-only", name)
+	}
+	if v := p.CodexApprovalPolicy; v != "" && v != "never" && v != "on-request" {
+		return fmt.Errorf("profile %s: codex_approval_policy must be never or on-request", name)
+	}
 	if p.Kind != KindCodexSub {
+		if p.CodexSandbox != "" || p.CodexApprovalPolicy != "" {
+			return fmt.Errorf("profile %s: codex permissions require codex_sub", name)
+		}
 		return nil
 	}
 	if p.Family == "" {

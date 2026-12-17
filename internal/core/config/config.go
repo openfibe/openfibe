@@ -71,14 +71,16 @@ type StandModel struct {
 
 // Profile описывает модельный профиль OpenFibe.
 type Profile struct {
-	Name     string `yaml:"name,omitempty" json:"name"`
-	Kind     Kind   `yaml:"kind" json:"kind"`
-	Family   string `yaml:"family" json:"family"`
-	Lane     Lane   `yaml:"lane" json:"lane"`
-	BaseURL  string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
-	Model    string `yaml:"model,omitempty" json:"model,omitempty"`
-	Program  string `yaml:"program,omitempty" json:"program,omitempty"`
-	Executor string `yaml:"executor,omitempty" json:"executor,omitempty"`
+	CodexSandbox        string `yaml:"codex_sandbox,omitempty" json:"codex_sandbox,omitempty"`
+	CodexApprovalPolicy string `yaml:"codex_approval_policy,omitempty" json:"codex_approval_policy,omitempty"`
+	Name                string `yaml:"name,omitempty" json:"name"`
+	Kind                Kind   `yaml:"kind" json:"kind"`
+	Family              string `yaml:"family" json:"family"`
+	Lane                Lane   `yaml:"lane" json:"lane"`
+	BaseURL             string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	Model               string `yaml:"model,omitempty" json:"model,omitempty"`
+	Program             string `yaml:"program,omitempty" json:"program,omitempty"`
+	Executor            string `yaml:"executor,omitempty" json:"executor,omitempty"`
 	// Format — формат API профиля kind api; у прочих видов не задаётся.
 	Format string `yaml:"format,omitempty" json:"format,omitempty"`
 	// Images — принимает ли модель картинки на вход (chat-images); nil — по виду профиля и стенду.
