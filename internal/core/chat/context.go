@@ -212,7 +212,10 @@ func (r *turnRun) assemble(msgs []history.Message) ([]native.Message, ContextUse
 			}
 		}
 	}
-	request, err := modelMessages(rest, r.model.name, r.d.thinkingThrough)
+	r.d.mu.Lock()
+	through := r.d.thinkingThrough
+	r.d.mu.Unlock()
+	request, err := modelMessages(rest, r.model.name, through)
 	return request, contextUse(msgs, all, r.model.name, r.model.window), err
 }
 
