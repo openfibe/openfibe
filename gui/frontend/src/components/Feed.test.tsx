@@ -146,16 +146,18 @@ test("an error without a message and a broken item are caught too", async () => 
   err.mockRestore();
 });
 
-// Строки пользователя остаются строками, ответ модели — по правилам Markdown (ревью переносов).
+// Одиночный перевод строки у пользователя — перенос, в ответе модели — по правилам Markdown.
 test("a user message keeps its lines, an answer follows Markdown", () => {
   const { container } = render(
     <Feed
       items={[
         { kind: "user", key: "u1", message: 1, text: "one\ntwo" },
-        { kind: "text", key: "t1", text: "three\nfour", streaming: false } as never,
+        { kind: "text", key: "t1", text: "three\nfour", streaming: false },
       ]}
     />,
   );
   expect(container.querySelectorAll(".msg.user br")).toHaveLength(1);
-  expect(container.querySelectorAll(".msg.assistant br")).toHaveLength(0);
+  const answer = container.querySelector(".msg.assistant");
+  expect(answer?.textContent).toContain("three");
+  expect(answer?.querySelectorAll("br")).toHaveLength(0);
 });
