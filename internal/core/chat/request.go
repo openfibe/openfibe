@@ -239,6 +239,12 @@ func callResults(contents []json.RawMessage) (map[openCall]json.RawMessage, erro
 // своим вызовом, даже если записан позже: у внешней программы вызовы идут
 // одновременно; повторные и чужие результаты не отправляются.
 func modelMessages(msgs []history.Message, model string) ([]native.Message, error) {
+	return modelMessagesAfter(msgs, model, 0)
+}
+
+// У сообщений из сжатия нет исходного ID: при установленной границе
+// их нулевой ID попадает в старую часть истории.
+func modelMessagesAfter(msgs []history.Message, model string, cutoff int64) ([]native.Message, error) {
 	var out []native.Message
 	var role string
 	var results, rest []json.RawMessage // блоки собираемого сообщения
@@ -280,7 +286,7 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			if err := json.Unmarshal(b, &x); err != nil {
 				return nil, fmt.Errorf("read message block: %w", err)
 			}
-			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
+			if (x.Type == "thinking" || x.Type == "redacted_thinking") && (m.Model != model || cutoff > 0 && m.ID <= cutoff) {
 				continue
 			}
 			if x.Type == "tool_result" {

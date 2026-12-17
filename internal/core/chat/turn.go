@@ -374,13 +374,39 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 			WebSearch: searches(r.model.profile),
 		}), r.delta)
 	}
-	reply, err := send(request)
-	if tooLong(err) {
-		if request, err = r.compact(msgs, request, true); err == nil {
-			reply, err = send(request)
+	// Отказы могут прийти в любом порядке. На каждый вид восстановления
+	// даём одну попытку в пределах этого шага.
+	var reply native.StreamReply
+	var filtered, compacted bool
+	for {
+		reply, err = send(request)
+		if err == nil || r.ctx.Err() != nil {
+			break
 		}
-		if tooLong(err) || errors.Is(err, ErrNothingToCompact) {
-			err = fmt.Errorf("the dialogue does not fit into the context window even after compaction: %w", err)
+		var refusal *native.ModelError
+		switch {
+		case errors.As(err, &refusal) && refusal.Status == 400 &&
+			strings.Contains(refusal.Message, "Invalid `signature` in `thinking` block"):
+			if filtered {
+				return history.TurnFailed, err.Error()
+			}
+			filtered = true
+			r.d.mu.Lock()
+			r.d.thinkingCutoff = max(r.d.thinkingCutoff, msgs[len(msgs)-1].ID)
+			r.d.mu.Unlock()
+			// Берём уже готовое сжатие без повторной проверки порога.
+			request, _, err = r.assemble(msgs)
+		case tooLong(err):
+			if !compacted {
+				compacted = true
+				request, err = r.compact(msgs, request, true)
+			}
+			if tooLong(err) || errors.Is(err, ErrNothingToCompact) {
+				err = fmt.Errorf("the dialogue does not fit into the context window even after compaction: %w", err)
+			}
+		}
+		if err != nil || r.ctx.Err() != nil {
+			break
 		}
 	}
 	if r.ctx.Err() != nil {

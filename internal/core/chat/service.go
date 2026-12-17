@@ -192,22 +192,23 @@ type Service struct {
 type dialog struct {
 	id string
 
-	mu         sync.Mutex
-	deleted    bool
-	seq        uint64
-	turn       int                     // идущий ход; 0 — хода нет
-	compacting bool                    // идёт Compact
-	cancel     context.CancelCauseFunc // nil — цикл не работает: хода нет или он ждёт человека
-	done       chan struct{}           // закрыт, когда цикл вышел
-	hold       bool                    // пользователь остановил: очередь сама не уходит
-	queue      []Queued
-	lastQueued int64
-	partial    []native.StreamEvent
-	always     map[string]bool // команды, разрешённые до закрытия приложения
-	sites      map[string]bool // сайты web_fetch, разрешённые до закрытия приложения (chat-web)
-	decisions  map[int64]chan Decision
-	main       AgentState   // оркестратор; Context считает Open
-	agents     []AgentState // работающие субагенты
+	mu             sync.Mutex
+	deleted        bool
+	seq            uint64
+	turn           int                     // идущий ход; 0 — хода нет
+	compacting     bool                    // идёт Compact
+	cancel         context.CancelCauseFunc // nil — цикл не работает: хода нет или он ждёт человека
+	done           chan struct{}           // закрыт, когда цикл вышел
+	hold           bool                    // пользователь остановил: очередь сама не уходит
+	queue          []Queued
+	lastQueued     int64
+	thinkingCutoff int64 // до этого ID включительно подписи устарели; только в памяти
+	partial        []native.StreamEvent
+	always         map[string]bool // команды, разрешённые до закрытия приложения
+	sites          map[string]bool // сайты web_fetch, разрешённые до закрытия приложения (chat-web)
+	decisions      map[int64]chan Decision
+	main           AgentState   // оркестратор; Context считает Open
+	agents         []AgentState // работающие субагенты
 
 	wait *claudeWait           // вызов claude ждёт ответа на карточку
 	run  *turnRun              // текущий цикл; читает только он сам через Approve
