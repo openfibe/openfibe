@@ -29,3 +29,12 @@ func TestPaidOrchestratorDelegatesReading(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexGlobalExploreInstructions(t *testing.T) {
+	for _, rules := range []string{"", "Project rule"} {
+		got := systemPrompt(turnModel{mode: ModeBuild, profile: config.Profile{Kind: config.KindCodexSub, Lane: config.LanePaid}, scout: scout{name: "stand"}, rules: rules})
+		if !strings.Contains(got, "OpenFibe global instructions (AGENTS.md)") || !strings.Contains(got, "Spawn local search subagents through the OpenFibe explore tool") || (rules != "" && !strings.HasSuffix(got, rules)) {
+			t.Fatalf("missing global or project instructions: %s", got)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -33,9 +34,9 @@ const planPrompt = `
 The dialogue is in the Plan mode: you can only read, search and ask. Do not try to change files or run other commands. Finish with a plan the user can approve.`
 
 // paidReadingPrompt — платному оркестратору: чтение отдавать бесплатным субагентам (6.5).
-const paidReadingPrompt = `
-
-Reading costs: your own reading is paid, while the explore subagents run on a free local model and send back only their answers. Delegate project investigation to explore by default, including getting to know the code, finding where to make a change, reading several files and testing hypotheses. Read a file yourself only if you are editing it or need its exact text.`
+//
+//go:embed instructions/AGENTS.md
+var paidReadingPrompt string
 
 // paidCodePrompt — платному оркестратору, которому объявлен рой: код с проверяемым
 // результатом предлагать рою (prefer-swarm-for-code, design §1).
@@ -58,7 +59,7 @@ func systemPrompt(m turnModel) string {
 	}
 	out += webPrompt(m)
 	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
-		out += paidReadingPrompt
+		out += "\n\n## OpenFibe global instructions (AGENTS.md)\n" + paidReadingPrompt
 	}
 	if m.profile.Lane == config.LanePaid && m.swarm == "" {
 		out += paidCodePrompt
