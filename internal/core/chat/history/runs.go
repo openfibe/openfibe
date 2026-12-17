@@ -199,6 +199,17 @@ func (s *Store) GetRun(ctx context.Context, sessionID string, id int64) (Run, er
 	return r, nil
 }
 
+func (s *Store) RunByID(ctx context.Context, id int64) (Run, error) {
+	r, err := scanRun(s.db.QueryRowContext(ctx, "SELECT "+runColumns+" FROM runs WHERE id = ?", id).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, fmt.Errorf("read swarm run %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Run{}, fmt.Errorf("read swarm run %d: %w", id, err)
+	}
+	return r, nil
+}
+
 // QueuedRuns — подтверждённые прогоны всех диалогов в порядке подтверждения
 // (очередь приложения одна: стенд держит один рой).
 func (s *Store) QueuedRuns(ctx context.Context) ([]Run, error) {

@@ -40,6 +40,9 @@ func NoteFor(ev chat.Event) (Note, bool) {
 			n.Body = "The turn stopped at the step limit"
 		case history.TurnFailed:
 			n.Body = "The turn failed"
+			if reason := []rune(strings.TrimSpace(ev.Turn.Reason)); len(reason) > 0 {
+				n.Body += ": " + string(reason[:min(120, len(reason))])
+			}
 		default:
 			// Остановку пользователь видел сам; оборванный ход — после перезапуска.
 			return Note{}, false

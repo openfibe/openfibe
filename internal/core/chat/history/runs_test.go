@@ -30,6 +30,9 @@ func TestRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got, err := s.RunByID(ctx, r1.ID); err != nil || got.SessionID != x.ID {
+		t.Fatal(got, err)
+	}
 	got, err := s.GetRun(ctx, x.ID, r1.ID)
 	if err != nil || got.Card != 7 || got.Task != "почини" || got.Reason != "долго" || got.Base != "abc" || !slices.Equal(got.Dirty, []string{"a.go", "b.go"}) {
 		t.Fatalf("чтение: %+v %v", got, err)

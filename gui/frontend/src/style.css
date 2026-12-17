@@ -861,6 +861,7 @@ button.link:hover:not(:disabled) {
   min-height: 0;
   overflow: auto;
 }
+.center:has(> .chat) { overflow: clip; }
 .center > .empty {
   margin: auto;
   color: var(--muted);

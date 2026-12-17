@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -38,10 +39,12 @@ type RunProgress struct {
 
 // swarmJob — идущий прогон приложения.
 type swarmJob struct {
-	session  string
-	run      int64
-	cancel   context.CancelCauseFunc
-	progress RunProgress
+	notes        runNotes
+	pendingNotes sync.WaitGroup
+	session      string
+	run          int64
+	cancel       context.CancelCauseFunc
+	progress     RunProgress
 }
 
 // SwarmRunning сообщает, идёт ли прогон: перед закрытием приложение предупреждает.
@@ -133,6 +136,7 @@ func (s *Service) execRun(queued history.Run) {
 		rep, err = s.opts.Swarm.DoTask(runCtx, spec)
 	}
 
+	job.pendingNotes.Wait()
 	s.mu.Lock()
 	s.job = nil
 	paid := job.progress.paid()
@@ -207,10 +211,11 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	if err := s.saveRun(ctx, d, r); err != nil {
 		return r, run.DoSpec{}, nil, err
 	}
+	agentTimeout := time.Duration(cfg.AgentTimeoutMin) * time.Minute
 	if reselect {
-		return r, run.DoSpec{}, &run.SelectSpec{RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
+		return r, run.DoSpec{}, &run.SelectSpec{AgentTimeout: agentTimeout, RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
 	}
-	spec := run.DoSpec{PlanSpec: run.PlanSpec{TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
+	spec := run.DoSpec{PlanSpec: run.PlanSpec{AgentTimeout: agentTimeout, TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
 		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
 	if s.opts.SwarmHistory != nil {
 		spec.History = s.opts.SwarmHistory(x.Repo, cfg)
@@ -227,6 +232,10 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 	return func(ev run.Event) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if text := job.notes.observe(ev); text != "" && !d.deleted {
+			job.pendingNotes.Add(1)
+			go func() { defer job.pendingNotes.Done(); s.progressNote(job, text) }()
+		}
 		if ev.Kind == run.EventRunUsage {
 			s.saveRunUsage(d, job.run, ev.Usage)
 			if !d.deleted {
@@ -318,9 +327,16 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	if runErr != nil {
 		r.Error = runErr.Error()
 	}
+	// Отчёт знает только «context canceled»: кто остановил прогон, знает причина отмены.
+	// Содержательная ошибка движка остаётся как есть.
+	if cause != nil && !ready(rep) && (runErr == nil || errors.Is(runErr, context.Canceled)) {
+		r.Error = "run interrupted: " + cause.Error()
+	}
 	switch {
 	case cause != nil && !ready(rep):
 		r.State = history.RunInterrupted
+	case rep != nil && rep.RepairTimedOut:
+		r.State, r.Error = history.RunFailed, rep.RepairError
 	case rep == nil && runErr != nil:
 		r.State = history.RunFailed
 	default:
@@ -349,8 +365,7 @@ func goodOrInterrupted(st run.Status) bool {
 	return false
 }
 
-// deliver передаёт итог оркестратору: бесплатная модель начинает ход (или ставит
-// его в очередь), платная — нет: итог уйдёт со следующим сообщением пользователя.
+// Платную модель будит только итог прогона с карточкой оркестратора.
 func (s *Service) deliver(ctx context.Context, r history.Run) {
 	x, err := s.opts.Store.Session(ctx, r.SessionID)
 	if err != nil {
@@ -360,7 +375,7 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if err != nil {
 		return
 	}
-	if p, ok := cfg.Profiles[x.Model]; !ok || p.Lane == config.LanePaid {
+	if p, ok := cfg.Profiles[x.Model]; !ok || (r.Card == 0 && p.Lane == config.LanePaid) {
 		return
 	}
 	d, err := s.lock(ctx, r.SessionID)
@@ -437,7 +452,10 @@ func resultText(r history.Run) string {
 	var b strings.Builder
 	switch r.State {
 	case history.RunFailed:
-		fmt.Fprintf(&b, "Swarm run %d failed before a report", r.ID)
+		fmt.Fprintf(&b, "Swarm run %d failed", r.ID)
+		if r.Status == "" {
+			b.WriteString(" before a report")
+		}
 	case history.RunInterrupted:
 		fmt.Fprintf(&b, "Swarm run %d was interrupted", r.ID)
 	default:
@@ -467,7 +485,10 @@ func (s *Service) StopSwarm(ctx context.Context, id string, runID int64) error {
 		return err
 	}
 	defer d.mu.Unlock()
-	r, err := s.opts.Store.GetRun(ctx, id, runID)
+	return s.stopRunLocked(ctx, d, runID)
+}
+func (s *Service) stopRunLocked(ctx context.Context, d *dialog, runID int64) error {
+	r, err := s.opts.Store.GetRun(ctx, d.id, runID)
 	if err != nil {
 		return err
 	}

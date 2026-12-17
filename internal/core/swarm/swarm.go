@@ -543,5 +543,17 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	}
 	cand.GatePassed = gRes.Passed
 	cand.GateOutput = gRes.Output
+	if gRes.TimedOut {
+		// Убитый по сроку гейт часто не успевает ничего напечатать (go test копит
+		// вывод пакета до конца): без этой строки лог пуст и причина не видна.
+		note := "gate timed out"
+		if opts.GateTimeout > 0 {
+			note += " after " + opts.GateTimeout.String()
+		}
+		if out := strings.TrimRight(cand.GateOutput, "\n"); out != "" {
+			note = out + "\n" + note
+		}
+		cand.GateOutput = note + "\n"
+	}
 	return cand, nil
 }

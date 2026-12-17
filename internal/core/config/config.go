@@ -109,14 +109,16 @@ type SandboxConfig struct {
 
 // Config содержит объединённые профили и базовые настройки запуска.
 type Config struct {
-	DefaultLocal   string        `yaml:"default_local,omitempty" json:"default_local,omitempty"`
-	DefaultPaid    string        `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
-	GateCmd        string        `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
-	GateTimeoutMin int           `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
-	JournalMinN    int           `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
-	KeepProbes     *bool         `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
-	Skills         SkillsConfig  `yaml:"skills,omitempty" json:"skills,omitempty"`
-	Sandbox        SandboxConfig `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	DefaultLocal     string        `yaml:"default_local,omitempty" json:"default_local,omitempty"`
+	DefaultPaid      string        `yaml:"default_paid,omitempty" json:"default_paid,omitempty"`
+	GateCmd          string        `yaml:"gate_cmd,omitempty" json:"gate_cmd,omitempty"`
+	GateTimeoutMin   int           `yaml:"gate_timeout_min,omitempty" json:"gate_timeout_min,omitempty"`
+	RepairTimeoutMin int           `yaml:"repair_timeout_min,omitempty" json:"repair_timeout_min,omitempty"`
+	AgentTimeoutMin  int           `yaml:"agent_timeout_min,omitempty" json:"agent_timeout_min,omitempty"`
+	JournalMinN      int           `yaml:"journal_min_n,omitempty" json:"journal_min_n,omitempty"`
+	KeepProbes       *bool         `yaml:"keep_probes,omitempty" json:"keep_probes,omitempty"`
+	Skills           SkillsConfig  `yaml:"skills,omitempty" json:"skills,omitempty"`
+	Sandbox          SandboxConfig `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 	// Toolchain — явный набор инструментов проекта (swarm-any-language); nil — не
 	// задан, набор определяется по манифесту. Слой репозитория заменяет его целиком.
 	Toolchain *ToolchainConfig `yaml:"toolchain,omitempty" json:"toolchain,omitempty"`
@@ -291,6 +293,12 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 	if cfg.GateTimeoutMin < 0 {
 		return nil, fmt.Errorf("gate_timeout_min must not be negative: %d", cfg.GateTimeoutMin)
 	}
+	if cfg.RepairTimeoutMin < 0 {
+		return nil, fmt.Errorf("repair_timeout_min must not be negative: %d", cfg.RepairTimeoutMin)
+	}
+	if cfg.AgentTimeoutMin < 0 {
+		return nil, fmt.Errorf("agent_timeout_min must not be negative: %d", cfg.AgentTimeoutMin)
+	}
 	if cfg.JournalMinN < 0 {
 		return nil, fmt.Errorf("journal_min_n must not be negative: %d", cfg.JournalMinN)
 	}
@@ -372,6 +380,12 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.GateTimeoutMin != 0 {
 		dst.GateTimeoutMin = src.GateTimeoutMin
+	}
+	if src.RepairTimeoutMin != 0 {
+		dst.RepairTimeoutMin = src.RepairTimeoutMin
+	}
+	if src.AgentTimeoutMin != 0 {
+		dst.AgentTimeoutMin = src.AgentTimeoutMin
 	}
 	if src.JournalMinN != 0 {
 		dst.JournalMinN = src.JournalMinN

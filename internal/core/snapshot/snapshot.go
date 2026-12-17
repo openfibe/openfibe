@@ -330,13 +330,19 @@ func (r *Repo) ignored(ctx context.Context) (map[string]bool, error) {
 }
 
 // inNested — над путём p внутри проекта есть каталог со своим .git.
-func (r *Repo) inNested(p string) bool {
+func (r *Repo) inNested(p string) bool { root, _ := r.NestedRoot(p); return root != "" }
+
+// NestedRoot возвращает ближайший вложенный репозиторий и признак связанного дерева.
+func (r *Repo) NestedRoot(p string) (string, bool) {
+	if !filepath.IsLocal(p) {
+		return "", false
+	}
 	for d := path.Dir(p); d != "."; d = path.Dir(d) {
-		if _, err := os.Lstat(filepath.Join(r.project, filepath.FromSlash(d), ".git")); err == nil {
-			return true
+		if info, err := os.Lstat(filepath.Join(r.project, filepath.FromSlash(d), ".git")); err == nil {
+			return d, info.Mode().IsRegular()
 		}
 	}
-	return false
+	return "", false
 }
 
 // covers — запись set, в которую входит путь p: он сам или каталог над ним; "" — нет.

@@ -190,7 +190,8 @@ type Service struct {
 
 // dialog — состояние диалога в памяти; поля защищает mu.
 type dialog struct {
-	id string
+	thinkingThrough int64
+	id              string
 
 	mu         sync.Mutex
 	deleted    bool

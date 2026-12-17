@@ -318,6 +318,7 @@ func (r *turnRun) claudeTools() []mcpserve.Tool {
 // specs — объявленные модели инструменты хода.
 func (r *turnRun) specs() []tools.Spec {
 	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
+	specs = append(specs, sessionTools...)
 	if len(r.model.skills) > 0 {
 		specs = append(specs, native.InvokeSkillSpec())
 	}

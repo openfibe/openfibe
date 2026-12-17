@@ -39,6 +39,7 @@ type Question struct {
 
 // QuestionCard — содержимое карточки history.PendingQuestion.
 type QuestionCard struct {
+	StopRun   int64      `json:"stop_run,omitempty"`
 	ToolUseID string     `json:"tool_use_id"`
 	Questions []Question `json:"questions"`
 }
@@ -216,6 +217,17 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Errorf("build answer: %w", err)
+	}
+	if c.StopRun > 0 {
+		if len(out) == 1 && len(out[0].Selected) == 1 && out[0].Selected[0] == fmt.Sprintf("Stop run %d", c.StopRun) {
+			if err := s.stopRunLocked(ctx, d, c.StopRun); err != nil {
+				raw = []byte(err.Error())
+			} else {
+				raw = []byte("stopped")
+			}
+		} else {
+			raw = append([]byte("the user declined: "), raw...)
+		}
 	}
 	saved, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, string(raw), false)})
 	if err != nil {

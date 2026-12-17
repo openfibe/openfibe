@@ -241,7 +241,7 @@ func callResults(contents []json.RawMessage) (map[openCall]json.RawMessage, erro
 // «прервано», рассуждения другой модели не отправляются. Результат ставится сразу за
 // своим вызовом, даже если записан позже: у внешней программы вызовы идут
 // одновременно; повторные и чужие результаты не отправляются.
-func modelMessages(msgs []history.Message, model string) ([]native.Message, error) {
+func modelMessages(msgs []history.Message, model string, through ...int64) ([]native.Message, error) {
 	var out []native.Message
 	var role string
 	var results, rest []json.RawMessage // блоки собираемого сообщения
@@ -283,7 +283,7 @@ func modelMessages(msgs []history.Message, model string) ([]native.Message, erro
 			if err := json.Unmarshal(b, &x); err != nil {
 				return nil, fmt.Errorf("read message block: %w", err)
 			}
-			if (x.Type == "thinking" || x.Type == "redacted_thinking") && m.Model != model {
+			if (x.Type == "thinking" || x.Type == "redacted_thinking") && (m.Model != model || len(through) > 0 && through[0] > 0 && m.ID <= through[0]) {
 				continue
 			}
 			if x.Type == "tool_result" {

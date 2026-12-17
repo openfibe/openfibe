@@ -127,12 +127,26 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 	// Снимок после — и при остановке: команда могла успеть что-то изменить.
 	bg := context.WithoutCancel(ctx)
 	after, afterErr := repo.TakeAfter(bg, keep, force, before)
-	if afterErr == nil && !res.IsError && len(after.Missed) > 0 && !r.missed[path] {
-		if r.missed == nil {
-			r.missed = map[string]bool{}
+	if afterErr == nil && !res.IsError && len(after.Missed) > 0 {
+		for _, path := range after.Missed {
+			root, wt := repo.NestedRoot(path)
+			key := path
+			if wt {
+				key = root
+			}
+			if r.missed[key] {
+				continue
+			}
+			if r.missed == nil {
+				r.missed = map[string]bool{}
+			}
+			r.missed[key] = true
+			if wt {
+				r.notice(root + " is an executor's own git worktree: the chat does not track or revert changes there")
+				continue
+			}
+			r.notice(fmt.Sprintf("%s is inside a separate git repository: this change cannot be reverted from the chat", path))
 		}
-		r.missed[path] = true
-		r.notice(fmt.Sprintf("%s is inside a separate git repository: this change cannot be reverted from the chat", path))
 	}
 	if afterErr == nil && after.Tree == before.Tree {
 		return res

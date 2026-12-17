@@ -112,3 +112,25 @@ func TestNestedRepositoryNoticeOnlyForRealEdits(t *testing.T) {
 		}
 	}
 }
+func TestNestedWorktreeGrouped(t *testing.T) {
+	e, id := rvtEnv(t, chtCalls(
+		chtCall("w0", "write_file", `{"path":"sub/z.go","content":"a1"}`),
+		chtCall("w1", "write_file", `{"path":"sub/x.go","content":"new"}`),
+		chtCall("w2", "write_file", `{"path":"sub/y.go","content":"new"}`)), chtText("ok"))
+	e.must(os.MkdirAll(filepath.Join(e.root, "sub"), 0o755))
+	e.write("sub/x.go", "old")
+	dir := t.TempDir()
+	choGit(t, filepath.Join(e.root, "sub"), "init", "-q", "--separate-git-dir="+filepath.Join(dir, "meta"))
+	rvtTurn(e, id, 1, "go", 0)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var got []string
+	for _, ev := range e.events {
+		if ev.Kind == chat.EventNotice {
+			got = append(got, ev.Notice)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "sub is an executor") || strings.Contains(got[0], "cannot be reverted") {
+		t.Fatalf("предупреждения: %q", got)
+	}
+}

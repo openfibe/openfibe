@@ -296,6 +296,7 @@ export interface RunReport {
     /**
      * RepairError — текст ошибки repair(1) (без ошибки — поле отсутствует).
      */
+    "repair_timed_out"?: boolean;
     "repair_error"?: string;
     "probes"?: selector$0.ProbeMatrix | null;
     "judge"?: selector$0.JudgeVerdict | null;

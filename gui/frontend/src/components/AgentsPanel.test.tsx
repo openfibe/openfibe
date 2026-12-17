@@ -9,6 +9,7 @@ import { at, candDone, candStart, progress, runView, stage } from "../test/runs"
 import { tstMessage, tstState, tstTurn } from "../test/state";
 import type { OpenRun } from "../swarm/SwarmCard";
 import { tstSpend, tstUsage } from "../test/state";
+import { feedItems } from "../feed/items";
 import { AgentsPanel } from "./AgentsPanel";
 
 const ctx = (Used = 0, Window = 0) => ({ Used, Window, Threshold: 0, Compacting: false });
@@ -412,4 +413,11 @@ test("durations of working agents tick", async () => {
   vi.advanceTimersByTime(2000);
   await waitFor(() => expect(row.textContent).toContain(" 7s"));
   vi.useRealTimers();
+});
+test("failed turns expose the full reason in the feed and a preview in the panel", () => {
+  const Reason = "server refused " + "x".repeat(150);
+  const v = fromState(tstState("s", { Turns: [tstTurn(1, "failed", { Reason })], Messages: [tstMessage(1, "user", "do it")] }));
+  expect(feedItems(v)[1]).toMatchObject({ kind: "failure", text: Reason });
+  show(v);
+  expect(screen.getByText(/server refused/).textContent).toBe(Reason.slice(0, 100) + "…");
 });

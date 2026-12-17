@@ -202,7 +202,7 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	cl.mu.Lock()
 	r.last = max(msg, cl.link.Synced)
 	cl.mu.Unlock()
-	if c.Name == "ask_user" || c.Name == "start_swarm" {
+	if c.Name == "stop_swarm" || c.Name == "ask_user" || c.Name == "start_swarm" {
 		return r.claudeCard(ctx, call)
 	}
 	res, _ := r.exec(call)

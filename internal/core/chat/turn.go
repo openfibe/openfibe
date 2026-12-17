@@ -405,6 +405,13 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		}), r.delta)
 	}
 	reply, err := send(request)
+	var refusal *native.ModelError
+	if errors.As(err, &refusal) && refusal.Status == 400 && strings.Contains(refusal.Message, "Invalid `signature` in `thinking` block") && len(msgs) > 0 {
+		r.d.thinkingThrough = msgs[len(msgs)-1].ID
+		if request, err = r.request(msgs); err == nil {
+			reply, err = send(request)
+		}
+	}
 	if tooLong(err) {
 		if request, err = r.compact(msgs, request, true); err == nil {
 			reply, err = send(request)
@@ -499,6 +506,12 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
+	case "list_sessions", "read_session", "swarm_status", "stop_swarm":
+		data, err := r.sessionTool(c)
+		if err != nil {
+			return tools.Result{Content: err.Error(), IsError: true}, false
+		}
+		return tools.Result{Content: string(data)}, c.Name == "stop_swarm"
 	case "ask_user":
 		if err := r.question(c); err != nil {
 			return tools.Result{Content: err.Error(), IsError: true}, false

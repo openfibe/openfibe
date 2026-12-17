@@ -124,6 +124,7 @@ type RunSpec struct {
 	mode             config.Mode
 	IsolatedSnapshot bool
 	AgentTimeout     time.Duration
+	RepairTimeout    time.Duration
 	GateTimeout      time.Duration
 	Config           *config.Config
 	// Sandbox — среда исполнения кода кандидата и всех гейтов прогона
@@ -186,9 +187,10 @@ type RunReport struct {
 	Candidates    []swarm.CandidateResult `json:"candidates"`
 	Repair        *swarm.CandidateResult  `json:"repair,omitempty"`
 	// RepairError — текст ошибки repair(1) (без ошибки — поле отсутствует).
-	RepairError string                 `json:"repair_error,omitempty"`
-	Probes      *selector.ProbeMatrix  `json:"probes,omitempty"`
-	Judge       *selector.JudgeVerdict `json:"judge,omitempty"`
+	RepairTimedOut bool                   `json:"repair_timed_out,omitempty"`
+	RepairError    string                 `json:"repair_error,omitempty"`
+	Probes         *selector.ProbeMatrix  `json:"probes,omitempty"`
+	Judge          *selector.JudgeVerdict `json:"judge,omitempty"`
 	// PaidPick — причина, по которой взят платный кандидат роя (без выбора поле отсутствует).
 	PaidPick   PaidPick               `json:"paid_pick,omitempty"`
 	Escalated  bool                   `json:"escalated,omitempty"`
@@ -364,6 +366,8 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		switch {
 		case err != nil:
 			reason = err.Error()
+		case report.RepairTimedOut:
+			reason = report.RepairError
 		case report.Status == StatusJudgeUnavailable:
 			// Штатный исход без ошибки: task_done несёт причину отказа судьи (design §1).
 			reason = report.JudgeUnavailable
@@ -857,11 +861,29 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		}
 		repairBase := swarmOpts
 		repairBase.OnProgress = em.progress(RoleRepair)
-		rep, rErr := runner.RunRepair(ctx, swarm.RepairOptions{
-			Base:      repairBase,
-			SeedPatch: seedPatch,
-			Feedback:  feedback,
+		timeout := ResolveRepairTimeout(spec.RepairTimeout, spec.Config)
+		rc, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		expired := func() (*RunReport, error) {
+			if ctx.Err() != nil {
+				return interruptedReport(em, report, ctx.Err(), t0)
+			}
+			report.RepairTimedOut = true
+			report.RepairError = "repair timed out after " + timeout.String()
+			report.Status = StatusNeedsHuman
+			report.WallSeconds = time.Since(t0).Seconds()
+			return report, saveStamped(em, saveArtifacts, report, nil)
+		}
+		rep, rErr := repairCall(rc, func() (swarm.CandidateResult, error) {
+			return runner.RunRepair(rc, swarm.RepairOptions{
+				Base:      repairBase,
+				SeedPatch: seedPatch,
+				Feedback:  feedback,
+			})
 		})
+		if rc.Err() != nil {
+			return expired()
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return interruptedReport(em, report, ctxErr, t0)
 		}
@@ -882,18 +904,23 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				} else if report.PaidCalls < spec.MaxPaidCalls {
 					repGroups := []selector.UniqueGroup{{Label: "A", Representative: rep, MemberIndices: []int{rep.Index}}}
 					em.startAgent(StageJudge, judgeProf)
-					verdict, err = selector.Judge(ctx, repo, e.exec, selector.JudgeOptions{
-						TaskID:       spec.TaskID + "-repair",
-						TaskPrompt:   spec.TaskPrompt,
-						FrozenBase:   frozenSHA,
-						AuthorFamily: localProf.Family,
-						JudgeProfile: judgeProf,
-						Groups:       repGroups,
-						Timeout:      spec.AgentTimeout,
-						Sandbox:      spec.Sandbox,
-						OnExecResult: em.execTokens(),
+					verdict, err = repairCall(rc, func() (*selector.JudgeVerdict, error) {
+						return selector.Judge(rc, repo, e.exec, selector.JudgeOptions{
+							TaskID:       spec.TaskID + "-repair",
+							TaskPrompt:   spec.TaskPrompt,
+							FrozenBase:   frozenSHA,
+							AuthorFamily: localProf.Family,
+							JudgeProfile: judgeProf,
+							Groups:       repGroups,
+							Timeout:      spec.AgentTimeout,
+							Sandbox:      spec.Sandbox,
+							OnExecResult: em.execTokens(),
+						})
 					})
 					em.spend(&report.PaidCalls)
+					if rc.Err() != nil {
+						return expired()
+					}
 					em.judgeUsage(verdict)
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return interruptedReport(em, report, ctxErr, t0)

@@ -169,6 +169,7 @@ function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
         {r.text && <span className="agent-title"> {r.text}</span>}
       </button>
       <span className="agent-state"> {STATE_TEXT[r.state]}</span>
+      {r.state === "failed" && r.reason && <span className="error" title={r.reason}>{Array.from(r.reason).slice(0, 100).join("")}{Array.from(r.reason).length > 100 && "…"}</span>}
       {r.model && <span className="agent-model"> {r.model}</span>}
       {r.paid && <span className="paid"> paid</span>}
       {r.action && <span className="agent-action"> {r.action}</span>}
@@ -231,6 +232,7 @@ function RunRow({ r, now, sel, toggle, view, onOpenRun }: RowProps & { r: RunRow
         {live && r.stage && <span className="agent-model"> {r.stage}</span>}
         {/* Прогон, который не начинался, длительности не показывает. */}
         {known(r.started) && <span className="agent-time"> {duration(r.started, r.ended, now)}</span>}
+        {r.state === "proposed" && <StartRun view={view} r={r} />}
         {sel(r.key) && <RunDetails r={r} onOpenRun={onOpenRun} />}
         {r.rows.length > 0 && (
           <ul className="agent-list nested" aria-label={`Agents of swarm run ${r.id}`}>
@@ -244,6 +246,44 @@ function RunRow({ r, now, sel, toggle, view, onOpenRun }: RowProps & { r: RunRow
         )}
       </section>
     </li>
+  );
+}
+
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// StartRun — запуск ждущего прогона прямо из панели: искать карточку в ленте не нужно.
+// Прогон с предложенным набором запускается с карточки: там набор правится и пробуется.
+function StartRun({ view, r }: { view: SessionView; r: RunRow }) {
+  const backend = useBackend();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (view.swarm.Proposals?.[String(r.id) as `${number}`]) {
+    return <p className="notice">Review the proposed toolchain on the run card in the chat</p>;
+  }
+  const unavailable = view.swarm.Unavailable;
+  const start = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await backend.chat.ConfirmSwarm(view.session.ID, r.id);
+    } catch (e) {
+      // Сменившийся HEAD ядро уже записало новой базой: повторное нажатие запустит прогон.
+      setError(reason(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card-actions">
+      <button type="button" disabled={busy || !!unavailable} title={unavailable || undefined} onClick={() => void start()}>
+        Start swarm
+      </button>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

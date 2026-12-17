@@ -235,3 +235,11 @@ func TestNotifyDoesNotBlock(t *testing.T) {
 		t.Errorf("после отпускания отправлено %d", len(e.sent))
 	}
 }
+
+func TestNotificationFailureReason(t *testing.T) {
+	ev := ntfTurn(history.TurnFailed)
+	ev.Turn.Reason = "server refused"
+	if n, ok := NoteFor(ev); !ok || n.Body != "The turn failed: server refused" {
+		t.Fatal(n)
+	}
+}

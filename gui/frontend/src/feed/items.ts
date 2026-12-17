@@ -30,6 +30,7 @@ export interface Source {
 }
 
 export type FeedItem =
+  | { kind: "failure"; key: string; text: string }
   | { kind: "user"; key: string; message: number; text: string; images?: FeedImage[] }
   | { kind: "text"; key: string; text: string; streaming?: boolean; sources?: Source[] }
   | { kind: "search"; key: string; query: string; results: SearchResult[]; error?: string; streaming?: boolean }
@@ -143,10 +144,13 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     .map((run) => ({ run, at: when(run.CreatedAt) }))
     .sort((a, b) => a.at - b.at || a.run.ID - b.run.ID);
   let next = 0;
-  for (const m of shown) {
+  const failures = new Map(v.turns.filter(t => t.State === "failed" && t.Reason).map(t => [t.Number, t.Reason]));
+  for (const [index, m] of shown.entries()) {
     const at = when(m.CreatedAt);
     for (; next < runs.length && runs[next].at < at; next++) out.push(runItem(runs[next].run));
     out.push(...messageItems(m, results, diffs, found));
+    const reason = failures.get(m.Turn);
+    if (reason && shown[index + 1]?.Turn !== m.Turn) out.push({ kind: "failure", key: `failure-${m.Turn}`, text: reason });
   }
   for (; next < runs.length; next++) out.push(runItem(runs[next].run));
   const placed = new Set<number>();

@@ -62,6 +62,8 @@ export interface Config {
     "default_paid"?: string;
     "gate_cmd"?: string;
     "gate_timeout_min"?: number;
+    "repair_timeout_min"?: number;
+    "agent_timeout_min"?: number;
     "journal_min_n"?: number;
     "keep_probes"?: boolean | null;
     "skills"?: SkillsConfig;

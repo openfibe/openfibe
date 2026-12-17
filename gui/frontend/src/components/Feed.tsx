@@ -94,6 +94,8 @@ function MessageTools({ message }: { message: number }) {
 // Item — отдельный компонент, чтобы ошибку в разборе элемента ловила его граница.
 function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: SessionView; onOpenFile?: OpenFile; onOpenRun?: OpenRun }) {
   switch (it.kind) {
+    case "failure":
+      return <p className="notice error" role="alert" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{it.text}</p>;
     case "user":
       return (
         <div className="msg user">
