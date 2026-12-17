@@ -81,6 +81,10 @@ func TestExecutorLaunch(t *testing.T) {
 	bin := codextest.Install(t, codextest.Script{Steps: print(message, okTurn)})
 	req := request(workDir(t, nil), bin, executor.ModeReadOnly)
 	req.Profile.Model = "gpt-6"
+	// Передаём профиль напрямую в обход загрузчика: даже ошибочное значение
+	// не должно попасть в аргументы процесса вместо read-only и never.
+	req.Profile.CodexSandbox = "workspace-write"
+	req.Profile.CodexApprovalPolicy = "on-request"
 	req.SystemAppend = "правило \"репозитория\"\nвторая строка"
 	req.JSONSchema = `{"type":"object","properties":{"a":{"type":"string"}},"required":[]}`
 	res := mustRun(t, req)

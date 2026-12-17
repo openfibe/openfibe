@@ -18,6 +18,10 @@ OpenFibe SHALL сохранять параметры профиля ChatGPT от
 - **WHEN** поля отсутствуют
 - **THEN** действуют read-only и never
 
+#### Scenario: Явная политика
+- **WHEN** профиль задаёт read-only и on-request
+- **THEN** thread/start и thread/resume получают read-only, approvalPolicy и config.approval_policy равны on-request, а у исполнителя роя остаётся never
+
 #### Scenario: Несовместимость
 - **WHEN** сервер не подтверждает явные параметры или профиль разрешает прямую запись
 - **THEN** ход не начинается

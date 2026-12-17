@@ -150,11 +150,50 @@ func TestCodexTurn(t *testing.T) {
 	}
 }
 
-// Сценарий «Вопрос пользователю».
+func TestCodexExplicitProfile(t *testing.T) {
+	for _, sandbox := range []string{"readOnly", ""} {
+		c := cxNew(t, codextest.App{SandboxType: sandbox, ApprovalPolicy: "on-request", Turns: []codextest.Turn{cxText("One"), cxText("Two")}}, fakeScript{}, nil)
+		load := c.load
+		c.load = func(repo string) (*config.Config, error) {
+			cfg, err := load(repo)
+			if err != nil {
+				return nil, err
+			}
+			p := cfg.Profiles["gpt"]
+			p.CodexSandbox, p.CodexApprovalPolicy = "read-only", "on-request"
+			cfg.Profiles["gpt"] = p
+			return cfg, nil
+		}
+		c.restart()
+		for i, method := range []string{"thread/start", "thread/resume"} {
+			got := rvtTurn(c.chtEnv, c.id, i+1, "hello", 0)
+			if sandbox == "" {
+				if got.State != history.TurnFailed || len(c.sent("turn/start")) != 0 {
+					t.Fatalf("нет подтверждения песочницы: %+v", got)
+				}
+				break
+			}
+			if got.State != history.TurnDone || len(c.sent(method)) != 1 {
+				t.Fatalf("%s: %+v", method, got)
+			}
+			var params struct{ Sandbox, ApprovalPolicy string }
+			c.must(json.Unmarshal(c.sent(method)[0].Params, &params))
+			if params.Sandbox != "read-only" || params.ApprovalPolicy != "on-request" {
+				t.Fatalf("%s: %+v", method, params)
+			}
+		}
+	}
+}
+
 func TestCodexProjectPermissions(t *testing.T) {
 	ctx := context.Background()
-	for _, mode := range []string{chat.PermAsk, chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
-		t.Run(mode, func(t *testing.T) {
+	for _, name := range []string{chat.PermAsk, "approve", chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
+		t.Run(name, func(t *testing.T) {
+			mode := name
+			approve := name == "approve"
+			if approve {
+				mode = chat.PermAsk
+			}
 			box := &prmBox{on: true}
 			c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 				cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-1", "terminal", `{"command":"touch marker"}`)}}, codextest.Reply{Text: "Done"}),
@@ -167,15 +206,21 @@ func TestCodexProjectPermissions(t *testing.T) {
 			c.send(c.id, "run")
 			if mode == chat.PermAsk {
 				card := c.card(c.id, 1)
-				c.must(c.svc.Decide(ctx, c.id, card.ID, chat.Decision{Allow: false}))
+				c.must(c.svc.Decide(ctx, c.id, card.ID, chat.Decision{Allow: approve}))
 			}
 			c.ended(c.id, 1)
 			_, err := os.Stat(c.path("marker"))
-			if (err == nil) != (mode == chat.PermAllow) || (mode == chat.PermSandbox) != (len(box.runs()) > 0) {
-				t.Fatalf("marker: %v, sandbox: %v", err, box.runs())
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if (err == nil) != (approve || mode == chat.PermAllow) {
+				t.Fatalf("неожиданное состояние marker: %v", err)
+			}
+			if (mode == chat.PermSandbox) != (len(box.runs()) > 0) {
+				t.Fatalf("неожиданные вызовы песочницы: %v", box.runs())
 			}
 			a, ok := codextest.Answers(c.log)["exec-1"]
-			if !ok || ((mode == chat.PermAsk || mode == chat.PermDeny) && !a.IsError) {
+			if !ok || a.IsError != ((mode == chat.PermAsk && !approve) || mode == chat.PermDeny) {
 				t.Fatalf("ответ: %+v", a)
 			}
 		})
@@ -210,6 +255,7 @@ func TestCodexProjectGit(t *testing.T) {
 	}
 }
 
+// Сценарий «Вопрос пользователю».
 func TestCodexQuestion(t *testing.T) {
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-q", "ask_user", clQuestion)}}, codextest.Reply{Text: "Blue it is."}),

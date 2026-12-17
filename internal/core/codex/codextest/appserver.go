@@ -16,15 +16,16 @@ import (
 // App — поведение поддельного codex app-server; n-й ход диалога играет Turns[n]
 // независимо от того, в каком процессе он идёт.
 type App struct {
-	Account     string   // ответ account/read; "" — вход по подписке
-	Servers     []string // MCP-серверы из конфига пользователя
-	ConfigError bool
-	ConfigHangs bool
-	NoResume    bool // прежняя сессия не находится
-	Models      string
-	Ask         bool // прислать клиенту запрос разрешения перед ходом
-	ReadImages  bool // прочитать картинки сообщения: запрос image в Requests
-	Turns       []Turn
+	SandboxType, ApprovalPolicy string
+	Account                     string   // ответ account/read; "" — вход по подписке
+	Servers                     []string // MCP-серверы из конфига пользователя
+	ConfigError                 bool
+	ConfigHangs                 bool
+	NoResume                    bool // прежняя сессия не находится
+	Models                      string
+	Ask                         bool // прислать клиенту запрос разрешения перед ходом
+	ReadImages                  bool // прочитать картинки сообщения: запрос image в Requests
+	Turns                       []Turn
 }
 
 // Turn — ответы модели одного хода.
@@ -171,7 +172,7 @@ func (s Script) app() {
 			var name string
 			_ = json.Unmarshal(p.Config["mcp_servers.fibe.bearer_token_env_var"], &name)
 			a.mcp.token = os.Getenv(name)
-			a.reply(id, fmt.Sprintf(`{"thread":{"id":%q},"model":"fake"}`, p.ThreadID))
+			a.reply(id, fmt.Sprintf(`{"thread":{"id":%q},"model":"fake","sandbox":{"type":%q},"approvalPolicy":%q}`, p.ThreadID, a.SandboxType, a.ApprovalPolicy))
 		case "turn/start":
 			a.reply(id, `{"turn":{"id":"turn","status":"inProgress"}}`)
 			if a.ReadImages {

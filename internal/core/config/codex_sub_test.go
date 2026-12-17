@@ -8,6 +8,31 @@ import (
 // Вид профиля codex_sub (change codex-subscription, «Профиль подписки ChatGPT»
 // и stand-profiles:executor, полоса, images, web_search).
 
+func TestCodexProfilePermissions(t *testing.T) {
+	cfg, err := loadGlobal(t, "profiles:\n  gpt:\n    kind: codex_sub\n    codex_sandbox: read-only\n    codex_approval_policy: on-request\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.Profiles["gpt"]; p.CodexSandbox != "read-only" || p.CodexApprovalPolicy != "on-request" {
+		t.Fatal("параметры потеряны")
+	}
+	for _, tc := range []struct{ kind, field, reason string }{
+		{"codex_sub", "codex_sandbox: workspace-write", "codex_sandbox"},
+		{"codex_sub", "codex_approval_policy: always", "codex_approval_policy"},
+		{"api", "codex_sandbox: read-only", "codex permissions require codex_sub"},
+		{"api", "codex_approval_policy: never", "codex permissions require codex_sub"},
+	} {
+		extra := ""
+		if tc.kind == "api" {
+			extra = "    base_url: https://example.invalid/v1\n    model: test\n    family: test\n    lane: paid\n"
+		}
+		_, err := loadGlobal(t, "profiles:\n  test:\n    kind: "+tc.kind+"\n"+extra+"    "+tc.field+"\n")
+		if err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Fatalf("%s %s: %v", tc.kind, tc.field, err)
+		}
+	}
+}
+
 // Сценарий «Минимальный профиль»: загрузка проходит, полоса paid, семейство gpt.
 func TestCodexSubMinimalProfile(t *testing.T) {
 	cfg, err := loadGlobal(t, "profiles:\n  gpt:\n    kind: codex_sub\n    model: gpt-6\n")

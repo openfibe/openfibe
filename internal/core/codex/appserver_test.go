@@ -110,6 +110,53 @@ func TestTurnEvents(t *testing.T) {
 	}
 }
 
+func TestTurnPermissions(t *testing.T) {
+	for _, resume := range []string{"", "thread-0"} {
+		method := "thread/start"
+		if resume != "" {
+			method = "thread/resume"
+		}
+		for _, tc := range []struct{ name, sandbox, policy, wantErr string }{
+			{"confirmed", "readOnly", "on-request", ""},
+			{"missing sandbox", "", "on-request", "did not confirm"},
+			{"missing policy", "readOnly", "", "did not confirm"},
+			{"wrong sandbox", "workspaceWrite", "on-request", "did not confirm"},
+			{"wrong policy", "readOnly", "never", "did not confirm"},
+		} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				r := runApp(t, codextest.App{SandboxType: tc.sandbox, ApprovalPolicy: tc.policy, Turns: oneReply("ok")}, func(o *codex.TurnOptions) {
+					o.Resume, o.Sandbox, o.ApprovalPolicy = resume, "read-only", "on-request"
+				})
+				if tc.wantErr != "" {
+					if r.err == nil || !strings.Contains(r.err.Error(), tc.wantErr) || len(r.find("turn/start")) != 0 {
+						t.Fatalf("ожидался отказ до хода: %v", r.err)
+					}
+					return
+				}
+				if r.err != nil {
+					t.Fatal(r.err)
+				}
+				var p struct {
+					Sandbox, ApprovalPolicy string
+					Config                  map[string]any
+				}
+				if err := json.Unmarshal(r.find(method)[0].Params, &p); err != nil {
+					t.Fatal(err)
+				}
+				if p.Sandbox != "read-only" || p.ApprovalPolicy != "on-request" || p.Config["approval_policy"] != p.ApprovalPolicy {
+					t.Fatal("параметры прав не согласованы")
+				}
+			})
+		}
+	}
+	for _, pair := range [][2]string{{"workspace-write", ""}, {"", "always"}} {
+		r := runApp(t, codextest.App{}, func(o *codex.TurnOptions) { o.Sandbox, o.ApprovalPolicy = pair[0], pair[1] })
+		if r.err == nil || !strings.Contains(r.err.Error(), "unsupported native permissions") || len(r.find("thread/start")) != 0 {
+			t.Fatalf("права %v: %v", pair, r.err)
+		}
+	}
+}
+
 // Сценарии «MCP-сервер пользователя в диалоге», «Настройка способа входа», «Ключ в окружении».
 func TestTurnSettings(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-one")

@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
 import { fakeBackend } from "../test/fakeBackend";
-import { set, settings } from "../test/settingsFixture";
+import { del, set, settings } from "../test/settingsFixture";
 import { SettingsScreen } from "./SettingsScreen";
 
 function show(over: Record<string, unknown> = {}, s = settings()) {
@@ -44,6 +44,36 @@ test("a new ChatGPT model", async () => {
   expect(save).toHaveBeenCalledWith("/r", false, "gv", [
     set(["profiles", "gpt-6"], { kind: "codex_sub", lane: "paid", family: "gpt", model: "gpt-6" }),
     set(["default_paid"], "gpt-6"),
+  ]);
+});
+
+test("new ChatGPT profile saves explicit native permissions", async () => {
+  const { save } = show({ CodexModels: vi.fn().mockResolvedValue(list) });
+  const form = await open();
+  await userEvent.selectOptions(await form.findByLabelText("Model"), "gpt-6");
+  await userEvent.selectOptions(form.getByLabelText("Native sandbox"), "read-only");
+  await userEvent.selectOptions(form.getByLabelText("Native approval policy"), "on-request");
+  expect(form.getByRole("alert").textContent).toContain("elevated access");
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["profiles", "gpt-6"], {
+    kind: "codex_sub", lane: "paid", family: "gpt", model: "gpt-6",
+    codex_sandbox: "read-only", codex_approval_policy: "on-request",
+  })]);
+});
+
+test("editing a ChatGPT profile can restore native defaults", async () => {
+  const gpt = { name: "gpt", kind: "codex_sub", family: "gpt", lane: "paid", model: "gpt-6",
+    codex_sandbox: "read-only", codex_approval_policy: "on-request" };
+  const { save } = show({ CodexModels: vi.fn().mockResolvedValue(list) }, settings({ effective: { profiles: { gpt } } }));
+  await userEvent.click(within(await screen.findByRole("listitem", { name: "gpt" })).getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("form", { name: "Edit gpt" }));
+  expect(form.getByRole("alert")).toBeTruthy();
+  await userEvent.selectOptions(form.getByLabelText("Native sandbox"), "");
+  await userEvent.selectOptions(form.getByLabelText("Native approval policy"), "");
+  expect(form.queryByRole("alert")).toBeNull();
+  await userEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [
+    del(["profiles", "gpt", "codex_sandbox"]), del(["profiles", "gpt", "codex_approval_policy"]),
   ]);
 });
 

@@ -110,10 +110,16 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	if policy == "" {
 		policy = "never"
 	}
-	if (o.Sandbox != "" && o.Sandbox != "read-only") || (policy != "never" && policy != "on-request") {
+	sandboxMode := o.Sandbox
+	if sandboxMode == "" {
+		sandboxMode = "read-only"
+	}
+	if sandboxMode != "read-only" || (policy != "never" && policy != "on-request") {
 		return res, errors.New("start codex session: unsupported native permissions")
 	}
-	params := map[string]any{"cwd": o.Dir, "sandbox": "read-only", "approvalPolicy": policy,
+	// Общая изоляция задаёт never для роя. В чате approvalPolicy и config.approval_policy должны совпадать.
+	settings["approval_policy"] = json.RawMessage(`"` + policy + `"`)
+	params := map[string]any{"cwd": o.Dir, "sandbox": sandboxMode, "approvalPolicy": policy,
 		"modelProvider": "openai", "config": settings, "developerInstructions": o.System}
 	if o.Model != "" {
 		params["model"] = o.Model
@@ -137,8 +143,10 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 		}
 		return res, fmt.Errorf("start codex session: %w", err)
 	}
-	if (started.Sandbox.Type != "" || o.Sandbox != "") && started.Sandbox.Type != "readOnly" ||
-		(started.ApprovalPolicy != "" || o.ApprovalPolicy != "") && started.ApprovalPolicy != policy {
+	// Протокол принимает read-only в запросе и возвращает readOnly в sandbox.type.
+	badSandbox := (started.Sandbox.Type != "" || o.Sandbox != "") && started.Sandbox.Type != "readOnly"
+	badPolicy := (started.ApprovalPolicy != "" || o.ApprovalPolicy != "") && started.ApprovalPolicy != policy
+	if badSandbox || badPolicy {
 		return res, errors.New("start codex session: installed codex did not confirm the requested sandbox or approval policy")
 	}
 	if started.Thread.ID == "" {
