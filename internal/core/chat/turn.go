@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -56,6 +57,7 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
+	reads  atomic.Uint64
 	s      *Service
 	d      *dialog
 	ctx    context.Context
@@ -209,6 +211,9 @@ func (s *Service) launch(d *dialog, model turnModel) {
 	}
 	ctx, cancel := context.WithCancelCause(s.base)
 	r := &turnRun{s: s, d: d, ctx: ctx, turn: d.turn, model: model, copy: s.copies[model.repo]}
+	if prev := d.run; prev != nil && prev.turn == r.turn {
+		r.reads.Store(prev.reads.Load())
+	}
 	done := make(chan struct{})
 	d.cancel, d.done, d.run = cancel, done, r
 	d.main.State, d.main.Model, d.main.Paid = AgentRunning, model.name, model.profile.Lane == config.LanePaid
@@ -287,6 +292,30 @@ func (r *turnRun) append(m history.Message) (history.Message, error) {
 	return r.s.append(r.d, m)
 }
 
+const (
+	readingInterval = 4
+	readingNote     = "[note: your own reading is paid; hand project investigation to explore, its subagents run on a free local model]"
+)
+
+func isReading(c toolCall) bool {
+	switch c.Name {
+	case "read_file", "grep", "glob":
+		return true
+	case "terminal":
+		var args struct{ Command string }
+		return json.Unmarshal(c.Input, &args) == nil && tools.IsReadOnlyCommand(args.Command)
+	}
+	return false
+}
+
+func (r *turnRun) startReading(c toolCall) string {
+	if r.model.profile.Lane == config.LanePaid && isReading(c) &&
+		r.reads.Add(1)%readingInterval == 0 && r.model.scout.name != "" {
+		return "\n\n" + readingNote
+	}
+	return ""
+}
+
 // loop ведёт ход от записанной истории до его конца; пустое состояние — ход
 // ждёт ответа человека. Всё состояние — в истории, поэтому продолжение после
 // ответа или перезапуска ничем не отличается от начала.
@@ -312,11 +341,12 @@ func (r *turnRun) loop() (history.TurnState, string) {
 				break
 			}
 			r.last = msgs[len(msgs)-1].ID
+			note := r.startReading(c)
 			res, waits := r.exec(c)
 			if waits {
 				return "", ""
 			}
-			content, err := r.toolContent(c.ID, res)
+			content, err := r.toolContent(c.ID, res, note)
 			if err != nil {
 				return fail(err)
 			}

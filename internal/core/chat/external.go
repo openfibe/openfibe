@@ -186,6 +186,8 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if cl == nil {
 		return mcpserve.Result{Content: "the turn is over", IsError: true}
 	}
+	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
+	note := r.startReading(call)
 	cl.calls.Lock()
 	defer cl.calls.Unlock()
 	msg, ok := r.claudeRecorded(ctx, c.ToolUseID)
@@ -196,7 +198,6 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if !cl.claim(c.ToolUseID) {
 		return mcpserve.Result{Content: "the call is already finished", IsError: true}
 	}
-	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
 	// Место действия в истории — последнее записанное сообщение, как у локального цикла.
 	cl.mu.Lock()
 	r.last = max(msg, cl.link.Synced)
@@ -205,7 +206,7 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		return r.claudeCard(ctx, call)
 	}
 	res, _ := r.exec(call)
-	content, err := r.toolContent(call.ID, res)
+	content, err := r.toolContent(call.ID, res, note)
 	var saved history.Message
 	if err == nil {
 		saved, err = r.append(history.Message{Role: "user", Content: content})
@@ -227,6 +228,11 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		} else {
 			out.Content += "\n[the image is not shown: the current model does not accept images]"
 		}
+	}
+	if out.Image != nil {
+		out.AfterImage = strings.TrimSpace(note)
+	} else {
+		out.Content += note
 	}
 	return out
 }

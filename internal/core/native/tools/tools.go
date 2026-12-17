@@ -1175,6 +1175,27 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 // checkCommand разбирает команду на слова и проверяет, что её можно исполнить
 // без вопроса; ошибка — причина отказа.
 func (s *Set) checkCommand(cmd string) ([]string, error) {
+	allow := s.allow
+	if len(allow) == 0 {
+		allow = modeWhitelist[s.mode]
+	}
+	words, err := parseAllowedCommand(cmd, allow)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkTerminalArgs(words); err != nil {
+		return nil, err
+	}
+	return words, nil
+}
+
+// IsReadOnlyCommand проверяет команду без привязки путей к рабочей копии.
+func IsReadOnlyCommand(cmd string) bool {
+	_, err := parseAllowedCommand(cmd, modeWhitelist[executor.ModeReadOnly])
+	return err == nil
+}
+
+func parseAllowedCommand(cmd string, allow []string) ([]string, error) {
 	if strings.ContainsAny(cmd, compositionChars) || strings.Contains(cmd, "$(") {
 		return nil, fmt.Errorf("command composition is forbidden: %q", cmd)
 	}
@@ -1187,16 +1208,8 @@ func (s *Set) checkCommand(cmd string) ([]string, error) {
 	if slices.ContainsFunc(words, func(w string) bool { return strings.ContainsAny(w, "'\"\\$") }) {
 		return nil, errors.New("shell quotes and substitutions are not supported")
 	}
-	allow := s.allow
-	if len(allow) == 0 {
-		allow = modeWhitelist[s.mode]
-	}
 	if !commandAllowed(words, allow) || hasDangerousFlags(words) {
 		return nil, fmt.Errorf("command not allowed: %q", cmd)
-	}
-	// Слова проверяются у всех команд и до запуска: и на машине, и в песочнице.
-	if err := s.checkTerminalArgs(words); err != nil {
-		return nil, err
 	}
 	return words, nil
 }

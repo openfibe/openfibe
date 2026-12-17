@@ -31,7 +31,7 @@ export function tstState(id: string, over: Partial<chat.State> = {}): chat.State
 export const tstSpend = (calls = 0, input = 0, output = 0): history.Spend => ({ calls, input_tokens: input, output_tokens: output });
 
 export function tstUsage(over: Partial<chat.Usage> = {}): chat.Usage {
-  return { PaidTurns: 0, Models: [], Paid: tstSpend(), Free: tstSpend(), Unrecorded: 0, ...over };
+  return { PaidTurns: 0, PaidReads: 0, PaidExploreTasks: 0, Models: [], Paid: tstSpend(), Free: tstSpend(), Unrecorded: 0, ...over };
 }
 
 export function tstTurn(n: number, state: string, extra: Partial<history.Turn> = {}): history.Turn {

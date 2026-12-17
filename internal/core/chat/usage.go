@@ -11,11 +11,13 @@ import (
 // Paid и Free — итог вызовов по полосам (gui-agents-panel-history, design §4);
 // Unrecorded — число начатых прогонов роя без счёта, учтённых по PaidCalls.
 type Usage struct {
-	PaidTurns  int
-	Models     []ModelUsage // в порядке первого появления
-	Paid       history.Spend
-	Free       history.Spend
-	Unrecorded int
+	PaidTurns        int
+	PaidReads        int
+	PaidExploreTasks int
+	Models           []ModelUsage // в порядке первого появления
+	Paid             history.Spend
+	Free             history.Spend
+	Unrecorded       int
 }
 
 // ModelUsage — расход одной модели диалога: оркестратора, сводок и субагентов.
@@ -73,6 +75,13 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 		}
 	}
 	for _, m := range msgs {
+		if m.Role == "assistant" && paidOf[m.Turn] {
+			for _, c := range callsOf(m.Content) {
+				if isReading(c) {
+					u.PaidReads++
+				}
+			}
+		}
 		if m.Role == "assistant" && m.Model != "" {
 			x := model(m.Model)
 			x.InputTokens += m.InputTokens + m.CachedTokens
@@ -93,6 +102,9 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 		lane(c.Paid).OutputTokens += c.OutputTokens
 	}
 	for _, a := range agents {
+		if a.Role == RoleExplore && paidOf[a.Turn] {
+			u.PaidExploreTasks++
+		}
 		if a.Model != "" {
 			x := model(a.Model)
 			x.InputTokens += a.InputTokens

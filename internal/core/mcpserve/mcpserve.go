@@ -44,9 +44,10 @@ type Call struct {
 
 // Result — ответ инструмента для модели.
 type Result struct {
-	Content string
-	IsError bool
-	Image   *Image // картинка после текста (chat-images)
+	Content    string
+	IsError    bool
+	Image      *Image // картинка после текста (chat-images)
+	AfterImage string
 }
 
 // Image — картинка результата вызова.
@@ -262,6 +263,9 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 		if res.Image != nil {
 			content = append(content, map[string]string{"type": "image", "mimeType": res.Image.MediaType,
 				"data": base64.StdEncoding.EncodeToString(res.Image.Data)})
+		}
+		if res.AfterImage != "" {
+			content = append(content, map[string]string{"type": "text", "text": res.AfterImage})
 		}
 		return map[string]any{"content": content, "isError": res.IsError}, nil
 	default:

@@ -56,7 +56,7 @@ type AgentState struct {
 // exploreSpec — поручение поиска субагентам.
 var exploreSpec = tools.Spec{
 	Name: "explore",
-	Description: "Give up to three independent search tasks to read-only subagents that run in parallel, each with its own context. " +
+	Description: "Give up to three independent search tasks to read-only subagents that run in parallel on a free local model, each with its own context. " +
 		"Use it when the answer needs reading many files: you get only their answers. A subagent does not see this dialogue, so put everything it needs into the prompt and say what to report.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","properties":{` +
 		`"title":{"type":"string","description":"a few words for the user"},"prompt":{"type":"string"}},"required":["title","prompt"]}}},"required":["tasks"]}`),

@@ -130,6 +130,11 @@ function Totals({ usage }: { usage: SessionView["usage"] }) {
       <span>
         · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
       </span>
+      {name === "Paid" && s.calls > 0 && (
+        <span style={{ gridColumn: "2 / -1" }}>
+          <span>{usage.PaidReads ?? 0} reads</span> · <span>{usage.PaidExploreTasks ?? 0} explore tasks</span>
+        </span>
+      )}
     </p>
   );
   return (

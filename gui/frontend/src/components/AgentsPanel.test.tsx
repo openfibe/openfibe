@@ -364,6 +364,19 @@ test("totals stand outside the scrolled parts of the panel", () => {
   expect(totals.parentElement?.classList.contains("agents")).toBe(true);
 });
 
+test.each([[10, 2], [0, 0]])("paid totals show %i reads and %i explore tasks", (reads, tasks) => {
+  const Usage = tstUsage({ Paid: tstSpend(1), PaidReads: reads, PaidExploreTasks: tasks });
+  show(fromState(tstState("s", { Usage })));
+  const row = screen.getByText("Paid").closest("p");
+  expect(screen.getByText(`${reads} reads`).closest("p")).toBe(row);
+  expect(screen.getByText(`${tasks} explore tasks`).closest("p")).toBe(row);
+});
+
+test("free calls alone hide reading counts", () => {
+  show(fromState(tstState("s", { Usage: tstUsage({ Free: tstSpend(2) }) })));
+  expect(screen.queryByText(/\d+ (reads|explore tasks)/)).toBeNull();
+});
+
 // «Пустой диалог»: обе строки — ноль вызовов.
 test("an empty dialog shows zero calls in both lanes", () => {
   show(fromState(tstState("s")));

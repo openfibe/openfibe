@@ -612,6 +612,8 @@ export interface SwarmTrial {
  */
 export interface Usage {
     "PaidTurns": number;
+    "PaidReads": number;
+    "PaidExploreTasks": number;
 
     /**
      * в порядке первого появления

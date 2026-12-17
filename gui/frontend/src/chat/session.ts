@@ -29,6 +29,8 @@ function usageOf(u: chat.Usage | null | undefined): chat.Usage {
   const spend = (s?: history.Spend | null): history.Spend => s ?? { calls: 0, input_tokens: 0, output_tokens: 0 };
   return {
     PaidTurns: u?.PaidTurns ?? 0,
+    PaidReads: u?.PaidReads ?? 0,
+    PaidExploreTasks: u?.PaidExploreTasks ?? 0,
     Models: u?.Models ?? [],
     Paid: spend(u?.Paid),
     Free: spend(u?.Free),

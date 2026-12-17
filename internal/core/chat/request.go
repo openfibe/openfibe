@@ -35,7 +35,7 @@ The dialogue is in the Plan mode: you can only read, search and ask. Do not try 
 // paidReadingPrompt — платному оркестратору: чтение отдавать бесплатным субагентам (6.5).
 const paidReadingPrompt = `
 
-Reading costs: your own reading is paid, while the explore subagents run on a free local model and send back only their answers. When you need more than a couple of files or commands to learn something — getting to know the project, finding where something lives, reading several files — give it to explore and work from its answers. Read a file yourself when you are about to edit it or need its exact text.`
+Reading costs: your own reading is paid, while the explore subagents run on a free local model and send back only their answers. Delegate project investigation to explore by default, including getting to know the code, finding where to make a change, reading several files and testing hypotheses. Read a file yourself only if you are editing it or need its exact text.`
 
 // paidCodePrompt — платному оркестратору, которому объявлен рой: код с проверяемым
 // результатом предлагать рою (prefer-swarm-for-code, design §1).
@@ -96,15 +96,18 @@ type toolResult struct {
 
 // toolContent — результат вызова для истории; картинка сохраняется в диалоге,
 // а в историю идёт ссылка на неё (chat-images).
-func (r *turnRun) toolContent(id string, res tools.Result) (json.RawMessage, error) {
+func (r *turnRun) toolContent(id string, res tools.Result, note string) (json.RawMessage, error) {
 	if res.Image == nil {
-		return resultContent(id, res.Content, res.IsError), nil
+		return resultContent(id, res.Content+note, res.IsError), nil
 	}
 	ref, err := r.saveImage(res.Content, res.Image.MediaType, res.Image.Data)
 	if err != nil {
 		return nil, err
 	}
 	blocks := []json.RawMessage{textContentBlock(res.Content), imageBlock(ref)}
+	if note != "" {
+		blocks = append(blocks, textContentBlock(strings.TrimSpace(note)))
+	}
 	return mustJSON([]toolResult{{Type: "tool_result", ToolUseID: id, Content: blocks, IsError: res.IsError}}), nil
 }
 
