@@ -69,7 +69,8 @@ func TestDiffRebuildsMissingIndex(t *testing.T) {
 // Сценарий «Посторонняя жалоба на pack/»: git пишет о битом файле и при исправной работе.
 func TestDiffPackComplaintIsNotMachineFailure(t *testing.T) {
 	root, ws := wbSetup(t, false)
-	midx := filepath.Join(root, ".git", "objects", "pack", "multi-pack-index")
+	objects := xfGit(t, root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	midx := filepath.Join(objects, "pack", "multi-pack-index")
 	wbWrite(t, midx, "мусор")
 	xfGit(t, ws.Path, "init", "-q", "-b", "main", "sub")
 	dfWantFailed(t, ws, "sub/")
@@ -129,7 +130,7 @@ func TestDiffPackComplaintKeepsMachineFailure(t *testing.T) {
 		t.Skip("root пишет в закрытый каталог")
 	}
 	root, ws := wbSetup(t, false)
-	objects := filepath.Join(root, ".git", "objects")
+	objects := xfGit(t, root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
 	midx := filepath.Join(objects, "pack", "multi-pack-index")
 	wbWrite(t, midx, "мусор")
 	file := filepath.Join(ws.Path, "a.txt")

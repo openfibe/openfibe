@@ -128,6 +128,7 @@ func TestToolDiagnosticsCodexWiring(t *testing.T) {
 // Выключенный режим: без OPENFIBE_TOOL_DIAGNOSTICS=1 приёмщик молчит,
 // ход и результаты идут как прежде.
 func TestToolDiagnosticsOffByDefault(t *testing.T) {
+	t.Setenv(tooldiag.EnvGate, "")
 	sink := &tdSink{}
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Text: "Reading.", Calls: []codextest.AppCall{cxCall("exec-1", "read_file", `{"path":"a.txt"}`)}},
