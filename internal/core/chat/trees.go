@@ -18,6 +18,9 @@ type TreeView struct {
 	ID, Source, Root, State, Branch, SourceBranch, Base, Reason, Token, Diff string
 	Paths                                                                    []string
 	Pairs                                                                    map[string]string
+	// Skipped — изменённые пути, которые не копируются и не переносятся: ссылки и
+	// другие файлы не обычного типа.
+	Skipped []string
 }
 
 func expected(t history.Tree) gitx.Checkout {
@@ -138,11 +141,14 @@ func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, t
 		v.Reason = "create the first commit and check again"
 		return v, nil
 	}
-	unlock, err := s.lockPaths(ctx, src)
-	if err != nil {
-		return v, err
+	// Показ выбора только читает источник; замок нужен, когда копия создаётся.
+	if token != "" || auto {
+		unlock, err := s.lockPaths(ctx, src)
+		if err != nil {
+			return v, err
+		}
+		defer unlock()
 	}
-	defer unlock()
 	info, err := gitx.InspectCheckout(ctx, src)
 	if err != nil {
 		return v, err
@@ -152,8 +158,8 @@ func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, t
 	if err != nil {
 		return v, err
 	}
-	v.Paths, v.Pairs, v.Token = delta.Paths, delta.Pairs, treeToken(src, info.Branch, delta.Token)
-	if token == "" && (!auto || len(v.Paths) > 0) {
+	v.Paths, v.Pairs, v.Skipped, v.Token = delta.Paths, delta.Pairs, delta.Skipped, treeToken(src, info.Branch, delta.Token)
+	if token == "" && (!auto || len(v.Paths) > 0 || len(v.Skipped) > 0) {
 		return v, nil
 	}
 	if token != "" && token != v.Token {
@@ -429,25 +435,102 @@ func (s *Service) Worktree(ctx context.Context, id, action, token string, files 
 		}
 		return s.recoverTree(ctx, t)
 	}
-	if _, err = gitx.VerifyPersistent(ctx, t.Root, expected(t)); err != nil {
-		return v, err
-	}
 	if action == "remove" {
-		if t.Pending != "" {
-			return v, errors.New("a transfer to the project was interrupted: check it before removing the copy")
-		}
-		if token != t.Root {
-			return v, errors.New("confirm removal of this exact worktree")
-		}
-		if err = gitx.RemovePersistent(ctx, t.Root, expected(t)); err != nil {
-			return v, err
-		}
-		t.State = "removed"
-		t, err = s.opts.Store.SaveTree(ctx, t)
-		return viewOf(t), err
+		return s.removeTree(ctx, t, token)
 	}
 	if t.State != "ready" {
 		return v, errors.New("worktree is not ready")
 	}
+	if t.Source != t.Project {
+		release, err := s.lockParent(ctx, t, action != "preview")
+		if err != nil {
+			return v, err
+		}
+		defer release()
+	}
 	return s.transfer(ctx, t, action, token)
+}
+
+// related — живая копия с корнем root и копии, переносящие в root (ответвления).
+func (s *Service) related(ctx context.Context, t history.Tree) (owner history.Tree, children []string, err error) {
+	trees, err := s.opts.Store.Trees(ctx, t.Project)
+	if err != nil {
+		return owner, nil, err
+	}
+	for _, o := range trees {
+		if o.State == "removed" || o.ID == t.ID {
+			continue
+		}
+		if o.Root == t.Source {
+			owner = o
+		}
+		if o.Source == t.Root {
+			children = append(children, o.ID)
+		}
+	}
+	return owner, children, nil
+}
+
+// lockParent удерживает родительский диалог до конца записи. Замок пути уже
+// взят, поэтому ждать диалог нельзя: родитель сам может ждать этот путь.
+func (s *Service) lockParent(ctx context.Context, t history.Tree, writing bool) (func(), error) {
+	owner, _, err := s.related(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	if owner.State != "ready" || owner.Pending != "" {
+		return nil, errors.New("check the parent chat copy before transferring")
+	}
+	if _, err := gitx.VerifyPersistent(ctx, owner.Root, expected(owner)); err != nil {
+		return nil, err
+	}
+	if !writing {
+		return func() {}, nil
+	}
+	d, err := s.load(ctx, owner.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !d.mu.TryLock() {
+		return nil, errors.New("the parent chat is busy: try again when it is idle")
+	}
+	if why, err := s.treeBusy(ctx, d); err != nil || why != "" {
+		d.mu.Unlock()
+		return nil, fmt.Errorf("check the parent chat: %w", errors.Join(err, errorIf(why)))
+	}
+	return d.mu.Unlock, nil
+}
+
+// removeTree удаляет копию после подтверждения с её путём. Копию, в которую
+// переносят ответвления, не удаляет. Исчезнувший каталог снимает только запись:
+// регистрация без каталога убирается git, чужие данные по пути не трогаются.
+func (s *Service) removeTree(ctx context.Context, t history.Tree, token string) (TreeView, error) {
+	v := viewOf(t)
+	if t.Pending != "" {
+		return v, errors.New("a transfer to the project was interrupted: check it before removing the copy")
+	}
+	if token != t.Root {
+		return v, errors.New("confirm removal of this exact worktree")
+	}
+	_, children, err := s.related(ctx, t)
+	if err != nil {
+		return v, err
+	}
+	if len(children) > 0 {
+		return v, fmt.Errorf("forks of this chat bring their results into this copy (%s): remove their copies first", strings.Join(children, ", "))
+	}
+	if _, statErr := os.Lstat(t.Path); os.IsNotExist(statErr) {
+		if err := gitx.RemoveMissing(ctx, expected(t)); err != nil {
+			return v, err
+		}
+	} else if err = gitx.RemovePersistent(ctx, t.Root, expected(t)); err != nil {
+		return v, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	t.State = "removed"
+	t, err = s.opts.Store.SaveTree(ctx, t)
+	if err == nil {
+		_, err = gitOut(ctx, t.Common, nil, "update-ref", "-d", "refs/fibe/chat/"+t.ID, t.Baseline)
+	}
+	return viewOf(t), err
 }

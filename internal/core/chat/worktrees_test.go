@@ -572,8 +572,12 @@ func TestWorktreeRevertGeneration(t *testing.T) {
 	v = viewTree(e, id, "create", v.Token)
 	wtGone(t, filepath.Join(v.Root, "old.txt"))
 	first := wtUser(e, id)[0].ID
-	_, err := e.svc.PreviewRevert(ctx, id, first)
-	wtErr(t, err, "previous worktree")
+	// Окно получает причину и предлагает откат только переписки.
+	old, err := e.svc.PreviewRevert(ctx, id, first)
+	e.must(err)
+	if !strings.Contains(old.Unavailable, "previous worktree") || len(old.Files) != 0 {
+		t.Fatalf("откат прежнего поколения: %+v", old)
+	}
 
 	rvtTurn(e, id, 2, "second", 0)
 	p := viewTree(e, id, "preview", "")

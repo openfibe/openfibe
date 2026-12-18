@@ -743,14 +743,20 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	// Ссылки снимков — до записи: иначе они пережили бы диалог. Объекты, не убранные
 	// сейчас, уберёт следующая уборка.
+	// Снимки обоих поколений: прежнего (папка проекта) и копии диалога.
+	roots := []string{x.Repo}
 	if tree, e := s.opts.Store.Tree(ctx, id); e != nil {
 		return e
 	} else if tree.ID != "" {
-		x.Repo = tree.Root
+		roots = append(roots, tree.Root)
 	}
-	pruneErr := s.forget(ctx, x.Repo, []string{id}, nil)
-	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
-		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)
+	var pruneErr error
+	for _, root := range roots {
+		e := s.forget(ctx, root, []string{id}, nil)
+		if e != nil && !errors.Is(e, errPrune) {
+			return fmt.Errorf("delete chat: remove its snapshots: %w", e)
+		}
+		pruneErr = errors.Join(pruneErr, e)
 	}
 	s.stopSwarmOf(id)
 	if err := s.opts.Store.DeleteSession(ctx, id); err != nil {

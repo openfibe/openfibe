@@ -80,6 +80,7 @@ func checkTreePaths(root string, paths []string) error {
 
 type treeDelta struct {
 	Paths             []string
+	Skipped           []string // изменённые пути не обычного типа (ссылки и т. п.)
 	Pairs             map[string]string
 	Tree, Token, Diff string
 	Patch             []byte
@@ -111,11 +112,21 @@ func localDelta(ctx context.Context, root, base string, selected []string) (tree
 	available := map[string]bool{}
 	for _, raw := range [][]byte{changed, added} {
 		for _, p := range strings.Split(string(raw), "\x00") {
-			if p != "" && visibleTreePath(p) {
-				available[p] = true
+			if p == "" || !visibleTreePath(p) || available[p] {
+				continue
 			}
+			// Ссылка, каталог-подмодуль и прочие не обычные файлы не переносятся:
+			// они названы отдельно и не мешают остальным путям.
+			if st, err := os.Lstat(filepath.Join(root, p)); err == nil && !st.Mode().IsRegular() {
+				if !slices.Contains(d.Skipped, p) {
+					d.Skipped = append(d.Skipped, p)
+				}
+				continue
+			}
+			available[p] = true
 		}
 	}
+	slices.Sort(d.Skipped)
 	// Выявляем переименования по итоговому содержимому, включая новые пути.
 	for p := range available {
 		d.Paths = append(d.Paths, p)

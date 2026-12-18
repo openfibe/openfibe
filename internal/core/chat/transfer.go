@@ -32,7 +32,7 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 		if action != "retry" {
 			return v, errors.New("a transfer to the project was interrupted: check it before continuing")
 		}
-		return s.recoverTransfer(ctx, t)
+		return s.recoverTransfer(ctx, t, false)
 	}
 	if action != "preview" && action != "apply" {
 		return v, errors.New("unknown worktree action")
@@ -47,8 +47,11 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 		return v, err
 	}
 	delta.Paths = changed.Paths
-	v.Paths, v.Diff = delta.Paths, delta.Diff
+	v.Paths, v.Diff, v.Skipped = delta.Paths, delta.Diff, delta.Skipped
 	if len(delta.Patch) == 0 {
+		if action == "apply" {
+			return v, errors.New("transfer preview expired, refresh and retry")
+		}
 		return v, nil
 	}
 	if err = checkTreePaths(t.Source, delta.Paths); err != nil {
@@ -85,38 +88,25 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 		return v, err
 	}
 	if t, err = s.opts.Store.SaveTree(ctx, t); err != nil {
-		return v, err
+		_, cleanup := gitOut(context.WithoutCancel(ctx), t.Root, nil, "update-ref", "-d", "refs/fibe/pending/"+t.ID, t.Pending)
+		return v, errors.Join(err, cleanup)
 	}
 	if err = applyTreePatch(ctx, t.Source, delta); err != nil {
-		// Сбой посреди записи: уже записанные пути возвращаются к прежним версиям.
-		if back := rollback(context.WithoutCancel(ctx), t, delta.Paths); back != nil {
-			return viewOf(t), fmt.Errorf("%w; the project folder could not be restored, check the transfer: %v", err, back)
+		// Даже при немедленном откате нельзя затирать внешние правки.
+		view, back := s.recoverTransfer(context.WithoutCancel(ctx), t, true)
+		if back != nil {
+			return view, errors.Join(err, fmt.Errorf("check the interrupted transfer: %w", back))
 		}
-		t.Pending = ""
-		_, saveErr := s.opts.Store.SaveTree(context.WithoutCancel(ctx), t)
-		return viewOf(t), errors.Join(fmt.Errorf("%w; the project folder was restored", err), saveErr)
+		return view, fmt.Errorf("%w; the project folder was restored", err)
 	}
 	t.Baseline = t.Pending
 	return s.synced(ctx, t)
 }
 
-// rollback возвращает пути paths источника к версиям базы сравнения.
-func rollback(ctx context.Context, t history.Tree, paths []string) error {
-	current, err := diskTree(ctx, t.Source, t.Baseline, paths)
-	if err != nil || current == t.Baseline {
-		return err
-	}
-	back, err := treePatch(ctx, t.Source, current, t.Baseline, paths...)
-	if err != nil {
-		return err
-	}
-	return applyTreePatch(ctx, t.Source, back)
-}
-
 // recoverTransfer разбирает прерванный перенос по путям: все пути в версии копии —
 // перенос завершён; каждый путь в прежней версии или в версии копии — откат;
 // путь с третьей версией — обе версии сохраняются, повтор заблокирован.
-func (s *Service) recoverTransfer(ctx context.Context, t history.Tree) (TreeView, error) {
+func (s *Service) recoverTransfer(ctx context.Context, t history.Tree, undo bool) (TreeView, error) {
 	v := viewOf(t)
 	changed, err := treePatch(ctx, t.Root, t.Baseline, t.Pending)
 	if err != nil {
@@ -145,12 +135,19 @@ func (s *Service) recoverTransfer(ctx context.Context, t history.Tree) (TreeView
 		v.State = "interrupted"
 		v.Reason = "changed outside the transfer: " + strings.Join(foreign, ", ") + ". The chat version stays in the chat copy; resolve the files by hand and check again"
 		return v, errors.New(v.Reason)
-	case len(fromPending.Paths) == 0:
+	case !undo && len(fromPending.Paths) == 0:
 		t.Baseline = t.Pending
 		return s.synced(ctx, t)
 	}
-	if err := rollback(ctx, t, changed.Paths); err != nil {
-		return v, err
+	// Откатываем только проверенные пути из этого же снимка.
+	if len(fromBase.Paths) > 0 {
+		back, err := treePatch(ctx, t.Source, current, t.Baseline, fromBase.Paths...)
+		if err != nil {
+			return v, err
+		}
+		if err := applyTreePatch(ctx, t.Source, back); err != nil {
+			return v, err
+		}
 	}
 	view, err := s.synced(ctx, t)
 	view.Reason = "the interrupted transfer was undone: review the changes and apply them again"

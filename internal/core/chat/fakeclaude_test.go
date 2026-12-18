@@ -73,6 +73,7 @@ type fakeScript struct {
 
 // fakeLog — строка журнала: запуск (Args) или результат вызова (Call).
 type fakeLog struct {
+	Dir     string   `json:"dir,omitempty"`
 	Run     int      `json:"run"`
 	Args    []string `json:"args,omitempty"`
 	Stdin   string   `json:"stdin,omitempty"`
@@ -107,6 +108,7 @@ func fakeClaude(dir string) int {
 			return
 		}
 		defer f.Close()
+		l.Dir, _ = os.Getwd()
 		_ = json.NewEncoder(f).Encode(l)
 	}
 	args := os.Args[1:]

@@ -307,21 +307,32 @@ function Input({
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState<string | null>(null);
   const t: Trigger | null = trigger(text.slice(0, caret));
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    setFiles(null);
+    setSkills(null);
+    return () => {
+      generation.current++;
+    };
+  }, [root]);
   useEffect(() => {
+    const n = generation.current;
+    const failed = (err: unknown) => {
+      if (n === generation.current) onError(err);
+    };
     if (t?.kind === "file" && files === null) {
       setFiles([]);
-      backend.chat.Files(root).then((l) => setFiles(l ?? []), onError);
+      backend.chat.Files(root).then((l) => {
+        if (n === generation.current) setFiles(l ?? []);
+      }, failed);
     }
     if (t?.kind === "skill" && skills === null) {
       setSkills([]);
-      backend.chat.Skills(root).then((l) => setSkills(l ?? []), onError);
+      backend.chat.Skills(root).then((l) => {
+        if (n === generation.current) setSkills(l ?? []);
+      }, failed);
     }
   }, [t?.kind, files, skills, backend, root, onError]);
-  // Копия появилась или сменилась: прежние списки устарели.
-  useEffect(() => {
-    setFiles(null);
-    setSkills(null);
-  }, [root]);
   const key = t ? `${t.kind}:${t.start}:${t.query}` : null;
   let choices: Choice[] = [];
   if (t && key !== closed) {

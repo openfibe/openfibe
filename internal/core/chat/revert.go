@@ -387,9 +387,13 @@ func (s *Service) PreviewRevert(ctx context.Context, id string, message int64) (
 	if _, err := userMessage(msgs, message, "revert to"); err != nil {
 		return RevertPreview{}, err
 	}
-	x, err = s.execution(ctx, id, 0, message)
-	if err != nil {
-		return RevertPreview{}, err
+	// Файлы прежнего поколения или недоступной копии не вернуть, переписку — можно:
+	// окно получает причину и предлагает откат только диалога.
+	if x, err = s.execution(ctx, id, 0, message); err != nil {
+		if ctx.Err() != nil {
+			return RevertPreview{}, err
+		}
+		return RevertPreview{Message: message, Unavailable: err.Error()}, nil
 	}
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {

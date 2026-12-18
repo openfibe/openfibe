@@ -620,6 +620,12 @@ export interface TreeView {
     "Diff": string;
     "Paths": string[] | null;
     "Pairs": { [_ in string]?: string } | null;
+
+    /**
+     * Skipped — изменённые пути, которые не копируются и не переносятся: ссылки и
+     * другие файлы не обычного типа.
+     */
+    "Skipped": string[] | null;
 }
 
 /**

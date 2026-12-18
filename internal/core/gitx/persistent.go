@@ -156,10 +156,42 @@ func RemovePersistent(ctx context.Context, root string, want Checkout) error {
 	if dirty = userData(dirty); dirty != "" {
 		return fmt.Errorf("worktree contains unsaved files: %s", dirty)
 	}
-	if _, err = treeGit(ctx, got.Common, "worktree", "unlock", got.Top); err != nil {
+	return unregister(ctx, got)
+}
+
+// RemoveMissing снимает только проверенную регистрацию исчезнувшего каталога.
+func RemoveMissing(ctx context.Context, want Checkout) error {
+	unlock, err := lockRegistry(ctx, want.Common)
+	if err != nil {
 		return err
 	}
-	if _, err = treeGit(ctx, got.Common, "worktree", "remove", got.Top); err != nil {
+	defer unlock()
+	if _, err := os.Lstat(want.Top); !os.IsNotExist(err) {
+		return errors.New("worktree path is no longer missing")
+	}
+	if filepath.Dir(want.GitDir) != filepath.Join(want.Common, "worktrees") {
+		return errors.New("unexpected worktree registration")
+	}
+	link, err := os.ReadFile(filepath.Join(want.GitDir, "gitdir"))
+	if err != nil {
+		return fmt.Errorf("check missing worktree registration: %w", err)
+	}
+	head, err := os.ReadFile(filepath.Join(want.GitDir, "HEAD"))
+	if err != nil {
+		return fmt.Errorf("check missing worktree branch: %w", err)
+	}
+	if strings.TrimSuffix(string(link), "\n") != filepath.Join(want.Top, ".git") ||
+		strings.TrimSpace(string(head)) != "ref: refs/heads/"+want.Branch {
+		return errors.New("missing worktree registration or branch changed")
+	}
+	return unregister(ctx, want)
+}
+
+func unregister(ctx context.Context, got Checkout) error {
+	if _, err := treeGit(ctx, got.Common, "worktree", "unlock", got.Top); err != nil {
+		return err
+	}
+	if _, err := treeGit(ctx, got.Common, "worktree", "remove", got.Top); err != nil {
 		_, e := treeGit(context.WithoutCancel(ctx), got.Common, "worktree", "lock", got.Top)
 		return errors.Join(err, e)
 	}

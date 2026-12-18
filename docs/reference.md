@@ -153,7 +153,8 @@ active chat's copy.
   chat whose project folder has unsaved edits, first asks which of them to copy: you choose
   changed, deleted and new files, a renamed file goes with its old name. The copy gets the
   version on disk, unstaged. Secrets, ignored files and `.git` and `.fibe` data are never
-  copied. If the project changes between the list and your choice, the app asks again. Nothing
+  copied; symbolic links and other special files are named and left out, here and when you
+  bring the result back. If the project changes between the list and your choice, the app asks again. Nothing
   runs until the copy exists.
 - **Bringing the result back.** *Review changes for the project* shows what the chat changed
   since its copy was made or since the last transfer: commits on the chat's branch, unsaved
@@ -170,7 +171,9 @@ active chat's copy.
 - **Rollback and fork** work inside the copy. Files from before the copy existed cannot be
   rolled back (the chat part can), and rolling back after a transfer does not touch the project
   folder: the reverse change shows up in the next review. A fork gets its own copy, made from
-  the parent chat's copy.
+  the parent chat's copy, and *Apply* in a fork writes to the parent chat's copy, which the
+  dialog names; from there the parent brings it to the project. The parent's copy cannot be
+  removed while a fork's copy exists, and a fork does not apply while the parent is busy.
 - **Removing a copy.** Closing a tab, deleting a chat or cleaning up swarm runs never removes a
   copy. *Remove the copy* (in the chat, or in the Copies panel, which also lists copies of
   deleted chats) asks first, keeps the branch and the chat history, and refuses while the chat
@@ -182,7 +185,8 @@ active chat's copy.
   the project keeps them in the working tree.
 
 If the copy's folder disappears or another repository takes its place, the chat keeps its
-history but does not run, and it never falls back to the project folder. In a folder without a
+history but does not run, and it never falls back to the project folder. A copy whose folder
+is gone can still be removed from the Copies panel: the app forgets it and keeps the branch. In a folder without a
 repository, chats share the folder and change it one at a time, as before; if `git` is not
 installed and the folder holds a repository, chats wait until `git` is installed.
 

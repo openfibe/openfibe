@@ -20,22 +20,42 @@ export function togglePath(selected: Set<string>, path: string, pairs: chat.Tree
   return next;
 }
 
-// useTreeRoot — корень исполнения вкладки id; поздний ответ прежней вкладки отбрасывается.
-// null — копии нет или она недоступна: окно показывает папку проекта.
+// Плашка и список публикуют результат операции сразу, не дожидаясь хода.
+const TREE_CHANGED = "fibe:worktree-changed";
+
+function treeChanged(tree: chat.TreeView) {
+  window.dispatchEvent(new CustomEvent(TREE_CHANGED, { detail: tree }));
+}
+
+function useTreeChange(onChange: (tree: chat.TreeView) => void) {
+  useEffect(() => {
+    const listener = (event: Event) => onChange((event as CustomEvent<chat.TreeView>).detail);
+    window.addEventListener(TREE_CHANGED, listener);
+    return () => window.removeEventListener(TREE_CHANGED, listener);
+  }, [onChange]);
+}
+
+// При смене вкладки или копии игнорируем запоздалый ответ предыдущего запроса.
 export function useTreeRoot(backend: Backend, id: string | null, version: unknown): string | null {
-  const [root, setRoot] = useState<{ id: string; root: string } | null>(null);
+  const [tree, setTree] = useState<chat.TreeView | null>(null);
+  const asked = useRef(0);
+  useTreeChange((next) => {
+    if (next.ID !== id) return;
+    asked.current++;
+    setTree(next);
+  });
   useEffect(() => {
     if (!id) return;
-    let live = true;
+    const n = ++asked.current;
     backend.chat.Worktree(id, "status", "", null).then(
-      (v) => live && setRoot({ id, root: v?.State === "ready" ? v.Root : "" }),
-      () => live && setRoot({ id, root: "" }),
+      (v) => n === asked.current && setTree(v),
+      () => n === asked.current && setTree(null),
     );
     return () => {
-      live = false;
+      asked.current++;
     };
   }, [backend, id, version]);
-  return root && root.id === id && root.root ? root.root : null;
+  return tree && tree.ID === id && tree.State === "ready" ? tree.Root : null;
 }
 
 // TreesPanel — сохранённые копии чатов проекта, в том числе пережившие удаление
@@ -49,21 +69,27 @@ export function TreesPanel({ repo, version, onOpen }: { repo: string; version?: 
   const load = useCallback(() => {
     let live = true;
     backend.chat.Trees(repo).then(
-      (l) => live && setTrees(l ?? []),
+      (l) => {
+        if (!live) return;
+        setTrees(l ?? []);
+        setError("");
+      },
       (e) => live && setError(reason(e)),
     );
     return () => {
       live = false;
     };
   }, [backend, repo]);
-  useEffect(() => load(), [load, version]);
+  const [revision, setRevision] = useState(0);
+  useTreeChange(() => setRevision((n) => n + 1));
+  useEffect(() => load(), [load, version, revision]);
   const remove = async (t: chat.TreeView) => {
     setBusy(true);
     setError("");
     try {
-      await backend.chat.Worktree(t.ID, "remove", t.Root, null);
+      const removed = await backend.chat.Worktree(t.ID, "remove", t.Root, null);
       setConfirm(null);
-      load();
+      treeChanged(removed);
     } catch (e) {
       setError(reason(e));
     } finally {
@@ -126,13 +152,23 @@ export function WorktreeBar({ view }: { view: SessionView }) {
   const [removing, setRemoving] = useState(false);
   const asked = useRef(0);
 
-  const refresh = useCallback(async () => {
+  useTreeChange((next) => {
+    if (next.ID !== id) return;
+    asked.current++;
+    setTree(next);
+    setTransfer(null);
+    setRemoving(false);
+    setError("");
+  });
+
+  const refresh = useCallback(async (notify = false) => {
     const n = ++asked.current;
     try {
       const v = await backend.chat.Worktree(id, "status", "", null);
       if (n === asked.current) {
         setTree(v);
         setError("");
+        if (notify) treeChanged(v);
       }
     } catch (e) {
       if (n === asked.current) setError(reason(e));
@@ -149,7 +185,9 @@ export function WorktreeBar({ view }: { view: SessionView }) {
     setBusy(true);
     setError("");
     try {
-      then(await backend.chat.Worktree(id, action, token, paths));
+      const result = await backend.chat.Worktree(id, action, token, paths);
+      then(result);
+      if (action !== "preview") treeChanged(result);
     } catch (e) {
       setError(reason(e));
     } finally {
@@ -157,11 +195,25 @@ export function WorktreeBar({ view }: { view: SessionView }) {
     }
   };
 
+  // Выбор — только среди путей последнего ответа: пропавший после Refresh путь
+  // не остаётся выбранным невидимо.
+  const offered = tree?.Paths;
+  useEffect(() => {
+    setSelected((prev) => {
+      const next = new Set([...prev].filter((p) => offered?.includes(p)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [offered]);
+
   const alert = error && (
     <p role="alert" className="error">
       {error}
     </p>
   );
+  const skipped = (v: chat.TreeView | null) =>
+    (v?.Skipped ?? []).length > 0 && (
+      <p className="warning">Not copied: {(v?.Skipped ?? []).join(", ")} (links and other special files are not supported).</p>
+    );
   if (!tree) return alert || null;
   if (tree.State === "shared") {
     return (
@@ -197,7 +249,7 @@ export function WorktreeBar({ view }: { view: SessionView }) {
           The chat copy is not available{tree.Root ? ` at ${tree.Root}` : ""}: {tree.Reason || "it is not prepared yet"}. The chat does
           not run in the project folder instead.
         </p>
-        <button type="button" disabled={busy} onClick={() => void refresh()}>
+        <button type="button" disabled={busy} onClick={() => void refresh(true)}>
           Check again
         </button>
         {tree.State === "preparing" && (
@@ -235,6 +287,7 @@ export function WorktreeBar({ view }: { view: SessionView }) {
         ) : (
           <p>The project has no local changes: the copy starts from HEAD.</p>
         )}
+        {skipped(tree)}
         <div className="buttons">
           <button
             type="button"
@@ -291,6 +344,7 @@ export function WorktreeBar({ view }: { view: SessionView }) {
               <pre className="diff">{transfer.Diff}</pre>
             </>
           )}
+          {skipped(transfer)}
           {conflict && <p className="warning">{conflict}</p>}
           <div className="buttons">
             {(transfer.Paths ?? []).length > 0 && !conflict && (

@@ -23,6 +23,7 @@ function tree(over: Partial<chat.TreeView> = {}): chat.TreeView {
     Diff: "",
     Paths: null,
     Pairs: null,
+    Skipped: null,
     ...over,
   };
 }
@@ -59,6 +60,38 @@ test("an old chat shows the source and creates the copy only with the chosen fil
   const paths = worktree.mock.calls.find((c) => c[1] === "create")?.[3] ?? [];
   expect(paths).not.toContain("a.go");
   expect((await screen.findByRole("status", { name: "Chat copy" })).textContent).toContain("fibe/session-s");
+});
+
+test("refresh drops a missing selection and creation changes the active root before a turn", async () => {
+  let status = tree({ State: "choose", Root: "", Token: "old", Paths: ["gone"], Skipped: ["link"] });
+  const worktree = vi.fn(async (_id: string, action: string) => action === "create" ? tree() : status);
+  const b = bar(worktree);
+  const { result } = renderHook(() => useTreeRoot(b, "s", 0));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "gone" }));
+  expect(screen.getByText(/Not copied: link/)).toBeTruthy();
+  status = tree({ State: "choose", Root: "", Token: "new", Paths: ["other"] });
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create the copy from HEAD" }));
+  expect(worktree).toHaveBeenCalledWith("s", "create", "new", []);
+  await waitFor(() => expect(result.current).toBe(tree().Root));
+});
+
+test("removal in Copies refreshes the bar and clears the active root", async () => {
+  const worktree = vi.fn(async (_id: string, action: string) => tree({ State: action === "remove" ? "removed" : "ready" }));
+  const b = fakeBackend({ chat: { Worktree: worktree, Trees: vi.fn().mockResolvedValueOnce([tree()]).mockResolvedValue([]) } });
+  render(
+    <BackendContext.Provider value={b}>
+      <WorktreeBar view={fromState(tstState("s"))} />
+      <TreesPanel repo="/src/proj" onOpen={vi.fn()} />
+    </BackendContext.Provider>,
+  );
+  const { result } = renderHook(() => useTreeRoot(b, "s", 0));
+  await waitFor(() => expect(result.current).toBe(tree().Root));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove " + tree().Root }));
+  expect(await screen.findByText(/chat copy was removed/)).toBeTruthy();
+  expect(result.current).toBeNull();
+  expect(await screen.findByText(/No chat copies/)).toBeTruthy();
 });
 
 test("a refused or stale copy shows the reason and checks again", async () => {

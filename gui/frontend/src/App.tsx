@@ -15,6 +15,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
+import { runRoot } from "./swarm/SwarmCard";
 import { TreesPanel, useTreeRoot } from "./components/Worktree";
 import {
   AGENTS_PANEL,
@@ -279,12 +280,14 @@ export function App() {
   useEffect(() => {
     setPane(null);
     setQuick(false);
-  }, [activeRoot]);
+  }, [activeRoot, treeRoot]);
 
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
   // Корень файлов окна: копия чата активной вкладки этого проекта, иначе папка проекта.
   const root = project && tabRepo === project.Root && treeRoot ? treeRoot : (project?.Root ?? "");
+  const report = pane?.kind === "run" ? activeTab?.view?.swarm.Runs?.find((run) => run.TaskID === pane.id) : undefined;
+  const reportRoot = report ? runRoot(report, tabRepo) : root;
   // Полоса вкладок — только вкладки активного проекта (desktop-app «Вкладки проекта»).
   const visible = tabs.tabs.filter((t) => t.view?.session.Repo === ws.active);
 
@@ -588,7 +591,7 @@ export function App() {
               {pane?.kind === "run" && (
                 <RunView
                   key={pane.nonce}
-                  repo={root}
+                  repo={reportRoot}
                   id={pane.id}
                   show={pane.show}
                   onClose={closePane}
