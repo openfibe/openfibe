@@ -13,6 +13,7 @@ type Tree struct {
 	ID, Project, Source, Path, Root, Common, GitDir, Branch, Base, State string
 	Baseline, Pending                                                    string
 	Version, OldMessage, OldRun                                          int64
+	PrepareError                                                         string
 }
 
 func (s *Store) ReserveTree(ctx context.Context, t Tree) (Tree, error) {

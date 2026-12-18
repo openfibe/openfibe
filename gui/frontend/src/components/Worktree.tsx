@@ -316,6 +316,7 @@ export function WorktreeBar({ view }: { view: SessionView }) {
       <span title={tree.Root}>
         Chat copy: {tree.Root} on {tree.Branch}
       </span>
+      {tree.Reason && <p className="warning">{tree.Reason}</p>}
       <button
         type="button"
         disabled={busy || running}

@@ -91,6 +91,9 @@ func (s *Service) source(ctx context.Context, x history.Session) (string, error)
 	if p.ID == "" {
 		return x.Repo, nil
 	}
+	if p.State != "ready" || p.Pending != "" {
+		return "", errors.New("check the parent chat copy before forking")
+	}
 	if _, err = gitx.VerifyPersistent(ctx, p.Root, expected(p)); err != nil {
 		return "", err
 	}
@@ -225,7 +228,7 @@ func (s *Service) finishTree(ctx context.Context, t history.Tree) (TreeView, err
 	if _, err = gitOut(ctx, t.Root, nil, "update-ref", "refs/fibe/chat/"+t.ID, t.Baseline); err != nil {
 		return viewOf(t), err
 	}
-	t.State = "ready"
+	t.State, t.PrepareError = "ready", ""
 	t, err = s.opts.Store.SaveTree(ctx, t)
 	return viewOf(t), err
 }
@@ -234,8 +237,24 @@ func (s *Service) initialTree(ctx context.Context, x history.Session, err error)
 	if err != nil || s.opts.WorktreeRoot == "" {
 		return x, err
 	}
-	_, err = s.startTree(ctx, x, true, "", nil)
-	return x, err
+	if _, err = s.startTree(ctx, x, true, "", nil); err == nil {
+		return x, nil
+	}
+	// До резервирования у нового чата нет своей копии. После него оставляем
+	// чат доступным для восстановления и показываем причину при открытии.
+	cleanup := context.WithoutCancel(ctx)
+	t, lookupErr := s.opts.Store.Tree(cleanup, x.ID)
+	if lookupErr != nil {
+		return x, errors.Join(err, lookupErr)
+	}
+	if t.ID == "" {
+		return history.Session{}, errors.Join(err, s.opts.Store.DeleteSession(cleanup, x.ID))
+	}
+	t.PrepareError = err.Error()
+	if _, saveErr := s.opts.Store.SaveTree(cleanup, t); saveErr != nil {
+		return x, errors.Join(err, saveErr)
+	}
+	return x, nil
 }
 
 func (s *Service) currentActions(ctx context.Context, id string) ([]history.Action, error) {
@@ -346,7 +365,11 @@ func (s *Service) Trees(ctx context.Context, project string) ([]TreeView, error)
 	var out []TreeView
 	for _, t := range trees {
 		if t.State != "removed" {
-			out = append(out, viewOf(t))
+			v := viewOf(t)
+			if t.Pending != "" {
+				v.State = "interrupted"
+			}
+			out = append(out, v)
 		}
 	}
 	return out, nil
@@ -395,7 +418,10 @@ func (s *Service) Worktree(ctx context.Context, id, action, token string, files 
 	if action == "status" {
 		switch {
 		case t.State == "preparing":
-			v.Reason = "preparing the copy was interrupted: finish it or check the folder"
+			v.Reason = t.PrepareError
+			if v.Reason == "" {
+				v.Reason = "preparing the copy was interrupted: finish it or check the folder"
+			}
 			return v, nil
 		case t.State == "removed":
 			return v, nil
@@ -429,14 +455,14 @@ func (s *Service) Worktree(ctx context.Context, id, action, token string, files 
 	if t.State == "removed" {
 		return v, errors.New("the chat copy was removed")
 	}
+	if action == "remove" {
+		return s.removeTree(ctx, t, token)
+	}
 	if t.State == "preparing" {
 		if action != "retry" {
 			return v, errors.New("finish preparing the chat copy first")
 		}
 		return s.recoverTree(ctx, t)
-	}
-	if action == "remove" {
-		return s.removeTree(ctx, t, token)
 	}
 	if t.State != "ready" {
 		return v, errors.New("worktree is not ready")
@@ -488,6 +514,10 @@ func (s *Service) lockParent(ctx context.Context, t history.Tree, writing bool) 
 		return func() {}, nil
 	}
 	d, err := s.load(ctx, owner.ID)
+	if errors.Is(err, history.ErrNotFound) {
+		// История удалена. Путь по-прежнему защищён lockPaths.
+		return func() {}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -519,6 +549,15 @@ func (s *Service) removeTree(ctx context.Context, t history.Tree, token string) 
 	if len(children) > 0 {
 		return v, fmt.Errorf("forks of this chat bring their results into this copy (%s): remove their copies first", strings.Join(children, ", "))
 	}
+	if t.State == "preparing" && t.GitDir == "" {
+		// Без подтверждённой регистрации можно отменить лишь пустое резервирование.
+		if _, statErr := os.Lstat(t.Path); !os.IsNotExist(statErr) {
+			return v, errors.New("check the occupied worktree path before removing the reservation")
+		}
+		t.State = "removed"
+		t, err = s.opts.Store.SaveTree(ctx, t)
+		return viewOf(t), err
+	}
 	if _, statErr := os.Lstat(t.Path); os.IsNotExist(statErr) {
 		if err := gitx.RemoveMissing(ctx, expected(t)); err != nil {
 			return v, err
@@ -529,7 +568,7 @@ func (s *Service) removeTree(ctx context.Context, t history.Tree, token string) 
 	ctx = context.WithoutCancel(ctx)
 	t.State = "removed"
 	t, err = s.opts.Store.SaveTree(ctx, t)
-	if err == nil {
+	if err == nil && v.State == "ready" {
 		_, err = gitOut(ctx, t.Common, nil, "update-ref", "-d", "refs/fibe/chat/"+t.ID, t.Baseline)
 	}
 	return viewOf(t), err

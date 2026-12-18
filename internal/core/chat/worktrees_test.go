@@ -267,6 +267,11 @@ func TestWorktreeRecovery(t *testing.T) {
 		t.Fatal("чужой каталог тронут", err)
 	}
 	wtErr(t, e.svc.Send(ctx, id, "go"), "unavailable")
+	_, err = e.svc.Worktree(ctx, id, "remove", v.Root, nil)
+	wtErr(t, err, "occupied")
+	e.must(os.Rename(v.Root, v.Root+".foreign"))
+	viewTree(e, id, "remove", v.Root)
+	git("rev-parse", "--verify", v.Branch)
 
 	// Готовую копию подменили другим репозиторием: ход не идёт и в источник не уходит.
 	other := e.create()

@@ -145,6 +145,7 @@ test("an interrupted transfer blocks the chat until it is checked", async () => 
   await userEvent.click(await screen.findByRole("button", { name: "Check the transfer" }));
   await waitFor(() => expect(worktree).toHaveBeenCalledWith("s", "retry", "", null));
   expect(await screen.findByText(/Chat copy: /)).toBeTruthy();
+  expect(screen.getByText(/the interrupted transfer was undone/)).toBeTruthy();
 });
 
 test("the copies panel lists copies of deleted chats and removes one only after confirmation", async () => {

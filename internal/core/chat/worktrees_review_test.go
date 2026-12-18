@@ -130,13 +130,18 @@ func TestWorktreeForkTransfer(t *testing.T) {
 	wtGone(t, filepath.Join(clean.Root, "fork.txt"))
 	viewTree(e, other.ID, "remove", clean.Root)
 
-	// Копия ответвления удалена — родителя можно убрать, даже когда его каталог пропал.
+	// Удаление переписки родителя сохраняет назначение для ответвления.
+	e.must(e.svc.Delete(ctx, a))
+	wtWrite(t, filepath.Join(vf.Root, "fork.txt"), "after deletion")
+	p = viewTree(e, f.ID, "preview", "")
+	viewTree(e, f.ID, "apply", p.Token)
+	if wtRead(t, filepath.Join(va.Root, "fork.txt")) != "after deletion" {
+		t.Fatal("удаление истории сломало перенос")
+	}
 	e.must(os.Remove(filepath.Join(vf.Root, "fork.txt")))
 	viewTree(e, f.ID, "remove", vf.Root)
 	e.must(os.RemoveAll(va.Root))
-	if s := viewTree(e, a, "status", ""); s.State != "unavailable" {
-		t.Fatal(s)
-	}
+	wtGone(t, va.Root)
 	if got := viewTree(e, a, "remove", va.Root); got.State != "removed" {
 		t.Fatal(got)
 	}
@@ -144,6 +149,53 @@ func TestWorktreeForkTransfer(t *testing.T) {
 		t.Fatal("регистрация пропавшей копии осталась")
 	}
 	git("rev-parse", "--verify", va.Branch)
+}
+
+func TestWorktreeInterruptedParent(t *testing.T) {
+	ctx := t.Context()
+	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps(chtText("ok"))), nil)
+	swmGit(e)
+	a := e.create()
+	rvtTurn(e, a, 1, "hi", 0)
+	m := wtUser(e, a)[0].ID
+	tr := wtTree(e, a)
+	tr.Pending = tr.Baseline
+	wtSave(e, tr)
+	_, err := e.svc.Fork(ctx, a, m)
+	wtErr(t, err, "parent chat")
+	all, err := e.store.Sessions(ctx, e.root, "")
+	e.must(err)
+	if len(all) != 1 {
+		t.Fatal("неудачное ответвление оставило диалог", all)
+	}
+	views, err := e.svc.Trees(ctx, e.root)
+	e.must(err)
+	if len(views) != 1 || views[0].State != "interrupted" {
+		t.Fatal(views)
+	}
+	tr = wtTree(e, a)
+	tr.Pending, tr.State = "", "preparing"
+	wtSave(e, tr)
+	_, err = e.svc.Fork(ctx, a, m)
+	wtErr(t, err, "parent chat")
+	viewTree(e, a, "remove", tr.Root)
+	wtGone(t, tr.Root)
+}
+
+func TestWorktreeTransferKeepsStagedVersion(t *testing.T) {
+	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
+	git := swmGit(e)
+	id := e.create()
+	v := viewTree(e, id, "status", "")
+	e.write("a.go", "staged")
+	git("add", "a.go")
+	e.write("a.go", "package x\n")
+	wtWrite(t, filepath.Join(v.Root, "a.go"), "chat")
+	p := viewTree(e, id, "preview", "")
+	viewTree(e, id, "apply", p.Token)
+	if e.read("a.go") != "chat" || git("show", ":a.go") != "staged" {
+		t.Fatal("перенос изменил индекс или не записал файл")
+	}
 }
 
 // Проект открыт в подкаталоге репозитория: копия и перенос — в том же подкаталоге.
