@@ -41,7 +41,8 @@ type RunUsage struct {
 type Run struct {
 	ID        int64
 	SessionID string
-	Card      int64 // карточка swarm оркестратора; 0 — предложен кнопкой
+	Card      int64 // номер карточки подтверждения, если она была
+	FromModel bool  // прогон инициирован оркестратором
 	Task      string
 	Reason    string
 	Slider    string
@@ -75,10 +76,22 @@ func validRunState(s RunState) bool {
 	return false
 }
 
-// AddRun записывает прогон в состоянии proposed.
+// AddRun записывает предложение, ожидающее подтверждения.
 func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
-	r.State = RunProposed
+	return s.addRun(ctx, r, RunProposed)
+}
+
+// AddQueuedRun записывает прогон сразу в очередь.
+func (s *Store) AddQueuedRun(ctx context.Context, r Run) (Run, error) {
+	return s.addRun(ctx, r, RunQueued)
+}
+
+func (s *Store) addRun(ctx context.Context, r Run, state RunState) (Run, error) {
+	r.State, r.QueuedAt = state, time.Time{}
 	r.CreatedAt = s.stamp()
+	if state == RunQueued {
+		r.QueuedAt = r.CreatedAt
+	}
 	err := s.tx(ctx, "add swarm run", func(tx *sql.Tx) error {
 		if err := exists(ctx, tx, sessionExists, r.SessionID); err != nil {
 			return err
@@ -91,10 +104,10 @@ func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, task, reason, slider, base, dirty, state,
+		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, from_model, task, reason, slider, base, dirty, state,
 			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage)
-			VALUES (?,?,?,?,?,?,?,?,'','','','',0,0,?,'','','',?,?,?)`,
-			r.SessionID, r.Card, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt),
+			VALUES (?,?,?,?,?,?,?,?,?,'','','','',0,0,?,?,'','',?,?,?)`,
+			r.SessionID, r.Card, r.FromModel, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt), formatOptionalTime(r.QueuedAt),
 			string(r.Toolchain), string(r.Trial), usage)
 		if err != nil {
 			return err
@@ -115,7 +128,7 @@ func nonNil(v []string) []string {
 	return v
 }
 
-const runColumns = `id, session_id, card, task, reason, slider, base, dirty, state, task_id, status, run_dir,
+const runColumns = `id, session_id, card, from_model, task, reason, slider, base, dirty, state, task_id, status, run_dir,
 	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage`
 
 // jsonRunUsage — строка столбца usage: пустая — счёта нет.
@@ -133,7 +146,7 @@ func jsonRunUsage(u *RunUsage) (string, error) {
 func scanRun(scan func(...any) error) (Run, error) {
 	var r Run
 	var dirty, created, queued, started, ended, toolchain, trial, usage string
-	err := scan(&r.ID, &r.SessionID, &r.Card, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
+	err := scan(&r.ID, &r.SessionID, &r.Card, &r.FromModel, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
 		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage)
 	if err != nil {
 		return Run{}, err
@@ -217,7 +230,7 @@ func (s *Store) QueuedRuns(ctx context.Context) ([]Run, error) {
 		"SELECT "+runColumns+" FROM runs WHERE state = 'queued' ORDER BY queued_at, id")
 }
 
-// UpdateRun записывает изменяемые поля прогона: всё, кроме диалога, причины и
+// UpdateRun записывает изменяемые поля прогона: всё, кроме диалога, источника, причины и
 // времени создания; карточку — только первую (прогон пишется раньше неё).
 func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 	if !validRunState(r.State) {

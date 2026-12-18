@@ -46,15 +46,16 @@ type SwarmState struct {
 	Progress *RunProgress
 }
 
-// startSwarmSpec — предложение отдать задачу рою.
+const swarmDescription = "Hand a coding task to the swarm: several local candidates solve it in parallel from the last commit, " +
+	"a gate and a judge pick the winner, and the result lands on a branch. Use it for a self-contained " +
+	"change of behavior that a test can check. In the task describe the behavior with examples of input and result: " +
+	"a separate agent writes the tests from it before the candidates start, and the existing tests are frozen, " +
+	"so do not ask to write or change tests, do not say where or how to write them and do not name the commands that check the result." +
+	" The run itself goes in the background and its result comes in a later message."
+
 var startSwarmSpec = tools.Spec{
-	Name: "start_swarm",
-	Description: "Propose to hand a coding task to the swarm: several local candidates solve it in parallel from the last commit, " +
-		"a gate and a judge pick the winner, and the result lands on a branch. Use it for a self-contained " +
-		"change of behavior that a test can check. In the task describe the behavior with examples of input and result: " +
-		"a separate agent writes the tests from it before the candidates start, and the existing tests are frozen, " +
-		"so do not ask to write or change tests, do not say where or how to write them and do not name the commands that check the result. The user sees the task and confirms or declines it; the turn waits for the decision. " +
-		"The run itself goes in the background and its result comes in a later message.",
+	Name:        "start_swarm",
+	Description: swarmDescription + " The run is queued immediately without user confirmation. A change of HEAD or an app restart before it starts requires confirmation.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 		`"task":{"type":"string","description":"the task for the swarm, complete and self-contained: the swarm does not see this chat"},` +
 		`"reason":{"type":"string","description":"why the swarm suits this task better than doing it here"}},"required":["task"]}`),
@@ -189,9 +190,9 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 	return st, nil
 }
 
-// newRun записывает предложенный прогон диалога x; card — карточка оркестратора или 0;
-// tc — набор из предложения оркестратора (только в проекте без набора).
-func (s *Service) newRun(ctx context.Context, x history.Session, card int64, task, reason string, tc *SwarmToolchain) (history.Run, error) {
+// newRun ставит прогон оркестратора с известным набором в очередь.
+// Запуск кнопкой и предложение нового набора ждут подтверждения.
+func (s *Service) newRun(ctx context.Context, x history.Session, fromModel bool, task, reason string, tc *SwarmToolchain) (history.Run, error) {
 	if strings.TrimSpace(task) == "" {
 		return history.Run{}, errors.New("the swarm task is empty")
 	}
@@ -207,7 +208,7 @@ func (s *Service) newRun(ctx context.Context, x history.Session, card int64, tas
 	if err != nil {
 		return history.Run{}, err
 	}
-	run := history.Run{SessionID: x.ID, Card: card, Task: task, Reason: reason, Slider: sliderOf(x), Base: head, Dirty: dirty}
+	run := history.Run{SessionID: x.ID, FromModel: fromModel, Task: task, Reason: reason, Slider: sliderOf(x), Base: head, Dirty: dirty}
 	if tc != nil {
 		tc.Name = config.ToolchainCustom
 		if _, err := tc.check(ctx, x.Repo, head); err != nil {
@@ -217,13 +218,16 @@ func (s *Service) newRun(ctx context.Context, x history.Session, card int64, tas
 			return history.Run{}, err
 		}
 	}
+	if fromModel && tc == nil {
+		return s.opts.Store.AddQueuedRun(ctx, run)
+	}
 	return s.opts.Store.AddRun(ctx, run)
 }
 
-// startSwarm — вызов start_swarm: прогон и карточка; ошибка уходит модели.
-func (r *turnRun) startSwarm(c toolCall) error {
+// startSwarm — вызов start_swarm: с известным набором сразу в очередь, с новым — на подтверждение.
+func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
 	if r.model.swarm != "" {
-		return errors.New(r.model.swarm)
+		return history.Run{}, errors.New(r.model.swarm)
 	}
 	var in struct {
 		Task      string          `json:"task"`
@@ -231,32 +235,37 @@ func (r *turnRun) startSwarm(c toolCall) error {
 		Toolchain json.RawMessage `json:"toolchain"`
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
-		return fmt.Errorf("invalid start_swarm input: %w", err)
+		return history.Run{}, fmt.Errorf("invalid start_swarm input: %w", err)
 	}
 	tc, err := readToolchainInput(in.Toolchain)
 	if err != nil {
-		return err
+		return history.Run{}, err
 	}
 	ctx := context.Background()
 	x, err := r.s.opts.Store.Session(ctx, r.d.id)
 	if err != nil {
-		return err
+		return history.Run{}, err
 	}
 	if _, propose := r.s.swarmUnavailable(ctx, x.Repo); tc == nil && propose {
-		return errToolchainRequired
+		return history.Run{}, errToolchainRequired
 	}
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
-	run, err := r.s.newRun(ctx, x, 0, in.Task, in.Reason, tc)
+	run, err := r.s.newRun(ctx, x, true, in.Task, in.Reason, tc)
 	if err != nil {
-		return err
+		return history.Run{}, err
+	}
+	if run.State == history.RunQueued {
+		r.s.emit(r.d, Event{Kind: EventRun, Run: &run})
+		r.s.kick()
+		return run, nil
 	}
 	p, err := r.card(history.PendingSwarm, SwarmCard{ToolUseID: c.ID, Run: run.ID})
 	if err != nil {
-		return err
+		return history.Run{}, err
 	}
 	run.Card = p.ID
-	return r.s.saveRun(ctx, r.d, run)
+	return run, r.s.saveRun(ctx, r.d, run)
 }
 
 // ProposeSwarm — кнопка пользователя: прогон ждёт подтверждения без хода модели.
@@ -270,7 +279,7 @@ func (s *Service) ProposeSwarm(ctx context.Context, id, task string) (history.Ru
 	if err != nil {
 		return history.Run{}, err
 	}
-	run, err := s.newRun(ctx, x, 0, task, "", nil)
+	run, err := s.newRun(ctx, x, false, task, "", nil)
 	if err != nil {
 		return history.Run{}, fmt.Errorf("propose swarm run: %w", err)
 	}
@@ -333,7 +342,7 @@ func (s *Service) lockRun(ctx context.Context, id string, runID int64) (d *dialo
 		return nil, history.Run{}, SwarmCard{}, false, err
 	}
 	run, err = s.proposed(ctx, d, runID)
-	if err == nil && run.Card != 0 {
+	if err == nil && run.Card > 0 {
 		open, c, err = s.swarmCard(ctx, d, run.Card)
 		if err == nil && open && d.cancel != nil && !d.waitsFor(c.ToolUseID) {
 			// Карточка видна раньше, чем вышел цикл; перепроверка — после ожидания.

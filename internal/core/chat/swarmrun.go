@@ -375,7 +375,7 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if err != nil {
 		return
 	}
-	if p, ok := cfg.Profiles[x.Model]; !ok || (r.Card == 0 && p.Lane == config.LanePaid) {
+	if p, ok := cfg.Profiles[x.Model]; !ok || (!r.FromModel && p.Lane == config.LanePaid) {
 		return
 	}
 	d, err := s.lock(ctx, r.SessionID)

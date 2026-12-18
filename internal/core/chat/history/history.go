@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 10 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs
+const SchemaVersion = 11 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -327,6 +327,10 @@ ALTER TABLE runs ADD COLUMN toolchain TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN trial TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE runs ADD COLUMN usage TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE runs ADD COLUMN from_model INTEGER NOT NULL DEFAULT 0;
+UPDATE runs SET from_model = 1 WHERE card <> 0;
+UPDATE runs SET card = 0 WHERE card = -1;
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора

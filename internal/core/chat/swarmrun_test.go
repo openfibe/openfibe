@@ -149,10 +149,8 @@ func swmPropose(e *chtEnv, id, task string) history.Run {
 	return r
 }
 
-// Сценарии «Предложение оркестратора» и «Успех»: до подтверждения рой не
-// вызывается; прогон идёт как fibe do, итог приходит бесплатной модели сам.
+// Автозапуск идёт как fibe do, итог приходит бесплатной модели сам.
 func TestChatSwarmRunDelivered(t *testing.T) {
-	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду итога"), chtText("итог получен")))
 	e, g := swmNew(t, st, false)
 	git := swmGit(e)
@@ -160,14 +158,7 @@ func TestChatSwarmRunDelivered(t *testing.T) {
 	release := make(chan struct{})
 	g.set(swmGate(release, swmReady))
 	id := e.create()
-	e.send(id, "сделай лимитер")
-	e.card(id, 1)
-	time.Sleep(100 * time.Millisecond)
-	if n := len(g.calls()); n != 0 {
-		t.Fatalf("рой вызван до подтверждения: %d", n)
-	}
-	r := e.open(id).Swarm.Runs[0]
-	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
+	r := swmAutoRun(e, id, 1)
 	running := swmWaitRun(e, id, r.ID, history.RunRunning)
 	e.wait(id, 1, "событие прогона", func(ev chat.Event) bool {
 		return ev.Kind == chat.EventRunProgress && ev.RunID == r.ID && ev.RunEvent.Stage == run.StagePlan
@@ -275,13 +266,16 @@ func TestChatSwarmStop(t *testing.T) {
 	}
 }
 
-// Платная модель сама ход не начинает: итог уходит со следующим сообщением, один раз.
+// При запуске кнопкой ни repair, ни итог не начинают платный ход. Итог уходит со следующим сообщением.
 func TestChatSwarmPaidModelWaits(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtText("вижу итог"), chtText("дальше")))
 	e, g := swmNew(t, st, true)
 	swmGit(e)
-	g.set(swmReady)
+	g.set(func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		spec.OnEvent(run.Event{Kind: run.EventStageStart, Stage: run.StageRepair})
+		return swmReady(ctx, spec)
+	})
 	id := e.create()
 	r := swmPropose(e, id, "почини")
 	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
@@ -528,21 +522,29 @@ func TestChatSwarmReselectAfterRestart(t *testing.T) {
 	})
 }
 
-// swmCardRun — прогон, предложенный оркестратором (карточка), и его подтверждение.
-func swmCardRun(e *chtEnv, id string) history.Run {
+// swmAutoRun проверяет постановку в очередь без остановки хода.
+func swmAutoRun(e *chtEnv, id string, n int) history.Run {
 	e.t.Helper()
 	e.send(id, "сделай лимитер")
-	e.card(id, 1)
-	r := e.open(id).Swarm.Runs
-	return r[len(r)-1]
+	if got := e.ended(id, n); got.State != history.TurnDone {
+		e.t.Fatalf("ход: %+v", got)
+	}
+	state := e.open(id)
+	runs := state.Swarm.Runs
+	if len(state.Pending) != 0 || len(runs) == 0 {
+		e.t.Fatalf("ожидающие карточки: %+v, прогоны: %+v", state.Pending, runs)
+	}
+	r := runs[len(runs)-1]
+	if !r.FromModel || r.Card != 0 || r.QueuedAt.IsZero() {
+		e.t.Fatalf("автозапуск: %+v", r)
+	}
+	return r
 }
 
-// Прогон с карточкой оркестратора, вернувшийся к подтверждению, подтверждается
-// и отклоняется без карточки: HEAD сдвинулся в очереди, перезапуск, остановка хода.
-func TestChatSwarmCardRunBackToProposed(t *testing.T) {
+// Смена HEAD в очереди возвращает автозапуск к ручному подтверждению.
+func TestChatSwarmAutoRunBackToProposed(t *testing.T) {
 	ctx := context.Background()
-	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду"),
-		chtCalls(chtCall("s2", "start_swarm", swmCall))))
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
 	e, g := swmNew(t, st, true)
 	git := swmGit(e)
 	release := make(chan struct{})
@@ -552,10 +554,8 @@ func TestChatSwarmCardRunBackToProposed(t *testing.T) {
 	e.must(e.svc.ConfirmSwarm(ctx, id, busy.ID))
 	swmWaitRun(e, id, busy.ID, history.RunRunning)
 
-	// HEAD сдвинулся, пока прогон с карточкой ждал очереди.
-	r := swmCardRun(e, id)
-	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
-	e.ended(id, 1)
+	// HEAD сдвинулся, пока автозапуск ждал очереди.
+	r := swmAutoRun(e, id, 1)
 	e.write("a.go", "package x // сдвиг\n")
 	git("commit", "-qam", "сдвиг")
 	close(release)
@@ -574,14 +574,48 @@ func TestChatSwarmCardRunBackToProposed(t *testing.T) {
 		t.Fatalf("после перезапуска: %+v", got)
 	}
 	e.must(e.svc.RejectSwarm(ctx, id, r2.ID, "не надо"))
+}
 
+// В Allow all кнопка ждёт подтверждения. После перезапуска ждёт и автозапуск из очереди.
+func TestChatSwarmAutoQueuedRestart(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
+	e, g := swmNew(t, st, true)
+	swmGit(e)
+	id := e.create()
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermAllow))
+	busy := swmPropose(e, id, "занимает очередь")
+	if busy.FromModel || busy.State != history.RunProposed || len(g.calls()) != 0 {
+		t.Fatalf("ручной запуск: %+v", busy)
+	}
+	e.must(e.svc.ConfirmSwarm(ctx, id, busy.ID))
+	swmWaitRun(e, id, busy.ID, history.RunRunning)
+	auto := swmAutoRun(e, id, 1)
+	if auto.State != history.RunQueued {
+		t.Fatalf("до перезапуска: %+v", auto)
+	}
+	e.restart()
+	runs := swmRuns(e, id)
+	if len(runs) != 2 || runs[1].ID != auto.ID || !runs[1].FromModel || runs[1].State != history.RunProposed ||
+		!runs[1].QueuedAt.IsZero() || len(g.calls()) != 1 {
+		t.Fatalf("после перезапуска: %+v", runs)
+	}
+	e.must(e.svc.ConfirmSwarm(ctx, id, auto.ID))
+	swmWaitRun(e, id, auto.ID, history.RunRunning)
+}
+
+func TestChatSwarmStoppedWithCard(t *testing.T) {
+	ctx := context.Background()
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s2", "start_swarm", stlCall))))
+	e, _, _, _ := stlNew(t, st, stlMaven, true, nil)
+	id := e.create()
 	// Остановка хода с открытой карточкой: прогон остаётся ждать и решается без хода.
-	r3 := swmCardRun(e, id)
+	r3 := stlCardRun(e, id, 1)
 	e.must(e.svc.Stop(ctx, id))
-	e.ended(id, 2)
+	e.ended(id, 1)
 	requests := len(st.all())
 	e.must(e.svc.RejectSwarm(ctx, id, r3.ID, "сам"))
-	if got := swmRuns(e, id)[3]; got.State != history.RunRejected {
+	if got := swmRuns(e, id)[0]; got.State != history.RunRejected {
 		t.Errorf("отказ после остановки: %+v", got)
 	}
 	time.Sleep(100 * time.Millisecond)

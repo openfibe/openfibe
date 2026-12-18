@@ -50,7 +50,7 @@ func TestPermissionsMigrateFromV7(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE sessions DROP COLUMN permissions; ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; PRAGMA user_version = 7"); err != nil {
+	if _, err := db.Exec("ALTER TABLE sessions DROP COLUMN permissions; ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; PRAGMA user_version = 7"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

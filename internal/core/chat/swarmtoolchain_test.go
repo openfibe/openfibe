@@ -271,7 +271,7 @@ func TestSwarmToolchainRefusedWhenProjectHasToolchain(t *testing.T) {
 	}
 }
 
-// Сценарий «Монорепозиторий»: подпроекты — предложение без набора, как раньше.
+// Сценарий «Монорепозиторий»: подпроекты — автозапуск без предложения набора.
 func TestSwarmToolchainMonorepoProposalWithoutToolchain(t *testing.T) {
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
 	e, _, _, _ := stlNew(t, st, map[string]string{"web/package.json": "{}\n", "api/go.mod": "module api\n"}, true, nil)
@@ -279,7 +279,7 @@ func TestSwarmToolchainMonorepoProposalWithoutToolchain(t *testing.T) {
 	if why := e.open(id).Swarm.Unavailable; why != "" {
 		t.Errorf("рой в монорепозитории недоступен: %q", why)
 	}
-	r := stlCardRun(e, id, 1)
+	r := swmAutoRun(e, id, 1)
 	_, props, required := stlStartSwarm(t, st.all()[0])
 	if _, ok := props["toolchain"]; ok || slices.Contains(required, "toolchain") {
 		t.Errorf("схема в монорепозитории: %v %v", props, required)
@@ -394,7 +394,7 @@ func TestSwarmToolchainAllowAllStillAsks(t *testing.T) {
 	e.must(e.svc.SetPermissions(context.Background(), id, chat.PermAllow))
 	r := stlCardRun(e, id, 1)
 	time.Sleep(100 * time.Millisecond)
-	if got := swmRuns(e, id)[0]; got.ID != r.ID || got.State != history.RunProposed || len(g.tried()) != 0 || len(g.calls()) != 0 {
+	if got := swmRuns(e, id)[0]; got.ID != r.ID || !got.FromModel || got.Card <= 0 || got.State != history.RunProposed || len(g.tried()) != 0 || len(g.calls()) != 0 {
 		t.Errorf("прогон ушёл без подтверждения: %+v", got)
 	}
 	if e.open(id).Turns[0].State != history.TurnRunning {
@@ -754,13 +754,12 @@ func TestSwarmToolchainSaveFailed(t *testing.T) {
 	chtContains(t, "сообщение оркестратору", st.all()[2].last(), fmt.Sprintf("Swarm run %d", r.ID), "disk full")
 }
 
-// Сценарий «Второй прогон»: набор сохранён, оркестратор предлагает рой снова — карточка только
-// с задачей, пробы нет; start_swarm объявляется прежним видом.
+// Второй прогон с сохранённым набором запускается без подтверждения и пробы.
 func TestSwarmToolchainSecondRun(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
-		chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду"),
-		chtCalls(chtCall("s2", "start_swarm", swmCall)), chtText("жду ещё")))
+		chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду"), chtText("итог получен"),
+		chtCalls(chtCall("s2", "start_swarm", swmCall)), chtText("жду ещё"), chtText("второй итог")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
 	g.set(swmReady)
 	id := e.create()
@@ -772,18 +771,18 @@ func TestSwarmToolchainSecondRun(t *testing.T) {
 		t.Fatalf("набор не сохранён: %+v, %q", saved, e.open(id).Swarm.Unavailable)
 	}
 
-	r2 := stlCardRun(e, id, 2)
+	e.ended(id, 2)
+	r2 := swmAutoRun(e, id, 3)
 	if len(r2.Toolchain) != 0 {
 		t.Errorf("у второго прогона есть набор: %q", r2.Toolchain)
 	}
 	if _, ok := e.open(id).Swarm.Proposals[r2.ID]; ok {
-		t.Error("карточка второго прогона показывает набор")
+		t.Error("для второго прогона повторно предложен набор")
 	}
-	_, props, _ := stlStartSwarm(t, st.all()[2])
+	_, props, _ := stlStartSwarm(t, st.all()[3])
 	if _, ok := props["toolchain"]; ok {
 		t.Error("start_swarm с набором объявлен в проекте с сохранённым набором")
 	}
-	e.must(e.svc.ConfirmSwarm(ctx, id, r2.ID))
 	stlSettle(e, id, r2.ID, "второй прогон", func(r history.Run) bool { return r.State == history.RunFinished })
 	if len(g.tried()) != 1 || store.count() != 1 || len(g.calls()) != 2 {
 		t.Errorf("пробы %d, записи %d, прогоны %d", len(g.tried()), store.count(), len(g.calls()))

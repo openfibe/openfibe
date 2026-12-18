@@ -8,7 +8,7 @@ import { at, candDone, candGate, candStart, progress, stage } from "../test/runs
 import { flush, tstState } from "../test/state";
 import { SwarmCard } from "./SwarmCard";
 
-// add-gui 5.6, спека chat-swarm: «Запуск роя с подтверждением», «Ход прогона в
+// add-gui 5.6, спека chat-swarm: «Запуск роя из диалога», «Ход прогона в
 // диалоге», «Итог прогона», «Применение результата».
 
 const CEILINGS = { cheap: 1, balanced: 5, quality: 8 };
@@ -75,6 +75,18 @@ test("a proposed run shows the task, price, ceiling, base and the files it leave
   expect(EditSwarm).toHaveBeenCalledWith("s", 4, "fix the bug fully", "quality");
   expect(ConfirmSwarm).toHaveBeenCalledWith("s", 4);
   expect(calls).toEqual(["edit", "confirm"]);
+});
+
+test.each(["queued", "trying", "running"])("a %s run shows exactly the files excluded from the commit", (State) => {
+  const run = mkRun({ State, FromModel: true, Dirty: ["a.go", "src/b.go"] });
+  const { rerender } = show(run);
+  const list = screen.getByRole("list", { name: "Uncommitted files" });
+  expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["a.go", "src/b.go"]);
+  expect(screen.queryByRole("button", { name: "Start swarm" })).toBeNull();
+
+  const clean = mkRun({ State, FromModel: true, Dirty: [] });
+  rerender(mkView(clean), clean);
+  expect(screen.queryByRole("list", { name: "Uncommitted files" })).toBeNull();
 });
 
 test("Start without edits only confirms; an error stays on the card until the next try", async () => {

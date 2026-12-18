@@ -37,6 +37,7 @@ export const paidCalls = (n: number) => `${n} paid call${n === 1 ? "" : "s"}`;
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: SessionView; onOpenRun?: OpenRun }) {
+  const dirty = run.Dirty ?? [];
   const ended = run.State === "finished" || run.State === "failed" || run.State === "interrupted";
   // Статус — только из отчёта законченного прогона. У прерванного — его состояние:
   // прерванный повтор выбора судьи хранит статус прежнего отчёта.
@@ -46,6 +47,16 @@ export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: Se
       <h3>
         Swarm run #{run.ID} · <span className="badge">{badge}</span>
       </h3>
+      {dirty.length > 0 && (run.State === "proposed" || run.State === "queued" || run.State === "trying" || run.State === "running") && (
+        <div className="notice">
+          <p>The swarm starts from the commit without your uncommitted changes:</p>
+          <ul aria-label="Uncommitted files">
+            {dirty.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {run.State === "proposed" ? (
         <Proposed run={run} view={view} />
       ) : (
@@ -125,7 +136,6 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
       if (p && tcDirty) await backend.chat.EditSwarmToolchain(id, run.ID, toolchainOf(draft));
       await backend.chat.ConfirmSwarm(id, run.ID);
     });
-  const dirty = run.Dirty ?? [];
   return (
     <>
       {run.Reason && <p className="swarm-reason">{run.Reason}</p>}
@@ -167,16 +177,6 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
           <code title={run.Base}>{run.Base.slice(0, 7)}</code>
         </dd>
       </dl>
-      {dirty.length > 0 && (
-        <div className="notice">
-          <p>The swarm starts from the commit without your uncommitted changes:</p>
-          <ul aria-label="Uncommitted files">
-            {dirty.map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-        </div>
-      )}
       {p && (
         <ToolchainEditor
           run={run}

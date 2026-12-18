@@ -240,15 +240,26 @@ func TestClaudeQuestionAnsweredInCall(t *testing.T) {
 	chtContains(t, "история", c.transcript(c.id), "blue", "Blue it is.")
 }
 
-// Отказ отвечать кончает ход и сессию.
+func TestClaudeAutoStartSwarm(t *testing.T) {
+	c := clNew(t, fakeScript{Runs: [][]fakeStep{
+		{step("", call("s1", "start_swarm", swmCall)), step("Done.")},
+	}}, func(o *chat.Options) { o.Swarm = &swmEngine{} })
+	swmGit(c.chtEnv)
+	run := swmAutoRun(c.chtEnv, c.id, 1)
+	if r, ok := c.result("s1"); !ok || r.IsError || !strings.Contains(r.Result, "queued") {
+		t.Fatalf("ответ для claude: %+v", r)
+	}
+	swmWaitRun(c.chtEnv, c.id, run.ID, history.RunRunning)
+}
+
 // Ответ на карточку, которую ждёт вызов claude, не требует исправной текущей
 // модели: ход продолжает сам вызов.
 func TestClaudeCardsWithModelDown(t *testing.T) {
 	ctx := context.Background()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
-		{step("", call("q1", "ask_user", clQuestion)), step("", call("s1", "start_swarm", swmCall)), step("Done.")},
-	}}, func(o *chat.Options) { o.Swarm = &swmEngine{} })
-	swmGit(c.chtEnv)
+		{step("", call("q1", "ask_user", clQuestion)), step("", call("s1", "start_swarm", stlCall)), step("Done.")},
+	}}, func(o *chat.Options) { o.Swarm, o.SaveToolchain = &swmEngine{}, (&stlStore{}).save })
+	stlGit(c.chtEnv, stlMaven)
 	c.send(c.id, "pick")
 	p := c.card(c.id, 1)
 	c.must(c.svc.SetModel(ctx, c.id, "down"))

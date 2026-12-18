@@ -99,10 +99,32 @@ func TestRuns(t *testing.T) {
 }
 
 func runEqual(a, b history.Run) bool {
-	return a.ID == b.ID && a.SessionID == b.SessionID && a.Card == b.Card && a.Task == b.Task && a.Reason == b.Reason &&
+	return a.ID == b.ID && a.SessionID == b.SessionID && a.Card == b.Card && a.FromModel == b.FromModel && a.Task == b.Task && a.Reason == b.Reason &&
 		a.Slider == b.Slider && a.Base == b.Base && slices.Equal(a.Dirty, b.Dirty) && a.State == b.State && a.TaskID == b.TaskID &&
 		a.Status == b.Status && a.RunDir == b.RunDir && a.Error == b.Error && a.PaidCalls == b.PaidCalls && a.Noted == b.Noted &&
 		a.CreatedAt.Equal(b.CreatedAt) && a.QueuedAt.Equal(b.QueuedAt) && a.StartedAt.Equal(b.StartedAt) && a.EndedAt.Equal(b.EndedAt)
+}
+
+// Автозапуск сразу виден очереди. Изменить источник при обновлении нельзя.
+func TestAddQueuedRun(t *testing.T) {
+	ctx := context.Background()
+	s := hstStore(t)
+	x := hstSession(t, s, history.Session{})
+	r, err := s.AddQueuedRun(ctx, history.Run{SessionID: x.ID, FromModel: true, Task: "задача"})
+	if err != nil || r.State != history.RunQueued || r.CreatedAt.IsZero() || !r.QueuedAt.Equal(r.CreatedAt) {
+		t.Fatalf("запись в очередь: %+v %v", r, err)
+	}
+	queued, err := s.QueuedRuns(ctx)
+	if err != nil || len(queued) != 1 || !runEqual(queued[0], r) || !queued[0].FromModel {
+		t.Fatalf("очередь: %+v %v", queued, err)
+	}
+	r.FromModel = false
+	if err := s.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetRun(ctx, x.ID, r.ID); err != nil || !got.FromModel {
+		t.Fatalf("источник после обновления: %+v %v", got, err)
+	}
 }
 
 // Очередь приложения — по времени подтверждения, из всех диалогов.
@@ -250,7 +272,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; PRAGMA user_version = 8"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; PRAGMA user_version = 8"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -264,7 +286,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if got.Usage != nil {
 		t.Errorf("прогон прежней версии со счётом: %+v", got.Usage)
 	}
-	if history.SchemaVersion != 10 {
+	if history.SchemaVersion != 11 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
@@ -287,7 +309,7 @@ func TestRunsMigrateFromV9(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN usage; PRAGMA user_version = 9"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; PRAGMA user_version = 9"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -298,8 +320,40 @@ func TestRunsMigrateFromV9(t *testing.T) {
 	if err != nil || got.Task != "старый" || got.Usage != nil {
 		t.Fatalf("после миграции: %+v %v", got, err)
 	}
-	if history.SchemaVersion != 10 {
+	if history.SchemaVersion != 11 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
+	}
+}
+
+// Миграция 10 → 11: кнопка, карточка и автозапуск прежней сборки.
+func TestRunsMigrateFromV10(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{})
+	for _, card := range []int64{0, 7, -1} {
+		if _, err := s.AddRun(ctx, history.Run{SessionID: x.ID, Card: card, Task: "задача"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN from_model; PRAGMA user_version = 10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = hstOpen(t, path)
+	runs, err := s.Runs(ctx, x.ID)
+	if err != nil || len(runs) != 3 || runs[0].FromModel || runs[0].Card != 0 ||
+		!runs[1].FromModel || runs[1].Card != 7 || !runs[2].FromModel || runs[2].Card != 0 {
+		t.Fatalf("после миграции: %+v %v", runs, err)
 	}
 }
 

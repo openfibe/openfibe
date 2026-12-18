@@ -314,7 +314,7 @@ func (s *Service) progressNote(job *swarmJob, text string) {
 	if e != nil {
 		return
 	}
-	if x.Card == 0 {
+	if !x.FromModel {
 		sess, e := s.opts.Store.Session(ctx, x.SessionID)
 		if e != nil {
 			return

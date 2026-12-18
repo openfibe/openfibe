@@ -148,7 +148,7 @@ func (s *Service) activeToolchain(ctx context.Context, repo string) string {
 // startSwarmToolchainSpec — start_swarm в проекте без набора: набор обязателен.
 var startSwarmToolchainSpec = tools.Spec{
 	Name: startSwarmSpec.Name,
-	Description: startSwarmSpec.Description + " This project has no known toolchain, so the swarm needs one from you: " +
+	Description: swarmDescription + " The turn waits for user confirmation. This project has no known toolchain, so the swarm needs one from you: " +
 		"pass toolchain together with the task. Find the commands in the repository itself: the CI configuration, the Makefile, " +
 		"the README and the repository's instructions (AGENTS.md, CLAUDE.md, CONTRIBUTING), the build manifests. " +
 		"check is one command that runs the whole test suite of the project; it must be green on a clean commit of the project, " +

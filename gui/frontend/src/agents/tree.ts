@@ -388,10 +388,9 @@ function runRow(r: history.Run, nodes: RunNode[]): RunRow {
   };
 }
 
-// boundTurn — ход, предложивший прогон: у Run.Card != 0 последний ход, начатый не
-// позже карточки прогона. Прогон с кнопки (Card == 0) и прогон без времени — без хода.
+// Прогон оркестратора относится к последнему ходу, начатому до его создания.
 function boundTurn(v: SessionView, r: history.Run): history.Turn | null {
-  if (!r.Card || !ms(r.CreatedAt)) return null;
+  if (!r.FromModel || !ms(r.CreatedAt)) return null;
   let best: history.Turn | null = null;
   for (const t of v.turns) {
     const s = ms(t.StartedAt);

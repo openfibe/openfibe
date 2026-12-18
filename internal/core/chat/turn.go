@@ -579,10 +579,15 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		}
 		return tools.Result{}, true
 	case "start_swarm":
-		if err := r.startSwarm(c); err != nil {
+		run, err := r.startSwarm(c)
+		if err != nil {
 			return tools.Result{Content: err.Error(), IsError: true}, false
 		}
-		return tools.Result{}, true
+		if run.State == history.RunProposed {
+			return tools.Result{}, true
+		}
+		return tools.Result{Content: fmt.Sprintf("Swarm run %d (slider %s, base commit %s) is queued and runs in the background. "+
+			"Its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base))}, false
 	case "invoke_skill":
 		if len(r.model.skills) == 0 {
 			break

@@ -267,6 +267,7 @@ func (r *turnRun) claudeCard(ctx context.Context, call toolCall) mcpserve.Result
 		if err != nil {
 			cl.fail(err)
 		}
+		r.act("")
 		return mcpserve.Result{Content: res.Content, IsError: res.IsError}
 	}
 	select {

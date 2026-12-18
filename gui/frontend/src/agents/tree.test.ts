@@ -273,12 +273,12 @@ test("a subagent that finished before its request goes to history alone", () => 
 
 // «Прогон дольше запроса»: прогон идущего запроса — сверху; после окончания — под запросом,
 // а запрос — на первое место в истории.
-test("a run of a finished request stays on top until it ends, then joins it in history", () => {
+test.each([0, 1])("an orchestrated run (card %i) stays on top until it ends, then joins its request", (Card) => {
   const turns = [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })];
   const msgs = [tstMessage(1, "user", "fix the swarm", { Turn: 1, CreatedAt: at(0) })];
   const running = view({
     Turns: turns, Messages: msgs,
-    Swarm: sw([r4({ Card: 1, State: "running", CreatedAt: at(5), StartedAt: at(6) })]),
+    Swarm: sw([r4({ FromModel: true, Card, State: "running", CreatedAt: at(5), StartedAt: at(6) })]),
   });
   let t = panelTree(running);
   expect(t.active.request).toBeNull();
@@ -287,7 +287,7 @@ test("a run of a finished request stays on top until it ends, then joins it in h
 
   const done = view({
     Turns: turns, Messages: msgs,
-    Swarm: sw([r4({ Card: 1, State: "finished", Status: "READY_FOR_REVIEW", CreatedAt: at(5), StartedAt: at(6), EndedAt: at(30), Task: "fix the swarm", RunDir: "/runs/4", PaidCalls: 7 })]),
+    Swarm: sw([r4({ FromModel: true, Card, State: "finished", Status: "READY_FOR_REVIEW", CreatedAt: at(5), StartedAt: at(6), EndedAt: at(30), Task: "fix the swarm", RunDir: "/runs/4", PaidCalls: 7 })]),
   });
   t = panelTree(done);
   expect(t.active.runs).toEqual([]);
@@ -323,7 +323,7 @@ test("a run started by the button stands in history on its own", () => {
     view({
       Turns: [tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) })],
       Messages: [tstMessage(1, "user", "readme", { Turn: 1 })],
-      Swarm: sw([r4({ Card: 0, State: "finished", StartedAt: at(6), EndedAt: at(70) })]),
+      Swarm: sw([r4({ FromModel: false, Card: 0, State: "finished", StartedAt: at(6), EndedAt: at(70) })]),
     }),
   );
   // Прогон — первая строка истории; запрос хода 1 — отдельной группой, без прогонов.
@@ -334,7 +334,7 @@ test("a run started by the button stands in history on its own", () => {
 
 // «Отклонённый прогон»: отклонённого прогона в панели нет.
 test("a rejected run is nowhere in the panel", () => {
-  const t = panelTree(view({ Swarm: sw([r4({ Card: 1, State: "rejected", StartedAt: at(1), EndedAt: at(2) })]) }));
+  const t = panelTree(view({ Swarm: sw([r4({ FromModel: true, Card: 1, State: "rejected", StartedAt: at(1), EndedAt: at(2) })]) }));
   expect(t.active.runs).toEqual([]);
   expect(t.history).toEqual([]);
 });
@@ -394,7 +394,7 @@ test("a proposed run binds to the turn that started before its card", () => {
         tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) }),
         tstTurn(2, "running", { StartedAt: at(20) }),
       ],
-      Swarm: sw([r4({ Card: 5, State: "proposed", CreatedAt: at(15) })]),
+      Swarm: sw([r4({ FromModel: true, Card: 5, State: "proposed", CreatedAt: at(15) })]),
     }),
   );
   expect(t.active.runs.map((r) => [r.key, r.state])).toEqual([["run:4", "proposed"]]);
@@ -405,7 +405,7 @@ test("a proposed run binds to the turn that started before its card", () => {
         tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(10) }),
         tstTurn(2, "done", { StartedAt: at(20), EndedAt: at(80) }),
       ],
-      Swarm: sw([r4({ Card: 5, State: "finished", CreatedAt: at(15), EndedAt: at(90) })]),
+      Swarm: sw([r4({ FromModel: true, Card: 5, State: "finished", CreatedAt: at(15), EndedAt: at(90) })]),
     }),
   );
   const gs = done.history.flatMap((h) => (h.kind === "group" ? [h as { request: { key: string }; runs: { key: string }[] }] : []));
@@ -420,7 +420,7 @@ test("history is ordered by the last end of each group", () => {
         tstTurn(1, "done", { StartedAt: at(0), EndedAt: at(40) }),
         tstTurn(2, "done", { StartedAt: at(40), EndedAt: at(50) }),
       ],
-      Swarm: sw([r4({ Card: 1, State: "finished", CreatedAt: at(5), EndedAt: at(70) })]),
+      Swarm: sw([r4({ FromModel: true, Card: 1, State: "finished", CreatedAt: at(5), EndedAt: at(70) })]),
     }),
   );
   // Группа хода 1 закончилась прогоном в at(70) — она первая.

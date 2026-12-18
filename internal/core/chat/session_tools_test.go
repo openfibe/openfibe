@@ -43,8 +43,7 @@ func TestSwarmProgressPaid(t *testing.T) {
 		}
 		return &run.RunReport{Status: run.StatusNeedsHuman, RepairTimedOut: true, RepairError: "repair timed out after 30m0s"}, nil
 	})
-	x := swmCardRun(e, id)
-	e.must(e.svc.ConfirmSwarm(context.Background(), id, x.ID))
+	x := swmAutoRun(e, id, 1)
 	swmWaitRun(e, id, x.ID, history.RunFailed)
 	e.wait(id, 1, "итог", func(ev chat.Event) bool {
 		return ev.Kind == chat.EventMessage && strings.Contains(string(ev.Message.Content), "repair timed out after")

@@ -271,19 +271,30 @@ func TestChatPermSandbox(t *testing.T) {
 	}
 }
 
-// «Запуск роя в любом режиме» и «Plan в режиме Allow all».
+// При известном наборе во всех режимах ход продолжается сразу.
+func TestChatPermAutoStartSwarm(t *testing.T) {
+	for _, perm := range []string{chat.PermAsk, chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
+		t.Run(perm, func(t *testing.T) {
+			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
+			box := &prmBox{on: true}
+			e := chtNew(t, st, box.options(t, func(o *chat.Options) { o.Swarm = &swmEngine{} }))
+			git := swmGit(e)
+			id := e.create()
+			e.must(e.svc.SetPermissions(context.Background(), id, perm))
+			e.must(e.svc.SetSlider(context.Background(), id, config.ModeCheap))
+			r := swmAutoRun(e, id, 1)
+			wfNoCards(t, e, id)
+			if r.Slider != config.ModeCheap || r.Base != git("rev-parse", "HEAD") {
+				t.Fatalf("прогон: %+v", r)
+			}
+			chtContains(t, "ответ", st.all()[1].last(), "s1", "queued", "cheap", r.Base[:12])
+			swmWaitRun(e, id, r.ID, history.RunRunning)
+		})
+	}
+}
+
 func TestChatPermKeepsLimits(t *testing.T) {
 	ctx := context.Background()
-	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
-	e, _ := swmNew(t, st, false)
-	swmGit(e)
-	id := e.create()
-	e.must(e.svc.SetPermissions(ctx, id, chat.PermAllow))
-	e.send(id, "сделай лимитер")
-	if p := e.card(id, 1); p.Kind != history.PendingSwarm {
-		t.Fatalf("карточка роя: %+v", p)
-	}
-	e.must(e.svc.Stop(ctx, id))
 
 	st2 := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "rm -f keep.txt")), chtText("нельзя")))
 	e2 := chtNew(t, st2, nil)

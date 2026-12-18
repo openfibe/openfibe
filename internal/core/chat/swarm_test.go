@@ -56,15 +56,14 @@ func swmTools(r chtRequest) []string {
 
 const swmCall = `{"task":"добавь лимитер","reason":"много кода"}`
 
-// Сценарии «Оркестратор предлагает прогон» и «Подтверждение»: прогон ждёт
+// При предложении нового набора прогон ждёт
 // карточки, ход стоит; подтверждение ставит его в очередь и продолжает ход.
 func TestChatSwarmConfirmed(t *testing.T) {
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
-		chtCalls(chtCall("s1", "start_swarm", swmCall), chtCall("w1", "write_file", `{"path":"b","content":"2"}`)),
+		chtCalls(chtCall("s1", "start_swarm", stlCall), chtCall("w1", "write_file", `{"path":"b","content":"2"}`)),
 		chtText("жду итога")))
-	e, _ := swmNew(t, st, false)
-	git := swmGit(e)
+	e, _, _, git := stlNew(t, st, stlMaven, false, nil)
 	head := git("rev-parse", "HEAD")
 	e.write("a.go", "package x // правка\n")
 	e.write("new file.txt", "n")
@@ -86,7 +85,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 		runs[0].Base != head || !slices.Equal(runs[0].Dirty, []string{"a.go", "new file.txt"}) {
 		t.Fatalf("прогон: %+v", runs)
 	}
-	if state.Turns[0].State != history.TurnRunning || len(st.all()) != 1 || state.Swarm.Unavailable != "" {
+	if state.Turns[0].State != history.TurnRunning || len(st.all()) != 1 || state.Swarm.Unavailable == "" {
 		t.Fatalf("ход до решения: %+v, запросов %d", state, len(st.all()))
 	}
 	if _, err := os.Stat(e.path("b")); err == nil {
@@ -139,9 +138,8 @@ func TestChatSwarmConfirmed(t *testing.T) {
 // Сценарий «Отказ от прогона»: оркестратор получает отказ с пояснением и продолжает.
 func TestChatSwarmRejected(t *testing.T) {
 	ctx := context.Background()
-	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtCalls(chtCall("w1", "write_file", `{"path":"own.txt","content":"сам"}`)), chtText("сделаю сам")))
-	e, _ := swmNew(t, st, false)
-	swmGit(e)
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtCalls(chtCall("w1", "write_file", `{"path":"own.txt","content":"сам"}`)), chtText("сделаю сам")))
+	e, _, _, _ := stlNew(t, st, stlMaven, false, nil)
 	id := e.create()
 	e.send(id, "сделай лимитер")
 	p := e.card(id, 1)
@@ -283,9 +281,8 @@ func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 // Сценарий «Перезапуск при карточке роя»: карточка и ход ждут решения.
 func TestChatSwarmCardSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
-	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
-	e, _ := swmNew(t, st, false)
-	swmGit(e)
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
+	e, _, _, _ := stlNew(t, st, stlMaven, false, nil)
 	id := e.create()
 	e.send(id, "сделай лимитер")
 	e.card(id, 1)

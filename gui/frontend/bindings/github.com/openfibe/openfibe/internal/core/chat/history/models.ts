@@ -177,9 +177,14 @@ export interface Run {
     "SessionID": string;
 
     /**
-     * карточка swarm оркестратора; 0 — предложен кнопкой
+     * номер карточки подтверждения, если она была
      */
     "Card": number;
+
+    /**
+     * прогон инициирован оркестратором
+     */
+    "FromModel": boolean;
     "Task": string;
     "Reason": string;
     "Slider": string;
