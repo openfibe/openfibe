@@ -79,6 +79,36 @@ type turnRun struct {
 	paused bool            // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
 }
 
+// toolSkills собирает каталог invoke_skill. Встроенная инструкция поиска
+// доступна только модели и не участвует в выборе скиллов по тексту задачи.
+func (m *turnModel) toolSkills() []executor.SkillRef {
+	var refs []executor.SkillRef
+	fallback := isCodex(m.profile) && m.scout.name != ""
+	if m.catalog != nil {
+		for _, sk := range m.catalog.Skills {
+			refs = append(refs, executor.SkillRef{Name: sk.Name, Description: sk.Description, Body: skills.StubBody(sk)})
+			if sk.Name == "multi-agent" {
+				fallback = false
+			}
+		}
+		// Даже неразобранный скилл занимает имя в каталоге.
+		for _, problem := range m.catalog.Problems {
+			if problem.Name == "multi-agent" {
+				fallback = false
+			}
+		}
+	}
+	if fallback {
+		refs = append(refs, executor.SkillRef{
+			Name:        "multi-agent",
+			Description: `Before using OpenFibe explore, load this skill with invoke_skill({"name":"multi-agent"}).`,
+			Body:        multiAgentSkill,
+		})
+	}
+	slices.SortFunc(refs, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
+	return refs
+}
+
 // model читает диалог и его профиль модели.
 func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	x, err := s.opts.Store.Session(ctx, id)
@@ -131,12 +161,9 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		if m.catalog, err = skills.Discover(s.opts.SkillRoots(x.Repo), cfg.Skills.AllowShell); err != nil {
 			return turnModel{}, err
 		}
-		for _, sk := range m.catalog.Skills {
-			m.skills = append(m.skills, executor.SkillRef{Name: sk.Name, Description: sk.Description, Body: skills.StubBody(sk)})
-		}
-		slices.SortFunc(m.skills, func(a, b executor.SkillRef) int { return strings.Compare(a.Name, b.Name) })
 	}
 	m.scout = scoutOf(cfg)
+	m.skills = m.toolSkills()
 	m.swarm = "start_swarm is not available in Plan mode: the user has to switch the chat to Build"
 	if m.mode != ModePlan {
 		var propose bool

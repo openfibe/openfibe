@@ -38,6 +38,11 @@ The dialogue is in the Plan mode: you can only read, search and ask. Do not try 
 //go:embed instructions/AGENTS.md
 var paidReadingPrompt string
 
+// multiAgentSkill — инструкция OpenFibe для поиска через explore в чате Codex.
+//
+//go:embed instructions/multi-agent.md
+var multiAgentSkill string
+
 // paidCodePrompt — платному оркестратору, которому объявлен рой: код с проверяемым
 // результатом предлагать рою (prefer-swarm-for-code, design §1).
 const paidCodePrompt = `

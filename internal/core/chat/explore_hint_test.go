@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
 // Сценарий «Платный оркестратор отдаёт чтение субагентам» (add-gui 6.5): живой ход
@@ -26,6 +27,21 @@ func TestPaidOrchestratorDelegatesReading(t *testing.T) {
 		has := strings.Contains(got, "your own reading is paid") && strings.Contains(got, "explore")
 		if has != tc.want {
 			t.Errorf("%s: указание %v, ждали %v:\n%s", name, has, tc.want, got)
+		}
+	}
+}
+
+func TestNoExploreSkillFallback(t *testing.T) {
+	codex := config.Profile{Kind: config.KindCodexSub, Lane: config.LanePaid}
+	local := scout{name: "stand"}
+	broken := &skills.Catalog{Problems: []skills.Problem{{Name: "multi-agent"}}}
+	for name, m := range map[string]turnModel{
+		"без поиска":     {profile: codex},
+		"другой профиль": {profile: config.Profile{Kind: config.KindClaudeSub}, scout: local},
+		"ошибка разбора": {profile: codex, scout: local, catalog: broken},
+	} {
+		if got := m.toolSkills(); len(got) != 0 {
+			t.Errorf("%s: лишние скиллы: %v", name, got)
 		}
 	}
 }

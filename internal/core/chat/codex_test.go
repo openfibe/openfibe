@@ -17,6 +17,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/skills"
 )
 
 // cxEnv — диалог, который ведёт поддельный codex; профиль opus — поддельный claude.
@@ -145,6 +146,43 @@ func TestCodexTurn(t *testing.T) {
 				if params.Sandbox != "read-only" || params.ApprovalPolicy != "never" || !strings.Contains(params.DeveloperInstructions, "Native read-only alone") {
 					t.Fatalf("%s: неверные параметры прав", method)
 				}
+			}
+		})
+	}
+}
+
+func TestCodexExploreSkill(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		project    bool
+	}{
+		{"empty catalog", "read-only project research", false},
+		{"project skill", "project instructions", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := cxCall("exec-1", "invoke_skill", `{"name":"multi-agent"}`)
+			c := cxNew(t, codextest.App{Turns: []codextest.Turn{
+				cxTurn(codextest.Reply{Calls: []codextest.AppCall{call}}, codextest.Reply{Text: "Done."}),
+			}}, fakeScript{}, func(o *chat.Options) {
+				if tc.project {
+					o.SkillRoots = func(repo string) []skills.Root {
+						return []skills.Root{{Label: "claude", Dir: filepath.Join(repo, ".claude", "skills")}}
+					}
+				}
+			})
+			if tc.project {
+				chtSkill(t, c.path(".claude/skills"), "multi-agent", "", tc.want)
+			}
+			if got := rvtTurn(c.chtEnv, c.id, 1, "search", 0); got.State != history.TurnDone {
+				t.Fatalf("ход: %+v", got)
+			}
+			var params struct{ DeveloperInstructions string }
+			c.must(json.Unmarshal(c.sent("thread/start")[0].Params, &params))
+			if strings.Count(params.DeveloperInstructions, "\n- multi-agent:") != 1 {
+				t.Fatalf("ожидался один multi-agent в каталоге: %s", params.DeveloperInstructions)
+			}
+			if a := codextest.Answers(c.log)[call.ID]; a.IsError || !strings.Contains(a.Text, tc.want) {
+				t.Fatalf("ответ invoke_skill: %+v", a)
 			}
 		})
 	}
