@@ -174,6 +174,11 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	if err != nil {
 		return fail(fmt.Errorf("load config: %w", err))
 	}
+	project := x.Repo
+	x, err = s.execution(ctx, d.id, id, 0)
+	if err != nil {
+		return fail(err)
+	}
 	reselect := r.TaskID != ""
 	// Песочница — до начала прогона: не собрать её — прогон не начинается.
 	var sbx sandbox.Env
@@ -218,7 +223,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	spec := run.DoSpec{PlanSpec: run.PlanSpec{AgentTimeout: agentTimeout, TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
 		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
 	if s.opts.SwarmHistory != nil {
-		spec.History = s.opts.SwarmHistory(x.Repo, cfg)
+		spec.History = s.opts.SwarmHistory(project, cfg)
 	}
 	if s.opts.SkillRoots != nil {
 		spec.SkillRoots = s.opts.SkillRoots(x.Repo)

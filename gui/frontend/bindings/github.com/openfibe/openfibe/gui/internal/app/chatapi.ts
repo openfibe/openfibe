@@ -234,6 +234,10 @@ export function SwarmReady(repo: string): $CancellablePromise<chat$0.SwarmReady>
     return $Call.ByID(2188135486, repo);
 }
 
+export function Trees(project: string): $CancellablePromise<chat$0.TreeView[] | null> {
+    return $Call.ByID(1245481730, project);
+}
+
 export function Unqueue(id: string, queued: number): $CancellablePromise<void> {
     return $Call.ByID(258531773, id, queued);
 }
@@ -247,4 +251,8 @@ export function Unrevert(id: string, overwrite: string[] | null): $CancellablePr
  */
 export function WorkingChanges(repo: string): $CancellablePromise<chat$0.Changes> {
     return $Call.ByID(3800703481, repo);
+}
+
+export function Worktree(id: string, action: string, token: string, paths: string[] | null): $CancellablePromise<chat$0.TreeView> {
+    return $Call.ByID(3590003576, id, action, token, paths);
 }

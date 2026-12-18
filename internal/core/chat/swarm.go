@@ -175,7 +175,14 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 			st.Ceilings[name] = m.MaxPaidCalls
 		}
 	}
+	exec, execErr := s.execution(ctx, x.ID, 0, 0)
+	if execErr == nil {
+		x = exec
+	}
 	ready := s.SwarmReady(ctx, x.Repo)
+	if execErr != nil && ready.Needs == "" {
+		ready.Unavailable = execErr.Error()
+	}
 	st.Unavailable, st.Needs = ready.Unavailable, ready.Needs
 	if st.Runs, err = s.opts.Store.Runs(ctx, x.ID); err != nil {
 		return SwarmState{}, err
@@ -242,7 +249,7 @@ func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
 		return history.Run{}, err
 	}
 	ctx := context.Background()
-	x, err := r.s.opts.Store.Session(ctx, r.d.id)
+	x, err := r.s.execution(ctx, r.d.id, 0, 0)
 	if err != nil {
 		return history.Run{}, err
 	}
@@ -275,7 +282,7 @@ func (s *Service) ProposeSwarm(ctx context.Context, id, task string) (history.Ru
 		return history.Run{}, err
 	}
 	defer d.mu.Unlock()
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return history.Run{}, err
 	}
@@ -391,7 +398,7 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 		// Вызов claude, ждущий ответа, продолжает ход сам — модель ему не нужна.
 		return fmt.Errorf("confirm swarm run: %w", mErr)
 	}
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, runID, 0)
 	if err != nil {
 		return err
 	}

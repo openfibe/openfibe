@@ -41,6 +41,10 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return ApplyResult{}, err
 	}
 	defer d.mu.Unlock()
+	x, err = s.execution(ctx, id, runID, 0)
+	if err != nil {
+		return ApplyResult{}, err
+	}
 	r, err := s.opts.Store.GetRun(ctx, id, runID)
 	if err != nil {
 		return ApplyResult{}, err

@@ -1,0 +1,453 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/gitx"
+)
+
+// TreeView — состояние вкладки и подтверждаемое действие.
+type TreeView struct {
+	ID, Source, Root, State, Branch, SourceBranch, Base, Reason, Token, Diff string
+	Paths                                                                    []string
+	Pairs                                                                    map[string]string
+}
+
+func expected(t history.Tree) gitx.Checkout {
+	return gitx.Checkout{Top: t.Path, Common: t.Common, GitDir: t.GitDir, Branch: t.Branch}
+}
+
+func (s *Service) execution(ctx context.Context, id string, runID, message int64) (history.Session, error) {
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil || s.opts.WorktreeRoot == "" {
+		return x, err
+	}
+	t, err := s.opts.Store.Tree(ctx, id)
+	if err != nil {
+		return x, err
+	}
+	if t.ID == "" {
+		st, e := folderState(ctx, x.Repo)
+		if e != nil {
+			return x, e
+		}
+		switch st {
+		case gitx.StateOutside:
+			return x, nil
+		case gitx.StateEmpty:
+			return x, errors.New("create the first commit before starting a chat worktree")
+		}
+		return x, errors.New("choose a base for this chat worktree before continuing")
+	}
+	if t.Project != x.Repo || t.State != "ready" || t.Pending != "" {
+		return x, fmt.Errorf("check unavailable worktree %s", t.Path)
+	}
+	if runID > 0 && runID <= t.OldRun || message > 0 && message <= t.OldMessage {
+		return x, errors.New("cannot restore files from a previous worktree")
+	}
+	if _, err = gitx.VerifyPersistent(ctx, t.Root, expected(t)); err != nil {
+		return x, err
+	}
+	x.Repo = t.Root
+	return x, nil
+}
+
+// folderState — состояние папки для выбора режима. Общий режим — только когда
+// достоверно нет репозитория: без программы git папка с записью .git недоступна,
+// а без записи считается папкой вне Git (StateOutside).
+func folderState(ctx context.Context, dir string) (gitx.State, error) {
+	st, err := gitx.StateOf(ctx, dir)
+	if err != nil || st != gitx.StateMissing {
+		return st, err
+	}
+	found, err := gitx.Marked(dir)
+	if err != nil {
+		return "", err
+	}
+	if found != "" {
+		return "", fmt.Errorf("git is not installed, and %s holds a repository: install git to prepare the chat copy", found)
+	}
+	return gitx.StateOutside, nil
+}
+
+func (s *Service) source(ctx context.Context, x history.Session) (string, error) {
+	if x.ParentID == "" {
+		return x.Repo, nil
+	}
+	p, err := s.opts.Store.Tree(ctx, x.ParentID)
+	if err != nil {
+		return "", err
+	}
+	if p.ID == "" {
+		return x.Repo, nil
+	}
+	if _, err = gitx.VerifyPersistent(ctx, p.Root, expected(p)); err != nil {
+		return "", err
+	}
+	return p.Root, nil
+}
+
+func viewOf(t history.Tree) TreeView {
+	return TreeView{ID: t.ID, State: t.State, Root: t.Root, Source: t.Source, Base: t.Base, Branch: t.Branch}
+}
+
+func (s *Service) lockPaths(ctx context.Context, roots ...string) (func(), error) {
+	slices.Sort(roots)
+	var releases []func()
+	release := func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}
+	for _, p := range slices.Compact(roots) {
+		done, err := s.copyLock(ctx, p)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		releases = append(releases, done)
+	}
+	return release, nil
+}
+
+// startTree возвращает выбор без запуска при наличии местных правок.
+func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, token string, files []string) (TreeView, error) {
+	src, err := s.source(ctx, x)
+	if err != nil {
+		return TreeView{}, err
+	}
+	v := TreeView{ID: x.ID, Source: src, Root: src, State: "shared"}
+	st, err := folderState(ctx, src)
+	if err != nil {
+		v.State, v.Root, v.Reason = "unavailable", "", err.Error()
+		return v, nil
+	}
+	if st == gitx.StateOutside {
+		return v, nil
+	}
+	v.Root = ""
+	if st == gitx.StateEmpty {
+		v.State = "empty"
+		v.Reason = "create the first commit and check again"
+		return v, nil
+	}
+	unlock, err := s.lockPaths(ctx, src)
+	if err != nil {
+		return v, err
+	}
+	defer unlock()
+	info, err := gitx.InspectCheckout(ctx, src)
+	if err != nil {
+		return v, err
+	}
+	v.State, v.Base, v.SourceBranch = "choose", info.Head, info.Branch
+	delta, err := localDelta(ctx, src, info.Head, nil)
+	if err != nil {
+		return v, err
+	}
+	v.Paths, v.Pairs, v.Token = delta.Paths, delta.Pairs, treeToken(src, info.Branch, delta.Token)
+	if token == "" && (!auto || len(v.Paths) > 0) {
+		return v, nil
+	}
+	if token != "" && token != v.Token {
+		return v, errors.New("source changed, refresh before copying files")
+	}
+	selected, err := localDelta(ctx, src, info.Head, append([]string{}, files...))
+	if err != nil {
+		return v, err
+	}
+	home := s.opts.WorktreeRoot
+	if err = os.MkdirAll(home, 0700); err != nil {
+		return v, fmt.Errorf("prepare worktree storage: %w", err)
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return v, fmt.Errorf("resolve worktree storage: %w", err)
+	}
+	path := filepath.Join(home, treeToken(x.Repo)[:24], x.ID)
+	if !filepath.IsLocal(x.ID) || strings.ContainsAny(x.ID, "/\\.") {
+		return v, errors.New("invalid chat identifier")
+	}
+	t, err := s.opts.Store.ReserveTree(ctx, history.Tree{ID: x.ID, Path: path, Source: src, Root: filepath.Join(path, info.Prefix), Common: info.Common, Branch: "fibe/session-" + x.ID, Base: info.Head, Baseline: selected.Tree})
+	if err != nil {
+		return v, err
+	}
+	added, err := gitx.AddPersistent(ctx, src, path, t.Branch, t.Base)
+	if err != nil {
+		return viewOf(t), err
+	}
+	t.GitDir = added.GitDir
+	if t, err = s.opts.Store.SaveTree(ctx, t); err != nil {
+		return viewOf(t), err
+	}
+	if err = applyTreePatch(ctx, t.Root, selected); err != nil {
+		return viewOf(t), err
+	}
+	check, err := localDelta(ctx, src, info.Head, nil)
+	if err != nil {
+		return viewOf(t), err
+	}
+	now, err := gitx.InspectCheckout(ctx, src)
+	if err != nil {
+		return viewOf(t), err
+	}
+	if check.Token != delta.Token || info != now {
+		return viewOf(t), errors.New("source changed during worktree preparation")
+	}
+	return s.finishTree(ctx, t)
+}
+
+func (s *Service) finishTree(ctx context.Context, t history.Tree) (TreeView, error) {
+	got, err := gitx.VerifyPersistent(ctx, t.Root, expected(t))
+	if err != nil {
+		return viewOf(t), err
+	}
+	d, err := localDelta(ctx, t.Root, t.Base, nil)
+	if err != nil {
+		return viewOf(t), err
+	}
+	if d.Tree != t.Baseline || got.Head != t.Base {
+		return viewOf(t), errors.New("incomplete worktree, check the local files")
+	}
+	if _, err = gitOut(ctx, t.Root, nil, "update-ref", "refs/fibe/chat/"+t.ID, t.Baseline); err != nil {
+		return viewOf(t), err
+	}
+	t.State = "ready"
+	t, err = s.opts.Store.SaveTree(ctx, t)
+	return viewOf(t), err
+}
+
+func (s *Service) initialTree(ctx context.Context, x history.Session, err error) (history.Session, error) {
+	if err != nil || s.opts.WorktreeRoot == "" {
+		return x, err
+	}
+	_, err = s.startTree(ctx, x, true, "", nil)
+	return x, err
+}
+
+func (s *Service) currentActions(ctx context.Context, id string) ([]history.Action, error) {
+	t, err := s.opts.Store.Tree(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	from := t.OldMessage
+	if from > 0 {
+		from++
+	}
+	return s.opts.Store.Actions(ctx, id, from)
+}
+
+func errorIf(why string) error {
+	if why == "" {
+		return nil
+	}
+	return errors.New(why)
+}
+
+// treeBusy — почему с копией диалога d сейчас нельзя работать; d.mu взят.
+// Ход, сжатие, очередь, ждущая ответа карточка и активный прогон роя.
+func (s *Service) treeBusy(ctx context.Context, d *dialog) (string, error) {
+	if d.busy() || d.cancel != nil || len(d.queue) > 0 {
+		return "the chat is busy: wait for the turn and its queue to end", nil
+	}
+	pending, err := s.opts.Store.OpenPending(ctx, d.id)
+	if err != nil {
+		return "", err
+	}
+	if len(pending) > 0 {
+		return "the chat waits for your answer: answer or stop it first", nil
+	}
+	runs, err := s.opts.Store.Runs(ctx, d.id)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range runs {
+		if activeRun(r) {
+			return fmt.Sprintf("swarm run %d is %s: wait for it or stop it first", r.ID, r.State), nil
+		}
+	}
+	return "", nil
+}
+
+// recoverTree доводит подготовку, прерванную после резервирования, регистрации
+// или копирования правок. Чужой каталог, ветка без копии и частичная копия
+// остаются как есть: восстановление называет причину и ничего не удаляет.
+func (s *Service) recoverTree(ctx context.Context, t history.Tree) (TreeView, error) {
+	v := viewOf(t)
+	if t.GitDir == "" {
+		_, statErr := os.Lstat(t.Path)
+		switch {
+		case os.IsNotExist(statErr):
+			if _, err := gitOut(ctx, t.Source, nil, "rev-parse", "--verify", "-q", "refs/heads/"+t.Branch); err == nil {
+				return v, fmt.Errorf("branch %s exists without the chat copy: check it, the app does not reuse it", t.Branch)
+			}
+			added, err := gitx.AddPersistent(ctx, t.Source, t.Path, t.Branch, t.Base)
+			if err != nil {
+				return v, err
+			}
+			t.GitDir = added.GitDir
+		case statErr != nil:
+			return v, fmt.Errorf("check the chat copy: %w", statErr)
+		default:
+			got, err := gitx.InspectCheckout(ctx, t.Root)
+			if err != nil || got.Common != t.Common || got.Top != t.Path || got.Branch != t.Branch {
+				return v, fmt.Errorf("%s is occupied by another folder: the app keeps it", t.Path)
+			}
+			t.GitDir = got.GitDir
+		}
+		var err error
+		if t, err = s.opts.Store.SaveTree(ctx, t); err != nil {
+			return viewOf(t), err
+		}
+	}
+	if _, err := gitx.VerifyPersistent(ctx, t.Root, expected(t)); err != nil {
+		return viewOf(t), err
+	}
+	d, err := localDelta(ctx, t.Root, t.Base, nil)
+	if err != nil {
+		return viewOf(t), err
+	}
+	base, err := gitOut(ctx, t.Root, nil, "rev-parse", t.Base+"^{tree}")
+	if err != nil {
+		return viewOf(t), err
+	}
+	// Правки не скопированы: копия чиста, базовый снимок переносится заново.
+	if d.Tree != t.Baseline && d.Tree == strings.TrimSpace(string(base)) {
+		patch, err := treePatch(ctx, t.Root, t.Base, t.Baseline)
+		if err != nil {
+			return viewOf(t), err
+		}
+		if err = applyTreePatch(ctx, t.Root, patch); err != nil {
+			return viewOf(t), err
+		}
+	}
+	return s.finishTree(ctx, t)
+}
+
+// Trees включает копии, пережившие удаление чата.
+func (s *Service) Trees(ctx context.Context, project string) ([]TreeView, error) {
+	trees, err := s.opts.Store.Trees(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	var out []TreeView
+	for _, t := range trees {
+		if t.State != "removed" {
+			out = append(out, viewOf(t))
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) Worktree(ctx context.Context, id, action, token string, files []string) (TreeView, error) {
+	if s.opts.WorktreeRoot == "" {
+		return TreeView{}, errors.New("worktree storage unavailable")
+	}
+	d, err := s.lock(ctx, id)
+	if err == nil {
+		defer d.mu.Unlock()
+		if action != "status" {
+			if why, e := s.treeBusy(ctx, d); e != nil || why != "" {
+				return TreeView{}, errors.Join(e, errorIf(why))
+			}
+		}
+	} else if action != "remove" || !errors.Is(err, history.ErrNotFound) {
+		return TreeView{}, err
+	}
+	t, err := s.opts.Store.Tree(ctx, id)
+	if err != nil {
+		return TreeView{}, err
+	}
+	if t.ID != "" && action == "create" {
+		action = "status" // повтор запроса: копия уже есть, читается её состояние
+	}
+	if t.ID == "" {
+		if action != "status" && action != "create" {
+			return TreeView{}, errors.New("no worktree for this chat")
+		}
+		x, e := s.opts.Store.Session(ctx, id)
+		if e != nil {
+			return TreeView{}, e
+		}
+		if action == "status" {
+			token = ""
+		}
+		view, e := s.startTree(ctx, x, false, token, files)
+		if e == nil && view.State == "ready" {
+			clear(d.sets)
+		}
+		return view, e
+	}
+	v := viewOf(t)
+	if action == "status" {
+		switch {
+		case t.State == "preparing":
+			v.Reason = "preparing the copy was interrupted: finish it or check the folder"
+			return v, nil
+		case t.State == "removed":
+			return v, nil
+		case t.Pending != "":
+			v.State, v.Reason = "interrupted", "a transfer to the project was interrupted: check it before continuing"
+			return v, nil
+		case t.State != "ready":
+			v.State, v.Reason = "unavailable", "the copy is "+t.State
+			return v, nil
+		}
+		if _, e := gitx.VerifyPersistent(ctx, t.Root, expected(t)); e != nil {
+			v.State = "unavailable"
+			v.Reason = e.Error()
+		}
+		return v, nil
+	}
+	runs, err := s.opts.Store.Runs(ctx, id)
+	if err != nil {
+		return v, err
+	}
+	for _, rr := range runs {
+		if activeRun(rr) {
+			return v, errors.New("swarm is busy")
+		}
+	}
+	unlock, err := s.lockPaths(ctx, t.Source, t.Root)
+	if err != nil {
+		return v, err
+	}
+	defer unlock()
+	if t.State == "removed" {
+		return v, errors.New("the chat copy was removed")
+	}
+	if t.State == "preparing" {
+		if action != "retry" {
+			return v, errors.New("finish preparing the chat copy first")
+		}
+		return s.recoverTree(ctx, t)
+	}
+	if _, err = gitx.VerifyPersistent(ctx, t.Root, expected(t)); err != nil {
+		return v, err
+	}
+	if action == "remove" {
+		if t.Pending != "" {
+			return v, errors.New("a transfer to the project was interrupted: check it before removing the copy")
+		}
+		if token != t.Root {
+			return v, errors.New("confirm removal of this exact worktree")
+		}
+		if err = gitx.RemovePersistent(ctx, t.Root, expected(t)); err != nil {
+			return v, err
+		}
+		t.State = "removed"
+		t, err = s.opts.Store.SaveTree(ctx, t)
+		return viewOf(t), err
+	}
+	if t.State != "ready" {
+		return v, errors.New("worktree is not ready")
+	}
+	return s.transfer(ctx, t, action, token)
+}

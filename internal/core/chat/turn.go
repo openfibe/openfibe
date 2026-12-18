@@ -43,6 +43,7 @@ type turnModel struct {
 	profile config.Profile
 	mode    string
 	repo    string
+	project string
 	window  int // окно контекста; 0 — неизвестно
 	catalog *skills.Catalog
 	skills  []executor.SkillRef
@@ -153,7 +154,12 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 			return turnModel{}, err
 		}
 	}
-	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, key: key, session: x.ID}
+	project := x.Repo
+	x, err = s.execution(ctx, id, 0, 0)
+	if err != nil {
+		return turnModel{}, err
+	}
+	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, project: project, key: key, session: x.ID}
 	if m.rules, err = repoRules(x.Repo); err != nil {
 		return turnModel{}, err
 	}
@@ -564,6 +570,15 @@ func (r *turnRun) prepareTools() error {
 // exec исполняет вызов; waits — вопрос показан, и ход ждёт человека.
 func (r *turnRun) exec(c toolCall) (tools.Result, bool) { return r.execContext(r.ctx, c) }
 func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result, waits bool) {
+	if r.s.opts.WorktreeRoot != "" {
+		current, e := r.s.execution(ctx, r.d.id, 0, 0)
+		if e != nil {
+			return tools.Result{Content: e.Error(), IsError: true}, false
+		}
+		if current.Repo != r.model.repo {
+			return tools.Result{Content: "worktree changed", IsError: true}, false
+		}
+	}
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {

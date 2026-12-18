@@ -15,6 +15,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
+import { TreesPanel, useTreeRoot } from "./components/Worktree";
 import {
   AGENTS_PANEL,
   AgentsPanel,
@@ -81,7 +82,7 @@ export function App() {
   const [sidebarDrag, setSidebarDrag] = useState<number | null>(null);
   const [winWidth, setWinWidth] = useState(() => window.innerWidth);
   const [side, setSide] = useState<
-    "history" | "files" | "search" | "changes" | "runs"
+    "history" | "files" | "search" | "changes" | "runs" | "copies"
   >("history");
   // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
   const [pane, setPane] = useState<Pane | null>(null);
@@ -250,6 +251,8 @@ export function App() {
   // Активный проект следует за активной вкладкой.
   const activeTab = tabs.tabs.find((t) => t.id === tabs.active);
   const tabRepo = activeTab?.view?.session.Repo ?? "";
+  // Файлы, поиск и изменения — из копии активного чата; ход мог её создать.
+  const treeRoot = useTreeRoot(backend, activeTab?.id ?? null, activeTab?.view?.turns.length);
   useEffect(() => {
     if (!ws || !tabRepo || ws.active === tabRepo) return;
     const projects = ws.projects.some((p) => p.Root === tabRepo)
@@ -280,6 +283,8 @@ export function App() {
 
   if (!ws) return <main className="app" />;
   const project = ws.projects.find((p) => p.Root === ws.active);
+  // Корень файлов окна: копия чата активной вкладки этого проекта, иначе папка проекта.
+  const root = project && tabRepo === project.Root && treeRoot ? treeRoot : (project?.Root ?? "");
   // Полоса вкладок — только вкладки активного проекта (desktop-app «Вкладки проекта»).
   const visible = tabs.tabs.filter((t) => t.view?.session.Repo === ws.active);
 
@@ -419,7 +424,7 @@ export function App() {
         {project && !showSettings && (
           <aside className="sidebar" style={{ flexBasis: `${sidebarWidth}px` }}>
             <nav className="side-tabs">
-              {(["history", "files", "search", "changes", "runs"] as const).map(
+              {(["history", "files", "search", "changes", "runs", "copies"] as const).map(
                 (v) => (
                   <button
                     key={v}
@@ -434,6 +439,7 @@ export function App() {
                         search: "Search",
                         changes: "Changes",
                         runs: "Runs",
+                        copies: "Copies",
                       }[v]
                     }
                   </button>
@@ -453,22 +459,22 @@ export function App() {
             )}
             {side === "files" && (
               <FileTree
-                key={project.Root}
-                repo={project.Root}
+                key={root}
+                repo={root}
                 onOpen={(p) => openFile(p)}
               />
             )}
             {side === "search" && (
               <SearchPanel
-                key={project.Root}
-                repo={project.Root}
+                key={root}
+                repo={root}
                 onOpen={openFile}
               />
             )}
             {side === "changes" && (
               <ChangesPanel
-                key={project.Root}
-                repo={project.Root}
+                key={root}
+                repo={root}
                 chat={
                   activeTab?.view?.session.Repo === project.Root
                     ? activeTab.id
@@ -478,10 +484,21 @@ export function App() {
                 onSelect={openDiff}
               />
             )}
-            {side === "runs" && (
-              <RunsPanel
+            {side === "copies" && (
+              <TreesPanel
                 key={project.Root}
                 repo={project.Root}
+                version={historyVersion}
+                onOpen={(id) => {
+                  toChat();
+                  model.open(id);
+                }}
+              />
+            )}
+            {side === "runs" && (
+              <RunsPanel
+                key={root}
+                repo={root}
                 selected={pane?.kind === "run" ? pane.id : null}
                 onOpen={(id) => openRun(id)}
                 onJournal={() => {
@@ -555,7 +572,7 @@ export function App() {
             <div className="right">
               {pane?.kind === "file" && (
                 <Viewer
-                  repo={project.Root}
+                  repo={root}
                   at={pane.at}
                   onClose={closePane}
                   onOpenFile={openFile}
@@ -571,7 +588,7 @@ export function App() {
               {pane?.kind === "run" && (
                 <RunView
                   key={pane.nonce}
-                  repo={project.Root}
+                  repo={root}
                   id={pane.id}
                   show={pane.show}
                   onClose={closePane}
@@ -590,7 +607,7 @@ export function App() {
       </div>
       {quick && project && (
         <QuickOpen
-          repo={project.Root}
+          repo={root}
           onOpen={(p) => openFile(p)}
           onClose={() => setQuick(false)}
         />

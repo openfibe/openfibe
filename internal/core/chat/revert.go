@@ -302,8 +302,9 @@ func (s *Service) Fork(ctx context.Context, id string, message int64) (history.S
 	if err != nil {
 		return history.Session{}, err
 	}
-	return s.opts.Store.ForkSession(ctx, id, message, history.Session{
+	fork, err := s.opts.Store.ForkSession(ctx, id, message, history.Session{
 		Repo: x.Repo, Title: x.Title, Model: x.Model, Mode: x.Mode, Permissions: x.Permissions, Slider: x.Slider, Draft: firstText(m.Content)})
+	return s.initialTree(ctx, fork, err)
 }
 
 // openResults — id вызовов, на которые отвечают блоки tool_result.
@@ -386,6 +387,10 @@ func (s *Service) PreviewRevert(ctx context.Context, id string, message int64) (
 	if _, err := userMessage(msgs, message, "revert to"); err != nil {
 		return RevertPreview{}, err
 	}
+	x, err = s.execution(ctx, id, 0, message)
+	if err != nil {
+		return RevertPreview{}, err
+	}
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {
 		return RevertPreview{}, err
@@ -462,6 +467,10 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 		return RevertResult{Revert: rev}, nil
 	default:
 		return RevertResult{}, fmt.Errorf("revert: unknown kind %q", kind)
+	}
+	x, err = s.execution(ctx, id, 0, message)
+	if err != nil {
+		return RevertResult{}, err
 	}
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {
@@ -612,6 +621,9 @@ func (s *Service) Unrevert(ctx context.Context, id string, overwrite []string) (
 
 // revertState — снимок перед повтором или отменой и записи путей отката до него и сейчас.
 func (s *Service) revertState(ctx context.Context, x history.Session, last history.Revert) (repo *snapshot.Repo, release func(), cur snapshot.Snapshot, before, current map[string]snapshot.Entry, err error) {
+	if x, err = s.execution(ctx, x.ID, 0, last.Message); err != nil {
+		return
+	}
 	if repo, err = s.snapshots(ctx, x.Repo); err != nil {
 		return
 	}
@@ -661,7 +673,7 @@ func (s *Service) applyRevert(ctx context.Context, d *dialog, repo *snapshot.Rep
 		if len(msgs) > 0 {
 			last = msgs[len(msgs)-1].ID
 		}
-		x, err := s.opts.Store.Session(bg, d.id)
+		x, err := s.execution(bg, d.id, 0, 0)
 		if err != nil {
 			return res, fmt.Errorf("record the revert: %w", err)
 		}

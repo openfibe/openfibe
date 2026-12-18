@@ -121,7 +121,7 @@ func (s *Service) proposalFor(ctx context.Context, r history.Run) (SwarmProposal
 	if len(r.Toolchain) == 0 || (r.State != history.RunProposed && r.State != history.RunTrying) {
 		return SwarmProposal{}, false
 	}
-	x, err := s.opts.Store.Session(ctx, r.SessionID)
+	x, err := s.execution(ctx, r.SessionID, r.ID, 0)
 	if err != nil {
 		return SwarmProposal{}, false
 	}
@@ -278,7 +278,7 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 	if len(r.Toolchain) == 0 || len(r.Trial) == 0 || json.Unmarshal(r.Trial, &tr) != nil || !tr.canAccept() {
 		return fmt.Errorf("accept swarm toolchain: the toolchain of swarm run %d has no trial that can be accepted", runID)
 	}
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, runID, 0)
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,12 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 // (s.job остаётся за ним); false — прогон вернулся на карточку (s.job снят).
 func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *dialog, job *swarmJob, queued history.Run) bool {
 	r, err := s.opts.Store.GetRun(ctx, d.id, queued.ID)
-	x, xErr := s.opts.Store.Session(ctx, d.id)
+	x, xErr := s.execution(ctx, d.id, queued.ID, 0)
+	if xErr != nil && err == nil && r.State == history.RunQueued {
+		r.State = history.RunFailed
+		r.Error = xErr.Error()
+		_ = s.saveRun(ctx, d, r)
+	}
 	if err != nil || xErr != nil || r.State != history.RunQueued || len(r.Toolchain) == 0 {
 		d.mu.Unlock()
 		return false

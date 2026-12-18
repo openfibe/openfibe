@@ -101,6 +101,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		},
 		Client:       native.NewStreamClient(native.StreamOptions{Version: p.Version}),
 		SnapshotRoot: p.Snapshots,
+		WorktreeRoot: filepath.Join(filepath.Dir(p.Sessions), "worktrees"),
 		SkillRoots: func(repo string) []skills.Root {
 			return skills.DefaultRoots(p.Home, repo)
 		},

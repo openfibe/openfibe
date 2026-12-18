@@ -36,5 +36,6 @@ export type {
     SwarmState,
     SwarmToolchain,
     SwarmTrial,
+    TreeView,
     Usage
 } from "./models.js";

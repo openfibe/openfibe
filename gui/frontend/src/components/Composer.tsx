@@ -12,6 +12,7 @@ import { GitNotice } from "./GitNotice";
 import { HelpersNotice } from "./HelpersNotice";
 import { SwarmRepository } from "./SwarmRepository";
 import { useSwarmReady } from "./useSwarmReady";
+import { useTreeRoot } from "./Worktree";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
 
@@ -259,6 +260,9 @@ function Input({
   const backend = useBackend();
   const id = view.session.ID;
   const repo = view.session.Repo;
+  // Подсказки «@» и «/» — из копии чата: ход читает файлы и навыки там же.
+  const treeRoot = useTreeRoot(backend, id, view.turns.length);
+  const root = treeRoot ?? repo;
   const listId = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(view.session.Draft);
@@ -306,13 +310,18 @@ function Input({
   useEffect(() => {
     if (t?.kind === "file" && files === null) {
       setFiles([]);
-      backend.chat.Files(repo).then((l) => setFiles(l ?? []), onError);
+      backend.chat.Files(root).then((l) => setFiles(l ?? []), onError);
     }
     if (t?.kind === "skill" && skills === null) {
       setSkills([]);
-      backend.chat.Skills(repo).then((l) => setSkills(l ?? []), onError);
+      backend.chat.Skills(root).then((l) => setSkills(l ?? []), onError);
     }
-  }, [t?.kind, files, skills, backend, repo, onError]);
+  }, [t?.kind, files, skills, backend, root, onError]);
+  // Копия появилась или сменилась: прежние списки устарели.
+  useEffect(() => {
+    setFiles(null);
+    setSkills(null);
+  }, [root]);
   const key = t ? `${t.kind}:${t.start}:${t.query}` : null;
   let choices: Choice[] = [];
   if (t && key !== closed) {

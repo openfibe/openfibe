@@ -140,6 +140,52 @@ files. The swarm works from a commit, so when you hand it a task in a folder wit
 repository, the app explains why, shows the files of the first commit and creates both if you
 agree. Files that may hold secrets, dependencies and files over 10 MiB are left out.
 
+**Each chat works in its own copy.** In a git project every chat gets its own git worktree on
+its own branch, `fibe/session-<chat id>`, made from the commit that `HEAD` of the project folder
+points at. The copy lives in the app's data, not next to the project. Say you open two chats,
+A and B, in the same project: A rewrites `limiter.go`, B rewrites the same file in another way,
+and neither sees the other's edits, the other's index or its commits. Your project folder stays
+as it was: its branch, its index and your own unsaved edits are not touched. The bar above the
+input field shows the copy's folder and branch, and Files, Search, Changes and Runs show the
+active chat's copy.
+
+- **Your local edits.** A new copy starts from `HEAD`. A chat opened before this version, and a
+  chat whose project folder has unsaved edits, first asks which of them to copy: you choose
+  changed, deleted and new files, a renamed file goes with its old name. The copy gets the
+  version on disk, unstaged. Secrets, ignored files and `.git` and `.fibe` data are never
+  copied. If the project changes between the list and your choice, the app asks again. Nothing
+  runs until the copy exists.
+- **Bringing the result back.** *Review changes for the project* shows what the chat changed
+  since its copy was made or since the last transfer: commits on the chat's branch, unsaved
+  edits and new files. *Apply* writes them to the project folder as unstaged edits, without a
+  commit, a branch switch or a change to the index. If a file in the project folder changed in
+  the meantime, or the branch or `HEAD` moved after the review, nothing is written and the app
+  names the reason. If writing stops halfway, the files already written go back to what they
+  were; if the app quits halfway, the chat stays blocked until you check the transfer, and a
+  file changed by someone else is kept in both versions. The next review shows only new
+  changes.
+- **The swarm** started from a chat works from the copy's `HEAD`; its result is applied to the
+  copy, and you bring it to the project with *Apply* like any other change. A run made before
+  the copy existed cannot be applied to it.
+- **Rollback and fork** work inside the copy. Files from before the copy existed cannot be
+  rolled back (the chat part can), and rolling back after a transfer does not touch the project
+  folder: the reverse change shows up in the next review. A fork gets its own copy, made from
+  the parent chat's copy.
+- **Removing a copy.** Closing a tab, deleting a chat or cleaning up swarm runs never removes a
+  copy. *Remove the copy* (in the chat, or in the Copies panel, which also lists copies of
+  deleted chats) asks first, keeps the branch and the chat history, and refuses while the chat
+  runs, waits for you, has an active swarm run or an unchecked transfer, or while the copy has
+  changed, staged, new or ignored files of yours.
+- **What is shared.** The copies share the repository's objects, branches, tags and settings,
+  the machine's ports and running processes. Isolation covers files and the index only; command
+  approval and the sandbox work as before. A copy also needs its own dependencies and caches if
+  the project keeps them in the working tree.
+
+If the copy's folder disappears or another repository takes its place, the chat keeps its
+history but does not run, and it never falls back to the project folder. In a folder without a
+repository, chats share the folder and change it one at a time, as before; if `git` is not
+installed and the folder holds a repository, chats wait until `git` is installed.
+
 Releases since `v0.3.0` have an app archive for each platform next to the `fibe` ones, with
 the sums in the same `checksums.txt`:
 
@@ -189,6 +235,7 @@ login shell does, so it needs nothing beyond what `fibe` needs.
 |---|---|
 | Chat history | `~/.local/share/fibe/sessions.db` (`FIBE_SESSIONS` overrides it) |
 | Snapshots for rollback | `~/.local/share/fibe/snapshots/` (`FIBE_SNAPSHOTS`) |
+| Chat copies (git worktrees) | `worktrees/` next to the chat history: `~/.local/share/fibe/worktrees/` |
 | App settings | `~/.config/fibe/app.yaml` |
 | API keys | macOS: keychain items named `OpenFibe API key`; Linux: `~/.config/fibe/api-keys.yaml` |
 | Web view cache | macOS: `~/Library/WebKit/dev.openfibe.app`, `~/Library/Caches/dev.openfibe.app`; Linux: `~/.local/share/fibe-app`, `~/.cache/fibe-app` |
@@ -212,6 +259,13 @@ rm -rf ~/.local/share/fibe-app ~/.cache/fibe-app ~/.config/OpenFibe
 ```
 
 `profiles.yaml` and the run journal `~/.local/share/fibe/journal.db` belong to `fibe` and stay.
+
+Chat copies are git worktrees of your projects, so remove them before the app's data, and
+only after you brought back what you need: in each project run `git worktree list`, then
+`git worktree remove -f -f <path>` for every path under `~/.local/share/fibe/worktrees/` (the
+copies are locked, and a locked worktree needs `-f` twice). The
+chats' branches `fibe/session-*` stay; delete them with `git branch -D` when you no longer need
+them.
 
 ## Commands
 

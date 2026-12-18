@@ -93,7 +93,7 @@ func (r *turnRun) commandSandbox() (sandbox.Env, string) {
 	if r.s.opts.Sandbox == nil {
 		return nil, prefix + "the sandbox is not available in this app"
 	}
-	cfg, err := r.s.opts.Config(r.model.repo)
+	cfg, err := r.s.opts.Config(r.model.project)
 	if err != nil {
 		return nil, prefix + err.Error()
 	}

@@ -34,6 +34,14 @@ func (a *ChatAPI) Create(ctx context.Context, repo string) (history.Session, err
 	return a.svc.Create(ctx, repo)
 }
 
+func (a *ChatAPI) Worktree(ctx context.Context, id, action, token string, paths []string) (chat.TreeView, error) {
+	return a.svc.Worktree(ctx, id, action, token, paths)
+}
+
+func (a *ChatAPI) Trees(ctx context.Context, project string) ([]chat.TreeView, error) {
+	return a.svc.Trees(ctx, project)
+}
+
 func (a *ChatAPI) List(ctx context.Context, repo, query string) ([]history.Session, error) {
 	return a.svc.List(ctx, repo, query)
 }

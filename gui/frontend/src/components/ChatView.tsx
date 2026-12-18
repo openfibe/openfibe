@@ -9,6 +9,7 @@ import { feedItems } from "../feed/items";
 import { Composer } from "./Composer";
 import { Feed } from "./Feed";
 import { RevertBar, RevertDialog } from "./RevertDialog";
+import { WorktreeBar } from "./Worktree";
 import type { OpenFile } from "./Markdown";
 import type { OpenRun } from "../swarm/SwarmCard";
 
@@ -82,6 +83,7 @@ export function ChatView({
       )}
       {revertAt !== null && <RevertDialog key={revertAt} view={view} message={revertAt} onClose={() => setRevertAt(null)} />}
       {/* Ключи соседей различны: одинаковый key у соседей оставлял в DOM старые копии плашки. */}
+      <WorktreeBar key={`worktree:${id}`} view={view} />
       <RevertBar key={`revert-bar:${id}`} view={view} locked={locked} />
       <Composer key={`composer:${id}`} view={view} onOpenSettings={onOpenSettings} />
     </section>

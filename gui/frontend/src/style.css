@@ -1393,6 +1393,66 @@ code.wrap {
   overflow-wrap: anywhere;
 }
 
+/* Рабочая копия чата. */
+.worktree-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 760px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 auto;
+  padding: 6px 32px;
+  color: var(--muted);
+  font-size: 0.923rem;
+}
+.worktree-bar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.worktree-dialog {
+  flex-basis: 100%;
+  max-width: 760px;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 8px 32px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.trees-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.trees-panel li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.trees-panel li > span:first-child {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trees-panel .state {
+  color: var(--muted-2);
+  flex: 1;
+}
+.worktree-dialog fieldset label {
+  display: block;
+}
+.worktree-dialog pre.diff {
+  max-height: 320px;
+  overflow: auto;
+}
+
 /* Откат. */
 .revert-bar {
   display: flex;

@@ -45,6 +45,7 @@ var errStopped = errors.New("stopped by the user")
 
 // Options — зависимости и пределы сервиса.
 type Options struct {
+	WorktreeRoot   string // хранилище постоянных копий приложения
 	Store          *history.Store
 	Config         func(repo string) (*config.Config, error) // читается перед каждым ходом
 	Client         *native.StreamClient
@@ -244,6 +245,26 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
+	if opts.WorktreeRoot != "" {
+		configFor := opts.Config
+		db := opts.Store
+		opts.Config = func(repo string) (*config.Config, error) {
+			project, e := db.ProjectForRoot(context.Background(), repo)
+			if e != nil {
+				return nil, e
+			}
+			return configFor(project)
+		}
+		if save := opts.SaveToolchain; save != nil {
+			opts.SaveToolchain = func(repo string, tc config.ToolchainConfig, timeout int) error {
+				project, e := db.ProjectForRoot(context.Background(), repo)
+				if e != nil {
+					return e
+				}
+				return save(project, tc, timeout)
+			}
+		}
+	}
 	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
 	s.base, s.stop = context.WithCancelCause(context.Background())
 	return s, nil
@@ -363,8 +384,9 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 	if app.NewChatMode == ModePlan {
 		mode = ModePlan
 	}
-	return s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider,
+	created, err := s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider,
 		Permissions: s.newPermissions(app, cfg)})
+	return s.initialTree(ctx, created, err)
 }
 
 // app — настройки приложения; без опции — умолчания. При ошибке — умолчания и ошибка.
@@ -547,7 +569,7 @@ func (s *Service) Send(ctx context.Context, id, text string, images ...ImageInpu
 	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("send message: text is empty")
 	}
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -721,6 +743,11 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	// Ссылки снимков — до записи: иначе они пережили бы диалог. Объекты, не убранные
 	// сейчас, уберёт следующая уборка.
+	if tree, e := s.opts.Store.Tree(ctx, id); e != nil {
+		return e
+	} else if tree.ID != "" {
+		x.Repo = tree.Root
+	}
 	pruneErr := s.forget(ctx, x.Repo, []string{id}, nil)
 	if pruneErr != nil && !errors.Is(pruneErr, errPrune) {
 		return fmt.Errorf("delete chat: remove its snapshots: %w", pruneErr)

@@ -1692,6 +1692,11 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 func (r *Repo) addWorktree(ctx context.Context, dir, sha string) (proc.Result, error) {
 	r.wtMu.Lock()
 	defer r.wtMu.Unlock()
+	unlock, err := lockRegistry(ctx, r.Root)
+	if err != nil {
+		return proc.Result{}, err
+	}
+	defer unlock()
 	_, _ = r.git(ctx, r.Root, "worktree", "prune")
 	return r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", dir, sha)
 }
@@ -1700,6 +1705,11 @@ func (r *Repo) addWorktree(ctx context.Context, dir, sha string) (proc.Result, e
 func (r *Repo) removeWorktree(ctx context.Context, dir string) {
 	r.wtMu.Lock()
 	defer r.wtMu.Unlock()
+	unlock, err := lockRegistry(ctx, r.Root)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	_, _ = r.git(ctx, r.Root, "worktree", "remove", "--force", dir)
 	_, _ = r.git(ctx, r.Root, "worktree", "prune")
 }

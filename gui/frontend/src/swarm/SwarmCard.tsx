@@ -343,9 +343,15 @@ function Running({ run, view }: { run: history.Run; view: SessionView }) {
   );
 }
 
+// runRoot — корень, где лежит каталог прогона: копия чата или папка проекта.
+export function runRoot(run: history.Run, fallback: string): string {
+  const m = /^(.*)[/\\]\.fibe[/\\]runs[/\\][^/\\]+$/.exec(run.RunDir ?? "");
+  return m ? m[1] : fallback;
+}
+
 function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; onOpenRun?: OpenRun }) {
   const backend = useBackend();
-  const repo = view.session.Repo;
+  const repo = runRoot(run, view.session.Repo);
   const { act, busy, shown } = useAction();
   const [applied, setApplied] = useState("");
   const [d, setD] = useState<runs.Detail | null>(null);

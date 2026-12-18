@@ -605,6 +605,24 @@ export interface SwarmTrial {
 }
 
 /**
+ * TreeView — состояние вкладки и подтверждаемое действие.
+ */
+export interface TreeView {
+    "ID": string;
+    "Source": string;
+    "Root": string;
+    "State": string;
+    "Branch": string;
+    "SourceBranch": string;
+    "Base": string;
+    "Reason": string;
+    "Token": string;
+    "Diff": string;
+    "Paths": string[] | null;
+    "Pairs": { [_ in string]?: string } | null;
+}
+
+/**
  * Usage — расход диалога (add-gui 6.4): ходы платных моделей и токены каждой модели.
  * Токены убранных откатом сообщений в счёте: они уже потрачены.
  * Paid и Free — итог вызовов по полосам (gui-agents-panel-history, design §4);

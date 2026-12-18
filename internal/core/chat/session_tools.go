@@ -52,7 +52,7 @@ func (r *turnRun) sessionTool(c toolCall) ([]byte, error) {
 		_, e = r.card(history.PendingQuestion, QuestionCard{ToolUseID: c.ID, StopRun: x.ID, Questions: []Question{q}})
 		return nil, e
 	case "list_sessions":
-		xs, e := db.Sessions(ctx, r.model.repo, "")
+		xs, e := db.Sessions(ctx, r.model.project, "")
 		if e != nil {
 			return nil, e
 		}
@@ -76,7 +76,7 @@ func (r *turnRun) sessionTool(c toolCall) ([]byte, error) {
 		if e != nil {
 			return nil, e
 		}
-		if x.Repo != r.model.repo {
+		if x.Repo != r.model.project {
 			return nil, history.ErrNotFound
 		}
 		ms, e := db.Messages(ctx, x.ID)
@@ -95,7 +95,7 @@ func (r *turnRun) sessionTool(c toolCall) ([]byte, error) {
 		if e != nil {
 			return nil, e
 		}
-		if owner.Repo != r.model.repo {
+		if owner.Repo != r.model.project {
 			return nil, history.ErrNotFound
 		}
 		rr = []history.Run{x}
@@ -187,7 +187,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 	agents := []progressAgent{}
 	stage := run.Stage("")
 	paid, cap := x.PaidCalls, 0
-	if cfg, e := r.s.opts.Config(r.model.repo); e == nil {
+	if cfg, e := r.s.opts.Config(r.model.project); e == nil {
 		if m, e := cfg.Mode(x.Slider); e == nil {
 			cap = m.MaxPaidCalls
 		}
@@ -228,7 +228,8 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 			}
 		}
 	} else if ended(x.State) && x.TaskID != "" {
-		if d, e := runs.Load(r.ctx, r.model.repo, x.TaskID); e == nil {
+		owner, lookupErr := r.s.execution(r.ctx, x.SessionID, x.ID, 0)
+		if d, e := runs.Load(r.ctx, owner.Repo, x.TaskID); lookupErr == nil && e == nil {
 			if d.Report.Mode != nil {
 				cap = d.Report.Mode.MaxPaidCalls
 			}

@@ -41,11 +41,11 @@ type ActionDiff struct {
 
 // ActionDiffs — дифы всех действий диалога id по порядку.
 func (s *Service) ActionDiffs(ctx context.Context, id string) ([]ActionDiff, error) {
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return nil, fmt.Errorf("action diffs: %w", err)
 	}
-	acts, err := s.opts.Store.Actions(ctx, id, 0)
+	acts, err := s.currentActions(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("action diffs: %w", err)
 	}
@@ -150,11 +150,11 @@ type Changes struct {
 // изменили, от состояния перед первым их изменением до текущего. Файл, вернувшийся
 // к прежнему содержимому, не входит.
 func (s *Service) SessionChanges(ctx context.Context, id string) (Changes, error) {
-	x, err := s.opts.Store.Session(ctx, id)
+	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return Changes{}, fmt.Errorf("chat changes: %w", err)
 	}
-	acts, err := s.opts.Store.Actions(ctx, id, 0)
+	acts, err := s.currentActions(ctx, id)
 	if err != nil || len(acts) == 0 {
 		if err != nil {
 			err = fmt.Errorf("chat changes: %w", err)

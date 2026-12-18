@@ -286,7 +286,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if got.Usage != nil {
 		t.Errorf("прогон прежней версии со счётом: %+v", got.Usage)
 	}
-	if history.SchemaVersion != 11 {
+	if history.SchemaVersion != 12 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
@@ -320,7 +320,7 @@ func TestRunsMigrateFromV9(t *testing.T) {
 	if err != nil || got.Task != "старый" || got.Usage != nil {
 		t.Fatalf("после миграции: %+v %v", got, err)
 	}
-	if history.SchemaVersion != 11 {
+	if history.SchemaVersion != 12 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
