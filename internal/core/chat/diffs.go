@@ -41,23 +41,38 @@ type ActionDiff struct {
 
 // ActionDiffs — дифы всех действий диалога id по порядку.
 func (s *Service) ActionDiffs(ctx context.Context, id string) ([]ActionDiff, error) {
-	x, err := s.execution(ctx, id, 0, 0)
+	// Для ленты нужны лишь сохранённые снимки, даже если копия уже удалена.
+	x, err := s.opts.Store.Session(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("action diffs: %w", err)
 	}
-	acts, err := s.currentActions(ctx, id)
+	t, err := s.opts.Store.Tree(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("action diffs: %w", err)
+	}
+	acts, err := s.opts.Store.Actions(ctx, id, 0)
 	if err != nil {
 		return nil, fmt.Errorf("action diffs: %w", err)
 	}
 	if len(acts) == 0 {
 		return nil, nil
 	}
-	repo, ok, err := s.shadow(ctx, x.Repo)
-	if err != nil {
-		return nil, fmt.Errorf("action diffs: %w", err)
-	}
+	var repo *snapshot.Repo
+	var root string
+	var ok bool
 	out := make([]ActionDiff, 0, len(acts))
 	for _, a := range acts {
+		path := x.Repo
+		if t.ID != "" && a.Message > t.OldMessage {
+			path = t.Root
+		}
+		if path != root {
+			root = path
+			repo, ok, err = s.shadow(ctx, root)
+			if err != nil {
+				return nil, fmt.Errorf("action diffs: %w", err)
+			}
+		}
 		d := ActionDiff{Action: a.ID, Message: a.Message, ToolID: a.ToolID, Tool: a.Tool}
 		switch {
 		case !ok:
@@ -152,6 +167,9 @@ type Changes struct {
 func (s *Service) SessionChanges(ctx context.Context, id string) (Changes, error) {
 	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
+		if x.ID != "" && ctx.Err() == nil {
+			return Changes{Unavailable: err.Error()}, nil
+		}
 		return Changes{}, fmt.Errorf("chat changes: %w", err)
 	}
 	acts, err := s.currentActions(ctx, id)

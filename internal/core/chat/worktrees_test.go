@@ -155,6 +155,11 @@ func TestWorktreeConcurrentCreate(t *testing.T) {
 	if v.State != "choose" || v.Source != e.root || v.Base != head || v.Token == "" {
 		t.Fatal(v)
 	}
+	changes, err := e.svc.SessionChanges(ctx, old)
+	e.must(err)
+	if !strings.Contains(changes.Unavailable, "choose a base") {
+		t.Fatal(changes)
+	}
 	wtErr(t, e.svc.Send(ctx, old, "go"), "choose a base")
 	if len(e.open(old).Messages) != 0 || git("worktree", "list", "--porcelain") != trees {
 		t.Fatal("выбор изменил историю или регистрации")
@@ -202,7 +207,7 @@ func TestWorktreeConcurrentCreate(t *testing.T) {
 	if e.read("fromB.txt") != "B" {
 		t.Fatal("перенос не дошёл")
 	}
-	_, err := e.svc.Worktree(ctx, ids[0], "remove", a.Root, nil)
+	_, err = e.svc.Worktree(ctx, ids[0], "remove", a.Root, nil)
 	wtErr(t, err, "swarm run")
 	e.must(e.svc.StopSwarm(ctx, ids[0], r.ID))
 	swmWaitRun(e, ids[0], r.ID, history.RunInterrupted)
@@ -576,6 +581,11 @@ func TestWorktreeRevertGeneration(t *testing.T) {
 	}
 	v = viewTree(e, id, "create", v.Token)
 	wtGone(t, filepath.Join(v.Root, "old.txt"))
+	diffs, err := e.svc.ActionDiffs(ctx, id)
+	e.must(err)
+	if len(diffs) != 1 || len(diffs[0].Files) != 1 || diffs[0].Files[0].Path != "old.txt" {
+		t.Fatal(diffs)
+	}
 	first := wtUser(e, id)[0].ID
 	// Окно получает причину и предлагает откат только переписки.
 	old, err := e.svc.PreviewRevert(ctx, id, first)

@@ -336,6 +336,7 @@ CREATE TABLE IF NOT EXISTS session_trees (
  session TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL,
  project TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
 );
+CREATE INDEX IF NOT EXISTS session_trees_root ON session_trees(json_extract(CAST(data AS TEXT),'$.Root'));
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора

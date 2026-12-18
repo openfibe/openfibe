@@ -245,11 +245,12 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
+	base, stop := context.WithCancelCause(context.Background())
 	if opts.WorktreeRoot != "" {
 		configFor := opts.Config
 		db := opts.Store
 		opts.Config = func(repo string) (*config.Config, error) {
-			project, e := db.ProjectForRoot(context.Background(), repo)
+			project, e := db.ProjectForRoot(base, repo)
 			if e != nil {
 				return nil, e
 			}
@@ -257,7 +258,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		}
 		if save := opts.SaveToolchain; save != nil {
 			opts.SaveToolchain = func(repo string, tc config.ToolchainConfig, timeout int) error {
-				project, e := db.ProjectForRoot(context.Background(), repo)
+				project, e := db.ProjectForRoot(base, repo)
 				if e != nil {
 					return e
 				}
@@ -266,7 +267,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		}
 	}
 	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
-	s.base, s.stop = context.WithCancelCause(context.Background())
+	s.base, s.stop = base, stop
 	return s, nil
 }
 

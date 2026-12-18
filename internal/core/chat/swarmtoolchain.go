@@ -314,9 +314,10 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 	r, err := s.opts.Store.GetRun(ctx, d.id, queued.ID)
 	x, xErr := s.execution(ctx, d.id, queued.ID, 0)
 	if xErr != nil && err == nil && r.State == history.RunQueued {
-		r.State = history.RunFailed
-		r.Error = xErr.Error()
-		_ = s.saveRun(ctx, d, r)
+		r.State, r.Error, r.EndedAt = history.RunFailed, xErr.Error(), time.Now().UTC()
+		if saveErr := s.saveRun(ctx, d, r); saveErr != nil {
+			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("save failure of swarm run %d: %v", r.ID, saveErr)})
+		}
 	}
 	if err != nil || xErr != nil || r.State != history.RunQueued || len(r.Toolchain) == 0 {
 		d.mu.Unlock()
