@@ -99,7 +99,7 @@ func (s *Service) copyLock(ctx context.Context, repo string) (func(), error) {
 
 // userHead — HEAD пользователя; "" — не репозиторий или коммитов нет.
 func userHead(ctx context.Context, repo string) string {
-	res, err := gitx.Run(ctx, repo, nil, nil, "rev-parse", "--verify", "-q", "HEAD")
+	res, err := gitx.Run(ctx, repo, gitx.WorktreeEnv(), nil, "rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
 		return ""
 	}

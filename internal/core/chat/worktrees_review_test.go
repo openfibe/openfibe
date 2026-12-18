@@ -182,6 +182,29 @@ func TestWorktreeInterruptedParent(t *testing.T) {
 	wtGone(t, tr.Root)
 }
 
+func TestWorktreeForeignGitEnv(t *testing.T) {
+	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
+	swmGit(e)
+	other := t.TempDir()
+	wtGit(e, other)("init", "-q")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, "index"))
+	id := e.create()
+	v := viewTree(e, id, "status", "")
+	if v.State != "ready" {
+		t.Fatal(v)
+	}
+	wtWrite(t, filepath.Join(v.Root, "new.txt"), "ours")
+	p := viewTree(e, id, "preview", "")
+	viewTree(e, id, "apply", p.Token)
+	if e.read("new.txt") != "ours" {
+		t.Fatal("файл вне проекта")
+	}
+	wtGone(t, filepath.Join(other, "new.txt"))
+	wtGone(t, filepath.Join(other, "index"))
+}
+
 func TestWorktreeTransferKeepsStagedVersion(t *testing.T) {
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	git := swmGit(e)

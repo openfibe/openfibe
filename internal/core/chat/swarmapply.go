@@ -89,7 +89,7 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return res, err
 	}
 	defer release()
-	if out, err := gitx.Run(ctx, x.Repo, nil, diff, "apply", "--check", "-"); err != nil || out.ExitCode != 0 {
+	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "--check", "-"); err != nil || out.ExitCode != 0 {
 		res.Conflicts = applyConflicts(string(out.Stderr))
 		return res, fmt.Errorf("%w: branch %s, files: %s", ErrApplyConflict, res.Branch, strings.Join(res.Conflicts, ", "))
 	}
@@ -109,7 +109,7 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return res, fmt.Errorf("snapshot before applying, nothing was applied: %w", err)
 	}
 	head := userHead(ctx, x.Repo)
-	if out, err := gitx.Run(ctx, x.Repo, nil, diff, "apply", "-"); err != nil || out.ExitCode != 0 {
+	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "-"); err != nil || out.ExitCode != 0 {
 		// git apply сначала удаляет изменяемые файлы, потом пишет: сбой посередине
 		// (нет места, нет прав) оставляет копию наполовину. Файлы ветки — как до него.
 		failed := errors.Join(err, fmt.Errorf("apply swarm run %d: %s", runID, strings.TrimSpace(string(out.Stderr))))
@@ -169,7 +169,7 @@ func blockedParents(root string, paths []string) []string {
 
 // gitOut — вывод git; ненулевой код — ошибка с его stderr.
 func gitOut(ctx context.Context, repo string, stdin []byte, args ...string) ([]byte, error) {
-	out, err := gitx.Run(ctx, repo, nil, stdin, args...)
+	out, err := gitx.Run(ctx, repo, gitx.WorktreeEnv(), stdin, args...)
 	if err != nil {
 		return nil, err
 	}

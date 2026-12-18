@@ -224,7 +224,7 @@ func (s *Service) SessionChanges(ctx context.Context, id string) (Changes, error
 // не обновляется.
 func (s *Service) WorkingChanges(ctx context.Context, repo string) (Changes, error) {
 	git := func(stdin []byte, args ...string) ([]byte, error) {
-		res, err := gitx.Run(ctx, repo, nil, stdin, append([]string{"-c", "core.quotePath=false"}, args...)...)
+		res, err := gitx.Run(ctx, repo, gitx.WorktreeEnv(), stdin, append([]string{"-c", "core.quotePath=false"}, args...)...)
 		if err != nil {
 			return nil, fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(res.Stderr))
 		}

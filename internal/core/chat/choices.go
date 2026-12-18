@@ -130,7 +130,7 @@ func (s *Service) Files(ctx context.Context, repo string) ([]string, error) {
 		}
 		return slices.DeleteFunc(all, tools.IsSecret), nil
 	}
-	res, err := gitx.Run(ctx, repo, nil, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	res, err := gitx.Run(ctx, repo, gitx.WorktreeEnv(), nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if res.ExitCode > 0 {
 		return nil, fmt.Errorf("list files: %s", strings.TrimSpace(string(res.Stderr)))
 	}

@@ -121,12 +121,12 @@ func (s *Service) swarmConfig(repo string) (*config.Config, error) {
 
 // projectBase — HEAD проекта и незакоммиченные файлы (пути от корня репозитория).
 func projectBase(ctx context.Context, repo string) (head string, dirty []string, err error) {
-	res, err := gitx.Run(ctx, repo, nil, nil, "rev-parse", "--verify", "HEAD^{commit}")
+	res, err := gitx.Run(ctx, repo, gitx.WorktreeEnv(), nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || res.ExitCode != 0 {
 		return "", nil, errors.Join(err, fmt.Errorf("read the project HEAD: %s", strings.TrimSpace(string(res.Stderr))))
 	}
 	head = strings.TrimSpace(string(res.Stdout))
-	res, err = gitx.Run(ctx, repo, nil, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	res, err = gitx.Run(ctx, repo, gitx.WorktreeEnv(), nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil || res.ExitCode != 0 {
 		return "", nil, errors.Join(err, fmt.Errorf("read uncommitted changes: %s", strings.TrimSpace(string(res.Stderr))))
 	}

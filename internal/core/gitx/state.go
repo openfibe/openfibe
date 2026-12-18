@@ -39,6 +39,9 @@ var repoVars = map[string]bool{
 	"GIT_PREFIX": true, "GIT_SHALLOW_FILE": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
 }
 
+// WorktreeEnv исключает перенаправление команд чата в чужую копию через окружение.
+func WorktreeEnv() []string { return ownEnv() }
+
 // ownEnv — окружение процесса без repoVars; ответы git не переведены.
 func ownEnv() []string {
 	var out []string

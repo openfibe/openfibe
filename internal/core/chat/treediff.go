@@ -22,7 +22,7 @@ func diskTree(ctx context.Context, root, base string, paths []string) (string, e
 		return "", fmt.Errorf("create temporary index: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
+	env := append(gitx.WorktreeEnv(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
 	run := func(input []byte, args ...string) (string, error) {
 		out, e := gitx.Run(ctx, root, env, input, args...)
 		if e != nil {
@@ -210,7 +210,7 @@ func applyTreePatch(ctx context.Context, root string, d treeDelta) error {
 		return err
 	}
 	for _, args := range [][]string{{"apply", "--check", "--whitespace=nowarn", "-"}, {"apply", "--whitespace=nowarn", "-"}} {
-		out, err := gitx.Run(ctx, root, nil, d.Patch, args...)
+		out, err := gitx.Run(ctx, root, gitx.WorktreeEnv(), d.Patch, args...)
 		if err != nil {
 			return fmt.Errorf("apply worktree changes: %w (%s)", err, out.Stderr)
 		}
