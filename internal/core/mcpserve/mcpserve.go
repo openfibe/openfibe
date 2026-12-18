@@ -19,11 +19,17 @@ import (
 	"os"
 	"strings"
 	"sync"
+
 	"time"
+
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // Name — имя сервера в конфиге claude: инструменты видны как mcp__fibe__<имя>.
 const Name = "fibe"
+
+// errServerClose — причина закрытия сервера: категория Cause для наблюдателей.
+var errServerClose = errors.New("mcp server closed")
 
 // MaxBody — предел тела запроса.
 const MaxBody = 8 << 20
@@ -59,25 +65,51 @@ type Image struct {
 // Handler исполняет вызов; ctx отменяется, когда клиент ушёл или сервер закрыт.
 type Handler func(ctx context.Context, c Call) Result
 
+// diag — приём типизированных событий диагностики: ID хода, приёмник и
+// объявленные имена инструментов (имя в событии — только из известных).
+type diag struct {
+	turn  string
+	sink  tooldiag.Sink
+	known map[string]bool
+}
+
+// toolName — имя инструмента для события: из объявленных, иначе "unknown":
+// содержимое запроса в безопасные поля не попадает.
+func (d *diag) toolName(name string) string {
+	if d.known[name] {
+		return name
+	}
+	return "unknown"
+}
+
 // Server — запущенный сервер.
 type Server struct {
 	URL   string
 	Token string
 
-	tools   []Tool
-	handle  Handler
-	srv     *http.Server
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	closed  bool
+	tools  []Tool
+	handle Handler
+	srv    *http.Server
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	mu     sync.Mutex
+	closed bool
+
 	calls   sync.WaitGroup
 	once    sync.Once
 	closeEr error
+	diag    *diag
 }
 
 // Start запускает сервер с инструментами tools.
 func Start(tools []Tool, h Handler) (*Server, error) {
+	return StartDiag(context.Background(), tools, h, "", nil)
+}
+
+// StartDiag запускает сервер с приёмом типизированных событий диагностики: на
+// входе каждому MCP-вызову присваивается безопасный локальный ID, связанный с ID
+// хода turn. Базовый контекст задаёт срок запросов сервера.
+func StartDiag(base context.Context, tools []Tool, h Handler, turn string, sink tooldiag.Sink) (*Server, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("make mcp token: %w", err)
@@ -86,7 +118,8 @@ func Start(tools []Tool, h Handler) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for mcp: %w", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	// Причина из base сохраняется: истечение срока запуска не становится явной отменой.
+	ctx, cancel := context.WithCancelCause(base)
 	s := &Server{
 		URL:    "http://" + ln.Addr().String() + "/mcp",
 		Token:  base64.RawURLEncoding.EncodeToString(raw),
@@ -94,6 +127,13 @@ func Start(tools []Tool, h Handler) (*Server, error) {
 		handle: h,
 		ctx:    ctx,
 		cancel: cancel,
+	}
+	if sink != nil {
+		d := &diag{turn: turn, sink: sink, known: map[string]bool{}}
+		for _, t := range tools {
+			d.known[t.Name] = true
+		}
+		s.diag = d
 	}
 	if s.tools == nil {
 		s.tools = []Tool{}
@@ -111,7 +151,10 @@ func (s *Server) Close() error {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
-		s.cancel()
+		if d := s.diag; d != nil {
+			d.sink.Emit(tooldiag.Event{At: time.Now().UTC(), Kind: tooldiag.KindServerClose, Turn: d.turn})
+		}
+		s.cancel(errServerClose)
 		s.calls.Wait()
 		sctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
@@ -286,6 +329,13 @@ func (s *Server) call(ctx context.Context, c Call) Result {
 	if s.handle == nil {
 		return Result{Content: "unknown tool: " + c.Name, IsError: true}
 	}
+	if s.diag != nil {
+		return s.diagCall(ctx, c)
+	}
+	return s.invoke(ctx, c)
+}
+
+func (s *Server) invoke(ctx context.Context, c Call) Result {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() {
@@ -296,4 +346,47 @@ func (s *Server) call(ctx context.Context, c Call) Result {
 		}
 	}()
 	return s.handle(ctx, c)
+}
+
+// diagCall — вызов с диагностикой: локальный ID на входе и наблюдение закрытия
+// сервера. Отмена класса запроса определяется по моменту возврата обработчика:
+// отмена контекста запроса после возврата — обычное завершение HTTP, не разрыв,
+// и не классифицируется. При пересечении наблюдений журнал сохраняет
+// наблюдения без вывода о причинности. Наблюдатель отписывается с вызовом.
+func (s *Server) diagCall(ctx context.Context, c Call) Result {
+	d := s.diag
+	reqCtx := ctx
+	callID := tooldiag.NewID()
+	d.sink.Emit(tooldiag.Event{At: time.Now().UTC(), Kind: tooldiag.KindCallStart,
+		Turn: d.turn, Call: callID, Tool: d.toolName(c.Name)})
+	ctx = tooldiag.WithCall(ctx, d.turn, callID)
+	t0 := time.Now()
+	var once sync.Once
+	observe := func() {
+		once.Do(func() {
+			d.sink.Emit(tooldiag.Event{At: time.Now().UTC(), Kind: tooldiag.KindCancel, Turn: d.turn, Call: callID, Cause: s.cancelCause(reqCtx), Since: time.Since(t0)})
+		})
+	}
+	unsubscribe := context.AfterFunc(reqCtx, observe)
+	res := s.invoke(ctx, c)
+	if !unsubscribe() || reqCtx.Err() != nil {
+		observe()
+	}
+	outcome := tooldiag.Status(ctx, res.IsError)
+	d.sink.Emit(tooldiag.Event{At: time.Now().UTC(), Kind: tooldiag.KindCallEnd,
+		Turn: d.turn, Call: callID, Tool: d.toolName(c.Name), Outcome: outcome, Since: time.Since(t0)})
+	return res
+}
+
+// cancelCause — известная категория наблюдаемой отмены: закрытие сервера и
+// истечение срока отдельно от явной отмены запроса; сырые ошибки не сохраняются.
+func (s *Server) cancelCause(ctx context.Context) tooldiag.Cause {
+	switch {
+	case errors.Is(context.Cause(ctx), errServerClose):
+		return tooldiag.CauseServerClose
+	case tooldiag.Deadline(ctx):
+		return tooldiag.CauseDeadline
+	default:
+		return tooldiag.CauseRequest
+	}
 }

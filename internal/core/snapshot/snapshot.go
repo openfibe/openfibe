@@ -20,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/proc"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // MaxNewFile — новый файл больше этого попадает в снимок, только если его записал инструмент правки.
@@ -56,6 +57,9 @@ type Repo struct {
 	mu      sync.Mutex
 	project string
 	gitDir  string
+	// diag — приём типизированных событий диагностики отмен (nil — выключена):
+	// фактические точки ожидания блокировок на пути вызова.
+	diag tooldiag.Sink
 	// data — каталоги самого приложения внутри проекта (открыта домашняя папка): хранилище
 	// снимков росло бы от каждого снимка самого себя.
 	data []string
@@ -87,6 +91,19 @@ func Open(ctx context.Context, root, project string) (*Repo, error) {
 	if err := r.create(ctx, root); err != nil {
 		return nil, err
 	}
+	return r, nil
+}
+
+// OpenDiag открывает теневой репозиторий проекта с приёмом типизированных событий
+// диагностики отмен: ожидание и получение замка, чтение правил исключений и итог
+// снимка помечаются этапами с ID хода и вызова из контекста. Сроки, разрешения
+// и порядок синхронизации диагностика не меняет.
+func OpenDiag(ctx context.Context, root, project string, diag tooldiag.Sink) (*Repo, error) {
+	r, err := Open(ctx, root, project)
+	if err != nil {
+		return nil, err
+	}
+	r.diag = diag
 	return r, nil
 }
 
@@ -208,7 +225,7 @@ func (r *Repo) TakeAfter(ctx context.Context, keep string, force []string, befor
 	return r.take(ctx, keep, force, &before)
 }
 
-func (r *Repo) take(ctx context.Context, keep string, force []string, before *Snapshot) (Snapshot, error) {
+func (r *Repo) take(ctx context.Context, keep string, force []string, before *Snapshot) (fin Snapshot, err error) {
 	forced, err := cleanPaths(force)
 	if err != nil {
 		return Snapshot{}, err
@@ -216,9 +233,15 @@ func (r *Repo) take(ctx context.Context, keep string, force []string, before *Sn
 	if keep != "" && !strings.HasPrefix(keep, "refs/fibe/") {
 		return Snapshot{}, fmt.Errorf("take snapshot: ref %q is outside refs/fibe/", keep)
 	}
+	end := tooldiag.Begin(ctx, r.diag, tooldiag.PhaseSnapshot)
+	defer func() { end(tooldiag.Status(ctx, err != nil)) }()
+	locked := tooldiag.Begin(ctx, r.diag, tooldiag.PhaseRepoLock)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	locked(tooldiag.OutcomeOK)
+	excluded := tooldiag.Begin(ctx, r.diag, tooldiag.PhaseExcludes)
 	outside, err := r.writeExcludes(ctx)
+	excluded(tooldiag.Status(ctx, err != nil))
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -310,6 +333,7 @@ func (r *Repo) take(ctx context.Context, keep string, force []string, before *Sn
 			return Snapshot{}, fmt.Errorf("take snapshot: %w", err)
 		}
 	}
+
 	return snap, nil
 }
 

@@ -47,6 +47,18 @@ type codexRun struct {
 
 // codexOnce — один запуск codex; fresh — не продолжать прежнюю сессию.
 func (r *turnRun) codexOnce(fresh bool) (history.TurnState, string, error) {
+	if status, ok := r.diagSink().(interface{ Failed() bool }); ok {
+		warn := func() { r.notice("cannot record tool diagnostics: journal unavailable") }
+		if status.Failed() {
+			warn()
+		} else {
+			defer func() {
+				if status.Failed() {
+					warn()
+				}
+			}()
+		}
+	}
 	all, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
 	if err != nil {
 		return "", "", err
@@ -69,7 +81,9 @@ Codex native sandbox and approval settings govern native actions. OpenFibe expos
 		return "", "", err
 	}
 	tools := r.claudeTools()
-	srv, err := mcpserve.Start(tools, r.mcpCall)
+	// Диагностика отмен: приёмник подключается конструктором StartDiag и работает
+	// только при OPENFIBE_TOOL_DIAGNOSTICS=1; иначе сервер прежний.
+	srv, err := mcpserve.StartDiag(context.Background(), tools, r.mcpCall, r.diagID, r.serverSink())
 	if err != nil {
 		return "", "", err
 	}

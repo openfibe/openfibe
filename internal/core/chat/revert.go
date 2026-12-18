@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // ErrBusy — идёт ход: откат недоступен до остановки.
@@ -60,7 +61,7 @@ func (s *Service) snapshots(ctx context.Context, repo string) (*snapshot.Repo, e
 	if err != nil {
 		return nil, err
 	}
-	r, err = snapshot.Open(ctx, root, repo)
+	r, err = snapshot.OpenDiag(ctx, root, repo, s.opts.ToolDiag)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +124,9 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 		return tools.Result{Content: text, IsError: true}
 	}
 	head := userHead(ctx, r.model.repo)
+	endAction := tooldiag.Begin(ctx, r.diagSink(), tooldiag.PhaseAction)
 	res := do()
+	endAction(tooldiag.Status(ctx, res.IsError))
 	// Снимок после — и при остановке: команда могла успеть что-то изменить.
 	bg := context.WithoutCancel(ctx)
 	after, afterErr := repo.TakeAfter(bg, keep, force, before)

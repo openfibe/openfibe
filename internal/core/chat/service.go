@@ -23,6 +23,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 	"github.com/openfibe/openfibe/internal/core/webfetch"
 )
 
@@ -75,6 +76,11 @@ type Options struct {
 	Fetcher WebFetcher
 	// HelpersTimeout — срок проверки готовности поиска и роя (Helpers); 0 — 5 с.
 	HelpersTimeout time.Duration
+	// ToolDiag — приёмник типизированных событий диагностики отмен инструментов
+	// (diagnose-tool-context-cancellation); действует только при
+	// OPENFIBE_TOOL_DIAGNOSTICS=1. nil — диагностика выключена: результаты
+	// инструментов, права и сроки она не меняет.
+	ToolDiag tooldiag.Sink
 }
 
 // Queued — сообщение, ждущее окончания хода.

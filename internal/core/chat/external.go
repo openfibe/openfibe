@@ -17,6 +17,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // maxPriorText — предел пересказа прежних ходов в первом сообщении новой сессии.
@@ -188,7 +189,9 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	}
 	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
 	note := r.startReading(call)
+	end := tooldiag.Begin(ctx, r.diagSink(), "call_lock")
 	cl.calls.Lock()
+	end(tooldiag.OutcomeOK)
 	defer cl.calls.Unlock()
 	msg, ok := r.claudeRecorded(ctx, c.ToolUseID)
 	if !ok {
@@ -205,7 +208,13 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if c.Name == "stop_swarm" || c.Name == "ask_user" || c.Name == "start_swarm" {
 		return r.claudeCard(ctx, call)
 	}
-	res, _ := r.exec(call)
+	// Исполнение по-прежнему живёт в контексте хода. Из HTTP берём только метки.
+	execCtx := r.ctx
+	if turn, id := tooldiag.CallOf(ctx); id != "" {
+		execCtx = tooldiag.WithCall(execCtx, turn, id)
+		defer r.observeExecution(execCtx, id)()
+	}
+	res, _ := r.execContext(execCtx, call)
 	content, err := r.toolContent(call.ID, res, note)
 	var saved history.Message
 	if err == nil {

@@ -150,6 +150,36 @@ Prefer the terminal? There is also the `fibe` command-line tool with the same en
 - On a public set of 12 real bug fixes the free local model alone solved all 12, about a minute
   per task, with no paid calls. Details and caveats are in the reference.
 
+### Tool-cancellation diagnostics
+
+Start the desktop app with `OPENFIBE_TOOL_DIAGNOSTICS=1` to trace Codex tool calls.
+Other values leave tracing off. Follow the local JSONL journal with:
+
+```sh
+tail -f ~/.local/share/fibe/tool-diagnostics.jsonl
+```
+
+Group events by `turn` and `call`. The IDs are local. Times are UTC and `since` gives
+elapsed nanoseconds for a call or phase. The journal omits arguments, commands,
+paths, request bodies and raw errors.
+
+- Match `call_start` and `call_end` to see the tool and its result.
+- Match `phase_start` and `phase_end` to locate waits for the call queue (`call_lock`),
+  working copy (`copy_lock`) and snapshot repository (`repo_lock`). Each `snapshot`
+  includes reading ignore rules (`excludes`). The `action` phase sits between
+  the before and after snapshots.
+- A `cancel` with cause `request` and `turn_active: true` means the request ended
+  while the turn was active. Execution uses its own context and can continue.
+  Check for a separate `cancel` with phase `execution` and the snapshot outcome.
+  A normal HTTP return produces no cancellation event.
+- Compare `turn_stop`, `server_close` and `deadline` observations. Concurrent events
+  can arrive out of order. An unknown cause or missing event cannot prove a timeout.
+
+Files use mode `0600`. Rotation keeps the current file and up to three backups of
+1 MiB each. A full queue drops events and records `missed: true` with a count
+in `dropped`. Treat the affected timeline as incomplete. A journal failure raises
+a chat warning and leaves tool permissions and snapshot rules unchanged.
+
 ## Learn more
 
 - [Full reference](https://github.com/openfibe/openfibe/blob/main/docs/reference.md): installation

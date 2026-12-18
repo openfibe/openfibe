@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/skills"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // maxReplyTokens — предел одного ответа модели, как у native.
@@ -57,6 +58,7 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
+	diagID string
 	reads  atomic.Uint64
 	s      *Service
 	d      *dialog
@@ -211,11 +213,23 @@ func (s *Service) launch(d *dialog, model turnModel) {
 	}
 	ctx, cancel := context.WithCancelCause(s.base)
 	r := &turnRun{s: s, d: d, ctx: ctx, turn: d.turn, model: model, copy: s.copies[model.repo]}
+	if r.diagSink() != nil {
+		r.diagID = tooldiag.NewID()
+	}
 	if prev := d.run; prev != nil && prev.turn == r.turn {
+		r.diagID = prev.diagID
 		r.reads.Store(prev.reads.Load())
 	}
 	done := make(chan struct{})
 	d.cancel, d.done, d.run = cancel, done, r
+	if r.diagID != "" {
+		d.cancel = func(cause error) {
+			if errors.Is(cause, errStopped) && ctx.Err() == nil {
+				r.diagEmit(tooldiag.Event{Kind: tooldiag.KindTurnStop, Cause: tooldiag.CauseTurn})
+			}
+			cancel(cause)
+		}
+	}
 	d.main.State, d.main.Model, d.main.Paid = AgentRunning, model.name, model.profile.Lane == config.LanePaid
 	s.wg.Add(1)
 	go func() {
@@ -521,7 +535,8 @@ func (r *turnRun) prepareTools() error {
 }
 
 // exec исполняет вызов; waits — вопрос показан, и ход ждёт человека.
-func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
+func (r *turnRun) exec(c toolCall) (tools.Result, bool) { return r.execContext(r.ctx, c) }
+func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result, waits bool) {
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
@@ -557,20 +572,23 @@ func (r *turnRun) exec(c toolCall) (res tools.Result, waits bool) {
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":
-		if err := r.lockCopy(r.ctx); err != nil {
+		if err := r.lockCopy(ctx); err != nil {
 			return tools.Result{Content: "interrupted: " + err.Error(), IsError: true}, false
 		}
 		defer r.unlockCopy()
 	}
-	return r.set.Exec(r.ctx, c.Name, c.Input), false
+	return r.set.Exec(ctx, c.Name, c.Input), false
 }
 
 func (r *turnRun) lockCopy(ctx context.Context) error {
+	end := tooldiag.Begin(ctx, r.diagSink(), "copy_lock")
 	select {
 	case r.copy <- struct{}{}:
+		end(tooldiag.OutcomeOK)
 		r.held = true
 		return nil
 	case <-ctx.Done():
+		end(tooldiag.OutcomeCancelled)
 		return ctx.Err()
 	}
 }

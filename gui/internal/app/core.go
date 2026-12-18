@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
 // Paths — где приложение берёт данные; пустое поле — как у fibe.
@@ -41,6 +43,7 @@ type Core struct {
 	Keys    secrets.Store // ключи моделей по API
 	Journal string        // путь журнала прогонов
 	Paths   Paths         // пути данных, все заполнены (кроме журнала без дома)
+	diag    *tooldiag.Logger
 
 	// configMu — записи конфига по очереди: общий замок экрана настроек и сохранения набора роя.
 	configMu sync.Mutex
@@ -86,7 +89,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	}
 	journal := store.New(p.Journal)
 	c := &Core{Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
-	svc, err := chat.New(ctx, chat.Options{
+	opts := chat.Options{
 		Store:  st,
 		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
 		App: func() (config.AppSettings, error) {
@@ -115,9 +118,25 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 			}
 			return cells
 		},
-	})
+	}
+	// Диагностика отмен инструментов (diagnose-tool-context-cancellation):
+	// включается настройкой запуска OPENFIBE_TOOL_DIAGNOSTICS=1. Журнал недоступен —
+	// предупреждение пользователю; результаты инструментов и правила снимков
+	// сохраняются прежними.
+	if tooldiag.Enabled() {
+		if p.Home == "" {
+			opts.ToolDiag = tooldiag.Nop()
+		} else {
+			sink, diagErr := tooldiag.SinkFor(filepath.Join(p.Home, ".local", "share", "fibe"))
+			if diagErr == nil {
+				c.diag, _ = sink.(*tooldiag.Logger)
+			}
+			opts.ToolDiag = sink
+		}
+	}
+	svc, err := chat.New(ctx, opts)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close())
+		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close(), c.closeDiag())
 	}
 	c.Chat = svc
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
@@ -136,11 +155,18 @@ func (c *Core) CleanupDone() <-chan struct{} { return c.cleanupDone }
 // CleanupErr — ошибка уборки при запуске; читать после CleanupDone.
 func (c *Core) CleanupErr() error { return c.cleanupErr }
 
+func (c *Core) closeDiag() error {
+	if c.diag != nil {
+		return c.diag.Close()
+	}
+	return nil
+}
+
 // Close прерывает уборку, останавливает ходы и закрывает хранилище.
 func (c *Core) Close() error {
 	c.stopCleanup()
 	<-c.cleanupDone
-	return errors.Join(c.Chat.Close(), c.Store.Close())
+	return errors.Join(c.Chat.Close(), c.Store.Close(), c.closeDiag())
 }
 
 // DefaultKeys — хранилище ключей API системы goos; переехало в secrets.Default
