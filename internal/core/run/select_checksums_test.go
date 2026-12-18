@@ -57,6 +57,7 @@ func csAssertRefused(t *testing.T, err error, ex *selectExec, repoDir, taskID, n
 func winnerB() executor.ExecResult { return judgeAnswer("winner", "B") }
 
 func TestSelectTaskRejectsTaskFromOtherRun(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-task")
 	// Новый fibe run с тем же --id записал свой task.md и был убит до первого сохранения.
@@ -100,6 +101,7 @@ func TestSelectTaskRejectsStalePatchUndeletable(t *testing.T) {
 }
 
 func TestSelectTaskRejectsChangedPatchAndKeepsRunDir(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-c1")
 	csWrite(t, filepath.Join(prev.RunDir, "c1.patch"), readFile(t, filepath.Join(prev.RunDir, "c1.patch"))+"\n"+staleMarker+"\n")
@@ -115,6 +117,7 @@ func TestSelectTaskRejectsChangedPatchAndKeepsRunDir(t *testing.T) {
 }
 
 func TestSelectTaskRejectsChangedRepairPatch(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runRepairJudgeUnavailable(t, repoDir, "cs-sel-rep")
 	p := filepath.Join(prev.RunDir, "repair1.patch")
@@ -130,6 +133,7 @@ func TestSelectTaskRejectsChangedRepairPatch(t *testing.T) {
 }
 
 func TestSelectTaskRejectsPatchWithoutSum(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-nokey")
 	m := readReportMap(t, prev.RunDir)
@@ -146,6 +150,7 @@ func TestSelectTaskRejectsPatchWithoutSum(t *testing.T) {
 }
 
 func TestSelectTaskIgnoresMismatchOfNonGreenCandidate(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-red")
 	// Кандидат 2 — с непройденным гейтом; его патч не совпадает с суммой.
@@ -176,6 +181,7 @@ func TestSelectTaskIgnoresMismatchOfNonGreenCandidate(t *testing.T) {
 }
 
 func TestSelectTaskNamesFirstMismatch(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-two")
 	csWrite(t, filepath.Join(prev.RunDir, "task.md"), "Другая задача")
@@ -190,6 +196,7 @@ func TestSelectTaskNamesFirstMismatch(t *testing.T) {
 }
 
 func TestSelectTaskMatchingSumsSelectsAndKeepsBlock(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-ok")
 	sumsBefore := readReportMap(t, prev.RunDir)["artifact_sha256"]
@@ -211,6 +218,7 @@ func TestSelectTaskMatchingSumsSelectsAndKeepsBlock(t *testing.T) {
 }
 
 func TestSelectTaskWithoutSumsWorksAsBefore(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-old")
 	m := readReportMap(t, prev.RunDir)
@@ -232,6 +240,7 @@ func TestSelectTaskWithoutSumsWorksAsBefore(t *testing.T) {
 }
 
 func TestSelectTaskMissingFilesWithSumsAsBefore(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "cs-sel-gone")
 	for _, n := range []string{"task.md", "c1.patch"} {

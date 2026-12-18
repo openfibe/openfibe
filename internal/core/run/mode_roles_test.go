@@ -79,6 +79,7 @@ const roleRepairWinner = `{"verdict":"winner","winner":"A","candidates":[{"id":"
 // Сценарий «GPT судит, Claude пишет»: судья (в том числе судья repair) — gpt,
 // автор зондов и платный кандидат — claude-opus; событие судьи называет профиль судьи.
 func TestModeRolesGptJudgeClaudePaid(t *testing.T) {
+	t.Parallel()
 	cfg := roleCfg(t, config.Modes{Quality: &config.ModeSettings{Paid: "claude-opus", Judge: "gpt"}})
 	e := &qcfExec{
 		local:  writeFix,
@@ -178,6 +179,7 @@ func TestModeRolesPlannerFallsBackToPaid(t *testing.T) {
 // Сценарий «Судья другого семейства, чем платный кандидат»: платный — claude,
 // судья — gpt; платный патч судье не передаётся, отбор по семейству автора не меняется.
 func TestModeRolesJudgeDifferentFamilyThanPaid(t *testing.T) {
+	t.Parallel()
 	cfg := roleCfg(t, config.Modes{Quality: &config.ModeSettings{Paid: "claude-opus", Judge: "gpt"}})
 	e := &qcfExec{local: writeFix, paid: qcfWrite(qcfGreenPaid), judge: qcfJudge("winner", "B")}
 	rec := newRoleRec(e)
@@ -205,6 +207,7 @@ func TestModeRolesJudgeDifferentFamilyThanPaid(t *testing.T) {
 
 // fibe select: судья — профиль judge режима прогона (сценарий «Повторный выбор»).
 func TestModeRolesSelectJudgeProfile(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	id := "roles-select"
 	runJudgeUnavailable(t, repoDir, id)

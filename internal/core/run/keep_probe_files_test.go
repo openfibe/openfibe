@@ -92,6 +92,7 @@ func kpCheck(t *testing.T, runDir string) {
 
 // Сценарии «Зонд прошёл не у всех», «Зонд в подкаталоге не собрался», «Зонды прошлого прогона».
 func TestRunKeepsProbeFiles(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	stale := filepath.Join(repoDir, ".fibe", "runs", "kp", "probes", "old", "fibe_probe_99_test.go.c1.log")
 	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
@@ -120,6 +121,7 @@ func TestRunKeepsProbeFiles(t *testing.T) {
 
 // Сценарий «Новый прогон без зондов»: каталог прошлого прогона не трогается.
 func TestRunWithoutProbesKeepsOldProbeFiles(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	old := filepath.Join(repoDir, ".fibe", "runs", "kp-old", "probes")
 	if err := os.MkdirAll(old, 0o755); err != nil {
@@ -142,6 +144,7 @@ func TestRunWithoutProbesKeepsOldProbeFiles(t *testing.T) {
 
 // Сценарий «Прерывание после шага зондов».
 func TestInterruptedRunKeepsProbeFiles(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ex := kpExec(t, func() executor.ExecResult { cancel(); return executor.ExecResult{} })
@@ -156,6 +159,7 @@ func TestInterruptedRunKeepsProbeFiles(t *testing.T) {
 
 // Сценарий «fibe select».
 func TestSelectKeepsProbeFiles(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	spec := uxSpec(repoDir, "kp-sel")
 	spec.ForceProbes = true
@@ -175,6 +179,7 @@ func TestSelectKeepsProbeFiles(t *testing.T) {
 
 // Сценарий «Записать нельзя»: каталог probes закрыт для записи.
 func TestRunSurvivesUnwritableProbeDir(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет в закрытый каталог")
 	}

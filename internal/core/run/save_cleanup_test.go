@@ -171,6 +171,7 @@ func TestRunTaskCleanupFailureIsNotReported(t *testing.T) {
 // Повторный выбор после не записавшегося c1.patch: судья получает только патчи кандидатов 2 и 3,
 // содержимое прошлого прогона ему не передаётся, ветка собрана из патча выбранного кандидата.
 func TestSelectTaskDoesNotJudgeStalePatch(t *testing.T) {
+	t.Parallel()
 	skipIfRoot(t)
 	const taskID = "cl-sel"
 	repoDir := initDemoRepo(t)
@@ -375,6 +376,7 @@ func TestSelectTaskDoesNotUseStaleTaskFile(t *testing.T) {
 
 // Прогон с --id прошлого прогона, упавший на предполётной проверке, не трогает его артефакты.
 func TestRunTaskPreflightFailureKeepsPreviousRunFiles(t *testing.T) {
+	t.Parallel()
 	const taskID = "cl-keep-pre"
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, taskID)
@@ -404,6 +406,7 @@ func TestRunTaskPreflightFailureKeepsPreviousRunFiles(t *testing.T) {
 // Файл прошлого прогона, которого в новом прогоне нет (c3.patch при двух кандидатах), остаётся;
 // report.json перечисляет только кандидатов нового прогона.
 func TestRunTaskKeepsPreviousRunFilesItDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	const taskID = "cl-keep-extra"
 	repoDir := initDemoRepo(t)
 	unavailable := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {

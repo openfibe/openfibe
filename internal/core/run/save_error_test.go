@@ -59,6 +59,7 @@ func assertSaveError(t *testing.T, err error) {
 
 // fibe run: судья недоступен, а report.json не записался — штатный исход становится ошибкой.
 func TestRunTaskJudgeUnavailableReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-ju"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -85,6 +86,7 @@ func TestRunTaskJudgeUnavailableReportsSaveFailure(t *testing.T) {
 
 // fibe run: прерывание на шаге судьи и сбой записи — ошибка остаётся отменой и называет сбой сохранения.
 func TestRunTaskInterruptedReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-int"
 	ctx, cancel := context.WithCancel(context.Background())
@@ -114,6 +116,7 @@ func TestRunTaskInterruptedReportsSaveFailure(t *testing.T) {
 
 // fibe run: шаг после создания отчёта упал (ветка уже существует) и запись не удалась — видны обе ошибки.
 func TestRunTaskStepErrorReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-br"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -145,6 +148,7 @@ func TestRunTaskStepErrorReportsSaveFailure(t *testing.T) {
 
 // fibe select: некорректный ответ судьи и сбой записи — обе ошибки, статус NEEDS_HUMAN.
 func TestSelectTaskMalformedAnswerReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-sel-bad"
 	prev := runJudgeUnavailable(t, repoDir, taskID)
@@ -178,6 +182,7 @@ func TestSelectTaskMalformedAnswerReportsSaveFailure(t *testing.T) {
 
 // fibe select: прерывание до ответа судьи и сбой записи — ошибка остаётся отменой и называет сбой сохранения.
 func TestSelectTaskInterruptedReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-sel-int"
 	prev := runJudgeUnavailable(t, repoDir, taskID)
@@ -209,6 +214,7 @@ func TestSelectTaskInterruptedReportsSaveFailure(t *testing.T) {
 
 // fibe select: судья снова недоступен и запись не удалась — ошибка сохранения и событие завершения.
 func TestSelectTaskStillUnavailableReportsSaveFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "se-sel-ju"
 	prev := runJudgeUnavailable(t, repoDir, taskID)

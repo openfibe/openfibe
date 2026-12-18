@@ -16,6 +16,7 @@ import (
 )
 
 func TestRunTaskEscalatesAfterRepairFailsAndRunsAdvisoryCritic(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prober := &stubProber{res: &stand.ProbeResult{
 		ModelID:     "qwen/qwen4-35b-a3b",
@@ -86,6 +87,7 @@ func TestRunTaskEscalatesAfterRepairFailsAndRunsAdvisoryCritic(t *testing.T) {
 }
 
 func TestRunTaskNoEscalationInCheap(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prober := &stubProber{res: &stand.ProbeResult{ModelID: "qwen/qwen4-35b-a3b", Family: "qwen", OptimalJobs: 2, Known: true}}
 
@@ -119,6 +121,7 @@ func TestRunTaskNoEscalationInCheap(t *testing.T) {
 }
 
 func TestRunTaskEscalatesAtMostOnce(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prober := &stubProber{res: &stand.ProbeResult{ModelID: "qwen/qwen4-35b-a3b", Family: "qwen", OptimalJobs: 2, Known: true}}
 
@@ -153,6 +156,7 @@ func TestRunTaskEscalatesAtMostOnce(t *testing.T) {
 }
 
 func TestRunTaskRespectsMaxPaidCallsBudget(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prober := &stubProber{res: &stand.ProbeResult{ModelID: "qwen/qwen4-35b-a3b", Family: "qwen", OptimalJobs: 2, Known: true}}
 

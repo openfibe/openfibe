@@ -45,6 +45,7 @@ func runRepairJudgeUnavailable(t *testing.T, repoDir, taskID string) *RunReport 
 // Судья ответил, а сборка ветки упала: NEEDS_HUMAN с ошибкой, а не JUDGE_UNAVAILABLE —
 // оплаченный ответ не должен вести к повторным платным fibe select.
 func TestSelectTaskFailureAfterJudgeAnswerIsNeedsHuman(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-brfail")
 
@@ -90,6 +91,7 @@ func TestSelectTaskFailureAfterJudgeAnswerIsNeedsHuman(t *testing.T) {
 
 // Repair-кандидат в отчёте есть, но красный: ошибка с упоминанием repair до вызова судьи.
 func TestSelectTaskRejectsRedRepair(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runRepairJudgeUnavailable(t, repoDir, "sel-redrep")
 	m := readReportMap(t, prev.RunDir)
@@ -112,6 +114,7 @@ func TestSelectTaskRejectsRedRepair(t *testing.T) {
 
 // Патч repair-кандидата не читается: ошибка с упоминанием repair до вызова судьи.
 func TestSelectTaskRejectsMissingRepairPatch(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runRepairJudgeUnavailable(t, repoDir, "sel-norep")
 	if err := os.Remove(filepath.Join(prev.RunDir, "repair1.patch")); err != nil {
@@ -130,6 +133,7 @@ func TestSelectTaskRejectsMissingRepairPatch(t *testing.T) {
 
 // fibe select по repair-кандидату не трогает repair1.patch и repair1.gate.log.
 func TestSelectTaskKeepsRepairArtifacts(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runRepairJudgeUnavailable(t, repoDir, "sel-keeprep")
 	patchPath := filepath.Join(prev.RunDir, "repair1.patch")

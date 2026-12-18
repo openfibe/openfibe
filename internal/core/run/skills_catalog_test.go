@@ -24,6 +24,7 @@ func (c *catExec) Run(ctx context.Context, req executor.ExecRequest) (executor.E
 }
 
 func TestCandidatesGetSkillCatalog(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	skWrite(t, root, "go-style", "ОШИБКИ-ЧЕРЕЗ-W")
@@ -79,6 +80,7 @@ func TestCandidatesGetSkillCatalog(t *testing.T) {
 }
 
 func TestNoSkillRootsNoCatalog(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ex := &skExec{}
 	rep, err := NewEngine(ex, uxProber()).RunTask(context.Background(), uxSpec(repoDir, "sk-nocat"))
@@ -103,6 +105,7 @@ func TestNoSkillRootsNoCatalog(t *testing.T) {
 }
 
 func TestSkippedSkillStaysInCatalog(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	skWrite(t, root, "huge", strings.Repeat("ж", 20000))

@@ -41,6 +41,7 @@ func assertSwarmVerdict(t *testing.T, rep *RunReport, wantJudgeJSON bool) {
 }
 
 func TestRunTaskRepairJudgeUnavailableKeepsSwarmVerdict(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var judgeCalls int32
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -64,6 +65,7 @@ func TestRunTaskRepairJudgeUnavailableKeepsSwarmVerdict(t *testing.T) {
 }
 
 func TestRunTaskRepairJudgeMalformedKeepsSwarmVerdict(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var judgeCalls int32
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -87,6 +89,7 @@ func TestRunTaskRepairJudgeMalformedKeepsSwarmVerdict(t *testing.T) {
 }
 
 func TestRunTaskRepairJudgeInterruptedKeepsSwarmVerdict(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -113,6 +116,7 @@ func TestRunTaskRepairJudgeInterruptedKeepsSwarmVerdict(t *testing.T) {
 }
 
 func TestRunTaskJudgeNonZeroExitIsUnavailable(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		if isJudgeCall(req) {
@@ -131,6 +135,7 @@ func TestRunTaskJudgeNonZeroExitIsUnavailable(t *testing.T) {
 }
 
 func TestRunTaskJudgeJSONWriteFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "jv-write"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -152,6 +157,7 @@ func TestRunTaskJudgeJSONWriteFailure(t *testing.T) {
 }
 
 func TestSelectTaskJudgeJSONWriteFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "jv-sel")
 	if err := os.MkdirAll(filepath.Join(prev.RunDir, "judge.json", "x"), 0o755); err != nil {

@@ -16,6 +16,7 @@ import (
 // fibe select читает и пишет отчёт в каталоге текущего репозитория, а не по run_dir из старого отчёта:
 // иначе после переноса репозитория paid_calls не растёт и потолок MaxPaidCalls обходится.
 func TestSelectTaskWritesToActualRunDirAfterRepoMove(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-moved")
 
@@ -44,6 +45,7 @@ func TestSelectTaskWritesToActualRunDirAfterRepoMove(t *testing.T) {
 
 // fibe select не стирает данные исходного прогона: матрица оплаченных зондов и wall_sec сохраняются.
 func TestSelectTaskPreservesProbesAndWallSec(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-keep")
 	m := readReportMap(t, prev.RunDir)
@@ -76,6 +78,7 @@ func TestSelectTaskPreservesProbesAndWallSec(t *testing.T) {
 // fibe select не трогает c*.patch и c*.gate.log: если патч не прочитался, лог гейта не затирается,
 // а пустой файл патча не создаётся.
 func TestSelectTaskDoesNotTouchCandidateArtifacts(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-art")
 	c1Patch := filepath.Join(prev.RunDir, "c1.patch")
@@ -117,6 +120,7 @@ const repairVariant = "package demo\n\n// Add — исправлено repair(1)
 // Если в отчёте есть repair-кандидат, fibe select судит только его (как RunTask после all_incomplete)
 // и не перевешивает уже вынесенный all_incomplete по кандидатам роя.
 func TestSelectTaskJudgesOnlyRepairCandidate(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var judgeCalls int32
 	first := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -166,6 +170,7 @@ func TestSelectTaskJudgesOnlyRepairCandidate(t *testing.T) {
 
 // Событие task_done при JUDGE_UNAVAILABLE несёт причину отказа (design §1).
 func TestRunTaskTaskDoneCarriesJudgeUnavailableReason(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		if isJudgeCall(req) {

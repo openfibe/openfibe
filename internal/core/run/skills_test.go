@@ -60,6 +60,7 @@ func (s *skExec) calls() []executor.ExecRequest {
 }
 
 func TestRunTaskInjectsExplicitSkill(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	dir := skWrite(t, root, "go-style", "ОШИБКИ-ЧЕРЕЗ-W")
@@ -104,6 +105,7 @@ func TestRunTaskInjectsExplicitSkill(t *testing.T) {
 }
 
 func TestRunTaskSkillByTrigger(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	skWrite(t, root, "calc-rules", "ПРАВИЛА-КАЛЬКУЛЯТОРА", "triggers: [kafka, add]")
@@ -122,6 +124,7 @@ func TestRunTaskSkillByTrigger(t *testing.T) {
 }
 
 func TestRunTaskNoSkillsKeepsTaskText(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	skWrite(t, root, "kafka", "НЕ-ДОЛЖНО-ПОПАСТЬ", "triggers: [kafka]")
@@ -168,6 +171,7 @@ func TestRunTaskUnknownSkillStartsNothing(t *testing.T) {
 }
 
 func TestRunTaskSkillShellStubAndAllowed(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	root := t.TempDir()
 	skWrite(t, root, "net", "сеть: !`echo НЕ-ИСПОЛНЯТЬ`")

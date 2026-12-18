@@ -71,6 +71,7 @@ func selectSpec(repoDir, taskID string) SelectSpec {
 }
 
 func TestSelectTaskAfterJudgeUnavailableBuildsBranch(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-ok")
 	c1Before := readFile(t, filepath.Join(prev.RunDir, "c1.patch"))
@@ -145,6 +146,7 @@ func TestSelectTaskAfterJudgeUnavailableBuildsBranch(t *testing.T) {
 }
 
 func TestSelectTaskJudgeStillUnavailable(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-again")
 	c1Before := readFile(t, filepath.Join(prev.RunDir, "c1.patch"))
@@ -172,6 +174,7 @@ func TestSelectTaskJudgeStillUnavailable(t *testing.T) {
 }
 
 func TestSelectTaskAllIncomplete(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	runJudgeUnavailable(t, repoDir, "sel-inc")
 
@@ -192,6 +195,7 @@ func TestSelectTaskAllIncomplete(t *testing.T) {
 }
 
 func TestSelectTaskRejectsOtherStatus(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	okExec := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		if isJudgeCall(req) {
@@ -215,6 +219,7 @@ func TestSelectTaskRejectsOtherStatus(t *testing.T) {
 }
 
 func TestSelectTaskMissingData(t *testing.T) {
+	t.Parallel()
 	t.Run("нет каталога прогона", func(t *testing.T) {
 		repoDir := initDemoRepo(t)
 		ex := &selectExec{answer: func() executor.ExecResult { return judgeAnswer("winner", "A") }}
@@ -284,6 +289,7 @@ func TestSelectTaskMissingData(t *testing.T) {
 }
 
 func TestSelectTaskBranchAlreadyExists(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	runJudgeUnavailable(t, repoDir, "sel-branch")
 	cmd := exec.Command("git", "branch", "fibe/sel-branch")
@@ -302,6 +308,7 @@ func TestSelectTaskBranchAlreadyExists(t *testing.T) {
 }
 
 func TestSelectTaskBudgetExhausted(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runJudgeUnavailable(t, repoDir, "sel-budget")
 	m := readReportMap(t, prev.RunDir)
@@ -319,6 +326,7 @@ func TestSelectTaskBudgetExhausted(t *testing.T) {
 }
 
 func TestSelectTaskCrossFamilyViolation(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	runJudgeUnavailable(t, repoDir, "sel-family")
 
@@ -339,6 +347,7 @@ func TestSelectTaskCrossFamilyViolation(t *testing.T) {
 }
 
 func TestSelectTaskSpecOverridesTaskMd(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	runJudgeUnavailable(t, repoDir, "sel-spec")
 

@@ -189,6 +189,7 @@ func eventCollector() (*[]Event, func(Event)) {
 // --- запуск шага: принятая локальная попытка ---
 
 func TestRunTaskTestAuthorLocalAccepted(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	headBefore := mustGit(t, repoDir, "rev-parse", "HEAD")
 	statusBefore := userStatus(t, repoDir)
@@ -295,6 +296,7 @@ func TestRunTaskTestAuthorLocalAccepted(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorTamperedTestDisqualifies(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{cand: func(req executor.ExecRequest) {
 		writeFix(req)
@@ -323,6 +325,7 @@ func TestRunTaskTestAuthorTamperedTestDisqualifies(t *testing.T) {
 // --- полосы ---
 
 func TestRunTaskTestAuthorPaidFallbackAccepted(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{ta: localEmptyPaidWrites}
 	evs, onEvent := eventCollector()
@@ -391,6 +394,7 @@ func TestRunTaskTestAuthorPaidFallbackAccepted(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorAllRejected(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{ta: writeNothing}
 	rep, err := NewEngine(rec, uxProber()).RunTask(context.Background(), taSpec(repoDir, "ta-none", SliderBalanced))
@@ -437,6 +441,7 @@ func TestRunTaskTestAuthorAllRejected(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorCheapNoPaid(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{ta: writeNothing}
 	rep, err := NewEngine(rec, uxProber()).RunTask(context.Background(), taSpec(repoDir, "ta-cheap", SliderCheap))
@@ -459,6 +464,7 @@ func TestRunTaskTestAuthorCheapNoPaid(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorQualityPaidOnly(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{}
 	rep, err := NewEngine(rec, uxProber()).RunTask(context.Background(), taSpec(repoDir, "ta-quality", SliderQuality))
@@ -483,6 +489,7 @@ func TestRunTaskTestAuthorQualityPaidOnly(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorPaidAttemptCountsTowardCeiling(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{ta: localEmptyPaidWrites}
 	spec := taSpec(repoDir, "ta-ceiling", SliderBalanced)
@@ -508,6 +515,7 @@ func TestRunTaskTestAuthorPaidAttemptCountsTowardCeiling(t *testing.T) {
 // --- когда шаг не запускается ---
 
 func TestRunTaskTestAuthorSkippedOnRedBase(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	// Коммитим красный тест: база красная, --frozen-tests не нужны.
 	mustGit(t, repoDir, "add", "calc_test.go")
@@ -557,6 +565,7 @@ func TestRunTaskTestAuthorSkippedWithFrozenTests(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorSkippedInRegression(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{}
 	spec := taSpec(repoDir, "ta-regr", SliderBalanced)
@@ -576,6 +585,7 @@ func TestRunTaskTestAuthorSkippedInRegression(t *testing.T) {
 // --- прерывание ---
 
 func TestRunTaskTestAuthorInterruptedDuringPaidAttempt(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -675,6 +685,7 @@ func TestRunTaskTestAuthorInterruptedDuringAttemptGate(t *testing.T) {
 // --- текст задачи для зондов, судьи, repair и эскалации ---
 
 func TestRunTaskTestAuthorPromptReachesProbesAndJudge(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{}
 	spec := taSpec(repoDir, "ta-probes", SliderBalanced)
@@ -693,6 +704,7 @@ func TestRunTaskTestAuthorPromptReachesProbesAndJudge(t *testing.T) {
 }
 
 func TestRunTaskTestAuthorPromptReachesRepairAndEscalate(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	// Кандидаты, repair и эскалация ничего не меняют — всё красное.
 	rec := &taRecorder{cand: func(executor.ExecRequest) {}}
@@ -722,6 +734,7 @@ func TestRunTaskTestAuthorPromptReachesRepairAndEscalate(t *testing.T) {
 // --- повторный выбор ---
 
 func TestSelectTaskAfterTestAuthorBuildsBranchWithTest(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &taRecorder{judge: func(executor.ExecRequest) executor.ExecResult { return rateLimited(rateLimitText) }}
 	rep, err := NewEngine(rec, uxProber()).RunTask(context.Background(), taSpec(repoDir, "ta-select", SliderBalanced))

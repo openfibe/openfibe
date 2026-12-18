@@ -98,6 +98,7 @@ func arvStates(rs []review.Review) []string {
 // Сценарии «Два ревьюера читают победителя», «Все ревьюеры против», «Порядок шагов»,
 // «Отчёт до ревью», «Ревьюеры в отчёте прогона», «Платный вызов виден сразу».
 func TestAdvRevTwoReviewersReadWinner(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &eventRecorder{}
 	spec := arvSpec(repoDir, "arv-two", "glm", "gemini")
@@ -182,6 +183,7 @@ func TestAdvRevTwoReviewersReadWinner(t *testing.T) {
 
 // Сценарий «Ревьюеров нет в конфиге» и SkipReviewers: ни вызовов, ни шага, ни поля.
 func TestAdvRevNoReviewers(t *testing.T) {
+	t.Parallel()
 	for _, skip := range []bool{false, true} {
 		names := []string{}
 		if skip {
@@ -211,6 +213,7 @@ func TestAdvRevNoReviewers(t *testing.T) {
 // Сценарий «Победителя нет»: JUDGE_UNAVAILABLE ревьюеров не зовёт, а fibe select — зовёт
 // («Выбор со второго раза»); при исчерпанном бюджете запись — пропуск.
 func TestAdvRevSelectAfterJudgeUnavailable(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		id   string
 		max  int
@@ -251,6 +254,7 @@ func TestAdvRevSelectAfterJudgeUnavailable(t *testing.T) {
 
 // Сценарии «Бюджета хватает на одного» и «Бесплатный ревьюер при исчерпанном бюджете».
 func TestAdvRevBudget(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ex := &arvExec{rest: arvSwarm, review: arvSays}
 	spec := arvSpec(repoDir, "arv-budget", "glm", "gemini", "own")
@@ -269,6 +273,7 @@ func TestAdvRevBudget(t *testing.T) {
 
 // Сценарий «Победил платный кандидат»: ревьюер семейства claude пропущен, glm читает платный патч.
 func TestAdvRevPaidWinnerSkipsSameFamily(t *testing.T) {
+	t.Parallel()
 	q := &qcfExec{paid: qcfWrite(qcfGreenPaid)}
 	ex := &arvExec{rest: q.Run, review: arvSays}
 	repoDir := initDemoRepo(t)
@@ -291,6 +296,7 @@ func TestAdvRevPaidWinnerSkipsSameFamily(t *testing.T) {
 
 // Сценарий «Прерывание во время ревью-советников»: ветка и статус остаются.
 func TestAdvRevInterrupted(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -341,6 +347,7 @@ func TestAdvRevSaveFailureStopsReview(t *testing.T) {
 
 // Сценарий «Ход ревьюеров»: события роли reviewer с номером и целью.
 func TestAdvRevProgressEvents(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rec := &eventRecorder{}
 	ex := &arvExec{rest: arvSwarm}
@@ -400,6 +407,7 @@ func TestAdvRevDoneEventEarly(t *testing.T) {
 // Песочница доходит до ревьюера: в run — средой, в select — запретом настроек
 // репозитория; без песочницы ни того ни другого. Изоляция и срок — из команды.
 func TestAdvRevSandboxReachesReviewer(t *testing.T) {
+	t.Parallel()
 	for _, boxed := range []bool{true, false} {
 		repoDir := initDemoRepo(t)
 		judge := false

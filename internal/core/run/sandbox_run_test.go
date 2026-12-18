@@ -102,6 +102,7 @@ func rsbxProbeExec(t *testing.T) *stubExecutor {
 }
 
 func TestSandboxAllGatesGoThroughEnv(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	env := &rsbxEnv{}
 	spec := rsbxSpec(repoDir, "sbx-gates", env)
@@ -167,6 +168,7 @@ func (e *rsbxBrokenCellsEnv) Run(ctx context.Context, dir, name string, args ...
 }
 
 func TestSandboxRuntimeFailureInProbeCellIsNotCompileError(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	env := &rsbxBrokenCellsEnv{}
 	spec := rsbxSpec(repoDir, "sbx-cell", env)
@@ -217,6 +219,7 @@ func TestSandboxCheckFailsBeforeStandAndExecutor(t *testing.T) {
 }
 
 func TestSandboxEveryRequestCarriesEnv(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	env := &rsbxEnv{}
 	rec := &rsbxRecExec{inner: winnerExec()}
@@ -254,6 +257,7 @@ func rsbxSandboxKey(t *testing.T, runDir string) (map[string]any, bool) {
 }
 
 func TestSandboxReportKey(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rep, err := NewEngine(winnerExec(), uxProber()).RunTask(context.Background(), rsbxSpec(repoDir, "sbx-rep", &rsbxEnv{}))
 	if err != nil {
@@ -269,6 +273,7 @@ func TestSandboxReportKey(t *testing.T) {
 }
 
 func TestNoSandboxNoReportKey(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	rep, err := NewEngine(winnerExec(), uxProber()).RunTask(context.Background(), uxSpec(repoDir, "sbx-none"))
 	if err != nil {
@@ -283,6 +288,7 @@ func TestNoSandboxNoReportKey(t *testing.T) {
 }
 
 func TestSandboxKeySurvivesSelect(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev, err := NewEngine(judgeUnavailableExec(), uxProber()).RunTask(context.Background(), rsbxSpec(repoDir, "sbx-sel", &rsbxEnv{}))
 	if err != nil {

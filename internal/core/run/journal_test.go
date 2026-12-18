@@ -94,6 +94,7 @@ func judgeUnavailableExec() *stubExecutor {
 }
 
 func TestRunTaskJournalEntryMatchesReport(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	j, _ := jStore(t)
 	spec := uxSpec(repoDir, "j-fields")
@@ -167,6 +168,7 @@ func TestRunTaskJournalEntryMatchesReport(t *testing.T) {
 }
 
 func TestRunTaskJournalTwoRunsSameIDWriteTwoRows(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	j, _ := jStore(t)
 	var ids []string
@@ -199,6 +201,7 @@ func TestRunTaskJournalTwoRunsSameIDWriteTwoRows(t *testing.T) {
 }
 
 func TestRunTaskJournalSkipsPreflightFailure(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	if err := os.WriteFile(filepath.Join(repoDir, "calc.go"), []byte("package demo\n\nfunc Add(a, b int) int { return a + b }\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -219,6 +222,7 @@ func TestRunTaskJournalSkipsPreflightFailure(t *testing.T) {
 }
 
 func TestRunTaskJournalRecordsInterruptedOnLiveContext(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -281,6 +285,7 @@ func TestRunTaskUnknownClassStopsBeforeAnything(t *testing.T) {
 }
 
 func TestRunTaskNoClassLeavesClassEmpty(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	j, _ := jStore(t)
 	rep, err := NewEngine(judgeUnavailableExec(), uxProber()).WithJournal(j).RunTask(context.Background(), uxSpec(repoDir, "j-noclass"))
@@ -301,6 +306,7 @@ func TestRunTaskNoClassLeavesClassEmpty(t *testing.T) {
 }
 
 func TestRunTaskJournalFailureKeepsOutcome(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "plain")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -333,6 +339,7 @@ func TestRunTaskJournalFailureKeepsOutcome(t *testing.T) {
 }
 
 func TestRunTaskJournalRepairRejectsGreen(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var judgeCalls int32
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -470,6 +477,7 @@ func jJudgeUnavailableRun(t *testing.T, repoDir, taskID, class string, jr Journa
 }
 
 func TestSelectTaskJournalUpdatesRow(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	j, _ := jStore(t)
 	prev := jJudgeUnavailableRun(t, repoDir, "j-sel", "feature", j)
@@ -508,6 +516,7 @@ func TestSelectTaskJournalUpdatesRow(t *testing.T) {
 }
 
 func TestSelectTaskJournalJudgeUnavailableAgain(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	j, _ := jStore(t)
 	prev := jJudgeUnavailableRun(t, repoDir, "j-sel-again", "", j)
@@ -526,6 +535,7 @@ func TestSelectTaskJournalJudgeUnavailableAgain(t *testing.T) {
 }
 
 func TestSelectTaskJournalCreatesMissingRow(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := jJudgeUnavailableRun(t, repoDir, "j-sel-missing", "test", nil) // fibe run без журнала
 	m := readReportMap(t, prev.RunDir)
@@ -547,6 +557,7 @@ func TestSelectTaskJournalCreatesMissingRow(t *testing.T) {
 }
 
 func TestSelectTaskJournalUntouchedOnRefusal(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := jJudgeUnavailableRun(t, repoDir, "j-sel-budget", "", nil)
 	m := readReportMap(t, prev.RunDir)
@@ -565,6 +576,7 @@ func TestSelectTaskJournalUntouchedOnRefusal(t *testing.T) {
 }
 
 func TestSelectTaskJournalSkipsReportWithoutRunID(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := jJudgeUnavailableRun(t, repoDir, "j-sel-old", "", nil)
 	m := readReportMap(t, prev.RunDir)

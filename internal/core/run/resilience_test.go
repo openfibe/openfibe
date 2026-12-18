@@ -137,6 +137,7 @@ func readFile(t *testing.T, path string) string {
 // --- сценарии candidate-selection: недоступность судьи и зондов ---
 
 func TestRunTaskJudgeUnavailableKeepsPatches(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var localCalls, paidImplCalls int32
 	exec := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -211,6 +212,7 @@ func TestRunTaskJudgeUnavailableKeepsPatches(t *testing.T) {
 }
 
 func TestRunTaskRepairJudgeUnavailable(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var judgeCalls, paidImplCalls int32
 	exec := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -252,6 +254,7 @@ func TestRunTaskRepairJudgeUnavailable(t *testing.T) {
 }
 
 func TestRunTaskProbesUnavailableContinuesWithoutProbes(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	var probeCalls int32
 	var judgePrompt string
@@ -302,6 +305,7 @@ func TestRunTaskProbesUnavailableContinuesWithoutProbes(t *testing.T) {
 }
 
 func TestRunTaskMalformedJudgeAnswerIsError(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	exec := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
 		if isJudgeCall(req) {

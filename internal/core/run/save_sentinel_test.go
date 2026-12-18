@@ -32,6 +32,7 @@ func TestErrSaveArtifactsText(t *testing.T) {
 
 // fibe run: судья недоступен, report.json не записался — ошибка распознаётся как сбой сохранения.
 func TestRunTaskJudgeUnavailableSaveFailureIsSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-ju"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -51,6 +52,7 @@ func TestRunTaskJudgeUnavailableSaveFailureIsSentinel(t *testing.T) {
 
 // fibe run: прерывание и сбой записи — и отмена контекста, и сбой сохранения распознаются.
 func TestRunTaskInterruptedSaveFailureIsSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-int"
 	ctx, cancel := context.WithCancel(context.Background())
@@ -76,6 +78,7 @@ func TestRunTaskInterruptedSaveFailureIsSentinel(t *testing.T) {
 
 // fibe run: ошибка шага (ветка уже существует) и сбой записи — видны обе, сбой сохранения распознаётся.
 func TestRunTaskStepErrorSaveFailureIsSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-br"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -100,6 +103,7 @@ func TestRunTaskStepErrorSaveFailureIsSentinel(t *testing.T) {
 
 // fibe run: ошибка шага при удавшейся записи — не сбой сохранения.
 func TestRunTaskStepErrorWithoutSaveFailureIsNotSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-br-ok"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -128,6 +132,7 @@ func TestRunTaskStepErrorWithoutSaveFailureIsNotSentinel(t *testing.T) {
 
 // fibe run: каталог прогона нельзя создать (на его месте файл) — тоже сбой сохранения.
 func TestRunTaskRunDirUnavailableIsSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-dir"
 	ex := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -153,6 +158,7 @@ func TestRunTaskRunDirUnavailableIsSentinel(t *testing.T) {
 
 // fibe select: прерывание до ответа судьи и сбой записи — и отмена, и сбой сохранения распознаются.
 func TestSelectTaskInterruptedSaveFailureIsSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-sel-int"
 	prev := runJudgeUnavailable(t, repoDir, taskID)
@@ -181,6 +187,7 @@ func TestSelectTaskInterruptedSaveFailureIsSentinel(t *testing.T) {
 // fibe select: прерывание до ответа судьи при удавшейся записи — не сбой сохранения,
 // событие завершения несёт причину отказа, а не текст сбоя сохранения.
 func TestSelectTaskInterruptedWithoutSaveFailureIsNotSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-sel-int-ok"
 	prev := runJudgeUnavailable(t, repoDir, taskID)
@@ -225,6 +232,7 @@ func TestSelectTaskInterruptedWithoutSaveFailureIsNotSentinel(t *testing.T) {
 
 // fibe select: некорректный ответ судьи при удавшейся записи — не сбой сохранения.
 func TestSelectTaskMalformedAnswerWithoutSaveFailureIsNotSentinel(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	const taskID = "ss-sel-bad-ok"
 	runJudgeUnavailable(t, repoDir, taskID)

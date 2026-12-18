@@ -62,6 +62,7 @@ func mdConfig(modes config.Modes) *config.Config {
 
 // Число кандидатов и потолок fibe run — из режима, -n сильнее; параметры в report.json.
 func TestModeRunCandidatesAndCeiling(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	cfg := mdConfig(config.Modes{Balanced: &config.ModeSettings{Candidates: mdInt(2), MaxPaidCalls: mdInt(4)}})
 	spec := uxSpec(repoDir, "m-n")
@@ -201,6 +202,7 @@ func TestDoTaskPlannerAttemptsWithinCeiling(t *testing.T) {
 
 // Повторный выбор: судья — платный профиль режима прогона.
 func TestModeSelectJudgeProfile(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		slider Slider
 		want   string
@@ -260,6 +262,7 @@ func TestModeDoctorCheapProfile(t *testing.T) {
 
 // probes: always у balanced включает зонды, как флаг --probes.
 func TestModeProbesAlways(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		probes string
 		want   bool

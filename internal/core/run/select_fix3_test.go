@@ -13,6 +13,7 @@ import (
 // Некорректный ответ доступного судьи в fibe select — ошибка выполнения и NEEDS_HUMAN, как в RunTask,
 // а не JUDGE_UNAVAILABLE со старой причиной: оплаченный ответ не должен вести к повторным платным вызовам.
 func TestSelectTaskMalformedJudgeAnswerIsNeedsHuman(t *testing.T) {
+	t.Parallel()
 	cases := map[string]executor.ExecResult{
 		"не JSON":             {ExitCode: 0, ResultText: "это не JSON"},
 		"неизвестная метка":   judgeAnswer("winner", "Z"),
@@ -60,6 +61,7 @@ func TestSelectTaskMalformedJudgeAnswerIsNeedsHuman(t *testing.T) {
 
 // Дисквалифицированный repair-кандидат: ошибка с упоминанием repair до вызова судьи.
 func TestSelectTaskRejectsDisqualifiedRepair(t *testing.T) {
+	t.Parallel()
 	repoDir := initDemoRepo(t)
 	prev := runRepairJudgeUnavailable(t, repoDir, "sel-dqrep")
 	m := readReportMap(t, prev.RunDir)
