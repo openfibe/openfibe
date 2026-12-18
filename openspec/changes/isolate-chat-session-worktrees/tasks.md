@@ -39,4 +39,4 @@
 ## 6. Итоговые проверки
 
 - [x] 6.1 Пройти сквозной сценарий в локальном тесте с двумя диалогами, перезапуском, применением результата роя в A и конфликтом переноса из B. Проверить отсутствие потери файлов, веток и истории.
-- [ ] 6.2 Выполнить `go build ./...`, `go vet ./...`, `go test -count=1 ./...`, `scripts/check-gui.sh` и `openspec validate isolate-chat-session-worktrees --strict`. Проверить успешный выход каждой команды.
+- [x] 6.2 Выполнить `go build ./...`, `go vet ./...`, `go test -count=1 ./...`, `scripts/check-gui.sh` и `openspec validate isolate-chat-session-worktrees --strict`. Проверить успешный выход каждой команды.
