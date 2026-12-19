@@ -120,8 +120,9 @@ type modelResponse struct {
 	Content    json.RawMessage `json:"content"`
 	StopReason string          `json:"stop_reason"`
 	Usage      usageStats      `json:"usage"`
-	// Retried — расход неудачных отправок до этого ответа: входит только в
-	// итог исполнителя, не в контекст и не в порог сжатия.
+	// Retried — расход неудачных отправок: входит только в итог исполнителя,
+	// не в контекст и не в порог сжатия. На сбое стенда сюда попадает и
+	// последняя отправка (Usage пуст), у потока она остаётся в Usage.
 	Retried usageStats `json:"-"`
 }
 
@@ -894,6 +895,13 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			case resp.StatusCode == http.StatusOK:
 				var parsed modelResponse
 				if jsonErr := json.Unmarshal(data, &parsed); jsonErr != nil {
+					// Валидный JSON не той формы: usage тела выше не учтён в failed.
+					if json.Valid(data) {
+						if u, ok := bodyUsage(data); ok {
+							failed.Retried.add(usageStats{InputTokens: u.Usage.InputTokens, CacheReadInputTokens: u.Usage.CacheReadInputTokens,
+								CacheCreationInputTokens: u.Usage.CacheCreationInputTokens, OutputTokens: u.Usage.OutputTokens})
+						}
+					}
 					if onAttempt != nil {
 						onAttempt(StreamAttempt{Sent: true, Err: jsonErr})
 					}
