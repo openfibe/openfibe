@@ -70,8 +70,11 @@ func TestRetryDoesNotTriggerCondense(t *testing.T) {
 	}))
 	defer srv.Close()
 	req := probeReq(t, srv)
-	_ = os.WriteFile(filepath.Join(req.WorkDir, "big.txt"), []byte(strings.Repeat("x", 5000)), 0o644)
-	_ = os.WriteFile(filepath.Join(req.WorkDir, "small.txt"), []byte("s"), 0o644)
+	for name, body := range map[string]string{"big.txt": strings.Repeat("x", 5000), "small.txt": "s"} {
+		if err := os.WriteFile(filepath.Join(req.WorkDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err := native.New(native.Options{RetryDelays: []time.Duration{time.Millisecond}}).Run(t.Context(), req)
 	if err != nil || res.IsError {
 		t.Fatalf("Run: %v %q", err, res.ResultText)
@@ -99,7 +102,7 @@ func TestStandMisshapedReplyKeepsUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := l.Project()
-	if res.InputTokens != 7 || res.OutputTokens != 3 || p.TotalInputTokens != 7 {
+	if res.InputTokens != 7 || res.OutputTokens != 3 || p.TotalInputTokens != 7 || p.OutputTokens != 3 {
 		t.Fatalf("итог %d/%d, журнал %d/%d", res.InputTokens, res.OutputTokens, p.TotalInputTokens, p.OutputTokens)
 	}
 }
