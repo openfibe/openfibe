@@ -53,6 +53,7 @@ var xlTranslated = []string{
 	"internal/core/toolchain",
 	"internal/core/tooldiag",
 	"internal/core/webfetch",
+	"internal/core/workspace",
 	"internal/testgo",
 }
 
