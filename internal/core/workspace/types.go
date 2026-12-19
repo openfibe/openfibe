@@ -103,7 +103,7 @@ const (
 	StaleNoActivity        StaleKind = "no_activity"
 )
 
-// Stale — признак устаревания; заполняется позднейшими изменениями.
+// Stale — причина устаревания рабочей копии; заполняется обзором.
 type Stale struct {
 	Kind  StaleKind
 	RunID int64
@@ -137,8 +137,24 @@ type Branch struct {
 	WorktreeMissing bool
 }
 
-// Worktree — одна рабочая копия проекта со сессиями, активностью и
-// занятостью; Stale заполняется позднейшими изменениями (сейчас всегда nil).
+// SwarmLink — связь роевой рабочей копии с прогоном роя: Linked с RunID и
+// State — прогон найден; !Linked с Reason ("no_record" | "ambiguous") —
+// прогон не найден или их несколько; Try — совпадение по шаблону пробы
+// инструментов; Protected — удаление запрещено: true, кроме случая
+// Linked && !Try && State в {finished, failed, interrupted}.
+type SwarmLink struct {
+	Linked    bool
+	RunID     int64
+	State     string
+	Reason    string
+	Try       bool
+	Protected bool
+}
+
+// Worktree — одна рабочая копия проекта: сессии, активность, занятость и
+// причина устаревания (Stale == nil — копия не устарела; заполняется обзором,
+// для основной копии и занятости working всегда nil); ID — идентификатор
+// регистрации копии (""); Swarm заполнен только у роевых копий.
 type Worktree struct {
 	Path          string
 	Main, Current bool
@@ -151,18 +167,23 @@ type Worktree struct {
 	ChangesKnown  bool
 	Changes       int
 	Tracked       int
+	ID            string
 	Sessions      []string
 	Activity      time.Time
 	Busy          Busy
 	Stale         *Stale
+	Swarm         *SwarmLink
 }
 
 // Overview — типизированная сводка проекта: доступность, корень, HEAD,
-// ветки и рабочие копии.
+// ветки, рабочие копии, отдельная группа роевых копий и отображаемое имя
+// базовой ветки ("" — базы нет).
 type Overview struct {
 	Availability Availability
 	Root         string
 	Head         gitx.HeadState
 	Branches     []Branch
 	Worktrees    []Worktree
+	Swarm        []Worktree
+	Base         string
 }

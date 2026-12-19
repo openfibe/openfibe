@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,16 +18,24 @@ import (
 
 // Service — сборка типизированного обзора проекта из узких зависимостей.
 type Service struct {
-	git      Git
-	sessions Sessions
-	runs     Runs
-	turns    ActiveTurns
-	now      func() time.Time
+	git       Git
+	sessions  Sessions
+	runs      Runs
+	turns     ActiveTurns
+	now       func() time.Time
+	inspector Inspector
 }
 
 // New создаёт Service; now задаёт «сейчас» (для позднейших изменений).
 func New(git Git, sessions Sessions, runs Runs, turns ActiveTurns, now func() time.Time) *Service {
 	return &Service{git: git, sessions: sessions, runs: runs, turns: turns, now: now}
+}
+
+// WithInspector задаёт необязательный Inspector; nil — без инспектора;
+// возвращает s.
+func (s *Service) WithInspector(i Inspector) *Service {
+	s.inspector = i
+	return s
 }
 
 // normalize — единая нормализация пути: EvalSymlinks, затем Clean; при
@@ -39,6 +49,9 @@ func normalize(p string) string {
 
 // workingStates — состояния прогонов, занимающие сессию.
 var workingStates = map[string]bool{"queued": true, "trying": true, "running": true}
+
+// finishedStates — состояния прогонов, после которых роевая копия устарела.
+var finishedStates = map[string]bool{"finished": true, "failed": true, "interrupted": true}
 
 // gitFailed — отказ git_failed с текстом stderr, если сбой типизирован.
 func gitFailed(cause error) error {
@@ -93,18 +106,46 @@ func (s *Service) Overview(ctx context.Context, dir string) (Overview, error) {
 	}
 	active := s.turns.ActiveSessions()
 
+	// База для причины merged: один DetectBase на обзор; сбой — без причины.
+	var base gitx.BaseBranch
+	baseFound := false
+	if s.inspector != nil {
+		if b, ok, bErr := s.inspector.DetectBase(ctx, dir); bErr == nil {
+			base, baseFound = b, ok
+		}
+	}
+
 	wts := make([]Worktree, 0, len(entries))
 	for _, e := range entries {
-		wts = append(wts, s.buildWorktree(ctx, e, root, sessions, runList, active))
+		wts = append(wts, s.buildWorktree(ctx, e, root, sessions, runList, active, dir))
+	}
+	// Роевые копии уезжают в группу Swarm; список Worktrees — только обычные.
+	ownerOf := swarmOwners(wts)
+	plain := make([]Worktree, 0, len(entries))
+	swarm := make([]Worktree, 0)
+	for _, w := range wts {
+		if owner, ok := ownerOf[w.Path]; ok {
+			linkSwarm(&w, owner, sessions, runList)
+			swarm = append(swarm, w)
+			continue
+		}
+		plain = append(plain, w)
 	}
 	// Порядок: текущая, затем основная, затем прочие по пути.
-	sort.SliceStable(wts, func(i, j int) bool {
-		ri, rj := wtRank(wts[i]), wtRank(wts[j])
+	sort.SliceStable(plain, func(i, j int) bool {
+		ri, rj := wtRank(plain[i]), wtRank(plain[j])
 		if ri != rj {
 			return ri < rj
 		}
-		return ri != 2 || wts[i].Path < wts[j].Path
+		return ri != 2 || plain[i].Path < plain[j].Path
 	})
+	sort.Slice(swarm, func(i, j int) bool { return swarm[i].Path < swarm[j].Path })
+	for i := range plain {
+		s.fillStale(ctx, &plain[i], base, baseFound)
+	}
+	for i := range swarm {
+		s.fillStale(ctx, &swarm[i], base, baseFound)
+	}
 
 	curBranch := ""
 	for _, w := range wts {
@@ -128,12 +169,18 @@ func (s *Service) Overview(ctx context.Context, dir string) (Overview, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 
+	baseName := ""
+	if baseFound {
+		baseName = base.Name
+	}
 	return Overview{
 		Availability: Available,
 		Root:         root,
 		Head:         head,
 		Branches:     out,
-		Worktrees:    wts,
+		Worktrees:    plain,
+		Swarm:        swarm,
+		Base:         baseName,
 	}, nil
 }
 
@@ -149,9 +196,11 @@ func wtRank(w Worktree) int {
 	}
 }
 
-// buildWorktree заполняет одну рабочую копию: сессии, активность, занятость.
+// buildWorktree заполняет одну рабочую копию: сессии, активность, занятость
+// и идентификатор регистрации; dir — каталог обзора, из которого инспектор
+// ищет регистрацию (git внутри отсутствующего каталога копии не запускаем).
 func (s *Service) buildWorktree(ctx context.Context, e gitx.WorktreeEntry, root string,
-	sessions []Session, runList []Run, active []string) Worktree {
+	sessions []Session, runList []Run, active []string, dir string) Worktree {
 	path := normalize(e.Path)
 	w := Worktree{
 		Path:         path,
@@ -198,14 +247,121 @@ func (s *Service) buildWorktree(ctx context.Context, e gitx.WorktreeEntry, root 
 		if t, err := s.git.CommitTime(ctx, path, "HEAD"); err == nil && t.After(activity) {
 			activity = t
 		}
+		if t, ok, err := s.git.RegisteredAt(ctx, path); err == nil && ok && t.After(activity) {
+			activity = t
+		}
 	}
-	if t, ok, err := s.git.RegisteredAt(ctx, path); err == nil && ok && t.After(activity) {
-		activity = t
+	// Регистрация копии: id — всем неосновным; отсутствующим и битым копиям
+	// время регистрации берём из Registration вместо RegisteredAt.
+	if s.inspector != nil && !w.Main {
+		if id, at, ok, _ := s.inspector.Registration(ctx, dir, path); ok {
+			w.ID = id
+			if (w.Missing || w.Broken) && at.After(activity) {
+				activity = at
+			}
+		}
 	}
 	w.Activity = activity
 
 	w.Busy = busy(own, runList, ids, active)
 	return w
+}
+
+// swarmOwners — карта «роевая копия → корень-владелец»: роевой считается
+// копия, родительский каталог которой равен <путь копии-владельца>/.fibe/wt.
+func swarmOwners(wts []Worktree) map[string]string {
+	owner := map[string]string{}
+	for _, w := range wts {
+		parent := filepath.Dir(w.Path)
+		for _, o := range wts {
+			if o.Path == w.Path {
+				continue
+			}
+			if parent == filepath.Join(o.Path, ".fibe", "wt") {
+				owner[w.Path] = o.Path
+				break
+			}
+		}
+	}
+	return owner
+}
+
+// tryRunPattern — шаблон каталога пробы инструментов для прогона runID:
+// ^t-try-ГГГГГГГГ-ЧЧММСС-r<RunID>-.
+func tryRunPattern(runID int64) *regexp.Regexp {
+	return regexp.MustCompile(`^t-try-[0-9]{8}-[0-9]{6}-r` + strconv.FormatInt(runID, 10) + `-`)
+}
+
+// linkSwarm привязывает роевую копию к прогону: прогон подходит, когда его
+// сессия сидит в корне-владельце и имя каталога начинается с «<TaskID>-» или
+// совпадает с шаблоном пробы для этого прогона; ровно один — Linked, ни
+// одного — no_record, несколько — ambiguous; занятый прогон держит Busy.
+func linkSwarm(w *Worktree, owner string, sessions []Session, runList []Run) {
+	repoOf := make(map[string]string, len(sessions))
+	for _, sess := range sessions {
+		repoOf[sess.ID] = normalize(sess.Repo)
+	}
+	name := filepath.Base(w.Path)
+	matched := make([]Run, 0, 2)
+	var try bool
+	for _, r := range runList {
+		if repoOf[r.SessionID] != owner {
+			continue
+		}
+		byTry := tryRunPattern(r.ID).MatchString(name)
+		if (r.TaskID != "" && strings.HasPrefix(name, r.TaskID+"-")) || byTry {
+			matched = append(matched, r)
+			try = try || byTry
+		}
+	}
+	link := SwarmLink{Protected: true}
+	switch {
+	case len(matched) == 1:
+		link.Linked = true
+		link.RunID = matched[0].ID
+		link.State = matched[0].State
+		link.Try = try
+		// Защита снята только для не-пробы в завершённом состоянии.
+		link.Protected = try || !finishedStates[link.State]
+		if workingStates[link.State] {
+			w.Busy = Busy{Kind: BusyWorking, By: "run", RunID: link.RunID}
+		}
+	case len(matched) > 1:
+		link.Reason = "ambiguous"
+	default:
+		link.Reason = "no_record"
+	}
+	w.Swarm = &link
+}
+
+// fillStale — первая подходящая причина устаревания: отсутствующая копия,
+// завершённый прогон роя, слитая база и 오래кая тишина; основная копия и
+// занятая (working) — никогда. Обзор ничего не пишет: результат повторного
+// обзора совпадает.
+func (s *Service) fillStale(ctx context.Context, w *Worktree, base gitx.BaseBranch, baseFound bool) {
+	if w.Main || w.Busy.Kind == BusyWorking {
+		return
+	}
+	if w.Missing {
+		w.Stale = &Stale{Kind: StaleMissing}
+		return
+	}
+	if w.Swarm != nil && w.Swarm.Linked && finishedStates[w.Swarm.State] {
+		w.Stale = &Stale{Kind: StaleSwarmRunNotActive, RunID: w.Swarm.RunID}
+		return
+	}
+	now := s.now()
+	if s.inspector != nil && baseFound && !w.Broken && w.HEAD != "" &&
+		(w.Detached || w.Branch != base.Short) &&
+		now.Sub(w.Activity) >= 24*time.Hour {
+		if merged, mErr := s.inspector.IsMerged(ctx, w.Path, w.HEAD, base.Ref); mErr == nil && merged {
+			w.Stale = &Stale{Kind: StaleMerged, Base: base.Name}
+			return
+		}
+	}
+	if len(w.Sessions) == 0 && now.Sub(w.Activity) > 14*24*time.Hour {
+		w.Stale = &Stale{Kind: StaleNoActivity, Days: int(now.Sub(w.Activity) / (24 * time.Hour))}
+	}
 }
 
 // busy: ход агента важнее прогонов, прогон — сессий; минимальный ID прогона.
