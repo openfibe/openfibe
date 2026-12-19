@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -184,4 +185,88 @@ func sortedCopy(s []string) []string {
 	out := slices.Clone(s)
 	slices.Sort(out)
 	return out
+}
+
+// owners — владельцы вызовов роли role.
+func (w *wiringExec) owners(role string) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for _, c := range w.calls {
+		if c.role == role {
+			out = append(out, c.owner)
+		}
+	}
+	return out
+}
+
+func groupOf(d *UsageDetail, owner, role string) bool {
+	return d != nil && slices.ContainsFunc(d.Groups, func(g executor.UsageGroup) bool { return g.Owner == owner && g.Role == role })
+}
+
+// test_author и probe_author передают приёмник; их группы в отчёте.
+func TestRoleWiringTestAuthorAndProbes(t *testing.T) {
+	w := &wiringExec{inner: &taRecorder{}}
+	spec := taSpec(initDemoRepo(t), "u-wiring-ta", SliderBalanced)
+	spec.ForceProbes = true
+	rep, err := NewEngine(w, uxProber()).RunTask(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	roles := w.roles(t)
+	for _, want := range []string{"test_author", "probe_author", "judge"} {
+		if !slices.Contains(roles, want) {
+			t.Errorf("роль %s не вызвана: %v", want, roles)
+		}
+		if rep.UsageDetail == nil || !slices.Contains(groupRoles(rep.UsageDetail), want) {
+			t.Errorf("группы %s нет в отчёте", want)
+		}
+	}
+}
+
+// Дожим и судья дожима передают приёмник: группа судьи дожима — своя.
+func TestRoleWiringRepairJudge(t *testing.T) {
+	var judges int32
+	inner := &stubExecutor{fn: func(ctx context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
+		if isJudgeCall(req) {
+			if atomic.AddInt32(&judges, 1) == 1 {
+				return judgeAnswer("all_incomplete", ""), nil
+			}
+			return judgeAnswer("winner", "A"), nil
+		}
+		writeFix(req)
+		return executor.ExecResult{ExitCode: 0}, nil
+	}}
+	w := &wiringExec{inner: inner}
+	rep, err := NewEngine(w, uxProber()).RunTask(context.Background(), uxSpec(initDemoRepo(t), "u-wiring-rep"))
+	if err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	roles := w.roles(t)
+	if !slices.Contains(roles, "repair") {
+		t.Fatalf("дожим не вызван: %v", roles)
+	}
+	if owners := w.owners("judge"); !slices.Contains(owners, "u-wiring-rep-repair") {
+		t.Fatalf("судья дожима без разводки: %v", owners)
+	}
+	if !slices.Contains(groupRoles(rep.UsageDetail), "repair") || !groupOf(rep.UsageDetail, "u-wiring-rep-repair", "judge") {
+		t.Fatalf("групп дожима нет в отчёте: %+v", rep.UsageDetail)
+	}
+}
+
+// Судья fibe select передаёт приёмник; его группа в отчёте select.
+func TestRoleWiringSelectJudge(t *testing.T) {
+	repoDir := initDemoRepo(t)
+	runJudgeUnavailable(t, repoDir, "u-wiring-sel")
+	w := &wiringExec{inner: &selectExec{answer: func() executor.ExecResult { return judgeAnswer("winner", "B") }}}
+	rep, err := NewEngine(w, uxProber()).SelectTask(context.Background(), selectSpec(repoDir, "u-wiring-sel"))
+	if err != nil {
+		t.Fatalf("SelectTask: %v", err)
+	}
+	if roles := w.roles(t); !slices.Equal(roles, []string{"judge"}) {
+		t.Fatalf("роли select: %v", roles)
+	}
+	if !groupOf(rep.UsageDetail, "u-wiring-sel", "judge") {
+		t.Fatalf("группы судьи select нет в отчёте: %+v", rep.UsageDetail)
+	}
 }

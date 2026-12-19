@@ -120,6 +120,17 @@ type modelResponse struct {
 	Content    json.RawMessage `json:"content"`
 	StopReason string          `json:"stop_reason"`
 	Usage      usageStats      `json:"usage"`
+	// Retried — расход неудачных отправок до этого ответа: входит только в
+	// итог исполнителя, не в контекст и не в порог сжатия.
+	Retried usageStats `json:"-"`
+}
+
+// add прибавляет b к u по каждому полю.
+func (u *usageStats) add(b usageStats) {
+	u.InputTokens += b.InputTokens
+	u.CacheReadInputTokens += b.CacheReadInputTokens
+	u.CacheCreationInputTokens += b.CacheCreationInputTokens
+	u.OutputTokens += b.OutputTokens
 }
 
 type usageStats struct {
@@ -423,6 +434,13 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	tracker := &attemptTracker{sink: req.UsageSink,
 		owner: cmp.Or(req.UsageOwner, "native"), role: cmp.Or(req.UsageRole, "candidate"),
 		model: executor.AttemptModel(req.Profile), band: attemptBand}
+	// spend прибавляет к итогу расход ответа и неудачных отправок до него.
+	spend := func(r modelResponse) {
+		total := r.Usage
+		total.add(r.Retried)
+		inputTokens += total.InputTokens + total.CacheReadInputTokens + total.CacheCreationInputTokens
+		outputTokens += total.OutputTokens
+	}
 	// noteGap помечает текущую попытку причиной пропуска расхода.
 	noteGap := func(g executor.Gap) {
 		if req.UsageSink != nil && tracker.cur.ID != "" {
@@ -487,8 +505,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			// Исход запроса: отмена, срок или ошибка API. Отправка и usage
 			// подтверждены границей транспорта в трекере попыток; известная
 			// часть расхода входит и в итог исполнителя.
-			inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
-			outputTokens += resp.Usage.OutputTokens
+			spend(resp)
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
 			}
@@ -497,8 +514,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		}
 		// Usage извлечено до разбора содержимого (complete-token-accounting
 		// «Успех и ошибка разбора»): расход попытки сохраняется при любом Content.
-		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
-		outputTokens += resp.Usage.OutputTokens
+		spend(resp)
 
 		var blocks []json.RawMessage
 		if err := json.Unmarshal(resp.Content, &blocks); err != nil {
@@ -835,20 +851,21 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 		return modelResponse{}, fmt.Sprintf("build model request: %v", err), false
 	}
 	failText := ""
-	// failed — расход неудачных отправок: он входит в итог исполнителя.
+	// failed.Retried — расход неудачных отправок: входит в итог исполнителя
+	// на любом выходе, но не в usage ответа.
 	var failed modelResponse
 	for attempt := 0; ; attempt++ {
 		// Отмена до отправки не создаёт обращения.
 		if onAttempt != nil && ctx.Err() != nil {
 			onAttempt(StreamAttempt{Err: ctx.Err()})
-			return modelResponse{}, fmt.Sprintf("model request interrupted: %v", ctx.Err()), false
+			return failed, fmt.Sprintf("model request interrupted: %v", ctx.Err()), false
 		}
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			if onAttempt != nil {
 				onAttempt(StreamAttempt{Err: err})
 			}
-			return modelResponse{}, fmt.Sprintf("model request: %v", err), false
+			return failed, fmt.Sprintf("model request: %v", err), false
 		}
 		httpReq.Header.Set("content-type", "application/json")
 		httpReq.Header.Set("anthropic-version", anthropicVersion)
@@ -864,10 +881,8 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			}
 			if resp.StatusCode != http.StatusOK || !json.Valid(data) {
 				if u, ok := bodyUsage(data); ok {
-					failed.Usage.InputTokens += u.Usage.InputTokens
-					failed.Usage.CacheReadInputTokens += u.Usage.CacheReadInputTokens
-					failed.Usage.CacheCreationInputTokens += u.Usage.CacheCreationInputTokens
-					failed.Usage.OutputTokens += u.Usage.OutputTokens
+					failed.Retried.add(usageStats{InputTokens: u.Usage.InputTokens, CacheReadInputTokens: u.Usage.CacheReadInputTokens,
+						CacheCreationInputTokens: u.Usage.CacheCreationInputTokens, OutputTokens: u.Usage.OutputTokens})
 				}
 			}
 			switch {
@@ -887,11 +902,8 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 				if onAttempt != nil {
 					onAttempt(StreamAttempt{Sent: true})
 				}
-				// Расход неудачных отправок до успеха входит в итог исполнителя.
-				parsed.Usage.InputTokens += failed.Usage.InputTokens
-				parsed.Usage.CacheReadInputTokens += failed.Usage.CacheReadInputTokens
-				parsed.Usage.CacheCreationInputTokens += failed.Usage.CacheCreationInputTokens
-				parsed.Usage.OutputTokens += failed.Usage.OutputTokens
+				// Расход неудачных отправок до успеха — отдельно от usage ответа.
+				parsed.Retried = failed.Retried
 				return parsed, "", true
 			case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
@@ -940,11 +952,9 @@ func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResp
 			OutputTokens:             reply.Usage.OutputTokens,
 		},
 	}
-	// Расход прежних неудачных отправок входит в итог, как и в журнал попыток.
-	mr.Usage.InputTokens += reply.Retried.InputTokens
-	mr.Usage.CacheReadInputTokens += reply.Retried.CacheReadInputTokens
-	mr.Usage.CacheCreationInputTokens += reply.Retried.CacheCreationInputTokens
-	mr.Usage.OutputTokens += reply.Retried.OutputTokens
+	// Расход прежних неудачных отправок — в итог исполнителя, не в usage ответа.
+	mr.Retried = usageStats{InputTokens: reply.Retried.InputTokens, CacheReadInputTokens: reply.Retried.CacheReadInputTokens,
+		CacheCreationInputTokens: reply.Retried.CacheCreationInputTokens, OutputTokens: reply.Retried.OutputTokens}
 	if err != nil {
 		return mr, err.Error(), false
 	}

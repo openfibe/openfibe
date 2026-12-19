@@ -235,10 +235,12 @@ func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequ
 		if !retryable || attempt >= len(c.retryDelays) {
 			return reply, err
 		}
-		addStreamUsage(&retried, reply.Usage)
 		timer := time.NewTimer(c.retryDelays[attempt])
 		select {
 		case <-timer.C:
+			// Расход неудачной отправки уходит в Retried только при повторе:
+			// на отмене в паузе он уже вернётся в Usage ответа.
+			addStreamUsage(&retried, reply.Usage)
 		case <-ctx.Done():
 			timer.Stop()
 			return reply, fmt.Errorf("model request interrupted: %w", ctx.Err())
