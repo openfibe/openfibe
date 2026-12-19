@@ -259,7 +259,7 @@ func (r *roleRun) planAttempt() executor.Attempt {
 	}
 	owner := cmp.Or(r.req.UsageOwner, "codex")
 	role := cmp.Or(r.req.UsageRole, "candidate")
-	return r.req.UsageSink.Plan(owner, role, cmp.Or(r.req.Profile.Model, r.req.Profile.Name), band)
+	return r.req.UsageSink.Plan(owner, role, executor.AttemptModel(r.req.Profile), band)
 }
 
 // confirmSend подтверждает отправку на границе транспорта: запуск процесса

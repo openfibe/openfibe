@@ -12,6 +12,7 @@ package executor
 import (
 	"crypto/rand"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/config"
 	"slices"
 	"sync"
 )
@@ -613,4 +614,13 @@ func attemptReasons(primary Gap, gaps []Gap, overlap bool) []Gap {
 		add("overlap")
 	}
 	return out
+}
+
+// AttemptModel — ключ модели в учёте: имя профиля, как в истории чата;
+// без имени — id модели. Один ключ у оркестратора, explorer и ролей роя.
+func AttemptModel(p config.Profile) string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Model
 }

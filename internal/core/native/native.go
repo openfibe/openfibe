@@ -422,7 +422,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 	tracker := &attemptTracker{sink: req.UsageSink,
 		owner: cmp.Or(req.UsageOwner, "native"), role: cmp.Or(req.UsageRole, "candidate"),
-		model: cmp.Or(req.Profile.Model, req.Profile.Name), band: attemptBand}
+		model: executor.AttemptModel(req.Profile), band: attemptBand}
 	// noteGap помечает текущую попытку причиной пропуска расхода.
 	noteGap := func(g executor.Gap) {
 		if req.UsageSink != nil && tracker.cur.ID != "" {
@@ -887,6 +887,11 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 				if onAttempt != nil {
 					onAttempt(StreamAttempt{Sent: true})
 				}
+				// Расход неудачных отправок до успеха входит в итог исполнителя.
+				parsed.Usage.InputTokens += failed.Usage.InputTokens
+				parsed.Usage.CacheReadInputTokens += failed.Usage.CacheReadInputTokens
+				parsed.Usage.CacheCreationInputTokens += failed.Usage.CacheCreationInputTokens
+				parsed.Usage.OutputTokens += failed.Usage.OutputTokens
 				return parsed, "", true
 			case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
@@ -935,6 +940,11 @@ func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResp
 			OutputTokens:             reply.Usage.OutputTokens,
 		},
 	}
+	// Расход прежних неудачных отправок входит в итог, как и в журнал попыток.
+	mr.Usage.InputTokens += reply.Retried.InputTokens
+	mr.Usage.CacheReadInputTokens += reply.Retried.CacheReadInputTokens
+	mr.Usage.CacheCreationInputTokens += reply.Retried.CacheCreationInputTokens
+	mr.Usage.OutputTokens += reply.Retried.OutputTokens
 	if err != nil {
 		return mr, err.Error(), false
 	}

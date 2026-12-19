@@ -124,6 +124,16 @@ type StreamReply struct {
 	Usage      StreamUsage
 	// Seen — какие поля usage прислал источник (Presence).
 	Seen UsageSeen
+	// Retried — расход прежних неудачных отправок этого запроса (повторы).
+	Retried StreamUsage
+}
+
+// addStreamUsage прибавляет b к a по каждому полю.
+func addStreamUsage(a *StreamUsage, b StreamUsage) {
+	a.InputTokens += b.InputTokens
+	a.CacheReadInputTokens += b.CacheReadInputTokens
+	a.CacheCreationInputTokens += b.CacheCreationInputTokens
+	a.OutputTokens += b.OutputTokens
 }
 
 // ModelError — отказ сервера модели; Status 0 — отказ пришёл событием потока.
@@ -203,7 +213,9 @@ type readFunc func(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, e
 // send выполняет запрос с повторами. При сбое вместе с ошибкой возвращается
 // частично собранный ответ: usage уже полученных байтов не теряется
 // (complete-token-accounting «Обрыв потока»).
-func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, error) {
+func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (out StreamReply, _ error) {
+	var retried StreamUsage
+	defer func() { out.Retried = retried }()
 	for attempt := 0; ; attempt++ {
 		// Отмена до отправки не создаёт обращения: граница транспорта
 		// сообщает отправку без Sent и Uncertain.
@@ -223,6 +235,7 @@ func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequ
 		if !retryable || attempt >= len(c.retryDelays) {
 			return reply, err
 		}
+		addStreamUsage(&retried, reply.Usage)
 		timer := time.NewTimer(c.retryDelays[attempt])
 		select {
 		case <-timer.C:
@@ -265,7 +278,9 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 		se := statusError(resp.StatusCode, data, req.APIKey)
 		noteBody(data, note)
 		note(StreamAttempt{Sent: true, Err: se})
-		return StreamReply{}, retryable, se
+		// Usage тела ошибки — расход этой отправки.
+		failed, _ := bodyUsage(data)
+		return StreamReply{Usage: failed.Usage, Seen: failed.Seen}, retryable, se
 	}
 	reply, retryable, rerr := read(usageReader{resp.Body, note}, onEvent)
 	note(StreamAttempt{Sent: true, Err: rerr})

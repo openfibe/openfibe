@@ -192,7 +192,7 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		if req.Profile.Lane == config.LanePaid {
 			band = BandPaid
 		}
-		att = sink.Plan(orDefault(req.UsageOwner, "cli"), orDefault(req.UsageRole, "candidate"), orDefault(req.Profile.Model, req.Profile.Name), band)
+		att = sink.Plan(orDefault(req.UsageOwner, "cli"), orDefault(req.UsageRole, "candidate"), AttemptModel(req.Profile), band)
 	}
 
 	started := false
@@ -220,8 +220,16 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		res.StructuredOutput = envOut.StructuredOutput
 		res.Turns = envOut.NumTurns
 		res.IsError = envOut.IsError
-		res.InputTokens = envOut.Usage.InputTokens + envOut.Usage.CacheReadInputTokens + envOut.Usage.CacheCreationInputTokens
-		res.OutputTokens = envOut.Usage.OutputTokens
+	}
+	// Расход берётся из usage независимо от содержимого ответа: неразобранный
+	// result не обнуляет оплаченные токены.
+	if f := ClaudeFields(pr.Stdout); f.InputTokens != nil || f.OutputTokens != nil {
+		if f.InputTokens != nil {
+			res.InputTokens = *f.InputTokens
+		}
+		if f.OutputTokens != nil {
+			res.OutputTokens = *f.OutputTokens
+		}
 	}
 	if sink != nil && att.ID != "" {
 		recordCLIUsage(sink, att, parsed, envOut, pr, err)

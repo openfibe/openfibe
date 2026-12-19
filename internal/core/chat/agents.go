@@ -342,8 +342,13 @@ func (r *turnRun) runScout(sc scout, row history.Agent) (executor.ExecResult, er
 	if err := r.ctx.Err(); err != nil {
 		return executor.ExecResult{}, err
 	}
+	// Ключ модели в учёте — имя профиля, как у строки агента в истории.
+	prof := sc.profile
+	if prof.Name == "" {
+		prof.Name = sc.name
+	}
 	return r.s.opts.Explorer.Run(r.ctx, executor.ExecRequest{
-		WorkDir: r.model.repo, Prompt: row.Prompt, SystemAppend: explorePrompt, Profile: sc.profile,
+		WorkDir: r.model.repo, Prompt: row.Prompt, SystemAppend: explorePrompt, Profile: prof,
 		Mode: executor.ModeReadOnly, Timeout: exploreTimeout,
 		OnProgress: func(p executor.AgentProgress) { r.scoutProgress(row.ID, p) },
 		// Наблюдения расхода субагента (complete-token-accounting): свои попытки
