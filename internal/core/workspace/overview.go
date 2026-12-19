@@ -24,6 +24,8 @@ type Service struct {
 	turns     ActiveTurns
 	now       func() time.Time
 	inspector Inspector
+	branchOps BranchOps
+	copyLocks CopyLocks
 }
 
 // New создаёт Service; now задаёт «сейчас» (для позднейших изменений).
