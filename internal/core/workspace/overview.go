@@ -26,6 +26,7 @@ type Service struct {
 	inspector Inspector
 	branchOps BranchOps
 	copyLocks CopyLocks
+	worktrees WorktreeOps
 }
 
 // New создаёт Service; now задаёт «сейчас» (для позднейших изменений).
