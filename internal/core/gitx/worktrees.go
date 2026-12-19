@@ -16,9 +16,9 @@ type LocalBranch struct {
 
 // LocalBranches возвращает локальные ветки репозитория, отсортированные по имени.
 func (r *Repo) LocalBranches(ctx context.Context) ([]LocalBranch, error) {
-	res, err := r.git(ctx, r.Root, "for-each-ref", "refs/heads", "--format=%(refname)%00%(objectname)\n")
+	res, err := r.hsGit(ctx, "for-each-ref", "refs/heads", "--format=%(refname)%00%(objectname)\n")
 	if err != nil {
-		return nil, fmt.Errorf("list local branches: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return nil, hsErr("list local branches", res, err)
 	}
 	var out []LocalBranch
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
@@ -53,9 +53,9 @@ type WorktreeEntry struct {
 // через EvalSymlinks, если каталог на диске ещё есть: удалённый каталог остаётся
 // как его выдал git.
 func (r *Repo) Worktrees(ctx context.Context) ([]WorktreeEntry, error) {
-	res, err := r.git(ctx, r.Root, "worktree", "list", "--porcelain", "-z")
+	res, err := r.hsGit(ctx, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return nil, fmt.Errorf("list worktrees: %w (%s)", err, strings.TrimSpace(string(res.Stderr)))
+		return nil, hsErr("list worktrees", res, err)
 	}
 	entries, err := ParseWorktreeList(res.Stdout)
 	if err != nil {
@@ -189,9 +189,9 @@ func (r *Repo) Location(ctx context.Context) (WorktreeLocation, error) {
 // раскрывает ссылки: отрезается ровно один завершающий перевод строки (в пути
 // бывают пробелы), затем EvalSymlinks.
 func (r *Repo) revParsePath(ctx context.Context, flag string) (string, error) {
-	res, err := r.git(ctx, r.Root, "rev-parse", "--path-format=absolute", flag)
+	res, err := r.hsGit(ctx, "rev-parse", "--path-format=absolute", flag)
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse %s: %w (%s)", flag, err, strings.TrimSpace(string(res.Stderr)))
+		return "", hsErr("git rev-parse "+flag, res, err)
 	}
 	p := strings.TrimSuffix(string(res.Stdout), "\n")
 	resolved, err := filepath.EvalSymlinks(p)
