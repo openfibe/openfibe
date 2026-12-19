@@ -76,7 +76,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	// fibe select пишет отчёт и логи в .fibe/runs и без рабочей копии: ссылку
 	// .fibe из коммита репозитория проверяем до первой записи (design
 	// untrusted-repo-edges §1).
-	repo := gitx.NewRepo(spec.RepoRoot)
+	repo := gitx.NewRepoShared(spec.RepoRoot, e.WorktreeLocks())
 	if err := repo.CheckFibeDir(ctx); err != nil {
 		return nil, fmt.Errorf("fibe select %s: %w", spec.TaskID, err)
 	}

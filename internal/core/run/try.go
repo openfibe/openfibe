@@ -72,7 +72,7 @@ func (e *Engine) TryToolchain(ctx context.Context, spec TrySpec) (TryResult, err
 		base = "HEAD"
 	}
 
-	ws, err := gitx.NewRepo(spec.RepoRoot).CreateWorkspace(ctx, gitx.WorkspaceOptions{
+	ws, err := gitx.NewRepoShared(spec.RepoRoot, e.WorktreeLocks()).CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:     spec.TaskID,
 		Name:       "try",
 		BaseCommit: base,

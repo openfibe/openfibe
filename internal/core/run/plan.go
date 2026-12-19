@@ -129,7 +129,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		}
 	}
 
-	repo := gitx.NewRepo(spec.RepoRoot)
+	repo := gitx.NewRepoShared(spec.RepoRoot, e.WorktreeLocks())
 	baseSHA, rErr := repo.ResolveRef(ctx, spec.BaseRef)
 	if rErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

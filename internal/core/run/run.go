@@ -251,9 +251,10 @@ func testAuthorProfiles(slider Slider, local, paid config.Profile) []config.Prof
 
 // Engine объединяет зависимости через явный ручной DI (композиционный корень).
 type Engine struct {
-	exec    executor.Executor
-	prober  StandProber
-	journal Journal
+	exec          executor.Executor
+	prober        StandProber
+	journal       Journal
+	worktreeLocks *gitx.WorktreeLocks
 }
 
 // NewEngine создаёт Engine с явной передачей зависимостей.
@@ -265,8 +266,20 @@ func NewEngine(exec executor.Executor, prober StandProber) *Engine {
 	if prober == nil {
 		prober = stand.NewClient(nil)
 	}
-	return &Engine{exec: exec, prober: prober}
+	return &Engine{exec: exec, prober: prober, worktreeLocks: gitx.NewWorktreeLocks()}
 }
+
+// WithWorktreeLocks задаёт общий реестр мьютексов команд git worktree для Engine;
+// l == nil сохраняет текущий реестр. Возвращает сам Engine.
+func (e *Engine) WithWorktreeLocks(l *gitx.WorktreeLocks) *Engine {
+	if l != nil {
+		e.worktreeLocks = l
+	}
+	return e
+}
+
+// WorktreeLocks возвращает общий реестр мьютексов команд git worktree Engine.
+func (e *Engine) WorktreeLocks() *gitx.WorktreeLocks { return e.worktreeLocks }
 
 // frozenTestsNote — приписка к тексту задачи для модели (не сообщение пользователю).
 const frozenTestsNote = "\n\nFrozen tests of the task (written by test_author, they must not be changed): "
@@ -439,7 +452,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		}
 	}
 
-	repo := gitx.NewRepo(spec.RepoRoot)
+	repo := gitx.NewRepoShared(spec.RepoRoot, e.WorktreeLocks())
 	tc := spec.Toolchain
 	repo.IsTest = tc.IsTest
 	baseSHA, frozenSHA, err := repo.PrepareFrozenBase(ctx, spec.TaskID, spec.BaseRef, spec.FrozenTests)
@@ -1249,7 +1262,7 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			// репозитория (design add-sandbox §10, §13): каталог команды — копия,
 			// которую можно увести в карантин, и код гейта не читает .git/config
 			// репозитория. Гейт проверяет коммит HEAD, а не незакоммиченные правки.
-			ws, wErr := createDoctorWorkspace(ctx, opts.RepoRoot)
+			ws, wErr := createDoctorWorkspace(ctx, opts.RepoRoot, e.WorktreeLocks())
 			if wErr != nil {
 				add("gate", false, fmt.Sprintf("sandboxed gate runs in a temporary working copy of HEAD: %v", wErr))
 				return rep
@@ -1357,9 +1370,10 @@ func doctorRoles(cfg *config.Config) []config.Mode {
 // createDoctorWorkspace создаёт временную рабочую копию коммита HEAD для гейта
 // doctor с песочницей (design add-sandbox §10): каталог команды — копия, которую
 // можно увести в карантин. Не репозиторий или отсутствие коммита HEAD — ошибка,
-// гейт при этом не запускается.
-func createDoctorWorkspace(ctx context.Context, repoRoot string) (*gitx.Workspace, error) {
-	repo := gitx.NewRepo(repoRoot)
+// гейт при этом не запускается. locks — общий реестр мьютексов git worktree
+// (NewRepoShared).
+func createDoctorWorkspace(ctx context.Context, repoRoot string, locks *gitx.WorktreeLocks) (*gitx.Workspace, error) {
+	repo := gitx.NewRepoShared(repoRoot, locks)
 	head, err := repo.ResolveRef(ctx, "HEAD")
 	if err != nil {
 		return nil, err

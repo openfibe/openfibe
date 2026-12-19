@@ -215,8 +215,9 @@ type Repo struct {
 	// PrepareDeps кладёт зависимости в новую рабочую копию dir, созданную с
 	// WithDeps; nil — зависимостей нет.
 	PrepareDeps func(ctx context.Context, dir string) error
-	wtMu        sync.Mutex // сериализует команды git worktree этого репозитория
-	exMu        sync.Mutex // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
+	wtMu        sync.Mutex     // сериализует команды git worktree этого репозитория без общего реестра
+	exMu        sync.Mutex     // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
+	locks       *WorktreeLocks // общий реестр мьютексов git worktree по общему каталогу; nil — как раньше
 }
 
 // NewRepo создаёт обёртку над git-репозиторием в root.
@@ -1686,12 +1687,16 @@ func (r *Repo) excludeFibeDir(ctx context.Context) error {
 }
 
 // addWorktree очищает устаревшие регистрации и создаёт рабочую копию dir на коммите sha.
-// Команды сериализуются мьютексом Repo: параллельные add/remove/prune одного прогона
-// не пересекаются (иначе git читает служебные каталоги недописанных копий).
+// Команды сериализуются через LockWorktrees (мьютекс реестра по общему каталогу git,
+// без реестра — собственный мьютекс Repo): параллельные add/remove/prune не
+// пересекаются (иначе git читает служебные каталоги недописанных копий).
 // Ошибка prune не возвращается: решает исход add.
 func (r *Repo) addWorktree(ctx context.Context, dir, sha string) (proc.Result, error) {
-	r.wtMu.Lock()
-	defer r.wtMu.Unlock()
+	unlockWt, err := r.LockWorktrees(ctx)
+	if err != nil {
+		return proc.Result{}, err
+	}
+	defer unlockWt()
 	unlock, err := lockRegistry(ctx, r.Root)
 	if err != nil {
 		return proc.Result{}, err
@@ -1701,10 +1706,17 @@ func (r *Repo) addWorktree(ctx context.Context, dir, sha string) (proc.Result, e
 	return r.git(ctx, r.Root, "worktree", "add", "-q", "--detach", dir, sha)
 }
 
-// removeWorktree снимает регистрацию рабочей копии dir и очищает устаревшие регистрации.
+// removeWorktree снимает регистрацию рабочей копии dir и очищает устаревшие
+// регистрации. Блокировка — как в addWorktree через LockWorktrees; если ключ
+// реестра не разрешился, берётся собственный мьютекс Repo (у функции нет возврата).
 func (r *Repo) removeWorktree(ctx context.Context, dir string) {
-	r.wtMu.Lock()
-	defer r.wtMu.Unlock()
+	unlockWt, err := r.LockWorktrees(ctx)
+	if err != nil {
+		r.wtMu.Lock()
+		defer r.wtMu.Unlock()
+	} else {
+		defer unlockWt()
+	}
 	unlock, err := lockRegistry(ctx, r.Root)
 	if err != nil {
 		return
