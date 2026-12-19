@@ -44,6 +44,9 @@ type Options struct {
 	// Toolchain — набор инструментов проекта (swarm-any-language): тестовые
 	// файлы, промпт и разбор; nil — набор go.
 	Toolchain *toolchain.Toolchain
+	// UsageSink — приёмник наблюдений расхода попыток test_author
+	// (complete-token-accounting); nil — учёт не ведётся.
+	UsageSink executor.UsageSink
 }
 
 // Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
@@ -180,6 +183,10 @@ func Run(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Options)
 		Sandbox:    opts.Sandbox,
 		OnProgress: opts.OnProgress,
 		Toolchain:  opts.Toolchain,
+		// Учёт попыток test_author (complete-token-accounting).
+		UsageSink:  opts.UsageSink,
+		UsageOwner: fmt.Sprintf("test-author-%d", opts.Attempt),
+		UsageRole:  "test_author",
 	})
 	a.InputTokens = res.InputTokens
 	a.OutputTokens = res.OutputTokens

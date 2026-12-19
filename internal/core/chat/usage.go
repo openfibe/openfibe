@@ -2,8 +2,11 @@ package chat
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/executor"
 )
 
 // Usage — расход диалога (add-gui 6.4): ходы платных моделей и токены каждой модели.
@@ -132,16 +135,21 @@ func usageOf(turns []history.Turn, msgs []history.Message, comps []history.Compa
 }
 
 // usage читает недостающее и считает расход диалога id.
-func (s *Service) usage(ctx context.Context, id string, turns []history.Turn, msgs []history.Message, comps []history.Compaction) (Usage, error) {
+func (s *Service) usage(ctx context.Context, id string, turns []history.Turn, msgs []history.Message, comps []history.Compaction) (Usage, *Accounting, error) {
 	agents, err := s.opts.Store.Agents(ctx, id)
 	if err != nil {
-		return Usage{}, err
+		return Usage{}, nil, err
 	}
 	runs, err := s.opts.Store.Runs(ctx, id)
 	if err != nil {
-		return Usage{}, err
+		return Usage{}, nil, err
 	}
-	return usageOf(turns, msgs, comps, agents, runs), nil
+	records, err := (attemptsStore{s.opts.Store, id}).Load()
+	if err != nil {
+		return Usage{}, nil, err
+	}
+	u, a := accountedUsage(turns, msgs, comps, agents, runs, records)
+	return u, a, nil
 }
 
 // emitUsage рассылает расход диалога; сбой чтения расход не рассылает. d.mu взят.
@@ -159,9 +167,125 @@ func (s *Service) emitUsage(d *dialog) {
 	if err != nil {
 		return
 	}
-	u, err := s.usage(ctx, d.id, turns, msgs, comps)
+	u, accounting, err := s.usage(ctx, d.id, turns, msgs, comps)
 	if err != nil {
+		s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("read usage: %v", err)})
 		return
 	}
-	s.emit(d, Event{Kind: EventUsage, Usage: &u})
+	accounting.Version = d.seq + 1
+	s.emit(d, Event{Kind: EventUsage, Usage: &u, Accounting: accounting})
+}
+
+// Accounting — согласованный снимок, версия совпадает с номером события диалога.
+type Accounting struct {
+	Version uint64
+	Turns   int
+	Total   executor.UsageProjection
+	Groups  []executor.UsageGroup
+	Models  map[string]executor.UsageProjection
+	Bands   map[executor.Band]executor.UsageProjection
+}
+
+// Для старой истории остаются суммы без выдуманных обращений.
+// Записи попыток замещают только свой ход, сжатие, агента или часть прогона.
+func accountedUsage(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run, records []executor.Record) (Usage, *Accounting) {
+	u := usageOf(turns, msgs, comps, agents, runs)
+	covered := map[string]bool{}
+	type pair struct{ in, out int }
+	byRun := map[string]pair{}
+	_, groups := executor.ProjectRecords(records)
+	for _, g := range groups {
+		if g.Calls+g.UncertainSends == 0 {
+			continue
+		}
+		covered[g.Owner] = true
+		if owner, _, ok := strings.Cut(g.Owner, "/"); ok {
+			key := owner + string(g.Band)
+			p := byRun[key]
+			p.in += g.TotalInputTokens
+			p.out += g.OutputTokens
+			byRun[key] = p
+		}
+	}
+	paid := map[int]bool{}
+	for _, t := range turns {
+		paid[t.Number] = t.Paid
+	}
+	legacy := func(owner, role, model string, isPaid bool, in, out int, unknown bool) {
+		if covered[owner] {
+			return
+		}
+		band := executor.BandFree
+		if isPaid {
+			band = executor.BandPaid
+		}
+		fields := executor.UsageFields{}
+		if !unknown {
+			fields.InputTokens = &in
+			fields.OutputTokens = &out
+		}
+		records = append(records, executor.Record{Attempt: executor.Attempt{Owner: owner, Role: role, Model: model, Band: band}, State: executor.AttemptLegacy, Observations: []executor.Observation{{Usage: fields, Inexact: true}}})
+	}
+	for _, m := range msgs {
+		if m.Role == "assistant" && m.Model != "" {
+			legacy(fmt.Sprintf("turn-%d", m.Turn), "orchestrator", m.Model, paid[m.Turn], m.InputTokens+m.CachedTokens, m.OutputTokens, m.InputTokens+m.CachedTokens+m.OutputTokens == 0)
+		}
+	}
+	for i, c := range comps {
+		if c.Model != "" {
+			legacy(fmt.Sprintf("summary-%d", i+1), "compaction", c.Model, c.Paid, c.InputTokens, c.OutputTokens, c.InputTokens+c.OutputTokens == 0)
+		}
+	}
+	for _, a := range agents {
+		if a.Model != "" {
+			legacy(fmt.Sprintf("agent-%d", a.ID), "explorer", a.Model, false, a.InputTokens, a.OutputTokens, a.InputTokens+a.OutputTokens == 0)
+		}
+	}
+	for _, r := range runs {
+		owner := fmt.Sprintf("run-%d", r.ID)
+		if r.Usage == nil {
+			if !r.StartedAt.IsZero() {
+				legacy(owner, "unallocated", "unallocated", true, 0, 0, true)
+			}
+			continue
+		}
+		for _, b := range []executor.Band{executor.BandPaid, executor.BandFree} {
+			lane := r.Usage.Free
+			if b == executor.BandPaid {
+				lane = r.Usage.Paid
+			}
+			got, ok := byRun[owner+string(b)]
+			in, out := max(0, lane.InputTokens-got.in), max(0, lane.OutputTokens-got.out)
+			if in+out > 0 || (!ok && lane.Calls > 0) {
+				legacy(owner, "unallocated", "unallocated", b == executor.BandPaid, in, out, in+out == 0)
+			}
+		}
+	}
+	a := &Accounting{Turns: len(turns)}
+	a.Total, a.Groups = executor.ProjectRecords(records)
+	a.Models, a.Bands = executor.Breakdown(records)
+	for b, l := range map[executor.Band]*history.Spend{executor.BandPaid: &u.Paid, executor.BandFree: &u.Free} {
+		p := a.Bands[b]
+		l.InputTokens = p.TotalInputTokens
+		l.OutputTokens = p.OutputTokens
+	}
+	index := map[string]int{}
+	for i, m := range u.Models {
+		index[m.Model] = i
+		u.Models[i].InputTokens = 0
+		u.Models[i].OutputTokens = 0
+	}
+	for _, g := range a.Groups {
+		i, ok := index[g.Model]
+		if !ok {
+			i = len(u.Models)
+			index[g.Model] = i
+			u.Models = append(u.Models, ModelUsage{Model: g.Model})
+		}
+		m := &u.Models[i]
+		m.InputTokens += g.TotalInputTokens
+		m.OutputTokens += g.OutputTokens
+		m.Paid = m.Paid || g.Band == executor.BandPaid
+	}
+	return u, a
 }

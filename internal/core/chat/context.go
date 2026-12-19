@@ -15,6 +15,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/stand"
@@ -319,6 +320,20 @@ func (r *turnRun) spentInVain(c history.Compaction) error {
 	return nil
 }
 
+func (r *turnRun) band() executor.Band {
+	if r.model.profile.Lane == config.LanePaid {
+		return executor.BandPaid
+	}
+	return executor.BandFree
+}
+func (r *turnRun) trackUsage(role string) func(native.StreamAttempt) {
+	owner := fmt.Sprintf("turn-%d", r.turn)
+	if role == "compaction" {
+		owner = r.compactionOwner
+	}
+	return native.TrackUsage(r.usageSink(), owner, role, r.model.name, r.band())
+}
+
 // summarize заменяет всё, кроме хвоста, сводкой той же модели.
 func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.StreamUsage, error) {
 	var spent native.StreamUsage
@@ -330,6 +345,11 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.
 	if len(head) < 2 {
 		return nil, spent, ErrNothingToCompact
 	}
+	prev, err := r.s.opts.Store.Compactions(r.ctx, r.d.id)
+	if err != nil {
+		return nil, spent, err
+	}
+	r.compactionOwner = fmt.Sprintf("summary-%d", len(prev)+1)
 	var summary string
 	if isExternal(r.model.profile) {
 		ask := r.claudeSummary
@@ -343,7 +363,7 @@ func (r *turnRun) summarize(request []native.Message) ([]native.Message, native.
 		summary, spent = strings.TrimSpace(text), u
 	} else {
 		reply, err := r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
-			MaxTokens: maxSummaryTokens, System: summaryPrompt,
+			OnAttempt: r.trackUsage("compaction"), MaxTokens: maxSummaryTokens, System: summaryPrompt,
 			Messages: []native.Message{{Role: "user", Content: textContent(transcript(head))}},
 		}), nil)
 		if err != nil {
@@ -481,7 +501,9 @@ func (s *Service) Compact(ctx context.Context, id string) error {
 	d.cancel, d.done, d.compacting, d.hold = cancel, done, true, true
 	d.mu.Unlock()
 
-	err = (&turnRun{s: s, d: d, ctx: runCtx, model: model, manual: true}).compactAll()
+	r := &turnRun{s: s, d: d, ctx: runCtx, model: model, manual: true}
+	err = r.compactAll()
+	r.flushJournalErrs()
 	if runCtx.Err() != nil {
 		err = context.Cause(runCtx)
 	}
@@ -514,4 +536,55 @@ func (r *turnRun) compactAll() error {
 	}
 	_, err = r.compact(msgs, request, true)
 	return err
+}
+
+// Начало и итог внешней сводки ограничены видимостью CLI.
+func (r *turnRun) summaryUsage() (func(), func(string, executor.UsageFields), func(error)) {
+	sink := r.usageSink()
+	var a executor.Attempt
+	if sink != nil {
+		a = sink.Plan(r.compactionOwner, "compaction", r.model.name, r.band())
+	}
+	sent := false
+	begin := func() {
+		if sink != nil {
+			sent = true
+			sink.ConfirmSent(a)
+		}
+	}
+	seq := 0
+	// Снимки с одним id ответа заменяют друг друга: повтор события не удваивает расход.
+	part := func(reply string, u executor.UsageFields) {
+		if !sent {
+			return
+		}
+		seq++
+		if reply == "" {
+			reply = "reply"
+		}
+		sink.Observe(a, executor.Observation{EventID: fmt.Sprint(seq), Version: seq, Reply: reply, Semantics: executor.UsageSnapshot, Usage: u, Inexact: true})
+	}
+	return begin, part, func(err error) {
+		if sink == nil {
+			return
+		}
+		if !sent {
+			sink.Cancel(a)
+			return
+		}
+		if seq == 0 {
+			sink.Observe(a, executor.Observation{Inexact: true})
+		}
+		if err != nil {
+			reason := executor.GapAPIError
+			if errors.Is(err, context.Canceled) {
+				reason = executor.GapCancelled
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				reason = executor.GapTimedOut
+			}
+			sink.NoteGap(a, reason)
+		}
+		sink.Finish(a)
+	}
 }

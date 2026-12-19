@@ -105,6 +105,9 @@ type Options struct {
 	// OnDone получает готовую запись ревьюера (и пропущенного) с тем же номером.
 	// Вызывается из разных горутин.
 	OnDone func(index int, r Review)
+	// UsageSink — приёмник наблюдений расхода попыток ревьюеров
+	// (complete-token-accounting); nil — учёт не ведётся.
+	UsageSink executor.UsageSink
 }
 
 // reviewTimeoutDefault — срок ревьюера, когда профиль его не задаёт.
@@ -267,6 +270,10 @@ func runReviewer(ctx context.Context, exec AgentExecutor, prof config.Profile, w
 		Timeout:            timeout,
 		Sandbox:            opts.Sandbox,
 		IgnoreRepoSettings: opts.IgnoreRepoSettings,
+		// Учёт попыток ревьюеров (complete-token-accounting).
+		UsageSink:  opts.UsageSink,
+		UsageOwner: fmt.Sprintf("reviewer-%d", index),
+		UsageRole:  "reviewer",
 	}
 	if opts.OnProgress != nil {
 		req.OnProgress = func(p executor.AgentProgress) { opts.OnProgress(index, p) }

@@ -39,6 +39,78 @@ export interface AgentProgress {
 }
 
 /**
+ * Attempt — намерение отправки: фиксируется до транспорта и хранит уникальные
+ * ID, владельца, роль, модель и полосу. Повтор получает новый ID.
+ */
+export interface Attempt {
+    "ID": string;
+    "Owner": string;
+    "Role": string;
+    "Model": string;
+    "Band": Band;
+}
+
+/**
+ * AttemptState — состояние попытки в журнале: planned — намерение без
+ * отправки; sent — отправлена; uncertain — отправка не подтверждена;
+ * cancelled — отменена до отправки;
+ * interrupted — закрыта восстановлением; done — завершена штатно.
+ */
+export enum AttemptState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    AttemptLegacy = "legacy",
+
+    AttemptPlanned = "planned",
+    AttemptSent = "sent",
+    AttemptUncertain = "uncertain",
+    AttemptCancelled = "cancelled",
+    AttemptInterrupted = "interrupted",
+    AttemptDone = "done",
+};
+
+/**
+ * Band — полоса вызова: бесплатная (default_local) или платная (quality).
+ */
+export enum Band {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    BandFree = "free",
+    BandPaid = "paid",
+};
+
+/**
+ * Completeness — полнота измерений группы попыток.
+ */
+export enum Completeness {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * CompletenessComplete — расход всех вызовов полностью подтверждён.
+     */
+    CompletenessComplete = "complete",
+
+    /**
+     * CompletenessPartial — есть известные значения и пробелы.
+     */
+    CompletenessPartial = "partial",
+
+    /**
+     * CompletenessUnknown — данных о расходе обнаруженных вызовов нет вовсе.
+     */
+    CompletenessUnknown = "unknown",
+};
+
+/**
  * ExecResult содержит нормализованный результат работы агента.
  */
 export interface ExecResult {
@@ -58,3 +130,226 @@ export interface ExecResult {
      */
     "skills_invoked"?: string[] | null;
 }
+
+/**
+ * Gap — причина, по которой расход попытки остался неполным: пропуск
+ * отражается отдельно от известных значений и никогда не заменяется нулём.
+ */
+export enum Gap {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * GapCancelled — запрос отменён до ответа; usage не получен.
+     */
+    GapCancelled = "cancelled",
+
+    /**
+     * GapTimedOut — истёк срок запроса; usage не получен.
+     */
+    GapTimedOut = "timed_out",
+
+    /**
+     * GapStreamBroken — поток оборвался до финала.
+     */
+    GapStreamBroken = "stream_broken",
+
+    /**
+     * GapAPIError — сервис ответил ошибкой; часть полей usage могла не прийти.
+     */
+    GapAPIError = "api_error",
+
+    /**
+     * GapContentUnparsable — ответ разобран не был, usage при этом сохранено.
+     */
+    GapContentUnparsable = "content_unparsable",
+
+    /**
+     * GapInterrupted — процесс завершился между намерением и подтверждением.
+     */
+    GapInterrupted = "interruption",
+
+    /**
+     * GapOpaqueCLI — итог CLI не даёт границ запросов (Claude/Codex скрытые вызовы).
+     */
+    GapOpaqueCLI = "opaque_cli",
+
+    /**
+     * GapNotSent — намерение не подтверждено транспортом (отмена до отправки).
+     */
+    GapNotSent = "not_sent",
+};
+
+/**
+ * Observation — полученное от транспорта наблюдение расхода попытки: ID
+ * события (ключ дедупликации дельты), версия (ключ снимка) и семантика.
+ * Inexact отмечает источник с ограниченной видимостью счётчиков (скрытые
+ * повторы CLI, сводные итоги): точность передаётся независимо от полноты.
+ */
+export interface Observation {
+    /**
+     * граница наблюдаемого ответа CLI
+     */
+    "Reply": string;
+    "Summary": boolean;
+    "EventID": string;
+    "Version": number;
+    "Semantics": UsageSemantics;
+    "Usage": UsageFields;
+
+    /**
+     * Inexact — счётчики источника не вполне точны (скрытые обращения, сводный итог).
+     */
+    "Inexact": boolean;
+}
+
+/**
+ * UsageProjection — проекция журнала попыток на числа: обращения, пропуски и
+ * независимые счётчики входа (обычный, кэш-чтение, кэш-запись) и выхода.
+ */
+export interface Presence {
+    "Input": boolean;
+    "Output": boolean;
+    "Read": boolean;
+    "Creation": boolean;
+}
+
+export interface Record {
+    "Attempt": Attempt;
+    "State": AttemptState;
+    "Observations": Observation[] | null;
+    "Gaps": Gap[] | null;
+}
+
+/**
+ * UsageFields — доступные части usage одной попытки; nil поля — значение
+ * неизвестно, &0 — явный ноль. InputTokens — общий вход вместе с кэшем.
+ */
+export interface UsageFields {
+    /**
+     * общий вход вместе с кэшем
+     */
+    "InputTokens": number | null;
+    "CacheReadInputTokens": number | null;
+    "CacheCreationInputTokens": number | null;
+    "OutputTokens": number | null;
+}
+
+/**
+ * UsageGroup — проекция журнала по непосредственному агенту, роли, модели и
+ * полосе: суммы одной группы; родительские итоги выводятся из частей.
+ */
+export interface UsageGroup {
+    "Owner": string;
+    "Role": string;
+    "Model": string;
+    "Band": Band;
+    "Limitations": { [_ in Gap]?: number } | null;
+    "Known": Presence;
+    "Tools": number;
+    "Missing": { [_ in Gap]?: number } | null;
+    "Partial": { [_ in Gap]?: number } | null;
+
+    /**
+     * подтверждённых отправок (отмена до отправки их не создаёт)
+     */
+    "Calls": number;
+
+    /**
+     * отправки, не подтверждённые из-за сбоя транспорта
+     */
+    "UncertainSends": number;
+
+    /**
+     * обращений, совсем не давших usage
+     */
+    "CallsWithoutUsage": number;
+    "Completeness": Completeness;
+
+    /**
+     * пропуски по причинам
+     */
+    "Gaps": { [_ in Gap]?: number } | null;
+
+    /**
+     * общий вход вместе с кэшем
+     */
+    "TotalInputTokens": number;
+
+    /**
+     * вход без кэша
+     */
+    "OrdinaryInputTokens": number;
+    "CacheReadInputTokens": number;
+    "CacheCreationInputTokens": number;
+    "OutputTokens": number;
+
+    /**
+     * независимая точность счётчиков: источник не скрытен
+     */
+    "CountersExact": boolean;
+}
+
+export interface UsageProjection {
+    "Limitations": { [_ in Gap]?: number } | null;
+    "Known": Presence;
+    "Tools": number;
+    "Missing": { [_ in Gap]?: number } | null;
+    "Partial": { [_ in Gap]?: number } | null;
+
+    /**
+     * подтверждённых отправок (отмена до отправки их не создаёт)
+     */
+    "Calls": number;
+
+    /**
+     * отправки, не подтверждённые из-за сбоя транспорта
+     */
+    "UncertainSends": number;
+
+    /**
+     * обращений, совсем не давших usage
+     */
+    "CallsWithoutUsage": number;
+    "Completeness": Completeness;
+
+    /**
+     * пропуски по причинам
+     */
+    "Gaps": { [_ in Gap]?: number } | null;
+
+    /**
+     * общий вход вместе с кэшем
+     */
+    "TotalInputTokens": number;
+
+    /**
+     * вход без кэша
+     */
+    "OrdinaryInputTokens": number;
+    "CacheReadInputTokens": number;
+    "CacheCreationInputTokens": number;
+    "OutputTokens": number;
+
+    /**
+     * независимая точность счётчиков: источник не скрытен
+     */
+    "CountersExact": boolean;
+}
+
+/**
+ * UsageSemantics — способ подсчёта по observation: дельта за шаг или снимок
+ * итога запроса. Дубли дельты схлопываются по ID события, снимки заменяются
+ * по версии в пределах запроса; сравнение численных значений дублями не является.
+ */
+export enum UsageSemantics {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    UsageDelta = "delta",
+    UsageSnapshot = "snapshot",
+};

@@ -300,10 +300,10 @@ type oaiStreamChunk struct {
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokens        *int `json:"prompt_tokens"`
+		CompletionTokens    *int `json:"completion_tokens"`
 		PromptTokensDetails struct {
-			CachedTokens int `json:"cached_tokens"`
+			CachedTokens *int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error *struct {
@@ -347,15 +347,15 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 		}
 		var ch oaiStreamChunk
 		if err := json.Unmarshal(payload, &ch); err != nil {
-			return StreamReply{}, true, fmt.Errorf("parse model stream: %w", err)
+			return reply, true, fmt.Errorf("parse model stream: %w", err)
+		}
+		if ch.Usage != nil {
+			applyOpenAIUsage(&reply, ch)
+			publishUsage(r, reply)
 		}
 		if ch.Error != nil {
 			retryable := ch.Error.Type == "server_error" || ch.Error.Type == "overloaded_error"
-			return StreamReply{}, retryable, &ModelError{Type: ch.Error.Type, Message: ch.Error.Message}
-		}
-		if u := ch.Usage; u != nil {
-			cached := u.PromptTokensDetails.CachedTokens
-			reply.Usage = StreamUsage{InputTokens: u.PromptTokens - cached, CacheReadInputTokens: cached, OutputTokens: u.CompletionTokens}
+			return reply, retryable, &ModelError{Type: ch.Error.Type, Message: ch.Error.Message}
 		}
 		for _, c := range ch.Choices {
 			d := c.Delta
@@ -399,13 +399,13 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return StreamReply{}, true, fmt.Errorf("read model stream: %w", err)
+		return reply, true, fmt.Errorf("read model stream: %w", err)
 	}
 	if finish == "" {
 		if done {
-			return StreamReply{}, true, errors.New("model stream ended without a finish reason")
+			return reply, true, errors.New("model stream ended without a finish reason")
 		}
-		return StreamReply{}, true, errors.New("model stream ended before the reply was complete")
+		return reply, true, errors.New("model stream ended before the reply was complete")
 	}
 	switch {
 	case finish == "tool_calls" || len(calls) > 0 && finish == "stop":
@@ -434,7 +434,7 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 			if reply.StopReason == "max_tokens" {
 				continue
 			}
-			return StreamReply{}, false, fmt.Errorf("model returned unparsable input of tool %s", c.name)
+			return reply, false, fmt.Errorf("model returned unparsable input of tool %s", c.name)
 		}
 		out = append(out, map[string]any{"type": "tool_use", "id": c.id, "name": c.name, "input": json.RawMessage(args)})
 	}
@@ -443,7 +443,7 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
-		return StreamReply{}, false, fmt.Errorf("build model reply: %w", err)
+		return reply, false, fmt.Errorf("build model reply: %w", err)
 	}
 	reply.Content = raw
 	return reply, false, nil
@@ -545,4 +545,25 @@ func (m listedModel) window() int {
 		}
 	}
 	return 0
+}
+
+func applyOpenAIUsage(reply *StreamReply, ch oaiStreamChunk) {
+	u := ch.Usage
+	if u == nil {
+		return
+	}
+	total := reply.Usage.InputTokens + reply.Usage.CacheReadInputTokens
+	if v := u.PromptTokens; v != nil {
+		reply.Seen.Input = true
+		total = *v
+	}
+	if v := u.PromptTokensDetails.CachedTokens; v != nil {
+		reply.Seen.CacheRead = true
+		reply.Usage.CacheReadInputTokens = *v
+	}
+	reply.Usage.InputTokens = max(0, total-reply.Usage.CacheReadInputTokens)
+	if v := u.CompletionTokens; v != nil {
+		reply.Seen.Output = true
+		reply.Usage.OutputTokens = *v
+	}
 }

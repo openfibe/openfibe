@@ -127,6 +127,11 @@ export interface Event {
     "Usage": Usage;
 
     /**
+     * UsageDetail — для run_usage: детализация учёта попыток (complete-token-accounting).
+     */
+    "UsageDetail": UsageDetail | null;
+
+    /**
      * Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
      */
     "Reviewer": string;
@@ -332,6 +337,17 @@ export interface RunReport {
      * (cli-run «Счёт прогона в событиях и отчёте»); у отчётов без счёта поля нет.
      */
     "usage"?: Usage | null;
+
+    /**
+     * UsageError — явное сообщение о сбое записи журнала попыток (complete-token-accounting).
+     */
+    "usage_error"?: string;
+
+    /**
+     * UsageDetail — детализация учёта попыток прогона; у отчётов и прогонов
+     * без записей попыток поля нет (старые отчёты читаются без него).
+     */
+    "usage_detail"?: UsageDetail | null;
     "wall_sec": number;
     "run_dir": string;
 
@@ -381,11 +397,16 @@ export enum Slider {
 
 /**
  * Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+ * Разбивка входа (complete-token-accounting): 0 означает, что поле не передавалось;
+ * старые отчёты читаются без них и не переписываются.
  */
 export interface Spend {
     "calls": number;
     "input_tokens": number;
     "output_tokens": number;
+    "cache_read_input_tokens"?: number;
+    "cache_creation_input_tokens"?: number;
+    "ordinary_input_tokens"?: number;
 }
 
 /**
@@ -455,8 +476,39 @@ export interface TestAuthorReport {
 
 /**
  * Usage — счёт вызовов и токенов прогона по платной и бесплатной полосе.
+ * Структура сравнима и не расширяется: детали учёта (complete-token-accounting)
+ * несут UsageDetail в событии и отчёте.
  */
 export interface Usage {
     "paid": Spend;
     "free": Spend;
+}
+
+/**
+ * UsageDetail — детализация расхода прогона (complete-token-accounting,
+ * tasks 2.1): записи попыток по агентам, моделям и полосам, разбивка входа,
+ * пропуски, полнота и точность; поля необязательны — старые отчёты и события
+ * читаются без них и не переписываются. Строится из того же журнала попыток,
+ * что счёт полос: единый источник событий, отчёта и сеанса.
+ */
+export interface UsageDetail {
+    "records"?: executor$0.Record[] | null;
+    "total": executor$0.UsageProjection;
+    "models"?: { [_ in string]?: executor$0.UsageProjection } | null;
+    "bands"?: { [_ in executor$0.Band]?: executor$0.UsageProjection } | null;
+    "version": number;
+    "groups"?: executor$0.UsageGroup[] | null;
+    "gaps"?: { [_ in string]?: number } | null;
+    "completeness"?: string;
+    "calls_without_usage"?: number;
+    "uncertain_sends"?: number;
+    "counters_exact": boolean;
+
+    /**
+     * Unallocated — нераспределённый остаток платной полосы: суммы, не покрытые
+     * записями попыток (старые агрегаты без разбивки); UnallocatedFree — то же
+     * для бесплатной. Нераспределённые суммы выделяются отдельно.
+     */
+    "unallocated"?: Spend;
+    "unallocated_free"?: Spend | null;
 }

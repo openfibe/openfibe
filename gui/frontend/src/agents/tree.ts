@@ -18,7 +18,7 @@ export interface AgentRow {
   queue?: string; // кандидат ждёт очереди команд проекта или проверяется; "" — нет
   context: ContextInfo;
   condensations: number | null;
-  tokens: { input: number; output: number } | null;
+  tokens: { input: number | null; output: number | null } | null;
   started: string;
   ended: string;
   agent?: number; // id субагента диалога — для его переписки
@@ -109,6 +109,21 @@ function progressContext(p: run.Event | undefined): ContextInfo {
   return contextInfo({ Used: pr.ContextUsed, Window: pr.Window, Threshold: 0, Compacting: false });
 }
 
+// Снимок может подтвердить только одно поле или явный ноль.
+function measured(v: SessionView, owner: string, role?: string): AgentRow["tokens"] | undefined {
+  const groups = v.accounting?.Groups?.filter((g) =>
+    (role ? g.Owner.startsWith(owner) && g.Role === role : g.Owner === owner),
+  );
+  if (!groups?.length) return undefined;
+  let input: number | null = null;
+  let output: number | null = null;
+  for (const g of groups) {
+    if (g.Known.Input) input = (input ?? 0) + g.TotalInputTokens;
+    if (g.Known.Output) output = (output ?? 0) + g.OutputTokens;
+  }
+  return { input, output };
+}
+
 function progressTokens(p: run.Event | undefined): AgentRow["tokens"] {
   const pr = p?.Progress;
   return pr && (pr.InputTokens || pr.OutputTokens) ? { input: pr.InputTokens, output: pr.OutputTokens } : null;
@@ -157,7 +172,7 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             queue,
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
-            tokens: res ? { input: res.input_tokens, output: res.output_tokens } : progressTokens(prog),
+            tokens: measured(view, `run-${r.ID}/candidate-${c.Index}`) ?? (res ? { input: res.input_tokens, output: res.output_tokens } : progressTokens(prog)),
             started: c.Time,
             ended: done?.Time ?? "",
             gate: res ? gateText(res) : undefined,
@@ -181,7 +196,7 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
             action: res ? "" : action(prog),
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
-            tokens: res && (res.input_tokens || res.output_tokens) ? { input: res.input_tokens ?? 0, output: res.output_tokens ?? 0 } : progressTokens(prog),
+            tokens: measured(view, `run-${r.ID}/reviewer-${c.Index}`) ?? (res && (res.input_tokens || res.output_tokens) ? { input: res.input_tokens ?? 0, output: res.output_tokens ?? 0 } : progressTokens(prog)),
             started: c.Time,
             ended: done?.Time ?? "",
             gate: res ? reviewText(res) : undefined,
@@ -195,6 +210,8 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
       // У автора тестов Index хода — номер попытки, а каждая попытка — свой шаг.
       const attempt = s.Stage === "test_author" ? stages.slice(0, i + 1).filter((x) => x.Stage === s.Stage).length : undefined;
       const prog = agent.role ? last(agent.role, attempt) : undefined;
+      const role = s.Stage === "plan" ? "planner" : s.Stage === "probes" ? "probe_author" : s.Stage;
+      const current = attempt ? measured(view, `run-${r.ID}/test-author-${attempt}`) : measured(view, `run-${r.ID}/`, role);
       // События этой строки — до начала следующего шага: judge бывает дважды.
       const from = steps.indexOf(s);
       const own = steps.slice(from + 1, stages[i + 1] ? steps.indexOf(stages[i + 1]) : undefined);
@@ -210,11 +227,12 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
         action: running ? action(prog) : "",
         context: progressContext(prog),
         condensations: prog?.Progress ? prog.Progress.Condensations : null,
-        tokens: usage
+        // Пока шаг идёт или итога шага нет (оборвался), видно измеренное журналом.
+        tokens: (running || !usage ? current : undefined) ?? (usage
           ? { input: usage.InputTokens, output: usage.OutputTokens }
           : res && (res.input_tokens || res.output_tokens)
             ? { input: res.input_tokens, output: res.output_tokens }
-            : progressTokens(prog),
+            : progressTokens(prog)),
         started: s.Time,
         ended: next,
         recent: agent.role ? recent[`${agent.role}:${prog?.Index ?? 0}`] : undefined,
@@ -257,7 +275,7 @@ export interface RequestRow {
   paid: boolean;
   action: string; // у идущего — из view.agents[0]
   context: ContextInfo;
-  tokens: { input: number; output: number } | null;
+  tokens: { input: number | null; output: number | null } | null;
   started: string;
   ended: string;
   reverted: boolean; // убран откатом
@@ -359,7 +377,7 @@ function requestRow(v: SessionView, t: history.Turn, isActive: boolean, msgs: hi
     paid: t.Paid,
     action: first?.Action ?? "",
     context: first ? contextInfo(first.Context) : UNKNOWN,
-    tokens: turnTokens(msgs),
+    tokens: measured(v, `turn-${t.Number}`) ?? turnTokens(msgs),
     started: t.StartedAt,
     ended: t.EndedAt,
     reverted: msgs.some((m) => m.Role === "user" && m.RevertedBy),
@@ -421,6 +439,7 @@ export function panelTree(v: SessionView, nodes: RunNode[] = runNodes(v, v.recen
     if (a.ID === 0) continue;
     const list = subsByTurn.get(a.Turn);
     const row = agentRow(a);
+    row.tokens = measured(v, `agent-${a.ID}`) ?? row.tokens;
     if (list) list.push(row);
     else subsByTurn.set(a.Turn, [row]);
   }

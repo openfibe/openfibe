@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
 	"github.com/openfibe/openfibe/internal/core/proc"
 )
@@ -43,6 +44,7 @@ type TurnOptions struct {
 	Tools *mcpserve.Server
 	// OnStart — сессия началась; OnEvent — события хода по порядку. Зовутся из
 	// одной горутины.
+	OnSend  func()
 	OnStart func(session string)
 	OnEvent func(Event)
 }
@@ -69,6 +71,7 @@ type Event struct {
 	IsError bool
 	// Учёт последнего запроса: Input — без кэша.
 	InputTokens, CachedTokens, OutputTokens, Window int
+	UsageFields                                     executor.UsageFields
 }
 
 // TurnResult — итог хода; Fail — сбой с причиной от codex.
@@ -165,6 +168,9 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	}
 	// События могут прийти раньше ответа на запрос: их разбирает тот же цикл.
 	c.onNote = func(n message) { c.event(n, o.OnEvent, &res) }
+	if o.OnSend != nil {
+		o.OnSend()
+	}
 	if err := c.call(startTimeout, "turn/start", map[string]any{"threadId": started.Thread.ID, "input": input}, nil); err != nil {
 		return res, fmt.Errorf("start codex turn: %w", err)
 	}
@@ -191,7 +197,7 @@ func (c *client) event(n message, emit func(Event), res *TurnResult) {
 		}
 		TokenUsage struct {
 			Last struct {
-				InputTokens, CachedInputTokens, OutputTokens int
+				InputTokens, CachedInputTokens, OutputTokens *int
 			}
 			ModelContextWindow int
 		}
@@ -238,8 +244,13 @@ func (c *client) event(n message, emit func(Event), res *TurnResult) {
 		}
 	case "thread/tokenUsage/updated":
 		u := p.TokenUsage.Last
-		emit(Event{Kind: EventUsage, InputTokens: max(u.InputTokens-u.CachedInputTokens, 0), CachedTokens: u.CachedInputTokens,
-			OutputTokens: u.OutputTokens, Window: p.TokenUsage.ModelContextWindow})
+		v := func(n *int) int {
+			if n != nil {
+				return *n
+			}
+			return 0
+		}
+		emit(Event{Kind: EventUsage, Item: p.ItemID, UsageFields: executor.UsageFields{InputTokens: u.InputTokens, CacheReadInputTokens: u.CachedInputTokens, OutputTokens: u.OutputTokens}, InputTokens: max(v(u.InputTokens)-v(u.CachedInputTokens), 0), CachedTokens: v(u.CachedInputTokens), OutputTokens: v(u.OutputTokens), Window: p.TokenUsage.ModelContextWindow})
 	case "error":
 		if !p.WillRetry { // перед повтором ошибка ходу не мешает
 			c.lastError = p.Error.Message

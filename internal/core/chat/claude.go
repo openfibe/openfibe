@@ -21,6 +21,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
 	"github.com/openfibe/openfibe/internal/core/native"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
@@ -48,20 +49,24 @@ type claudeRun struct {
 	calls   sync.Mutex              // вызовы инструментов идут по одному, как у локальной модели
 	stderr  []byte
 
-	mu       sync.Mutex
-	err      error // ход нельзя продолжать
-	cond     *sync.Cond
-	started  bool             // claude сообщил о начале сессии
-	pending  *claudeMessage   // собираемый ответ модели
-	recorded map[string]int64 // tool_use в истории → его сообщение
-	answered map[string]bool  // вызовы, чей результат уже пишут (claim)
-	usage    native.StreamUsage
-	flushed  claudeFlushed // последний записанный ответ API
-	model    string        // имя модели у claude, для окна из итога
-	steps    int
-	counted  bool // шаги считает движок, а не запись ответов
-	limit    bool
-	result   *claudeResult
+	mu           sync.Mutex
+	err          error // ход нельзя продолжать
+	cond         *sync.Cond
+	started      bool             // claude сообщил о начале сессии
+	pending      *claudeMessage   // собираемый ответ модели
+	recorded     map[string]int64 // tool_use в истории → его сообщение
+	answered     map[string]bool  // вызовы, чей результат уже пишут (claim)
+	usage        native.StreamUsage
+	usageID      string
+	sent         bool
+	usageVersion int
+	att          executor.Attempt // намерение попытки оркестратора для приёмника расхода
+	flushed      claudeFlushed    // последний записанный ответ API
+	model        string           // имя модели у claude, для окна из итога
+	steps        int
+	counted      bool // шаги считает движок, а не запись ответов
+	limit        bool
+	result       *claudeResult
 }
 
 // claudeFlushed — записанная часть ответа API: вызов MCP, пришедший раньше конца
@@ -217,6 +222,7 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	runCtx, stop := context.WithCancelCause(turnCtx)
 	defer stop(nil)
 	cl := &claudeRun{program: "claude", link: link, stop: stop, recorded: map[string]int64{}, answered: map[string]bool{}, steps: r.steps(msgs)}
+	cl.att = r.planOrchestratorAttempt()
 	cl.cond = sync.NewCond(&cl.mu)
 	r.cl, r.ctx = cl, runCtx
 	defer func() { r.cl, r.ctx = nil, turnCtx }()
@@ -226,7 +232,8 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	lines := &lineWriter{line: r.claudeLine}
 	r.act("")
-	res, runErr := proc.RunStream(runCtx, r.model.repo, env, stdin, proc.DefaultGracePeriod, lines,
+	// Граница транспорта попыток: запуск процесса — фактическая отправка.
+	res, runErr := proc.RunObserved(runCtx, r.model.repo, env, stdin, proc.DefaultGracePeriod, lines, func() { r.confirmOrchestrator(cl) },
 		r.s.claudeBinary(r.model.profile), args...)
 	lines.close()
 	cl.stderr = res.Stderr
@@ -243,10 +250,83 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 // после него — следующий ход начнёт новую.
 func (r *turnRun) claudeEnd(turnCtx, runCtx context.Context, resume bool, runErr error) (history.TurnState, string, error) {
 	state, reason, err := r.claudeOutcome(turnCtx, runCtx, resume, runErr)
+	r.noteOutcomeGap(state)
 	if state != history.TurnDone {
 		err = errors.Join(err, r.s.opts.Store.DropClaudeLink(context.Background(), r.d.id))
 	}
 	return state, reason, err
+}
+
+// planOrchestratorAttempt фиксирует намерение отправки оркестратора в приёмник
+// расхода (complete-token-accounting); nil-приёмник даёт пустое намерение.
+func (r *turnRun) planOrchestratorAttempt() executor.Attempt {
+	sink := r.usageSink()
+	if sink == nil {
+		return executor.Attempt{}
+	}
+	band := executor.BandFree
+	if r.model.profile.Lane == config.LanePaid {
+		band = executor.BandPaid
+	}
+	return sink.Plan(fmt.Sprintf("turn-%d", r.turn), "orchestrator", r.model.name, band)
+}
+
+// confirmOrchestrator подтверждает отправку на границе транспорта: запуск
+// процесса CLI — фактическая отправка запроса модели.
+func (r *turnRun) confirmOrchestrator(cl *claudeRun) {
+	if sink := r.usageSink(); sink != nil && cl != nil && cl.att.ID != "" {
+		cl.sent = true
+		sink.ConfirmSent(cl.att)
+		sink.Observe(cl.att, executor.Observation{EventID: "cli", Inexact: true})
+	}
+}
+
+// Части одного ответа заменяют известные поля. Сводный итог покрывает ответы.
+func (r *turnRun) cliPart(id string, fields executor.UsageFields, summary bool) {
+	cl := r.cl
+	sink := r.usageSink()
+	if sink == nil || cl == nil || cl.att.ID == "" {
+		return
+	}
+	cl.usageVersion++
+	if summary {
+		id = ""
+	} else if id == "" {
+		id = cl.usageID
+	}
+	if id == "" && !summary {
+		id = fmt.Sprintf("part-%d", cl.usageVersion)
+	}
+	if !summary {
+		cl.usageID = id
+	}
+	sink.Observe(cl.att, executor.Observation{Reply: id, EventID: fmt.Sprintf("part-%d", cl.usageVersion), Summary: summary, Version: cl.usageVersion, Semantics: executor.UsageSnapshot, Usage: fields, Inexact: true})
+}
+
+// noteOutcomeGap закрывает попытку хода: успех — штатно, отмена, сбой или
+// обрыв без записанного итога — пропуском по причине исхода.
+func (r *turnRun) noteOutcomeGap(state history.TurnState) {
+	cl := r.cl
+	sink := r.usageSink()
+	if cl == nil || sink == nil || cl.att.ID == "" {
+		return
+	}
+
+	if !cl.sent {
+		sink.Cancel(cl.att)
+		return
+	}
+	defer sink.Finish(cl.att)
+	switch state {
+	case history.TurnStopped:
+		sink.NoteGap(cl.att, executor.GapCancelled)
+	case history.TurnFailed:
+		if cl.result == nil {
+			sink.NoteGap(cl.att, executor.GapStreamBroken)
+		} else {
+			sink.NoteGap(cl.att, executor.GapAPIError)
+		}
+	}
 }
 
 func (r *turnRun) claudeOutcome(turnCtx, runCtx context.Context, resume bool, runErr error) (history.TurnState, string, error) {
@@ -398,10 +478,12 @@ func (r *turnRun) claudeLine(line []byte) {
 		if json.Unmarshal(ev.Message, &m) != nil {
 			return
 		}
+		r.cliPart(m.ID, executor.ClaudeFields(ev.Message), false)
 		r.claudeAssistant(m)
 	case "user":
 		r.claudeResults(ev.Message)
 	case "result":
+		r.cliPart("", executor.ClaudeFields(line), true)
 		res := &claudeResult{isError: ev.IsError, subtype: ev.Subtype, text: ev.Result, windows: map[string]int{}}
 		for name, u := range ev.ModelUsage {
 			res.windows[name] = u.ContextWindow
@@ -422,6 +504,11 @@ func (r *turnRun) claudeStream(raw json.RawMessage) {
 	cl := r.cl
 	switch ev.Type {
 	case "message_start":
+		var e struct{ Message json.RawMessage }
+		if json.Unmarshal(raw, &e) == nil {
+			cl.usageID = ""
+			r.cliPart(ev.Message.ID, executor.ClaudeFields(e.Message), false)
+		}
 		cl.mu.Lock()
 		cl.usage = ev.Message.Usage
 		cl.mu.Unlock()
@@ -438,6 +525,7 @@ func (r *turnRun) claudeStream(raw json.RawMessage) {
 		}
 	case "message_delta":
 		if ev.Usage != nil {
+			r.cliPart("", executor.ClaudeFields(raw), false)
 			cl.mu.Lock()
 			cl.usage.OutputTokens = ev.Usage.OutputTokens
 			if cl.pending != nil {
@@ -591,14 +679,16 @@ func (w *lineWriter) close() {
 }
 
 // claudeSummary — сводка диалога моделью claude без инструментов (сжатие, 6.4).
-func (r *turnRun) claudeSummary(text string) (string, native.StreamUsage, error) {
+func (r *turnRun) claudeSummary(text string) (_ string, _ native.StreamUsage, resultErr error) {
+	begin, part, end := r.summaryUsage()
+	defer func() { end(resultErr) }()
 	model := r.model.profile.Model
 	if model == "" {
 		model = "sonnet"
 	}
 	var out bytes.Buffer
 	env := append(os.Environ(), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-	res, err := proc.RunStream(r.ctx, r.model.repo, env, []byte(text), proc.DefaultGracePeriod, &out,
+	res, err := proc.RunObserved(r.ctx, r.model.repo, env, []byte(text), proc.DefaultGracePeriod, &out, begin,
 		r.s.claudeBinary(r.model.profile), "-p", "--model", model, "--tools", "", "--strict-mcp-config",
 		"--setting-sources", "", "--system-prompt", summaryPrompt, "--output-format", "json")
 	var got struct {
@@ -606,6 +696,7 @@ func (r *turnRun) claudeSummary(text string) (string, native.StreamUsage, error)
 		Result  string             `json:"result"`
 		Usage   native.StreamUsage `json:"usage"`
 	}
+	part("result", executor.ClaudeFields(out.Bytes()))
 	if jErr := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &got); jErr != nil {
 		msg := strings.TrimSpace(string(tail(res.Stderr, 2000)))
 		if err != nil {

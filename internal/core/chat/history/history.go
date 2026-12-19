@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 12 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов
+const SchemaVersion = 13 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -337,6 +337,14 @@ CREATE TABLE IF NOT EXISTS session_trees (
  project TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS session_trees_root ON session_trees(json_extract(CAST(data AS TEXT),'$.Root'));
+`, `
+CREATE TABLE IF NOT EXISTS usage_attempts (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ key TEXT NOT NULL, run_id INTEGER NOT NULL DEFAULT 0,
+ owner TEXT NOT NULL, role TEXT NOT NULL, model TEXT NOT NULL, band TEXT NOT NULL,
+ state TEXT NOT NULL, observations TEXT NOT NULL, gaps TEXT NOT NULL,
+ PRIMARY KEY(session_id,key)
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -750,6 +758,9 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 		count = len(broken)
 		// Агент не переживает приложение, даже если его ход ждёт человека.
 		if _, err := tx.ExecContext(ctx, "UPDATE agents SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at); err != nil {
+			return err
+		}
+		if err := recoverUsageAttempts(ctx, tx); err != nil {
 			return err
 		}
 		return recoverRuns(ctx, tx, at)

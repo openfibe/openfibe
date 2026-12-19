@@ -161,6 +161,10 @@ type BestOfNOptions struct {
 	// OnExecResult получает ответ исполнителя сразу после его вызова (через Base — и у
 	// repair с эскалацией), до диффа и гейта: прерывание не теряет токены. nil — не нужен.
 	OnExecResult func(profile config.Profile, res executor.ExecResult)
+	// UsageSink — приёмник наблюдений расхода попыток (complete-token-accounting):
+	// каждая отправка кандидата, дожима и эскалации фиксируется со своим
+	// владельцем и ролью; nil — учёт не ведётся.
+	UsageSink executor.UsageSink
 	// OnProgress получает ход агента кандидата (а через Base — repair и
 	// эскалации); nil — не нужен. Вызывается из горутин кандидатов.
 	OnProgress func(index int, lens Lens, p executor.AgentProgress)
@@ -376,6 +380,19 @@ const repairFeedbackHeader = "\n\nFindings of the previous check (fix every list
 // git add -A и два git diff на практике занимают доли секунды (design §2).
 const paidDiffTimeout = 30 * time.Second
 
+// attemptRoleOf определяет роль попытки по имени рабочей копии: дожим — repair,
+// эскалация — escalate, остальные кандидаты роя — candidate.
+func attemptRoleOf(name string) string {
+	switch name {
+	case "repair1":
+		return "repair"
+	case "escalate":
+		return "escalate"
+	default:
+		return "candidate"
+	}
+}
+
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
 	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
 		TaskID:           opts.TaskID,
@@ -405,6 +422,14 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	if opts.OnProgress != nil {
 		onProgress = func(p executor.AgentProgress) { opts.OnProgress(index, lens, p) }
 	}
+	// Учёт попыток роя: владелец — непосредственный агент, роль — её вид
+	// (complete-token-accounting).
+	var usageSink executor.UsageSink
+	usageOwner := ""
+	if opts.UsageSink != nil {
+		usageSink = opts.UsageSink
+		usageOwner = fmt.Sprintf("%s-%d", attemptRoleOf(name), index)
+	}
 	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,
@@ -417,6 +442,9 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		OnProgress:   onProgress,
 		Toolchain:    opts.Toolchain,
 		Queue:        opts.turn.agentQueue(),
+		UsageSink:    usageSink,
+		UsageOwner:   usageOwner,
+		UsageRole:    attemptRoleOf(name),
 
 		CheckDuration: opts.CheckDuration,
 	})

@@ -412,7 +412,26 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		session = hex.EncodeToString(raw)
 	}
 
-	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut).
+	// Учёт попыток (complete-token-accounting): намерение фиксируется до
+	// транспорта, отправка подтверждается на границе транспорта, usage
+	// извлекается до разбора содержимого и при любом исходе запроса; каждая
+	// фактическая отправка получает свой ID попытки.
+	attemptBand := executor.BandFree
+	if req.Profile.Lane == config.LanePaid {
+		attemptBand = executor.BandPaid
+	}
+	tracker := &attemptTracker{sink: req.UsageSink,
+		owner: cmp.Or(req.UsageOwner, "native"), role: cmp.Or(req.UsageRole, "candidate"),
+		model: cmp.Or(req.Profile.Model, req.Profile.Name), band: attemptBand}
+	// noteGap помечает текущую попытку причиной пропуска расхода.
+	noteGap := func(g executor.Gap) {
+		if req.UsageSink != nil && tracker.cur.ID != "" {
+			req.UsageSink.NoteGap(tracker.cur, g)
+		}
+	}
+
+	// checkContext различает отмену вызывающим (ошибка Run) и истёкший срок (TimedOut);
+	// причина пропуска текущей попытки фиксируется приёмнику.
 	checkContext := func() (executor.ExecResult, error, bool) {
 		if ctx.Err() != nil {
 			return buildResult("interrupted by the caller", true, false), fmt.Errorf("native agent interrupted: %w", ctx.Err()), true
@@ -428,6 +447,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			return buildResult(fmt.Sprintf("turn limit exhausted (%d)", e.maxTurns), true, false), nil
 		}
 
+		if res, err, stop := checkContext(); stop {
+			return res, err
+		}
 		// Запрос к модели выбирается видом профиля: стенд — прежний Messages API,
 		// api — StreamClient в формате профиля (advisory-reviewers §4).
 		var (
@@ -450,6 +472,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				Format:    req.Profile.FormatOf(),
 				APIKey:    apiKey,
 				Session:   session,
+				OnAttempt: tracker.onAttempt,
 			})
 		} else {
 			resp, failText, ok = e.request(runCtx, endpoint, messagesRequest{
@@ -458,22 +481,31 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				System:    system,
 				Messages:  messages,
 				Tools:     toolSpecs,
-			})
+			}, tracker.onAttempt)
 		}
 		if !ok {
+			// Исход запроса: отмена, срок или ошибка API. Отправка и usage
+			// подтверждены границей транспорта в трекере попыток; известная
+			// часть расхода входит и в итог исполнителя.
+			inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
+			outputTokens += resp.Usage.OutputTokens
 			if res, err, stopped := checkContext(); stopped {
 				return res, err
 			}
+
 			return buildResult(failText, true, false), nil
 		}
+		// Usage извлечено до разбора содержимого (complete-token-accounting
+		// «Успех и ошибка разбора»): расход попытки сохраняется при любом Content.
+		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
+		outputTokens += resp.Usage.OutputTokens
 
 		var blocks []json.RawMessage
 		if err := json.Unmarshal(resp.Content, &blocks); err != nil {
+			noteGap(executor.GapContentUnparsable)
 			return buildResult(fmt.Sprintf("model returned unparsable content: %v", err), true, false), nil
 		}
 		turns++
-		inputTokens += resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
-		outputTokens += resp.Usage.OutputTokens
 		progress(executor.AgentProgress{ContextUsed: respInputTokens(resp.Usage) + resp.Usage.OutputTokens})
 		// ответ ассистента возвращается модели как есть, включая thinking (дизайн §4);
 		appendMessage(chatMessage{Role: "assistant", Content: resp.Content})
@@ -507,6 +539,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			for _, tu := range toolUses {
 				current = executor.AgentProgress{Tool: tu.Name, Target: ToolTarget(tu.Input)}
 				progress(current)
+				executor.RecordTool(tracker.sink, tracker.owner, tracker.role, tracker.model, tracker.band)
 				switch {
 				case hasSchema && tu.Name == "structured_output":
 					input, problem := checkStructuredInput(tu.Input, required)
@@ -691,18 +724,130 @@ func checkStructuredInput(input json.RawMessage, required []string) (json.RawMes
 	return input, ""
 }
 
+// attemptTracker ведёт жизненный цикл попыток цикла запросов (complete-token-accounting):
+// первая отправка использует спланированную попытку, каждый повтор получает новый ID,
+// отмена до отправки обращения не создаёт, сбой связи отмечает отправку неопределённой.
+type attemptTracker struct {
+	sink        executor.UsageSink
+	owner, role string
+	model       string
+	band        executor.Band
+	cur         executor.Attempt
+	version     int
+}
+
+// TrackUsage привязывает транспорт к владельцу, не меняя полезную нагрузку.
+func TrackUsage(s executor.UsageSink, owner, role, model string, band executor.Band) func(StreamAttempt) {
+	if s == nil {
+		return nil
+	}
+	return (&attemptTracker{sink: s, owner: owner, role: role, model: model, band: band}).onAttempt
+}
+func (tr *attemptTracker) onAttempt(sa StreamAttempt) {
+	if tr.sink == nil {
+		return
+	}
+	if sa.Start {
+		tr.cur = tr.sink.Plan(tr.owner, tr.role, tr.model, tr.band)
+		tr.version = 0
+		return
+	}
+	if tr.cur.ID == "" {
+		return
+	}
+	if sa.Uncertain {
+		tr.sink.MarkSendUncertain(tr.cur)
+		return
+	}
+	if !sa.Sent {
+		tr.sink.Cancel(tr.cur)
+		return
+	}
+	if tr.version == 0 {
+		tr.sink.ConfirmSent(tr.cur)
+	}
+	tr.version++
+	tr.observe(sa.Usage, sa.Seen)
+	if sa.Progress {
+		return
+	}
+	if sa.Err != nil {
+		tr.sink.NoteGap(tr.cur, gapOfAttemptErr(sa.Err))
+	}
+	tr.sink.Finish(tr.cur)
+}
+
+// observe передаёт приёмнику доступные части usage текущей попытки: общий
+// вход вместе с кэшем, кэш раздельно, выход; отсутствие поля и явный ноль
+// различимы, явный ноль сохраняется как ноль.
+func (tr *attemptTracker) observe(u StreamUsage, seen UsageSeen) {
+	if tr.sink == nil || tr.cur.ID == "" {
+		return
+	}
+	f := executor.UsageFields{}
+	if seen.Input {
+		total := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+		f.InputTokens = &total
+	}
+	if seen.CacheRead {
+		v := u.CacheReadInputTokens
+		f.CacheReadInputTokens = &v
+	}
+	if seen.CacheCreation {
+		v := u.CacheCreationInputTokens
+		f.CacheCreationInputTokens = &v
+	}
+	if seen.Output {
+		v := u.OutputTokens
+		f.OutputTokens = &v
+	}
+	if f.InputTokens == nil && f.CacheReadInputTokens == nil && f.CacheCreationInputTokens == nil && f.OutputTokens == nil {
+		return
+	}
+	tr.sink.Observe(tr.cur, executor.Observation{
+		EventID: "usage-" + tr.cur.ID, Version: tr.version, Semantics: executor.UsageSnapshot, Usage: f,
+	})
+}
+
+// gapOfAttemptErr определяет причину пропуска по ошибке отправки.
+func gapOfAttemptErr(err error) executor.Gap {
+	switch {
+	case err == nil:
+		return executor.GapAPIError
+	case errors.Is(err, context.Canceled):
+		return executor.GapCancelled
+	case errors.Is(err, context.DeadlineExceeded):
+		return executor.GapTimedOut
+	}
+	var me *ModelError
+	if errors.As(err, &me) {
+		return executor.GapAPIError
+	}
+	return executor.GapStreamBroken
+}
+
 // request отправляет запрос к модели с повторами (дизайн §7). Повтор — только
 // при живом контексте и в остатке пауз RetryDelays; иначе возвращается текст
-// причины сбоя.
-func (e *Executor) request(ctx context.Context, endpoint string, payload messagesRequest) (modelResponse, string, bool) {
+// причины сбоя. onAttempt — граница транспорта попыток (может быть nil).
+func (e *Executor) request(ctx context.Context, endpoint string, payload messagesRequest, onAttempt func(StreamAttempt)) (modelResponse, string, bool) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return modelResponse{}, fmt.Sprintf("build model request: %v", err), false
 	}
 	failText := ""
+	// failed — расход неудачных отправок: он входит в итог исполнителя.
+	var failed modelResponse
 	for attempt := 0; ; attempt++ {
+		// Отмена до отправки не создаёт обращения.
+		if onAttempt != nil && ctx.Err() != nil {
+			onAttempt(StreamAttempt{Err: ctx.Err()})
+			return modelResponse{}, fmt.Sprintf("model request interrupted: %v", ctx.Err()), false
+		}
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
+			if onAttempt != nil {
+				onAttempt(StreamAttempt{Err: err})
+			}
 			return modelResponse{}, fmt.Sprintf("model request: %v", err), false
 		}
 		httpReq.Header.Set("content-type", "application/json")
@@ -710,24 +855,50 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 		httpReq.Header.Set("x-api-key", "local")
 
 		retryable := false
-		resp, err := e.httpClient.Do(httpReq)
+		resp, err := sendObserved(e.httpClient, httpReq, onAttempt)
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 			resp.Body.Close()
+			if onAttempt != nil {
+				noteBody(data, onAttempt)
+			}
+			if resp.StatusCode != http.StatusOK || !json.Valid(data) {
+				if u, ok := bodyUsage(data); ok {
+					failed.Usage.InputTokens += u.Usage.InputTokens
+					failed.Usage.CacheReadInputTokens += u.Usage.CacheReadInputTokens
+					failed.Usage.CacheCreationInputTokens += u.Usage.CacheCreationInputTokens
+					failed.Usage.OutputTokens += u.Usage.OutputTokens
+				}
+			}
 			switch {
 			case readErr != nil:
+				if onAttempt != nil {
+					onAttempt(StreamAttempt{Sent: true, Err: readErr})
+				}
 				err = readErr
 			case resp.StatusCode == http.StatusOK:
 				var parsed modelResponse
 				if jsonErr := json.Unmarshal(data, &parsed); jsonErr != nil {
-					return modelResponse{}, fmt.Sprintf("model returned unparsable JSON: %v", jsonErr), false
+					if onAttempt != nil {
+						onAttempt(StreamAttempt{Sent: true, Err: jsonErr})
+					}
+					return failed, fmt.Sprintf("model returned unparsable JSON: %v", jsonErr), false
+				}
+				if onAttempt != nil {
+					onAttempt(StreamAttempt{Sent: true})
 				}
 				return parsed, "", true
 			case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
 				retryable = true
+				if onAttempt != nil {
+					onAttempt(StreamAttempt{Sent: true, Err: statusError(resp.StatusCode, data, "")})
+				}
 			default:
 				failText = fmt.Sprintf("model returned %d: %s", resp.StatusCode, bodyPreview(data))
+				if onAttempt != nil {
+					onAttempt(StreamAttempt{Sent: true, Err: statusError(resp.StatusCode, data, "")})
+				}
 			}
 		}
 		if err != nil {
@@ -736,7 +907,7 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			retryable = ctx.Err() == nil
 		}
 		if !retryable || ctx.Err() != nil || attempt >= len(e.retryDelays) {
-			return modelResponse{}, failText, false
+			return failed, failText, false
 		}
 		// Пауза повтора прерывается контекстом.
 		timer := time.NewTimer(e.retryDelays[attempt])
@@ -744,19 +915,17 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return modelResponse{}, failText, false
+			return failed, failText, false
 		}
 	}
 }
 
 // apiRequest отправляет запрос профиля api через StreamClient: повторами и клиентом
-// служат те же RetryDelays и HTTPClient исполнителя. StreamReply переводится в modelResponse.
+// служат те же RetryDelays и HTTPClient исполнителя. StreamReply переводится в modelResponse;
+// при сбое возвращаются частично собранные usage (complete-token-accounting).
 func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResponse, string, bool) {
 	reply, err := e.stream.Send(ctx, req, nil)
-	if err != nil {
-		return modelResponse{}, err.Error(), false
-	}
-	return modelResponse{
+	mr := modelResponse{
 		Content:    reply.Content,
 		StopReason: reply.StopReason,
 		Usage: usageStats{
@@ -765,7 +934,11 @@ func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResp
 			CacheCreationInputTokens: reply.Usage.CacheCreationInputTokens,
 			OutputTokens:             reply.Usage.OutputTokens,
 		},
-	}, "", true
+	}
+	if err != nil {
+		return mr, err.Error(), false
+	}
+	return mr, "", true
 }
 
 // bodyPreview — первые bodyPreviewBytes байт тела ответа для причины сбоя.

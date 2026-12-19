@@ -49,6 +49,7 @@ export interface ChatEvent {
   Context?: chat.ContextUse | null;
   Compaction?: history.Compaction | null;
   Usage?: chat.Usage | null;
+  Accounting?: chat.Accounting | null;
   Notice?: string;
   Agent?: chat.AgentState | null;
   Revert?: history.Revert | null;

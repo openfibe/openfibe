@@ -346,6 +346,9 @@ func (r *turnRun) runScout(sc scout, row history.Agent) (executor.ExecResult, er
 		WorkDir: r.model.repo, Prompt: row.Prompt, SystemAppend: explorePrompt, Profile: sc.profile,
 		Mode: executor.ModeReadOnly, Timeout: exploreTimeout,
 		OnProgress: func(p executor.AgentProgress) { r.scoutProgress(row.ID, p) },
+		// Наблюдения расхода субагента (complete-token-accounting): свои попытки
+		// с владельцем-агентом и ролью explorer.
+		UsageSink: r.usageSink(), UsageOwner: fmt.Sprintf("agent-%d", row.ID), UsageRole: "explorer",
 	})
 }
 

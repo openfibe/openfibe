@@ -7,6 +7,7 @@ export {
 } from "./models.js";
 
 export type {
+    Accounting,
     ActionDiff,
     AgentState,
     Answer,

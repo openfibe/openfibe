@@ -109,6 +109,9 @@ type RunSpec struct {
 	PlanPaidCalls int
 	// PlanUsage — счёт планировщика до прогона (fibe do); эмиттер начинает с него.
 	PlanUsage *Usage
+	// PlanUsageDetail — детали учёта попыток планировщика в составе снимка
+	// прогона как неперекрывающийся остаток.
+	PlanUsageDetail *UsageDetail
 	// Plan — исполняемый план (пишется в plan.json каталога прогона; nil — плана нет).
 	Plan *planner.Saved
 	// Skills — имена --skill по порядку; SkillRoots — корни поиска скиллов
@@ -210,9 +213,14 @@ type RunReport struct {
 	LocalOutTokens int             `json:"local_out_tokens"`
 	// Usage — счёт вызовов и токенов прогона по полосам на момент записи отчёта
 	// (cli-run «Счёт прогона в событиях и отчёте»); у отчётов без счёта поля нет.
-	Usage       *Usage  `json:"usage,omitempty"`
-	WallSeconds float64 `json:"wall_sec"`
-	RunDir      string  `json:"run_dir"`
+	Usage *Usage `json:"usage,omitempty"`
+	// UsageError — явное сообщение о сбое записи журнала попыток (complete-token-accounting).
+	UsageError string `json:"usage_error,omitempty"`
+	// UsageDetail — детализация учёта попыток прогона; у отчётов и прогонов
+	// без записей попыток поля нет (старые отчёты читаются без него).
+	UsageDetail *UsageDetail `json:"usage_detail,omitempty"`
+	WallSeconds float64      `json:"wall_sec"`
+	RunDir      string       `json:"run_dir"`
 	// ArtifactSHA256 — SHA-256 (hex) содержимого, которое прогон пишет в файлы каталога
 	// прогона, читаемые fibe select: task.md, c<N>.patch, repair1.patch.
 	ArtifactSHA256 map[string]string `json:"artifact_sha256,omitempty"`
@@ -356,6 +364,18 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	em.seedPaid(spec.PlanPaidCalls)
 	if spec.PlanUsage != nil {
 		em.seedUsage(*spec.PlanUsage)
+		if spec.PlanUsageDetail != nil {
+			em.seedUsageDetail(*spec.PlanUsageDetail)
+		}
+	}
+	// Устойчивый журнал попыток прогона (complete-token-accounting, tasks 1.5):
+	// состояние попытки пишется до публикации прогресса; восстановление
+	// осиротевших попыток идемпотентно; ошибки записи сообщаются явно.
+	// fibe do продолжает журнал своего планировщика; fibe run — новая задача.
+	if spec.EntryMode == "do" {
+		em.journal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
+	} else {
+		em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
 	}
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
@@ -594,6 +614,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				Sandbox:      spec.Sandbox,
 				OnProgress:   attemptProgress(em, i+1),
 				Toolchain:    tc,
+				UsageSink:    em.usageSink(),
 			})
 			em.usage(StageTestAuthor, a.InputTokens, a.OutputTokens)
 			em.addTokens(prof.Lane == config.LanePaid, a.InputTokens, a.OutputTokens)
@@ -698,6 +719,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		OnCandidateDone:  func(c swarm.CandidateResult) { em.candDone(c) },
 		OnExecResult:     em.candTokens,
 		OnProgress:       em.progress(RoleCandidate),
+		UsageSink:        em.usageSink(),
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
@@ -770,6 +792,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					GateTimeout:  spec.GateTimeout,
 					Sandbox:      spec.Sandbox,
 					OnExecResult: em.execTokens(),
+					UsageSink:    em.usageSink(),
 				})
 				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
 				em.spend(&report.PaidCalls)
@@ -802,6 +825,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					Timeout:      spec.AgentTimeout,
 					Sandbox:      spec.Sandbox,
 					OnExecResult: em.execTokens(),
+					UsageSink:    em.usageSink(),
 				})
 				em.spend(&report.PaidCalls)
 				em.judgeUsage(verdict)
@@ -915,6 +939,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 							Timeout:      spec.AgentTimeout,
 							Sandbox:      spec.Sandbox,
 							OnExecResult: em.execTokens(),
+							UsageSink:    em.usageSink(),
 						})
 					})
 					em.spend(&report.PaidCalls)
@@ -1636,6 +1661,10 @@ func runAdvisoryCritic(ctx context.Context, repo *gitx.Repo, exec executor.Execu
 		Mode:    executor.ModeReadOnly,
 		Timeout: timeout,
 		Sandbox: env,
+		// Учёт попыток критика-консультанта (complete-token-accounting).
+		UsageSink:  em.usageSink(),
+		UsageOwner: "advisory-critic",
+		UsageRole:  "critic",
 	})
 	em.addTokens(false, res.InputTokens, res.OutputTokens)
 	if err != nil {

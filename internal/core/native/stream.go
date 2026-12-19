@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/native/tools"
@@ -40,6 +42,21 @@ type StreamRequest struct {
 	WebSearch bool
 	// Session — номер разговора; уходит заголовком x-opencode-session только адресу OpenCode (opencode-go, design §1).
 	Session string
+	// OnAttempt сообщает намерение, отправку, части расхода и итог.
+	OnAttempt func(StreamAttempt)
+}
+
+// StreamAttempt — исход одной отправки транспорта: Sent — запрос достиг
+// сервера; Uncertain — сбой на связи, отправка не подтверждена; Usage —
+// доступные к этому моменту части usage; Seen — presence их полей;
+// Err — причина сбоя (nil — успех).
+type StreamAttempt struct {
+	Start, Progress bool
+	Sent            bool
+	Uncertain       bool
+	Usage           StreamUsage
+	Seen            UsageSeen
+	Err             error
 }
 
 // webSearchTool — серверный поиск Anthropic: базовая версия без динамической
@@ -94,11 +111,19 @@ type StreamUsage struct {
 	} `json:"server_tool_use"`
 }
 
+// UsageSeen — признаки presence полей usage источника: отсутствие поля и
+// явный ноль различимы на границе приёмника (complete-token-accounting).
+type UsageSeen struct {
+	Input, CacheRead, CacheCreation, Output bool
+}
+
 // StreamReply — законченный ответ; Content возвращается модели как есть.
 type StreamReply struct {
 	Content    json.RawMessage
 	StopReason string
 	Usage      StreamUsage
+	// Seen — какие поля usage прислал источник (Presence).
+	Seen UsageSeen
 }
 
 // ModelError — отказ сервера модели; Status 0 — отказ пришёл событием потока.
@@ -175,9 +200,17 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 // readFunc читает поток ответа; второй результат — имеет ли смысл повтор.
 type readFunc func(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, error)
 
-// send выполняет запрос с повторами.
+// send выполняет запрос с повторами. При сбое вместе с ошибкой возвращается
+// частично собранный ответ: usage уже полученных байтов не теряется
+// (complete-token-accounting «Обрыв потока»).
 func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, error) {
 	for attempt := 0; ; attempt++ {
+		// Отмена до отправки не создаёт обращения: граница транспорта
+		// сообщает отправку без Sent и Uncertain.
+		if req.OnAttempt != nil && ctx.Err() != nil {
+			req.OnAttempt(StreamAttempt{Err: ctx.Err()})
+			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
+		}
 		reply, retryable, err := c.attempt(ctx, endpoint, req, body, read, onEvent)
 		err = hideKey(err, req.APIKey)
 		if err == nil {
@@ -185,26 +218,33 @@ func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequ
 		}
 		// Отмена важнее причины сбоя: оборванный ею запрос не повторяется.
 		if ctx.Err() != nil {
-			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
+			return reply, fmt.Errorf("model request interrupted: %w", ctx.Err())
 		}
 		if !retryable || attempt >= len(c.retryDelays) {
-			return StreamReply{}, err
+			return reply, err
 		}
 		timer := time.NewTimer(c.retryDelays[attempt])
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
+			return reply, fmt.Errorf("model request interrupted: %w", ctx.Err())
 		}
 		onEvent(StreamEvent{Kind: StreamRetry, Text: err.Error()})
 	}
 }
 
 // attempt выполняет один запрос; второй результат — имеет ли смысл повтор.
+// Граница транспорта (req.OnAttempt) сообщает исход каждой отправки.
 func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamRequest, body []byte, read readFunc, onEvent func(StreamEvent)) (StreamReply, bool, error) {
+	note := func(sa StreamAttempt) {
+		if req.OnAttempt != nil {
+			req.OnAttempt(sa)
+		}
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
+		note(StreamAttempt{Err: err})
 		return StreamReply{}, false, fmt.Errorf("model request: %w", err)
 	}
 	httpReq.Header.Set("content-type", "application/json")
@@ -214,7 +254,7 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 		httpReq.Header.Set("x-opencode-session", req.Session)
 		httpReq.Header.Set("User-Agent", c.userAgent)
 	}
-	resp, err := keyedClient(c.httpClient, req.APIKey).Do(httpReq)
+	resp, err := sendObserved(keyedClient(c.httpClient, req.APIKey), httpReq, req.OnAttempt)
 	if err != nil {
 		return StreamReply{}, !errors.Is(err, errForeignRedirect), fmt.Errorf("model request: %w", err)
 	}
@@ -222,9 +262,14 @@ func (c *StreamClient) attempt(ctx context.Context, endpoint string, req StreamR
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
-		return StreamReply{}, retryable, statusError(resp.StatusCode, data, req.APIKey)
+		se := statusError(resp.StatusCode, data, req.APIKey)
+		noteBody(data, note)
+		note(StreamAttempt{Sent: true, Err: se})
+		return StreamReply{}, retryable, se
 	}
-	return read(resp.Body, onEvent)
+	reply, retryable, rerr := read(usageReader{resp.Body, note}, onEvent)
+	note(StreamAttempt{Sent: true, Err: rerr})
+	return reply, retryable, rerr
 }
 
 // statusError разбирает тело отказа: {"error":{…}} или, как у Gemini, массив
@@ -302,13 +347,14 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 		}
 		var d streamData
 		if err := json.Unmarshal(payload, &d); err != nil {
-			return StreamReply{}, true, fmt.Errorf("parse model stream: %w", err)
+			return reply, true, fmt.Errorf("parse model stream: %w", err)
 		}
 		switch d.Type {
 		case "message_start":
-			if err := mergeUsage(&reply.Usage, d.Message.Usage); err != nil {
-				return StreamReply{}, true, err
+			if err := mergeUsage(&reply.Usage, &reply.Seen, d.Message.Usage); err != nil {
+				return reply, true, err
 			}
+			publishUsage(r, reply)
 		case "content_block_start":
 			b := &streamBlock{fields: d.ContentBlock, kind: rawString(d.ContentBlock["type"])}
 			if _, dup := blocks[d.Index]; !dup {
@@ -322,7 +368,7 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 		case "content_block_delta":
 			b := blocks[d.Index]
 			if b == nil {
-				return StreamReply{}, true, fmt.Errorf("model stream: delta for unknown block %d", d.Index)
+				return reply, true, fmt.Errorf("model stream: delta for unknown block %d", d.Index)
 			}
 			switch d.Delta.Type {
 			case "text_delta":
@@ -344,31 +390,48 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 			if d.Delta.StopReason != "" {
 				reply.StopReason = d.Delta.StopReason
 			}
-			if err := mergeUsage(&reply.Usage, d.Usage); err != nil {
-				return StreamReply{}, true, err
+			if err := mergeUsage(&reply.Usage, &reply.Seen, d.Usage); err != nil {
+				return reply, true, err
 			}
+			publishUsage(r, reply)
 		case "message_stop":
 			content, err := joinBlocks(order, blocks, reply.StopReason)
 			if err != nil {
-				return StreamReply{}, true, err
+				return reply, true, err
 			}
 			reply.Content = content
 			return reply, false, nil
 		case "error":
 			retryable := d.Error.Type == "overloaded_error" || d.Error.Type == "api_error"
-			return StreamReply{}, retryable, &ModelError{Type: d.Error.Type, Message: d.Error.Message}
+			return reply, retryable, &ModelError{Type: d.Error.Type, Message: d.Error.Message}
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return StreamReply{}, true, fmt.Errorf("read model stream: %w", err)
+		return reply, true, fmt.Errorf("read model stream: %w", err)
 	}
-	return StreamReply{}, true, errors.New("model stream ended before the reply was complete")
+	return reply, true, errors.New("model stream ended before the reply was complete")
 }
 
 // mergeUsage накладывает присланные поля поверх известных: message_delta сильнее message_start.
-func mergeUsage(u *StreamUsage, raw json.RawMessage) error {
+// Presence полей фиксируется в seen: отсутствие поля и явный ноль различимы.
+func mergeUsage(u *StreamUsage, seen *UsageSeen, raw json.RawMessage) error {
 	if len(raw) == 0 {
 		return nil
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) == nil {
+		if val, ok := keys["input_tokens"]; ok && string(val) != "null" {
+			seen.Input = true
+		}
+		if val, ok := keys["cache_read_input_tokens"]; ok && string(val) != "null" {
+			seen.CacheRead = true
+		}
+		if val, ok := keys["cache_creation_input_tokens"]; ok && string(val) != "null" {
+			seen.CacheCreation = true
+		}
+		if val, ok := keys["output_tokens"]; ok && string(val) != "null" {
+			seen.Output = true
+		}
 	}
 	if err := json.Unmarshal(raw, u); err != nil {
 		return fmt.Errorf("parse model usage: %w", err)
@@ -446,3 +509,69 @@ func rawString(raw json.RawMessage) string {
 }
 
 func jsonString(s string) json.RawMessage { return stringContent(s) }
+
+type usageReader struct {
+	io.Reader
+	note func(StreamAttempt)
+}
+
+func publishUsage(r io.Reader, reply StreamReply) {
+	if ur, ok := r.(usageReader); ok {
+		ur.note(StreamAttempt{Sent: true, Progress: true, Usage: reply.Usage, Seen: reply.Seen})
+	}
+}
+
+// Расход читается независимо от содержимого ответа, в том числе при отказе API.
+func noteBody(data []byte, note func(StreamAttempt)) {
+	if reply, ok := bodyUsage(data); ok {
+		note(StreamAttempt{Sent: true, Progress: true, Usage: reply.Usage, Seen: reply.Seen})
+	}
+}
+
+// bodyUsage — usage из тела ответа целиком, независимо от его содержимого.
+func bodyUsage(data []byte) (StreamReply, bool) {
+	var raw struct{ Usage json.RawMessage }
+	if json.Unmarshal(data, &raw) != nil || len(raw.Usage) == 0 {
+		return StreamReply{}, false
+	}
+	var reply StreamReply
+	if err := mergeUsage(&reply.Usage, &reply.Seen, raw.Usage); err != nil {
+		return StreamReply{}, false
+	}
+	var chunk oaiStreamChunk
+	if json.Unmarshal(data, &chunk) == nil {
+		applyOpenAIUsage(&reply, chunk)
+	}
+	return reply, true
+}
+
+// Запись запроса подтверждает отправку даже при обрыве до заголовков.
+// Для транспорта без трассировки подтверждением служит полученный ответ.
+func sendObserved(client *http.Client, req *http.Request, note func(StreamAttempt)) (*http.Response, error) {
+	if note == nil {
+		return client.Do(req)
+	}
+	note(StreamAttempt{Start: true})
+	if err := req.Context().Err(); err != nil {
+		note(StreamAttempt{Err: err})
+		return nil, err
+	}
+	var once sync.Once
+	sent := false
+	confirm := func() { sent = true; note(StreamAttempt{Sent: true, Progress: true}) }
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			once.Do(confirm)
+		}
+	}}
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	once.Do(func() {
+		if resp != nil {
+			confirm()
+		}
+	})
+	if err != nil {
+		note(StreamAttempt{Sent: sent, Uncertain: !sent, Err: err})
+	}
+	return resp, err
+}

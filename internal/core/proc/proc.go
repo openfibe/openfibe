@@ -83,13 +83,18 @@ func RunNoLinger(ctx context.Context, dir string, env []string, stdin []byte, gr
 // RunStream — Run, у которого стандартный вывод идёт в out по мере появления
 // (поток claude, add-gui 6.3); Result.Stdout пуст.
 func RunStream(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, out io.Writer, name string, args ...string) (Result, error) {
-	return start(ctx, dir, env, input(stdin), grace, false, out, name, args...)
+	return RunObserved(ctx, dir, env, stdin, grace, out, nil, name, args...)
+}
+
+// RunObserved сообщает о фактическом старте до чтения вывода процесса.
+func RunObserved(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, out io.Writer, started func(), name string, args ...string) (Result, error) {
+	return start(ctx, dir, env, input(stdin), grace, false, out, started, name, args...)
 }
 
 // RunPipe — RunStream, у которого ввод процесс читает из stdin по мере записи
 // (codex app-server). Файл закрывает вызывающий, когда процесс вышел.
 func RunPipe(ctx context.Context, dir string, env []string, stdin *os.File, grace time.Duration, out io.Writer, name string, args ...string) (Result, error) {
-	return start(ctx, dir, env, stdin, grace, false, out, name, args...)
+	return start(ctx, dir, env, stdin, grace, false, out, nil, name, args...)
 }
 
 func input(stdin []byte) io.Reader {
@@ -100,10 +105,10 @@ func input(stdin []byte) io.Reader {
 }
 
 func run(ctx context.Context, dir string, env []string, stdin []byte, grace time.Duration, noLinger bool, name string, args ...string) (Result, error) {
-	return start(ctx, dir, env, input(stdin), grace, noLinger, nil, name, args...)
+	return start(ctx, dir, env, input(stdin), grace, noLinger, nil, nil, name, args...)
 }
 
-func start(ctx context.Context, dir string, env []string, stdin io.Reader, grace time.Duration, noLinger bool, out io.Writer, name string, args ...string) (Result, error) {
+func start(ctx context.Context, dir string, env []string, stdin io.Reader, grace time.Duration, noLinger bool, out io.Writer, started func(), name string, args ...string) (Result, error) {
 	if grace <= 0 {
 		grace = DefaultGracePeriod
 	}
@@ -142,6 +147,9 @@ func start(ctx context.Context, dir string, env []string, stdin io.Reader, grace
 		return Result{Duration: time.Since(t0)}, fmt.Errorf("start %s: %w", name, err)
 	}
 
+	if started != nil {
+		started()
+	}
 	copied := make(chan error, 2)
 	go func() { copied <- stdout.copy() }()
 	go func() { copied <- stderr.copy() }()
