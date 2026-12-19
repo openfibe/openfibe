@@ -27,6 +27,7 @@ type Service struct {
 	branchOps BranchOps
 	copyLocks CopyLocks
 	worktrees WorktreeOps
+	removeOps RemoveOps
 }
 
 // New создаёт Service; now задаёт «сейчас» (для позднейших изменений).
