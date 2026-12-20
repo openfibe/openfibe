@@ -8,7 +8,7 @@ import {
 } from "react";
 import { useBackend } from "./api/backend";
 import type { app } from "./api/models";
-import { projectStatus, TabsModel } from "./chat/tabs";
+import { lastTurn, projectStatus, TabsModel } from "./chat/tabs";
 import { EnvScreen } from "./components/EnvScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
@@ -17,7 +17,7 @@ import { ProjectActionsContext, type ProjectActions } from "./workspace/context"
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
 import { runRoot } from "./swarm/SwarmCard";
-import { TreesPanel, useTreeRoot } from "./components/Worktree";
+import { TreeContext, TreesPanel, useActiveTree } from "./components/Worktree";
 import {
   AGENTS_PANEL,
   AgentsPanel,
@@ -256,7 +256,9 @@ export function App() {
   const activeTab = tabs.tabs.find((t) => t.id === tabs.active);
   const tabRepo = activeTab?.view?.session.Repo ?? "";
   // Файлы, поиск и изменения — из копии активного чата; ход мог её создать.
-  const treeRoot = useTreeRoot(backend, activeTab?.id ?? null, activeTab?.view?.turns.length);
+  const turn = activeTab?.view && lastTurn(activeTab.view);
+  const activeTree = useActiveTree(backend, activeTab?.view?.session.ID ?? null, `${turn?.Number}:${turn?.State}:${wsVersion}`);
+  const treeRoot = activeTree.root;
   useEffect(() => {
     if (!ws || !tabRepo || ws.active === tabRepo) return;
     const projects = ws.projects.some((p) => p.Root === tabRepo)
@@ -591,13 +593,15 @@ export function App() {
           ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (
-            <ChatView
-              onOpenSettings={() => setScreen("settings")}
-              view={activeTab.view}
-              onFork={(id) => model.open(id)}
-              onOpenFile={openFile}
-              onOpenRun={openRun}
-            />
+            <TreeContext.Provider value={activeTree}>
+              <ChatView
+                onOpenSettings={() => setScreen("settings")}
+                view={activeTab.view}
+                onFork={(id) => model.open(id)}
+                onOpenFile={openFile}
+                onOpenRun={openRun}
+              />
+            </TreeContext.Provider>
           ) : (
             <p className="empty">
               Open a chat from the history or start a new one with +.

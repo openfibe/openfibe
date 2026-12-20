@@ -124,7 +124,7 @@ func (s *Service) lockPaths(ctx context.Context, roots ...string) (func(), error
 }
 
 // startTree возвращает выбор без запуска при наличии местных правок.
-func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, token string, files []string) (TreeView, error) {
+func (s *Service) startTree(ctx context.Context, x history.Session, action, token string, files []string) (TreeView, error) {
 	src, err := s.source(ctx, x)
 	if err != nil {
 		return TreeView{}, err
@@ -145,7 +145,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, t
 		return v, nil
 	}
 	// Показ выбора только читает источник; замок нужен, когда копия создаётся.
-	if token != "" || auto {
+	if action == "create" || action == "auto" {
 		unlock, err := s.lockPaths(ctx, src)
 		if err != nil {
 			return v, err
@@ -157,20 +157,49 @@ func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, t
 		return v, err
 	}
 	v.State, v.Base, v.SourceBranch = "choose", info.Head, info.Branch
-	delta, err := localDelta(ctx, src, info.Head, nil)
-	if err != nil {
-		return v, err
-	}
-	v.Paths, v.Pairs, v.Skipped, v.Token = delta.Paths, delta.Pairs, delta.Skipped, treeToken(src, info.Branch, delta.Token)
-	if token == "" && (!auto || len(v.Paths) > 0 || len(v.Skipped) > 0) {
+	// Сводка подтверждает только чистый HEAD. По ней нельзя импортировать файлы.
+	headToken := "head:" + treeToken(src, info.Common, info.GitDir, info.Branch, info.Head)
+	var selected treeDelta
+	var sourceTree string
+	switch {
+	case action == "summary":
+		v.Token = headToken
 		return v, nil
+	case action == "auto":
+		paths, err := localPaths(ctx, src, info.Head)
+		if err != nil || len(paths.Paths) > 0 || len(paths.Skipped) > 0 {
+			return v, err
+		}
+	case strings.HasPrefix(token, "head:"):
+		if token != headToken || len(files) != 0 {
+			return v, errors.New("refresh the chat copy before continuing")
+		}
+	default:
+		delta, err := localDelta(ctx, src, info.Head)
+		if err != nil {
+			return v, err
+		}
+		v.Paths, v.Pairs, v.Skipped, v.Token = delta.Paths, delta.Pairs, delta.Skipped, treeToken(src, info.Branch, delta.Token)
+		if token == "" {
+			return v, nil
+		}
+		if token != v.Token {
+			return v, errors.New("source changed, refresh before copying files")
+		}
+		sourceTree = delta.Tree
+		if len(files) > 0 {
+			selected, err = selectedPatch(ctx, src, info.Head, delta, files)
+			if err != nil {
+				return v, err
+			}
+		}
 	}
-	if token != "" && token != v.Token {
-		return v, errors.New("source changed, refresh before copying files")
-	}
-	selected, err := localDelta(ctx, src, info.Head, append([]string{}, files...))
-	if err != nil {
-		return v, err
+	if selected.Tree == "" {
+		base, err := gitOut(ctx, src, nil, "rev-parse", info.Head+"^{tree}")
+		if err != nil {
+			return v, err
+		}
+		selected.Tree = strings.TrimSpace(string(base))
 	}
 	home := s.opts.WorktreeRoot
 	if err = os.MkdirAll(home, 0700); err != nil {
@@ -199,15 +228,23 @@ func (s *Service) startTree(ctx context.Context, x history.Session, auto bool, t
 	if err = applyTreePatch(ctx, t.Root, selected); err != nil {
 		return viewOf(t), err
 	}
-	check, err := localDelta(ctx, src, info.Head, nil)
-	if err != nil {
-		return viewOf(t), err
+	if action == "auto" {
+		sourceTree = selected.Tree
+	}
+	if sourceTree != "" {
+		check, err := localDelta(ctx, src, info.Head)
+		if err != nil {
+			return viewOf(t), err
+		}
+		if check.Tree != sourceTree {
+			return viewOf(t), errors.New("source changed during worktree preparation")
+		}
 	}
 	now, err := gitx.InspectCheckout(ctx, src)
 	if err != nil {
 		return viewOf(t), err
 	}
-	if check.Token != delta.Token || info != now {
+	if info != now {
 		return viewOf(t), errors.New("source changed during worktree preparation")
 	}
 	return s.finishTree(ctx, t)
@@ -218,7 +255,7 @@ func (s *Service) finishTree(ctx context.Context, t history.Tree) (TreeView, err
 	if err != nil {
 		return viewOf(t), err
 	}
-	d, err := localDelta(ctx, t.Root, t.Base, nil)
+	d, err := localDelta(ctx, t.Root, t.Base)
 	if err != nil {
 		return viewOf(t), err
 	}
@@ -237,7 +274,7 @@ func (s *Service) initialTree(ctx context.Context, x history.Session, err error)
 	if err != nil || s.opts.WorktreeRoot == "" {
 		return x, err
 	}
-	if _, err = s.startTree(ctx, x, true, "", nil); err == nil {
+	if _, err = s.startTree(ctx, x, "auto", "", nil); err == nil {
 		return x, nil
 	}
 	// До резервирования у нового чата нет своей копии. После него оставляем
@@ -335,7 +372,7 @@ func (s *Service) recoverTree(ctx context.Context, t history.Tree) (TreeView, er
 	if _, err := gitx.VerifyPersistent(ctx, t.Root, expected(t)); err != nil {
 		return viewOf(t), err
 	}
-	d, err := localDelta(ctx, t.Root, t.Base, nil)
+	d, err := localDelta(ctx, t.Root, t.Base)
 	if err != nil {
 		return viewOf(t), err
 	}
@@ -379,10 +416,11 @@ func (s *Service) Worktree(ctx context.Context, id, action, token string, files 
 	if s.opts.WorktreeRoot == "" {
 		return TreeView{}, errors.New("worktree storage unavailable")
 	}
+	read := action == "status" || action == "summary"
 	d, err := s.lock(ctx, id)
 	if err == nil {
 		defer d.mu.Unlock()
-		if action != "status" {
+		if !read {
 			if why, e := s.treeBusy(ctx, d); e != nil || why != "" {
 				return TreeView{}, errors.Join(e, errorIf(why))
 			}
@@ -395,27 +433,27 @@ func (s *Service) Worktree(ctx context.Context, id, action, token string, files 
 		return TreeView{}, err
 	}
 	if t.ID != "" && action == "create" {
-		action = "status" // повтор запроса: копия уже есть, читается её состояние
+		read = true // повтор запроса: копия уже есть, читается её состояние
 	}
 	if t.ID == "" {
-		if action != "status" && action != "create" {
+		if !read && action != "create" {
 			return TreeView{}, errors.New("no worktree for this chat")
 		}
 		x, e := s.opts.Store.Session(ctx, id)
 		if e != nil {
 			return TreeView{}, e
 		}
-		if action == "status" {
+		if read {
 			token = ""
 		}
-		view, e := s.startTree(ctx, x, false, token, files)
+		view, e := s.startTree(ctx, x, action, token, files)
 		if e == nil && view.State == "ready" {
 			clear(d.sets)
 		}
 		return view, e
 	}
 	v := viewOf(t)
-	if action == "status" {
+	if read {
 		switch {
 		case t.State == "preparing":
 			v.Reason = t.PrepareError

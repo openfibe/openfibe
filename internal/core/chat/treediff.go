@@ -79,11 +79,11 @@ func checkTreePaths(root string, paths []string) error {
 }
 
 type treeDelta struct {
-	Paths             []string
-	Skipped           []string // изменённые пути не обычного типа (ссылки и т. п.)
-	Pairs             map[string]string
-	Tree, Token, Diff string
-	Patch             []byte
+	Paths       []string
+	Skipped     []string // изменённые пути не обычного типа (ссылки и т. п.)
+	Pairs       map[string]string
+	Tree, Token string
+	Patch       []byte
 }
 
 func treeToken(values ...string) string {
@@ -91,7 +91,7 @@ func treeToken(values ...string) string {
 }
 
 // Выбираем только известные пути относительно открытого подкаталога.
-func localDelta(ctx context.Context, root, base string, selected []string) (treeDelta, error) {
+func localPaths(ctx context.Context, root, base string) (treeDelta, error) {
 	var d treeDelta
 	d.Pairs = map[string]string{}
 	changed, err := gitOut(ctx, root, nil, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", ".")
@@ -132,6 +132,15 @@ func localDelta(ctx context.Context, root, base string, selected []string) (tree
 		d.Paths = append(d.Paths, p)
 	}
 	slices.Sort(d.Paths)
+	return d, nil
+}
+
+// Снимок нужен для проверки выбора и пар переименований. Патч строим отдельно.
+func localDelta(ctx context.Context, root, base string) (treeDelta, error) {
+	d, err := localPaths(ctx, root, base)
+	if err != nil {
+		return d, err
+	}
 	tree, err := diskTree(ctx, root, base, d.Paths)
 	if err != nil {
 		return d, err
@@ -151,35 +160,28 @@ func localDelta(ctx context.Context, root, base string, selected []string) (tree
 			d.Pairs[q] = p
 		}
 	}
-	if selected != nil {
-		take := map[string]bool{}
-		for _, p := range selected {
-			if !available[p] {
-				return d, errors.New("file selection changed, refresh and retry")
-			}
-			take[p] = true
-			if q := d.Pairs[p]; q != "" {
-				take[q] = true
-			}
-		}
-		d.Paths = slices.DeleteFunc(d.Paths, func(p string) bool { return !take[p] })
-		tree, err = diskTree(ctx, root, base, d.Paths)
-		if err != nil {
-			return d, err
-		}
-	}
 	d.Tree = tree
-	d.Patch, err = gitOut(ctx, root, nil, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", base, tree, "--", ".")
-	if err != nil {
-		return d, err
-	}
-	preview, err := gitOut(ctx, root, nil, "diff", "--no-renames", "--relative", "--no-ext-diff", "--no-textconv", base, tree, "--", ".")
-	if err != nil {
-		return d, err
-	}
-	d.Diff = string(preview)
 	d.Token = treeToken(base, tree)
 	return d, nil
+}
+
+func selectedPatch(ctx context.Context, root, base string, d treeDelta, selected []string) (treeDelta, error) {
+	take := map[string]bool{}
+	for _, p := range selected {
+		if _, ok := slices.BinarySearch(d.Paths, p); !ok {
+			return treeDelta{}, errors.New("file selection changed, refresh and retry")
+		}
+		take[p] = true
+		if q := d.Pairs[p]; q != "" {
+			take[q] = true
+		}
+	}
+	paths := slices.DeleteFunc(d.Paths, func(p string) bool { return !take[p] })
+	tree, err := diskTree(ctx, root, base, paths)
+	if err != nil {
+		return treeDelta{}, err
+	}
+	return treePatch(ctx, root, base, tree)
 }
 
 // treePatch — разница двух деревьев в каталоге root: пути от root, патч для git apply.

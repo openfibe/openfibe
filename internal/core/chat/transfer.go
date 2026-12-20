@@ -37,7 +37,7 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 	if action != "preview" && action != "apply" {
 		return v, errors.New("unknown worktree action")
 	}
-	delta, err := localDelta(ctx, t.Root, t.Baseline, nil)
+	delta, err := localDelta(ctx, t.Root, t.Baseline)
 	if err != nil {
 		return v, err
 	}
@@ -46,20 +46,23 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 	if err != nil {
 		return v, err
 	}
-	delta.Paths = changed.Paths
-	v.Paths, v.Diff, v.Skipped = delta.Paths, delta.Diff, delta.Skipped
-	if len(delta.Patch) == 0 {
+	preview, err := gitOut(ctx, t.Root, nil, "diff", "--no-renames", "--relative", "--no-ext-diff", "--no-textconv", t.Baseline, delta.Tree, "--", ".")
+	if err != nil {
+		return v, err
+	}
+	v.Paths, v.Diff, v.Skipped = changed.Paths, string(preview), delta.Skipped
+	if len(changed.Patch) == 0 {
 		if action == "apply" {
 			return v, errors.New("transfer preview expired, refresh and retry")
 		}
 		return v, nil
 	}
-	if err = checkTreePaths(t.Source, delta.Paths); err != nil {
+	if err = checkTreePaths(t.Source, changed.Paths); err != nil {
 		return v, err
 	}
-	existing, err := diskTree(ctx, t.Source, t.Baseline, delta.Paths)
+	existing, err := diskTree(ctx, t.Source, t.Baseline, changed.Paths)
 	if err != nil || existing != t.Baseline {
-		v.Reason = "source has conflicting changes, review " + strings.Join(delta.Paths, ", ")
+		v.Reason = "source has conflicting changes, review " + strings.Join(changed.Paths, ", ")
 		if err != nil {
 			v.Reason += ": " + err.Error()
 		}
@@ -91,7 +94,7 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 		_, cleanup := gitOut(context.WithoutCancel(ctx), t.Root, nil, "update-ref", "-d", "refs/fibe/pending/"+t.ID, t.Pending)
 		return v, errors.Join(err, cleanup)
 	}
-	if err = applyTreePatch(ctx, t.Source, delta); err != nil {
+	if err = applyTreePatch(ctx, t.Source, changed); err != nil {
 		// Даже при немедленном откате нельзя затирать внешние правки.
 		view, back := s.recoverTransfer(context.WithoutCancel(ctx), t, true)
 		if back != nil {

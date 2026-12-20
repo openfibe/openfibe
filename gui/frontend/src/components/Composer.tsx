@@ -1,6 +1,6 @@
 // Поле ввода диалога (задача 4.7): режим, модель, переключатель роя, подсказки «@» и «/»,
 // черновик, очередь и индикатор контекста.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -12,7 +12,7 @@ import { GitNotice } from "./GitNotice";
 import { HelpersNotice } from "./HelpersNotice";
 import { SwarmRepository } from "./SwarmRepository";
 import { useSwarmReady } from "./useSwarmReady";
-import { useTreeRoot } from "./Worktree";
+import { TreeContext } from "./Worktree";
 import { BranchLabel } from "../workspace/BranchLabel";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
@@ -31,7 +31,7 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
   const repo = view.session.Repo;
   const running = lastTurn(view)?.State === "running";
   // Метка ветки — у копии, где работает сеанс: своя копия чата или корень проекта.
-  const workDir = useTreeRoot(backend, id, view.turns.length) ?? repo;
+  const workDir = useContext(TreeContext).root ?? repo;
   const [error, setError] = useState("");
   const fail = useCallback((e: unknown) => setError(reason(e)), []);
 
@@ -265,8 +265,9 @@ function Input({
   const id = view.session.ID;
   const repo = view.session.Repo;
   // Подсказки «@» и «/» — из копии чата: ход читает файлы и навыки там же.
-  const treeRoot = useTreeRoot(backend, id, view.turns.length);
+  const { tree, root: treeRoot, loading } = useContext(TreeContext);
   const root = treeRoot ?? repo;
+  const needsCopy = loading || tree?.State === "choose";
   const listId = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(view.session.Draft);
@@ -409,7 +410,7 @@ function Input({
   // карточка прогона ждёт подтверждения. Рой картинок не берёт.
   const send = async (toSwarm = false) => {
     const value = text;
-    if ((!value.trim() && images.length === 0) || sending || (toSwarm && images.length > 0)) return;
+    if (needsCopy || (!value.trim() && images.length === 0) || sending || (toSwarm && images.length > 0)) return;
     setSending(true);
     try {
       if (toSwarm) await backend.chat.ProposeSwarm(id, value);
@@ -533,12 +534,12 @@ function Input({
         />
       )}
       <div className="input-actions">
-        <button type="button" disabled={(!text.trim() && images.length === 0) || sending} onClick={() => void send()}>
+        <button type="button" disabled={needsCopy || (!text.trim() && images.length === 0) || sending} onClick={() => void send()}>
           {running ? "Queue" : "Send"}
         </button>
         <button
           type="button"
-          disabled={!text.trim() || sending || (!!swarm.Unavailable && !creatable) || images.length > 0}
+          disabled={needsCopy || !text.trim() || sending || (!!swarm.Unavailable && !creatable) || images.length > 0}
           title={images.length > 0 ? "The swarm takes text only; remove the images to hand the task to the swarm" : swarm.Unavailable || "Propose this task to the swarm; it starts after you confirm"}
           onClick={() => (creatable ? setCreating(true) : void send(true))}
         >

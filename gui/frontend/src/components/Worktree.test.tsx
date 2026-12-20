@@ -1,13 +1,14 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
-import { BackendContext } from "../api/backend";
+import { BackendContext, useBackend } from "../api/backend";
 import type { chat, history } from "../api/models";
 import { fromState } from "../chat/session";
 import { runRoot } from "../swarm/SwarmCard";
 import { fakeBackend } from "../test/fakeBackend";
 import { tstState } from "../test/state";
-import { TreesPanel, togglePath, useTreeRoot, WorktreeBar } from "./Worktree";
+import { ChatView } from "./ChatView";
+import { TreesPanel, togglePath, TreeContext, useActiveTree, WorktreeBar } from "./Worktree";
 
 function tree(over: Partial<chat.TreeView> = {}): chat.TreeView {
   return {
@@ -28,11 +29,27 @@ function tree(over: Partial<chat.TreeView> = {}): chat.TreeView {
   };
 }
 
+// jsdom пока не реализует показ модального окна.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
+
+function ActiveChat({ full = false, id = "s" }: { full?: boolean; id?: string }) {
+  const state = useActiveTree(useBackend(), id, "");
+  const view = fromState(tstState(id));
+  return (
+    <TreeContext.Provider value={state}>
+      {full ? <ChatView view={view} /> : <WorktreeBar view={view} />}
+    </TreeContext.Provider>
+  );
+}
+
 function bar(worktree: ReturnType<typeof vi.fn>) {
   const b = fakeBackend({ chat: { Worktree: worktree } });
   render(
     <BackendContext.Provider value={b}>
-      <WorktreeBar view={fromState(tstState("s"))} />
+      <ActiveChat />
     </BackendContext.Provider>,
   );
   return b;
@@ -47,15 +64,20 @@ test("a rename is chosen together with its pair", () => {
 
 test("an old chat shows the source and creates the copy only with the chosen files", async () => {
   const worktree = vi.fn(async (_id: string, action: string, _token?: string, _paths?: string[] | null) =>
-    action === "status"
+    action === "status" || action === "summary"
       ? tree({ State: "choose", Root: "", Token: "t1", Paths: ["a.go", "after", "before"], Pairs: { after: "before", before: "after" } })
       : tree(),
   );
   bar(worktree);
+  // Источник и судьба местных правок видны до создания в один клик.
+  const setup = await screen.findByRole("group", { name: "Chat copy" });
+  expect(setup.textContent).toContain("/src/proj");
+  expect(setup.textContent).toContain("Create from HEAD leaves local changes out");
+  await userEvent.click(screen.getByRole("button", { name: /Choose local changes/ }));
   expect((await screen.findByRole("dialog", { name: "Chat copy" })).textContent).toContain("/src/proj");
-  expect(screen.getByRole("button", { name: "Create the copy from HEAD" })).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Create from HEAD" })).toBeTruthy();
   await userEvent.click(screen.getByRole("checkbox", { name: /^after/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Create the copy with the chosen changes" }));
+  await userEvent.click(screen.getByRole("button", { name: "Create with selected files" }));
   await waitFor(() => expect(worktree).toHaveBeenCalledWith("s", "create", "t1", expect.arrayContaining(["after", "before"])));
   const paths = worktree.mock.calls.find((c) => c[1] === "create")?.[3] ?? [];
   expect(paths).not.toContain("a.go");
@@ -66,12 +88,13 @@ test("refresh drops a missing selection and creation changes the active root bef
   let status = tree({ State: "choose", Root: "", Token: "old", Paths: ["gone"], Skipped: ["link"] });
   const worktree = vi.fn(async (_id: string, action: string) => action === "create" ? tree() : status);
   const b = bar(worktree);
-  const { result } = renderHook(() => useTreeRoot(b, "s", 0));
+  const { result } = renderHook(() => useActiveTree(b, "s", "").root);
+  await userEvent.click(await screen.findByRole("button", { name: /Choose local changes/ }));
   await userEvent.click(await screen.findByRole("checkbox", { name: "gone" }));
   expect(screen.getByText(/Not copied: link/)).toBeTruthy();
   status = tree({ State: "choose", Root: "", Token: "new", Paths: ["other"] });
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Create the copy from HEAD" }));
+  await userEvent.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Create from HEAD" }));
   expect(worktree).toHaveBeenCalledWith("s", "create", "new", []);
   await waitFor(() => expect(result.current).toBe(tree().Root));
 });
@@ -81,11 +104,11 @@ test("removal in Copies refreshes the bar and clears the active root", async () 
   const b = fakeBackend({ chat: { Worktree: worktree, Trees: vi.fn().mockResolvedValueOnce([tree()]).mockResolvedValue([]) } });
   render(
     <BackendContext.Provider value={b}>
-      <WorktreeBar view={fromState(tstState("s"))} />
+      <ActiveChat />
       <TreesPanel repo="/src/proj" onOpen={vi.fn()} />
     </BackendContext.Provider>,
   );
-  const { result } = renderHook(() => useTreeRoot(b, "s", 0));
+  const { result } = renderHook(() => useActiveTree(b, "s", "").root);
   await waitFor(() => expect(result.current).toBe(tree().Root));
   await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await userEvent.click(screen.getByRole("button", { name: "Remove " + tree().Root }));
@@ -180,9 +203,64 @@ test("a late answer for the previous tab does not change the root", async () => 
   const answers: Record<string, (v: chat.TreeView) => void> = {};
   const worktree = vi.fn((id: string) => new Promise<chat.TreeView>((r) => (answers[id] = r)));
   const b = fakeBackend({ chat: { Worktree: worktree } });
-  const { result, rerender } = renderHook(({ id }) => useTreeRoot(b, id, 0), { initialProps: { id: "a" } });
+  const { result, rerender } = renderHook(({ id }) => useActiveTree(b, id, "").root, { initialProps: { id: "a" } });
   rerender({ id: "b" });
   await act(async () => answers.b(tree({ ID: "b", Root: "/wt/b" })));
   await act(async () => answers.a(tree({ ID: "a", Root: "/wt/a" })));
   expect(result.current).toBe("/wt/b");
+});
+
+test("a late summary keeps the draft and loads a large list only on request", async () => {
+  const paths = Array.from({ length: 2000 }, (_, i) => `dist/file-${i}.bin`);
+  let resolve!: (v: chat.TreeView) => void;
+  const summary = new Promise<chat.TreeView>((r) => (resolve = r));
+  const worktree = vi.fn(async (_id: string, action: string) => {
+    if (action === "summary") return summary;
+    if (action === "status") return tree({ State: "choose", Root: "", Token: "full", Paths: paths });
+    return tree();
+  });
+  const backend = fakeBackend({ chat: { Worktree: worktree, ActionDiffs: vi.fn().mockResolvedValue([]) } });
+  render(<BackendContext.Provider value={backend}><ActiveChat full /></BackendContext.Provider>);
+  const input = screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
+  await userEvent.type(input, "draft");
+  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => resolve(tree({ State: "choose", Root: "", Token: "head" })));
+  expect(worktree).toHaveBeenCalledTimes(1);
+  expect(worktree).toHaveBeenCalledWith("s", "summary", "", null);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Message" })).toBe(input);
+  await userEvent.type(input, "{Enter}");
+  expect(backend.chat.Send).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /Choose local changes/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getAllByRole("checkbox").length).toBeLessThan(100);
+  await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+  await userEvent.type(dialog.getByRole("searchbox"), "file-1999");
+  await userEvent.click(dialog.getByRole("checkbox", { name: paths[1999] }));
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(input.value).toBe("draft");
+  expect(worktree).toHaveBeenCalledTimes(2);
+  await userEvent.click(screen.getByRole("button", { name: "Create from HEAD" }));
+  expect(worktree).toHaveBeenLastCalledWith("s", "create", "head", []);
+  expect(input.value).toBe("draft");
+  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a file list requested in a previous tab cannot open over the active chat", async () => {
+  let resolve!: (v: chat.TreeView) => void;
+  const files = new Promise<chat.TreeView>((r) => (resolve = r));
+  const worktree = vi.fn(async (id: string, action: string) => {
+    if (action === "status") return files;
+    return id === "s" ? tree({ State: "choose", Root: "" }) : tree({ ID: id, Root: "/wt/b", Branch: "another" });
+  });
+  const backend = fakeBackend({ chat: { Worktree: worktree, ActionDiffs: vi.fn().mockResolvedValue([]) } });
+  const tab = (id: string) => <BackendContext.Provider value={backend}><ActiveChat full id={id} /></BackendContext.Provider>;
+  const { rerender } = render(tab("s"));
+  await userEvent.click(await screen.findByRole("button", { name: /Choose local changes/ }));
+  rerender(tab("b"));
+  await screen.findByText(/Chat copy: .*another/);
+  await act(async () => resolve(tree({ State: "choose", Paths: ["old"] })));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(worktree.mock.calls).toEqual([["s", "summary", "", null], ["s", "status", "", null], ["b", "summary", "", null]]);
 });
