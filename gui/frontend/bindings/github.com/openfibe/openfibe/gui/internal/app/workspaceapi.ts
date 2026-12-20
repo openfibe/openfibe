@@ -69,7 +69,8 @@ export function Remove(dir: string, plan: workspace$0.RemovalPlan): $Cancellable
 }
 
 /**
- * Reveal показывает каталог path в системном файловом менеджере.
+ * Reveal показывает каталог path в системном файловом менеджере. Запуск —
+ * через proc ядра: своя группа процессов и остановка всей группы по отмене.
  */
 export function Reveal(path: string): $CancellablePromise<void> {
     return $Call.ByID(2866390761, path);
