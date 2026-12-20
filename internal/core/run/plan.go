@@ -181,6 +181,10 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			JSONSchema:         schema,
 			Timeout:            spec.AgentTimeout,
 			IgnoreRepoSettings: spec.IgnoreRepoSettings,
+			// Учёт попыток планировщика (complete-token-accounting).
+			UsageSink:  em.usageSink(),
+			UsageOwner: spec.TaskID,
+			UsageRole:  "planner",
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
 		em.spend(&used)
@@ -249,6 +253,7 @@ func (e *Engine) PlanTask(ctx context.Context, spec PlanSpec) (*planner.Saved, e
 		return nil, err
 	}
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
 	saved, _, err := e.buildPlan(ctx, spec, em)
 	if err != nil || saved == nil {
 		return nil, err
@@ -362,6 +367,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 
 	planPaid := 0
 	planUsage := Usage{}
+	var planDetail *UsageDetail
 	hasPlanUsage := false
 	var saved *planner.Saved
 	if spec.Plan != nil {
@@ -405,6 +411,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
 	if saved == nil {
 		// Проверка текста задачи — на пути построения плана (buildPlan); у сохранённого
 		// плана текст роя берётся из plan.Task, пустой Request допустим.
@@ -418,7 +425,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 		planPaid = saved.PaidCalls
 		// Счёт планировщика уходит в прогон рядом с PlanPaidCalls: эмиттер
 		// прогона начинает с него (design §1).
-		planUsage = em.snapshotUsage()
+		planUsage, planDetail = em.snapshotUsage()
 		hasPlanUsage = true
 	}
 
@@ -443,29 +450,30 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	}
 	if err == nil {
 		rep, err = e.RunTask(ctx, RunSpec{
-			TaskID:        spec.TaskID,
-			RepoRoot:      spec.RepoRoot,
-			TaskPrompt:    taskPrompt,
-			BaseRef:       spec.BaseRef,
-			GateCmd:       saved.Plan.GateCommandFor(spec.Toolchain),
-			Toolchain:     spec.Toolchain,
-			GateMode:      gate.Mode(saved.Plan.GateMode),
-			Slider:        spec.Slider,
-			MaxPaidCalls:  runMax,
-			Class:         saved.Plan.Class,
-			EntryMode:     "do",
-			PlanPaidCalls: planPaid,
-			PlanUsage:     planUsagePtr(hasPlanUsage, planUsage),
-			Plan:          saved,
-			AgentTimeout:  spec.AgentTimeout,
-			GateTimeout:   spec.GateTimeout,
-			ForceProbes:   spec.ForceProbes,
-			KeepProbes:    spec.KeepProbes,
-			Skills:        spec.Skills,
-			SkillRoots:    spec.SkillRoots,
-			Config:        spec.Config,
-			Sandbox:       spec.Sandbox,
-			OnEvent:       spec.OnEvent,
+			TaskID:          spec.TaskID,
+			RepoRoot:        spec.RepoRoot,
+			TaskPrompt:      taskPrompt,
+			BaseRef:         spec.BaseRef,
+			GateCmd:         saved.Plan.GateCommandFor(spec.Toolchain),
+			Toolchain:       spec.Toolchain,
+			GateMode:        gate.Mode(saved.Plan.GateMode),
+			Slider:          spec.Slider,
+			MaxPaidCalls:    runMax,
+			Class:           saved.Plan.Class,
+			EntryMode:       "do",
+			PlanPaidCalls:   planPaid,
+			PlanUsage:       planUsagePtr(hasPlanUsage, planUsage),
+			PlanUsageDetail: planDetail,
+			Plan:            saved,
+			AgentTimeout:    spec.AgentTimeout,
+			GateTimeout:     spec.GateTimeout,
+			ForceProbes:     spec.ForceProbes,
+			KeepProbes:      spec.KeepProbes,
+			Skills:          spec.Skills,
+			SkillRoots:      spec.SkillRoots,
+			Config:          spec.Config,
+			Sandbox:         spec.Sandbox,
+			OnEvent:         spec.OnEvent,
 		})
 	}
 	if rep == nil && err != nil && planPaid > 0 {

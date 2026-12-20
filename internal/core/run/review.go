@@ -69,6 +69,7 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 		IsolatedSnapshot:   in.isolatedSnapshot,
 		Sandbox:            in.sandbox,
 		IgnoreRepoSettings: in.ignoreRepoSettings,
+		UsageSink:          em.usageSink(),
 		Spend: func() bool {
 			if report.PaidCalls >= report.MaxPaidCalls {
 				return false

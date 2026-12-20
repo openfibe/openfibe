@@ -242,7 +242,9 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 			go func() { defer job.pendingNotes.Done(); s.progressNote(job, text) }()
 		}
 		if ev.Kind == run.EventRunUsage {
-			s.saveRunUsage(d, job.run, ev.Usage)
+			if err := s.saveRunUsage(d, job.run, ev.Usage, ev.UsageDetail); err != nil {
+				s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("save run usage: %v", err)})
+			}
 			if !d.deleted {
 				s.emit(d, Event{Kind: EventRunProgress, RunID: job.run, RunEvent: &ev})
 				s.emitUsage(d)
@@ -271,17 +273,29 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 // saveRunUsage пишет счёт прогона в базу от свежего GetRun, чтобы endRun и
 // recoverRuns не затёрли потраченное; сбой записи прогон не останавливает.
 // d.mu взят.
-func (s *Service) saveRunUsage(d *dialog, id int64, u run.Usage) {
-	ctx := context.Background()
+func (s *Service) saveRunUsage(d *dialog, id int64, u run.Usage, detail *run.UsageDetail) error {
+	ctx, cancel := context.WithTimeout(context.Background(), journalWriteTimeout)
+	defer cancel()
 	r, err := s.opts.Store.GetRun(ctx, d.id, id)
 	if err != nil {
-		return
+		return err
 	}
-	lane := func(sp run.Spend) history.Spend {
-		return history.Spend{Calls: sp.Calls, InputTokens: sp.InputTokens, OutputTokens: sp.OutputTokens}
+	if r.Usage != nil && detail != nil && detail.Version < r.Usage.Version {
+		return nil
 	}
-	r.Usage = &history.RunUsage{Paid: lane(u.Paid), Free: lane(u.Free)}
-	_ = s.opts.Store.UpdateRun(ctx, r)
+	r.Usage = &history.RunUsage{Paid: history.Spend(u.Paid), Free: history.Spend(u.Free)}
+	var rows []history.AttemptRecord
+	if detail != nil {
+		r.Usage.Version = detail.Version
+		for _, rec := range detail.Records {
+			row, err := attemptRow(rec)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+		}
+	}
+	return s.opts.Store.UpdateRunUsage(ctx, r, rows)
 }
 
 // progress — копия хода идущего прогона диалога id; nil — у диалога прогон не идёт.
@@ -309,6 +323,12 @@ func (p *RunProgress) paid() int {
 // endRun записывает итог прогона; d.mu взят. Статус берётся только из отчёта;
 // без отчёта платные вызовы — paid, из событий прогона.
 func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunReport, paid int, runErr, cause error) (history.Run, error) {
+	if rep != nil && rep.Usage != nil && rep.UsageDetail != nil {
+		// Сбой записи расхода виден notice, итог прогона пишется всё равно.
+		if err := s.saveRunUsage(d, id, *rep.Usage, rep.UsageDetail); err != nil {
+			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("save run usage: %v", err)})
+		}
+	}
 	r, err := s.opts.Store.GetRun(ctx, d.id, id)
 	if err != nil {
 		return r, err
@@ -319,6 +339,9 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 		r.PaidCalls = max(r.PaidCalls, paid)
 	} else {
 		r.Status, r.PaidCalls = string(rep.Status), rep.PaidCalls+rep.PlanPaidCalls
+		if rep.UsageError != "" {
+			s.emit(d, Event{Kind: EventNotice, Notice: "save run usage: " + rep.UsageError})
+		}
 		if rep.RunDir != "" {
 			r.RunDir = rep.RunDir
 		}

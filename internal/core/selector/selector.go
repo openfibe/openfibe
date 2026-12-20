@@ -233,6 +233,9 @@ type ProbeOptions struct {
 	// числе при отказе и ошибке: токены отказавшего агента не теряются (cli-run
 	// «Счёт вызовов и токенов прогона»). nil — не нужен.
 	OnExecResult func(executor.ExecResult)
+	// UsageSink — приёмник наблюдений расхода попыток probe_author
+	// (complete-token-accounting); nil — учёт не ведётся.
+	UsageSink executor.UsageSink
 }
 
 // probeAuthorPrompt строит промпт автора зондов.
@@ -278,6 +281,10 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		Mode:    executor.ModeTestOnly,
 		Timeout: opts.Timeout,
 		Sandbox: opts.Sandbox,
+		// Учёт попыток probe_author (complete-token-accounting).
+		UsageSink:  opts.UsageSink,
+		UsageOwner: opts.TaskID,
+		UsageRole:  "probe_author",
 	})
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(execRes)
@@ -648,6 +655,9 @@ type JudgeOptions struct {
 	// OnExecResult получает ответ исполнителя сразу после вызова судьи, в том числе
 	// при отказе и ошибке: токены отказавшего агента не теряются. nil — не нужен.
 	OnExecResult func(executor.ExecResult)
+	// UsageSink — приёмник наблюдений расхода попыток судьи
+	// (complete-token-accounting); nil — учёт не ведётся.
+	UsageSink executor.UsageSink
 }
 
 // buildJudgePrompt строит промпт судьи-компаратора.
@@ -724,6 +734,10 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		Timeout:            opts.Timeout,
 		Sandbox:            opts.Sandbox,
 		IgnoreRepoSettings: opts.IgnoreRepoSettings,
+		// Учёт попыток судьи (complete-token-accounting).
+		UsageSink:  opts.UsageSink,
+		UsageOwner: opts.TaskID,
+		UsageRole:  "judge",
 	})
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(execRes)

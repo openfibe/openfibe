@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
@@ -67,6 +69,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	}
 
 	r := &roleRun{req: req, slot: make(chan struct{}, 1), allowed: map[string]bool{}}
+
 	r.ctx, r.stop = context.WithCancelCause(runCtx)
 	defer r.stop(nil)
 	opts := tools.Options{Root: req.WorkDir, Mode: req.Mode, Sandbox: req.Sandbox, Toolchain: req.Toolchain}
@@ -103,7 +106,14 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		return executor.ExecResult{}, fmt.Errorf("prepare git settings for codex: %w", err)
 	}
 
-	pr, runErr := proc.RunStream(r.ctx, req.WorkDir, env, []byte(req.Prompt), 0, &lines{each: r.event}, where.path, args...)
+	// Граница транспорта попыток: запуск процесса — фактическая отправка.
+	r.att = r.planAttempt()
+	launched := false
+	pr, runErr := proc.RunObserved(r.ctx, req.WorkDir, env, []byte(req.Prompt), 0, &lines{each: r.event}, func() { launched = true; r.confirmSend() }, where.path, args...)
+	if !launched && req.UsageSink != nil {
+		req.UsageSink.Cancel(r.att)
+		r.att = executor.Attempt{}
+	}
 	_ = srv.Close() // после этого рабочую копию никто не правит
 	return r.result(ctx, pr, runErr, srv.Token, time.Since(started))
 }
@@ -225,6 +235,8 @@ type roleRun struct {
 	current executor.AgentProgress
 	calls   int
 	tainted error
+	att     executor.Attempt // намерение попытки для приёмника расхода
+	obsSeq  int              // версия снимков итога расхода
 
 	// Поток codex; читается одной горутиной.
 	raw       bytes.Buffer
@@ -233,6 +245,58 @@ type roleRun struct {
 	failed    *string
 	completed bool
 	in, out   int
+}
+
+// planAttempt фиксирует намерение отправки в приёмник расхода запроса
+// (complete-token-accounting); nil-приёмник даёт пустое намерение.
+func (r *roleRun) planAttempt() executor.Attempt {
+	if r.req.UsageSink == nil {
+		return executor.Attempt{}
+	}
+	band := executor.BandFree
+	if r.req.Profile.Lane == config.LanePaid {
+		band = executor.BandPaid
+	}
+	owner := cmp.Or(r.req.UsageOwner, "codex")
+	role := cmp.Or(r.req.UsageRole, "candidate")
+	return r.req.UsageSink.Plan(owner, role, executor.AttemptModel(r.req.Profile), band)
+}
+
+// confirmSend подтверждает отправку на границе транспорта: запуск процесса
+// codex — фактическая отправка запроса модели.
+func (r *roleRun) confirmSend() {
+	if r.req.UsageSink != nil && r.att.ID != "" {
+		r.req.UsageSink.ConfirmSent(r.att)
+	}
+}
+
+// recordUsage закрывает попытку роли: подтверждённый итог учтён однократно,
+// пробелы — причинами исхода и непрозрачности границ CLI.
+func (r *roleRun) recordUsage(ctx context.Context) {
+	if r.req.UsageSink == nil || r.att.ID == "" {
+		return
+	}
+	sink := r.req.UsageSink
+	defer sink.Finish(r.att)
+	sink.Observe(r.att, executor.Observation{Inexact: true, EventID: "cli"})
+	if r.failed != nil {
+		sink.NoteGap(r.att, executor.GapAPIError)
+	}
+	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			sink.NoteGap(r.att, executor.GapTimedOut)
+		} else {
+			sink.NoteGap(r.att, executor.GapCancelled)
+		}
+	}
+	if !r.completed {
+		// нет итогового события: границы запросов CLI непрозрачны
+		sink.NoteGap(r.att, executor.GapStreamBroken)
+	}
+	if r.obsSeq == 0 {
+		// итога не было вовсе: границы запросов CLI непрозрачны
+		sink.NoteGap(r.att, executor.GapOpaqueCLI)
+	}
 }
 
 // errOwnTool — codex работает своим инструментом в обход fibe.
@@ -257,6 +321,7 @@ func (r *roleRun) call(ctx context.Context, c mcpserve.Call) mcpserve.Result {
 	r.calls++
 	r.current = executor.AgentProgress{Tool: c.Name, Target: native.ToolTarget(c.Input)}
 	r.progress(r.current)
+	executor.RecordTool(r.req.UsageSink, r.att.Owner, r.att.Role, r.att.Model, r.att.Band)
 	res := r.set.Exec(ctx, c.Name, c.Input)
 	if err := r.set.Tainted(); err != nil {
 		r.tainted = err
@@ -300,8 +365,9 @@ func (r *roleRun) event(line []byte) {
 		Error   struct{ Message string }
 		Item    struct{ Type, Text string }
 		Usage   struct {
-			Input  int `json:"input_tokens"`
-			Output int `json:"output_tokens"`
+			Input  *int `json:"input_tokens"`
+			Output *int `json:"output_tokens"`
+			Read   *int `json:"cached_input_tokens"`
 		}
 	}
 	if json.Unmarshal(line, &ev) != nil {
@@ -319,15 +385,28 @@ func (r *roleRun) event(line []byte) {
 		}
 	case "error": // приходит и перед автоматическим повтором
 		r.lastError = ev.Message
-	case "turn.failed":
-		r.failed = &ev.Error.Message
-	case "turn.completed":
-		r.completed = true
-		r.in, r.out = r.in+ev.Usage.Input, r.out+ev.Usage.Output
+	case "turn.failed", "turn.completed":
+		if ev.Type == "turn.failed" {
+			r.failed = &ev.Error.Message
+		} else {
+			r.completed = true
+		}
+		u := ev.Usage
+		if u.Input != nil {
+			r.in = *u.Input
+		}
+		if u.Output != nil {
+			r.out = *u.Output
+		}
+		if r.req.UsageSink != nil {
+			r.obsSeq++
+			r.req.UsageSink.Observe(r.att, executor.Observation{EventID: "turn", Version: r.obsSeq, Semantics: executor.UsageSnapshot, Inexact: true, Usage: executor.UsageFields{InputTokens: u.Input, CacheReadInputTokens: u.Read, OutputTokens: u.Output}})
+		}
 	}
 }
 
 func (r *roleRun) result(ctx context.Context, pr proc.Result, runErr error, token string, took time.Duration) (executor.ExecResult, error) {
+	r.recordUsage(ctx)
 	hide := func(s string) string { return hideToken(s, token) }
 	res := executor.ExecResult{ExitCode: pr.ExitCode, Duration: took, RawOutput: []byte(hide(r.raw.String())),
 		Turns: r.calls + 1, InputTokens: r.in, OutputTokens: r.out}

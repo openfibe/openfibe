@@ -13,6 +13,7 @@ export interface SessionView {
   compactions: history.Compaction[];
   agents: chat.AgentState[];
   usage: chat.Usage;
+  accounting?: chat.Accounting | null;
   revert: history.Revert | null;
   swarm: chat.SwarmState;
   // sandboxReady — режим разрешений Sandbox доступен (chat-permissions).
@@ -50,6 +51,7 @@ export function fromState(st: chat.State): SessionView {
     compactions: st.Compactions ?? [],
     agents: st.Agents ?? [],
     usage: usageOf(st.Usage),
+    accounting: st.Accounting,
     revert: st.Revert,
     swarm: st.Swarm,
     sandboxReady: !!st.SandboxReady,
@@ -95,8 +97,9 @@ function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat
   // Счёт прогона (run_usage) — нарастающий итог, не шаг: он обновляет сам прогон.
   if (ev.Kind === "run_usage") {
     if (!ev.Usage) return swarm;
-    const usage = ev.Usage;
-    return { ...swarm, Runs: (swarm.Runs ?? []).map((r) => (r.ID === runID ? { ...r, Usage: usage } : r)) };
+    const version = ev.UsageDetail?.version;
+    const usage = version ? { ...ev.Usage, version } : ev.Usage;
+    return { ...swarm, Runs: (swarm.Runs ?? []).map((r) => (r.ID === runID && (!version || version >= (r.Usage?.version ?? 0)) ? { ...r, Usage: usage } : r)) };
   }
   const cur: chat.RunProgress =
     swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
@@ -165,6 +168,8 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Context) next.context = ev.Context;
       break;
     case "usage":
+      if (ev.Accounting && v.accounting && ev.Accounting.Version <= v.accounting.Version) break;
+      if (ev.Accounting) next.accounting = ev.Accounting;
       if (ev.Usage) next.usage = usageOf(ev.Usage);
       break;
     case "agent":

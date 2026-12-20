@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
 import type { chat, history } from "../api/models";
-import { fromState, type SessionView } from "../chat/session";
+import { applyEvent, fromState, type SessionView } from "../chat/session";
 import { fakeBackend } from "../test/fakeBackend";
 import { at, candDone, candStart, progress, runView, stage } from "../test/runs";
 import { tstMessage, tstState, tstTurn } from "../test/state";
@@ -420,4 +420,56 @@ test("failed turns expose the full reason in the feed and a preview in the panel
   expect(feedItems(v)[1]).toMatchObject({ kind: "failure", text: Reason });
   show(v);
   expect(screen.getByText(/server refused/).textContent).toBe(Reason.slice(0, 100) + "…");
+});
+
+test("live accounting shows confirmed zero, missing fields and two running agents", () => {
+  const v = fromState(tstState("s", {
+    Turns: [tstTurn(1, "running", { StartedAt: at(0) })],
+    Agents: [agent(), agent({ ID: 7, Role: "explore", Title: "find commands" })],
+  }));
+  const accounting = {
+    Version: 7, Turns: 1,
+    Total: { Calls: 3, Tools: 2, Known: {}, CountersExact: true, CallsWithoutUsage: 1, Completeness: "partial", Gaps: { stream_broken: 1 } },
+    Groups: [
+      { Owner: "turn-1", Known: { Input: true, Output: true }, TotalInputTokens: 0, OutputTokens: 4 },
+      { Owner: "agent-7", Known: { Input: true, Output: false }, TotalInputTokens: 17 },
+    ],
+  } as unknown as chat.Accounting;
+  const first = applyEvent(v, { SessionID: "s", Seq: 1, Kind: "usage", Accounting: accounting });
+  const next = applyEvent(first.view, { SessionID: "s", Seq: 2, Kind: "usage", Accounting: { ...accounting, Version: 6, Groups: [] } });
+  show(next.view);
+  expect(screen.getByRole("button", { name: "Orchestrator" }).closest("li")!.textContent).toContain("0 in / 4 out");
+  const sub = screen.getByRole("list", { name: "Subagents" });
+  expect(sub.textContent).toContain("17 in / ? out");
+  expect(sub.textContent).toContain("context unknown");
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals.textContent).toContain("3 model requests · 2 tool executions");
+  expect(totals.textContent).toContain("stream broken (1)");
+});
+
+test("inexact CLI totals keep unknown input distinct from a measured zero", () => {
+  const Accounting = {
+    Version: 2, Turns: 1,
+    Total: { Known: { Output: true }, Tools: 0, CountersExact: false, CallsWithoutUsage: 1,
+      Completeness: "partial", Gaps: { timed_out: 1 }, Limitations: { opaque_cli: 1 } },
+    Bands: { paid: { Known: { Input: false, Output: true } } },
+  } as unknown as chat.Accounting;
+  show(fromState(tstState("s", { Accounting, Usage: tstUsage({ Paid: tstSpend(1, 0, 0) }) })));
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals.textContent).toContain("? in / 0 out");
+  expect(totals.textContent).toContain("? model requests");
+  expect(totals.textContent).toContain("hidden CLI requests");
+  expect(totals.textContent).toContain("timed out (1)");
+});
+
+// Правка по ревью: шаг, оборвавшийся без stage_usage, сохраняет измеренный журналом расход.
+test("a finished stage without its own usage event keeps the measured tokens", () => {
+  const Accounting = {
+    Version: 3, Turns: 0,
+    Total: { Known: { Input: true, Output: true }, Tools: 0, CountersExact: true, CallsWithoutUsage: 0, Completeness: "partial", Gaps: { api_error: 1 } },
+    Groups: [{ Owner: "run-4/task", Role: "judge", Known: { Input: true, Output: true }, TotalInputTokens: 30, OutputTokens: 5 }],
+  } as unknown as chat.Accounting;
+  show(runView("running", [stage("judge", 0, "opus", true), stage("repair", 10)], [], { Accounting }));
+  const row = screen.getByRole("button", { name: "Judge" }).closest("li")!;
+  expect(row.textContent).toContain("30 in / 5 out");
 });

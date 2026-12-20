@@ -82,6 +82,10 @@ type Options struct {
 	// OPENFIBE_TOOL_DIAGNOSTICS=1. nil — диагностика выключена: результаты
 	// инструментов, права и сроки она не меняет.
 	ToolDiag tooldiag.Sink
+	// UsageSink — приёмник наблюдений расхода попыток (complete-token-accounting):
+	// ходы claude и codex фиксируют обращения и usage до записи в историю.
+	// nil — учёт попыток не ведётся.
+	UsageSink executor.UsageSink
 }
 
 // Queued — сообщение, ждущее окончания хода.
@@ -111,7 +115,8 @@ type State struct {
 	// не действуют.
 	Compactions []history.Compaction
 	Agents      []AgentState // первый — оркестратор, дальше субагенты
-	Usage       Usage        // платные ходы и токены по моделям
+	Accounting  *Accounting
+	Usage       Usage // платные ходы и токены по моделям
 	// Revert — последний откат диалога; nil — откатов не было. Отменить можно done
 	// и applying, applying ещё и повторить.
 	Revert *history.Revert
@@ -164,6 +169,7 @@ type Event struct {
 
 	Context    *ContextUse
 	Compaction *history.Compaction
+	Accounting *Accounting
 	Usage      *Usage
 	Notice     string
 	Agent      *AgentState
@@ -184,6 +190,7 @@ type Service struct {
 	mu      sync.Mutex
 	closed  bool
 	dialogs map[string]*dialog
+	ledgers map[string]*usageJournal  // журналы попыток расхода по диалогам
 	copies  map[string]chan struct{}  // замки рабочих копий
 	windows map[string]int            // окна, сообщённые серверами моделей
 	served  map[string]string         // модели стендов, чьи профили их не называют
@@ -443,9 +450,10 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Agents, err = s.agentStates(ctx, d, st, paid); err != nil {
 		return State{}, err
 	}
-	if st.Usage, err = s.usage(ctx, id, st.Turns, st.Messages, st.Compactions); err != nil {
+	if st.Usage, st.Accounting, err = s.usage(ctx, id, st.Turns, st.Messages, st.Compactions); err != nil {
 		return State{}, err
 	}
+	st.Accounting.Version = st.Seq
 	st.Compactions = slices.DeleteFunc(st.Compactions, vain) // сжатия не было, был только расход
 	if last, ok, err := s.opts.Store.LastRevert(ctx, id); err != nil {
 		return State{}, err
@@ -788,6 +796,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	d.deleted = true
 	s.mu.Lock()
 	delete(s.dialogs, id)
+	delete(s.ledgers, id)
 	s.mu.Unlock()
 	s.emit(d, Event{Kind: EventDeleted})
 	if pruneErr != nil {

@@ -1,6 +1,11 @@
 package run
 
 import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,16 +78,53 @@ const (
 )
 
 // Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+// Разбивка входа (complete-token-accounting): 0 означает, что поле не передавалось;
+// старые отчёты читаются без них и не переписываются.
 type Spend struct {
-	Calls        int `json:"calls"`
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	Calls                    int `json:"calls"`
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	OrdinaryInputTokens      int `json:"ordinary_input_tokens,omitempty"`
 }
 
 // Usage — счёт вызовов и токенов прогона по платной и бесплатной полосе.
+// Структура сравнима и не расширяется: детали учёта (complete-token-accounting)
+// несут UsageDetail в событии и отчёте.
 type Usage struct {
 	Paid Spend `json:"paid"`
 	Free Spend `json:"free"`
+}
+
+// UsageDetail — детализация расхода прогона (complete-token-accounting,
+// tasks 2.1): записи попыток по агентам, моделям и полосам, разбивка входа,
+// пропуски, полнота и точность; поля необязательны — старые отчёты и события
+// читаются без них и не переписываются. Строится из того же журнала попыток,
+// что счёт полос: единый источник событий, отчёта и сеанса.
+type UsageDetail struct {
+	Records           []executor.Record                          `json:"records,omitempty"`
+	Total             executor.UsageProjection                   `json:"total"`
+	Models            map[string]executor.UsageProjection        `json:"models,omitempty"`
+	Bands             map[executor.Band]executor.UsageProjection `json:"bands,omitempty"`
+	Version           uint64                                     `json:"version"`
+	Groups            []executor.UsageGroup                      `json:"groups,omitempty"`
+	Gaps              map[string]int                             `json:"gaps,omitempty"`
+	Completeness      string                                     `json:"completeness,omitempty"`
+	CallsWithoutUsage int                                        `json:"calls_without_usage,omitempty"`
+	UncertainSends    int                                        `json:"uncertain_sends,omitempty"`
+	CountersExact     bool                                       `json:"counters_exact"`
+	// Unallocated — нераспределённый остаток платной полосы: суммы, не покрытые
+	// записями попыток (старые агрегаты без разбивки); UnallocatedFree — то же
+	// для бесплатной. Нераспределённые суммы выделяются отдельно.
+	Unallocated     Spend  `json:"unallocated,omitempty"`
+	UnallocatedFree *Spend `json:"unallocated_free,omitempty"`
+}
+
+func (d *UsageDetail) empty() bool {
+	return d == nil || (len(d.Groups) == 0 && len(d.Gaps) == 0 && d.Completeness == "" &&
+		d.CallsWithoutUsage == 0 && d.UncertainSends == 0 && d.UnallocatedFree == nil &&
+		d.Unallocated == (Spend{}))
 }
 
 // Event — типизированное событие прогресса прогона задачи.
@@ -113,6 +155,8 @@ type Event struct {
 	PaidCalls int
 	// Usage — для run_usage: снимок счёта задачи (платная полоса вместе с планировщиком).
 	Usage Usage
+	// UsageDetail — для run_usage: детализация учёта попыток (complete-token-accounting).
+	UsageDetail *UsageDetail
 	// Reviewer — профиль ревьюера для review_start; Index — его номер, с 1.
 	Reviewer string
 	// Review — для review_done; Index — тот же номер.
@@ -127,13 +171,70 @@ type emitter struct {
 	mu          sync.Mutex
 	fn          func(Event)
 	taskID      string
-	paid        int   // платные вызовы задачи, вместе с потраченными до этого эмиттера
-	usageByLane Usage // счёт вызовов и токенов по полосам
-	track       bool  // счёт ведётся; выключается для отчёта без счёта (fibe select)
+	paid        int                     // платные вызовы задачи, вместе с потраченными до этого эмиттера
+	usageByLane Usage                   // счёт вызовов и токенов по полосам
+	track       bool                    // счёт ведётся; выключается для отчёта без счёта (fibe select)
+	ledger      *executor.AttemptLedger // журнал попыток прогона (complete-token-accounting)
+	durable     *executor.DurableLedger // устойчивый журнал попыток; nil — только память
+	usageErrors []string                // явные ошибки записи журнала попыток
+	version     uint64
 }
 
 func newEmitter(fn func(Event), taskID string) *emitter {
-	return &emitter{fn: fn, taskID: taskID, track: true}
+	return &emitter{fn: fn, taskID: taskID, track: true, ledger: executor.NewAttemptLedger()}
+}
+
+// withDurableJournal подключает устойчивый журнал попыток прогона и
+// восстановление осиротевших попыток (complete-token-accounting, tasks 1.5).
+func (em *emitter) withDurableJournal(store executor.AttemptStore, onError func(error)) *emitter {
+	d := executor.NewDurableLedger(store, onError)
+	d.Recover()
+	for _, r := range d.Records() {
+		em.ledger.Restore(r)
+	}
+	d.OnSaved = func(r executor.Record) {
+		em.mu.Lock()
+		defer em.mu.Unlock()
+		em.ledger.Restore(r)
+		if r.State != executor.AttemptPlanned && r.State != executor.AttemptCancelled {
+			em.emitUsageLocked()
+		}
+	}
+	em.durable = d
+	return em
+}
+
+// usageSink — приёмник наблюдений для запросов исполнителей: устойчивый
+// журнал, если подключён.
+func (em *emitter) usageSink() executor.UsageSink {
+	if em.durable != nil {
+		return em.durable
+	}
+	return em.ledger
+}
+
+// freshJournal — журнал новой задачи: прежний usage.db того же TaskID —
+// расход прошлой попытки, в счёт новой он не входит.
+func (em *emitter) freshJournal(dir string) {
+	base := filepath.Join(dir, "usage.db")
+	for _, p := range []string{base, base + "-wal", base + "-shm", base + "-journal"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			em.mu.Lock()
+			em.usageErrors = append(em.usageErrors, fmt.Sprintf("reset usage journal: %v", err))
+			em.mu.Unlock()
+		}
+	}
+	em.journal(dir)
+}
+
+func (em *emitter) journal(dir string) {
+	em.withDurableJournal(executor.NewAttemptJournal(filepath.Join(dir, "usage.db")), func(err error) {
+		em.mu.Lock()
+		defer em.mu.Unlock()
+		if len(em.usageErrors) == 0 {
+			em.usageErrors = append(em.usageErrors, err.Error())
+		}
+	})
 }
 
 func (em *emitter) emit(ev Event) {
@@ -162,10 +263,22 @@ func (em *emitter) seedPaid(n int) {
 	em.mu.Unlock()
 }
 
-// seedUsage задаёт счёт, начатый до эмиттера (планировщик fibe do).
+// seedUsage задаёт счёт, начатый до эмиттера (планировщик fibe do, fibe select):
+// записи попыток и агрегаты прежнего отчёта не переписываются, а вкладываются
+// в снимок как неперекрывающийся остаток (приоритет: записи попыток, затем остаток).
 func (em *emitter) seedUsage(u Usage) {
 	em.mu.Lock()
 	em.usageByLane = u
+	em.mu.Unlock()
+}
+
+// seedUsageDetail задаёт неперекрывающийся остаток деталей прежнего отчёта.
+func (em *emitter) seedUsageDetail(d UsageDetail) {
+	em.mu.Lock()
+	em.version = d.Version
+	for _, r := range d.Records {
+		em.ledger.Restore(r)
+	}
 	em.mu.Unlock()
 }
 
@@ -177,26 +290,126 @@ func (em *emitter) disableUsage() {
 	em.mu.Unlock()
 }
 
-// snapshotUsage — снимок текущего счёта.
-func (em *emitter) snapshotUsage() Usage {
+// snapshotUsage — снимок текущего счёта с деталями попыток.
+func (em *emitter) snapshotUsage() (Usage, *UsageDetail) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
-	return em.usageByLane
+	d := em.usageDetailLocked()
+	if d.empty() {
+		d = nil
+	}
+	return em.lanesLocked(d), d
 }
 
 // stamp пишет в отчёт снимок счёта перед записью (design §2); у выключенного
-// счёта поле не появляется.
+// счёта поле не появляется. Снимок — единый источник для событий, отчёта и
+// сеанса: полосы, записи попыток и метаданные полноты.
 func (em *emitter) stamp(rep *RunReport) {
 	if em == nil {
 		return
 	}
 	em.mu.Lock()
 	defer em.mu.Unlock()
+	if len(em.usageErrors) > 0 {
+		rep.UsageError = strings.Join(em.usageErrors, "; ")
+	}
 	if !em.track {
 		return
 	}
-	u := em.usageByLane
+	d := em.usageDetailLocked()
+	u := em.lanesLocked(d)
 	rep.Usage = &u
+	if !d.empty() {
+		rep.UsageDetail = d
+	}
+}
+
+// usageDetailLocked — детализация учёта попыток под уже захваченным мьютексом.
+func (em *emitter) usageDetailLocked() *UsageDetail {
+	records := em.ledger.Records()
+	if len(records) == 0 {
+		return nil
+	}
+	p, groups := executor.ProjectRecords(records)
+	models, bands := executor.Breakdown(records)
+	d := &UsageDetail{
+		Version: em.version, Records: records, Total: p, Models: models, Bands: bands,
+		Groups: groups, Gaps: map[string]int{}, Completeness: string(p.Completeness),
+		CallsWithoutUsage: p.CallsWithoutUsage, UncertainSends: p.UncertainSends, CountersExact: p.CountersExact,
+	}
+	for g, n := range p.Gaps {
+		d.Gaps[string(g)] = n
+	}
+	d.Unallocated = unallocatedRemainder(em.usageByLane.Paid, paidGroups(groups))
+	free := unallocatedRemainder(em.usageByLane.Free, freeGroups(groups))
+	if free != (Spend{}) {
+		d.UnallocatedFree = &free
+	}
+	return d
+}
+
+func paidGroups(groups []executor.UsageGroup) []executor.UsageGroup {
+	var out []executor.UsageGroup
+	for _, g := range groups {
+		if g.Band == executor.BandPaid {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func freeGroups(groups []executor.UsageGroup) []executor.UsageGroup {
+	var out []executor.UsageGroup
+	for _, g := range groups {
+		if g.Band != executor.BandPaid {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// unallocatedRemainder — разность полосы и суммы её групп (неотрицательная).
+func unallocatedRemainder(lane Spend, groups []executor.UsageGroup) Spend {
+	var sum Spend
+	for _, g := range groups {
+		sum.Calls += g.Calls
+		sum.InputTokens += g.TotalInputTokens
+		sum.OutputTokens += g.OutputTokens
+		sum.CacheReadInputTokens += g.CacheReadInputTokens
+		sum.CacheCreationInputTokens += g.CacheCreationInputTokens
+		sum.OrdinaryInputTokens += g.OrdinaryInputTokens
+	}
+	diff := func(a, b int) int {
+		if a-b > 0 {
+			return a - b
+		}
+		return 0
+	}
+	return Spend{
+		Calls: diff(lane.Calls, sum.Calls), InputTokens: diff(lane.InputTokens, sum.InputTokens),
+		OutputTokens:             diff(lane.OutputTokens, sum.OutputTokens),
+		CacheReadInputTokens:     diff(lane.CacheReadInputTokens, sum.CacheReadInputTokens),
+		CacheCreationInputTokens: diff(lane.CacheCreationInputTokens, sum.CacheCreationInputTokens),
+		OrdinaryInputTokens:      diff(lane.OrdinaryInputTokens, sum.OrdinaryInputTokens),
+	}
+}
+
+// Сохраняем прежний счёт запусков. Промежуточные данные и повторы могут
+// опережать итог исполнителя или не попасть в него после ошибки.
+func (em *emitter) lanesLocked(d *UsageDetail) Usage {
+	u := em.usageByLane
+	if d == nil {
+		return u
+	}
+	for b, lane := range map[executor.Band]*Spend{executor.BandPaid: &u.Paid, executor.BandFree: &u.Free} {
+		p := d.Bands[b]
+		lane.InputTokens = max(lane.InputTokens, p.TotalInputTokens)
+		lane.OutputTokens = max(lane.OutputTokens, p.OutputTokens)
+		lane.CacheReadInputTokens = p.CacheReadInputTokens
+		lane.CacheCreationInputTokens = p.CacheCreationInputTokens
+		lane.OrdinaryInputTokens = p.OrdinaryInputTokens
+	}
+	return u
 }
 
 // emitUsageLocked шлёт run_usage копией счёта под уже захваченным мьютексом.
@@ -204,7 +417,10 @@ func (em *emitter) emitUsageLocked() {
 	if !em.track {
 		return
 	}
-	em.emitLocked(Event{Kind: EventRunUsage, Usage: em.usageByLane})
+	em.version++
+	d := em.usageDetailLocked()
+	ev := Event{Kind: EventRunUsage, Usage: em.lanesLocked(d), UsageDetail: d}
+	em.emitLocked(ev)
 }
 
 // spend учитывает начатый платный вызов в счётчике n (отчёта или планировщика)
@@ -281,8 +497,9 @@ func (em *emitter) judgeUsage(v *selector.JudgeVerdict) {
 	}
 }
 
-// execTokens — обработчик ответа платного агента (судья, автор зондов): токены
-// входят в счёт, даже если агент отказал и вердикта или матрицы нет.
+// execTokens — обработчик ответа платного агента: токены входят в счёт,
+// даже если агент отказал и вердикта или матрицы нет; обращения фиксирует
+// приёмник попыток, внедрённый в запрос исполнителя.
 func (em *emitter) execTokens() func(executor.ExecResult) {
 	return func(r executor.ExecResult) { em.addTokens(true, r.InputTokens, r.OutputTokens) }
 }

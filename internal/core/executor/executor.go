@@ -66,6 +66,14 @@ type ExecRequest struct {
 	// Queue — очередь команд проекта (serial-commands): NativeExecutor ждёт её
 	// перед командой набора в terminal; nil — очереди нет.
 	Queue *Queue
+	// UsageSink — приёмник наблюдений расхода попыток (complete-token-accounting):
+	// исполнитель фиксирует намерение отправки, подтверждает её на границе
+	// транспорта и извлекает usage до разбора содержимого; nil — учёт не ведётся.
+	UsageSink UsageSink
+	// UsageOwner и UsageRole — владелец и роль попыток для приёмника; пустые —
+	// исполнитель подставляет свои умолчания.
+	UsageOwner string
+	UsageRole  string
 }
 
 // AgentProgress — шаг агента: начало инструмента или, при пустом Tool, ответ модели.
@@ -174,7 +182,30 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		defer cancel()
 	}
 
-	pr, err := proc.Run(runCtx, req.WorkDir, env, []byte(req.Prompt), e.GracePeriod, bin, args...)
+	// Учёт попыток CLI (complete-token-accounting): намерение фиксируется до
+	// запуска, отправка подтверждается запуском процесса, usage итога CLI
+	// сохраняется как подтверждённый; скрытые обращения помечены неточностью.
+	var att Attempt
+	sink := req.UsageSink
+	if sink != nil {
+		band := BandFree
+		if req.Profile.Lane == config.LanePaid {
+			band = BandPaid
+		}
+		att = sink.Plan(orDefault(req.UsageOwner, "cli"), orDefault(req.UsageRole, "candidate"), AttemptModel(req.Profile), band)
+	}
+
+	started := false
+	pr, err := proc.RunObserved(runCtx, req.WorkDir, env, []byte(req.Prompt), e.GracePeriod, nil, func() {
+		started = true
+		if sink != nil {
+			sink.ConfirmSent(att)
+		}
+	}, bin, args...)
+	if sink != nil && !started {
+		sink.Cancel(att)
+		sink = nil
+	}
 	res := ExecResult{
 		ExitCode:  pr.ExitCode,
 		TimedOut:  pr.TimedOut,
@@ -183,13 +214,25 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 	}
 
 	var envOut claudeEnvelope
-	if len(pr.Stdout) > 0 && json.Unmarshal(pr.Stdout, &envOut) == nil {
+	parsed := len(pr.Stdout) > 0 && json.Unmarshal(pr.Stdout, &envOut) == nil
+	if parsed {
 		res.ResultText = envOut.Result
 		res.StructuredOutput = envOut.StructuredOutput
 		res.Turns = envOut.NumTurns
 		res.IsError = envOut.IsError
-		res.InputTokens = envOut.Usage.InputTokens + envOut.Usage.CacheReadInputTokens + envOut.Usage.CacheCreationInputTokens
-		res.OutputTokens = envOut.Usage.OutputTokens
+	}
+	// Расход берётся из usage независимо от содержимого ответа: неразобранный
+	// result не обнуляет оплаченные токены.
+	if f := ClaudeFields(pr.Stdout); f.InputTokens != nil || f.OutputTokens != nil {
+		if f.InputTokens != nil {
+			res.InputTokens = *f.InputTokens
+		}
+		if f.OutputTokens != nil {
+			res.OutputTokens = *f.OutputTokens
+		}
+	}
+	if sink != nil && att.ID != "" {
+		recordCLIUsage(sink, att, parsed, envOut, pr, err)
 	}
 
 	if pr.TimedOut {
@@ -208,6 +251,31 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 		return res, fmt.Errorf("run %s: %w (%s)", bin, err, strings.TrimSpace(string(pr.Stderr)))
 	}
 	return res, nil
+}
+
+// orDefault — первое непустое значение.
+func orDefault(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
+// recordCLIUsage закрывает попытку CLI-итогом: подтверждённый итог учитывается
+// однократно, скрытые обращения делают счётчики неточными, исход — пропуском.
+func recordCLIUsage(sink UsageSink, att Attempt, parsed bool, envOut claudeEnvelope, pr proc.Result, err error) {
+	sink.Observe(att, Observation{EventID: "cli-result", Version: 1, Semantics: UsageSnapshot, Inexact: true, Usage: ClaudeFields(pr.Stdout)})
+	defer sink.Finish(att)
+	switch {
+	case pr.TimedOut:
+		sink.NoteGap(att, GapTimedOut)
+	case err != nil && errors.Is(err, context.Canceled):
+		sink.NoteGap(att, GapCancelled)
+	case err != nil || envOut.IsError || pr.ExitCode > 0:
+		sink.NoteGap(att, GapAPIError)
+	case !parsed:
+		sink.NoteGap(att, GapStreamBroken)
+	}
 }
 
 // Имена файлов секретов для правил claude — те же, что у isSecret встроенного исполнителя.
@@ -371,4 +439,29 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 	}
 
 	return args, env
+}
+
+// ClaudeFields читает расход независимо от результата и типа содержимого.
+func ClaudeFields(raw []byte) UsageFields {
+	var envelope struct {
+		Usage struct {
+			Input    *int `json:"input_tokens"`
+			Read     *int `json:"cache_read_input_tokens"`
+			Creation *int `json:"cache_creation_input_tokens"`
+			Output   *int `json:"output_tokens"`
+		}
+	}
+	if json.Unmarshal(raw, &envelope) != nil {
+		return UsageFields{}
+	}
+	u := envelope.Usage
+	if u.Input != nil {
+		if u.Read != nil {
+			*u.Input += *u.Read
+		}
+		if u.Creation != nil {
+			*u.Input += *u.Creation
+		}
+	}
+	return UsageFields{InputTokens: u.Input, CacheReadInputTokens: u.Read, CacheCreationInputTokens: u.Creation, OutputTokens: u.Output}
 }

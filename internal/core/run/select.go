@@ -174,11 +174,15 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.journal(report.RunDir)
 	em.seedPaid(report.PlanPaidCalls + report.PaidCalls)
 	// Отчёт со счётом — эмиттер продолжает его; отчёт без счёта (прежняя версия)
 	// счёта не заводит: событий run_usage и поля usage не появляется.
 	if report.Usage != nil {
 		em.seedUsage(*report.Usage)
+		if report.UsageDetail != nil {
+			em.seedUsageDetail(*report.UsageDetail)
+		}
 	} else {
 		em.disableUsage()
 	}
@@ -194,6 +198,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		Timeout:            spec.AgentTimeout,
 		IgnoreRepoSettings: report.Sandbox != nil,
 		OnExecResult:       em.execTokens(),
+		UsageSink:          em.usageSink(),
 	})
 	em.spend(&report.PaidCalls)
 	em.judgeUsage(verdict)

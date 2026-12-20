@@ -19,6 +19,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
+
 	"github.com/openfibe/openfibe/internal/core/mcpserve"
 	"github.com/openfibe/openfibe/internal/core/native"
 )
@@ -99,6 +100,7 @@ Codex native sandbox and approval settings govern native actions. OpenFibe expos
 	context.AfterFunc(runCtx, func() { _ = srv.Close() })
 	cl := &claudeRun{program: "codex", link: link, stop: stop, recorded: map[string]int64{}, answered: map[string]bool{},
 		steps: r.steps(msgs), counted: true}
+	cl.att = r.planOrchestratorAttempt()
 	cl.cond = sync.NewCond(&cl.mu)
 	r.cl, r.ctx = cl, runCtx
 	defer func() { r.cl, r.ctx = nil, turnCtx }()
@@ -114,6 +116,8 @@ Codex native sandbox and approval settings govern native actions. OpenFibe expos
 		o.Resume = link.ClaudeID
 	}
 	r.act("")
+	// Граница транспорта попыток: запуск процесса — фактическая отправка.
+	o.OnSend = func() { r.confirmOrchestrator(cl) }
 	res, runErr := codex.RunTurn(runCtx, o)
 	cl.stderr = []byte(res.Stderr)
 	if err := r.claudeFlush(); err != nil { // codex вышел посреди ответа
@@ -239,6 +243,11 @@ func (cx *codexRun) callDone(ev codex.Event) error {
 func (cx *codexRun) usage(ev codex.Event) error {
 	r, cl := cx.r, cx.r.cl
 	r.claudeLearnWindow(ev.Window)
+	id := ev.Item
+	if id == "" {
+		id = replyID(cx.reply)
+	}
+	r.cliPart(id, ev.UsageFields, false)
 	cx.last = claudeMessage{id: replyID(cx.reply), usage: native.StreamUsage{InputTokens: ev.InputTokens,
 		CacheReadInputTokens: ev.CachedTokens, OutputTokens: ev.OutputTokens}}
 	calls, limit := cx.calls, r.s.opts.MaxSteps
@@ -303,15 +312,18 @@ func (r *turnRun) codexInput(dir, prompt string, images []json.RawMessage) (stri
 }
 
 // codexSummary — сводка диалога моделью codex без инструментов (сжатие).
-func (r *turnRun) codexSummary(text string) (string, native.StreamUsage, error) {
+func (r *turnRun) codexSummary(text string) (_ string, _ native.StreamUsage, resultErr error) {
+	begin, part, end := r.summaryUsage()
+	defer func() { end(resultErr) }()
 	var spent native.StreamUsage
 	var summary string
 	res, err := codex.RunTurn(r.ctx, codex.TurnOptions{Program: r.model.profile.Program, Dir: r.model.repo,
-		Model: r.model.profile.Model, System: summaryPrompt, Text: text, OnEvent: func(ev codex.Event) {
+		Model: r.model.profile.Model, System: summaryPrompt, Text: text, OnSend: begin, OnEvent: func(ev codex.Event) {
 			switch ev.Kind {
 			case codex.EventReply:
 				summary = ev.Text
 			case codex.EventUsage:
+				part(ev.Item, ev.UsageFields)
 				spent.InputTokens += ev.InputTokens
 				spent.CacheReadInputTokens += ev.CachedTokens
 				spent.OutputTokens += ev.OutputTokens

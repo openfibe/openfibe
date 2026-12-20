@@ -115,20 +115,28 @@ export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?
           </ul>
         </div>
       )}
-      <Totals usage={view.usage} />
+      <Totals usage={view.usage} accounting={view.accounting} />
     </aside>
   );
 }
 
 // Totals — итог диалога по полосам: всегда на виду, вне прокрутки; обе полосы —
 // колонками (имя, вызовы, токены); точные числа — в подсказке.
-function Totals({ usage }: { usage: SessionView["usage"] }) {
+const tokenValue = (n: number | null) => n === null ? "?" : formatTokens(n);
+
+function Totals({ usage, accounting }: Pick<SessionView, "usage" | "accounting">) {
+  const totals = accounting?.Total;
+  const reasons = Object.entries(totals?.Gaps ?? {}).map(([reason, n]) => `${reason.replaceAll("_", " ")} (${n})`);
+  const limits = Object.keys(totals?.Limitations ?? {}).map((reason) =>
+    reason === "opaque_cli" ? "hidden CLI requests" : reason.replaceAll("_", " "),
+  );
+  const known = (name: string) => name === "Paid" ? accounting?.Bands?.paid?.Known : accounting?.Bands?.free?.Known;
   const lane = (name: string, s: history.Spend) => (
-    <p title={`${formatTokens(s.input_tokens)} in / ${formatTokens(s.output_tokens)} out`}>
+    <p title={`${known(name)?.Input === false ? "?" : formatTokens(s.input_tokens)} in / ${known(name)?.Output === false ? "?" : formatTokens(s.output_tokens)} out`}>
       <span>{name}</span>
       <span>{calls(s.calls)}</span>
       <span>
-        · {compact(s.input_tokens)} in / {compact(s.output_tokens)} out
+        · {known(name)?.Input === false ? "?" : compact(s.input_tokens)} in / {known(name)?.Output === false ? "?" : compact(s.output_tokens)} out
       </span>
       {name === "Paid" && s.calls > 0 && (
         <span style={{ gridColumn: "2 / -1" }}>
@@ -141,6 +149,24 @@ function Totals({ usage }: { usage: SessionView["usage"] }) {
     <section className="agents-totals" aria-label="Totals">
       {lane("Paid", usage.Paid)}
       {lane("Free", usage.Free)}
+      {totals && (
+        <>
+          <p className="muted">
+            {accounting.Turns} {accounting.Turns === 1 ? "turn" : "turns"} · {totals.CountersExact ? totals.Calls : "?"} {totals.CountersExact && totals.Calls === 1 ? "model request" : "model requests"} · {totals.Tools} {totals.Tools === 1 ? "tool execution" : "tool executions"}
+          </p>
+          {(totals.Known.Read || totals.Known.Creation) && (
+            <p className="muted">Cache · {totals.Known.Read ? compact(totals.CacheReadInputTokens) : "?"} read / {totals.Known.Creation ? compact(totals.CacheCreationInputTokens) : "?"} written</p>
+          )}
+          {(totals.Completeness !== "complete" || !totals.CountersExact) && (
+            <p className="muted" role="status">
+              Usage {totals.Completeness} · {totals.CallsWithoutUsage} {totals.CallsWithoutUsage === 1 ? "request" : "requests"} without usage
+              {reasons.length > 0 && ` · ${reasons.join(", ")}`}
+              {!totals.CountersExact && " · Request and gap counts are inexact"}
+              {limits.length > 0 && ` (${limits.join(", ")})`}
+            </p>
+          )}
+        </>
+      )}
       {usage.Unrecorded > 0 && <p className="muted">{unrecorded(usage.Unrecorded)}</p>}
     </section>
   );
@@ -154,7 +180,6 @@ interface RowProps {
 
 // ReqBody — содержимое строки запроса; li и подробности — у вызывающего.
 function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
-  const ended = known(r.ended);
   return (
     <>
       <button
@@ -175,7 +200,7 @@ function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
       {r.action && <span className="agent-action"> {r.action}</span>}
       {r.context.known && <span className="agent-context"> {r.context.label}</span>}
       <span className="agent-time"> {duration(r.started, r.ended, now)}</span>
-      {ended && r.tokens && <span className="agent-tokens"> {formatTokens(r.tokens.input)} in / {formatTokens(r.tokens.output)} out</span>}
+      {r.tokens && <span className="agent-tokens"> {tokenValue(r.tokens.input)} in / {tokenValue(r.tokens.output)} out</span>}
       {r.reverted && <span className="reverted"> reverted</span>}
     </>
   );
@@ -201,7 +226,7 @@ function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
       )}
       {a.condensations ? <span className="agent-compactions"> compacted {a.condensations}×</span> : null}
       <span className="agent-time"> {duration(a.started, a.ended, now)}</span>
-      {ended && <span className="agent-tokens"> {a.tokens ? `${formatTokens(a.tokens.input)} in / ${formatTokens(a.tokens.output)} out` : "tokens unknown"}</span>}
+      {(ended || a.tokens) && <span className="agent-tokens"> {a.tokens ? `${tokenValue(a.tokens.input)} in / ${tokenValue(a.tokens.output)} out` : "tokens unknown"}</span>}
       {a.gate && <span className="agent-gate"> {a.gate}</span>}
     </>
   );

@@ -15,5 +15,6 @@ export type {
     RunReport,
     Spend,
     TestAuthorReport,
-    Usage
+    Usage,
+    UsageDetail
 } from "./models.js";

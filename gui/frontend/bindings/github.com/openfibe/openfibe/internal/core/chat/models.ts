@@ -6,6 +6,9 @@
 import * as history$0 from "./history/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as executor$0 from "../executor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as native$0 from "../native/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -16,6 +19,18 @@ import * as snapshot$0 from "../snapshot/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as toolchain$0 from "../toolchain/models.js";
+
+/**
+ * Accounting — согласованный снимок, версия совпадает с номером события диалога.
+ */
+export interface Accounting {
+    "Version": number;
+    "Turns": number;
+    "Total": executor$0.UsageProjection;
+    "Groups": executor$0.UsageGroup[] | null;
+    "Models": { [_ in string]?: executor$0.UsageProjection } | null;
+    "Bands": { [_ in executor$0.Band]?: executor$0.UsageProjection } | null;
+}
 
 /**
  * ActionDiff — изменение рабочей копии одним действием диалога, для ленты
@@ -444,6 +459,7 @@ export interface State {
      * первый — оркестратор, дальше субагенты
      */
     "Agents": AgentState[] | null;
+    "Accounting": Accounting | null;
 
     /**
      * платные ходы и токены по моделям

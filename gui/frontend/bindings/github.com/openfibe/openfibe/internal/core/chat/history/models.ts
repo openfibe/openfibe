@@ -298,6 +298,7 @@ export enum RunState {
  * (gui-agents-panel-history, design §3); форма та же, что у run.Usage.
  */
 export interface RunUsage {
+    "version"?: number;
     "paid": Spend;
     "free": Spend;
 }
@@ -326,11 +327,17 @@ export interface Session {
 
 /**
  * Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+ * Разбивка входа (complete-token-accounting, шаблон миграции «сначала
+ * необязательные поля»): 0 означает, что поле не передавалось; старые записи
+ * читаются без них и не переписываются.
  */
 export interface Spend {
     "calls": number;
     "input_tokens": number;
     "output_tokens": number;
+    "cache_read_input_tokens"?: number;
+    "cache_creation_input_tokens"?: number;
+    "ordinary_input_tokens"?: number;
 }
 
 /**

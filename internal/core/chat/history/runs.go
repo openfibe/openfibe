@@ -24,17 +24,24 @@ const (
 )
 
 // Spend — счёт одной полосы прогона: вызовы, токены входа (вместе с кэшем) и выхода.
+// Разбивка входа (complete-token-accounting, шаблон миграции «сначала
+// необязательные поля»): 0 означает, что поле не передавалось; старые записи
+// читаются без них и не переписываются.
 type Spend struct {
-	Calls        int `json:"calls"`
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	Calls                    int `json:"calls"`
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	OrdinaryInputTokens      int `json:"ordinary_input_tokens,omitempty"`
 }
 
 // RunUsage — счёт вызовов и токенов прогона по платной и бесплатной полосе
 // (gui-agents-panel-history, design §3); форма та же, что у run.Usage.
 type RunUsage struct {
-	Paid Spend `json:"paid"`
-	Free Spend `json:"free"`
+	Version uint64 `json:"version,omitempty"`
+	Paid    Spend  `json:"paid"`
+	Free    Spend  `json:"free"`
 }
 
 // Run — прогон роя, предложенный в диалоге.
@@ -238,7 +245,10 @@ func (s *Store) QueuedRuns(ctx context.Context) ([]Run, error) {
 
 // UpdateRun записывает изменяемые поля прогона: всё, кроме диалога, источника, причины и
 // времени создания; карточку — только первую (прогон пишется раньше неё).
-func (s *Store) UpdateRun(ctx context.Context, r Run) error {
+func (s *Store) UpdateRun(ctx context.Context, r Run) error { return s.UpdateRunUsage(ctx, r, nil) }
+
+// UpdateRunUsage сохраняет снимок прогона вместе с попытками одной транзакцией.
+func (s *Store) UpdateRunUsage(ctx context.Context, r Run, records []AttemptRecord) error {
 	if !validRunState(r.State) {
 		return fmt.Errorf("update swarm run %d: unknown state %q", r.ID, r.State)
 	}
@@ -251,6 +261,9 @@ func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 		return err
 	}
 	return s.tx(ctx, "update swarm run", func(tx *sql.Tx) error {
+		if err := importRunAttempts(ctx, tx, r.SessionID, r.ID, records); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
 			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?,
 			toolchain = ?, trial = ?, usage = ?

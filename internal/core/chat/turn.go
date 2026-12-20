@@ -59,25 +59,26 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
-	diagID string
-	reads  atomic.Uint64
-	s      *Service
-	d      *dialog
-	ctx    context.Context
-	turn   int
-	model  turnModel
-	set    *tools.Set
-	call   string // id исполняемого вызова
-	tool   string // имя исполняемого инструмента
-	last   int64  // последнее сообщение диалога: место действий в истории
-	copy   chan struct{}
-	held   bool            // замок рабочей копии взят этим циклом
-	abort  error           // ход нельзя продолжать: снимок после действия не записан
-	cl     *claudeRun      // запуск claude или codex; nil — ход ведёт fibe сам
-	manual bool            // сжатие по кнопке (Compact), а не внутри хода
-	images *bool           // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
-	missed map[string]bool // правки во вложенных репозиториях, о которых уже сказано
-	paused bool            // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
+	diagID          string
+	reads           atomic.Uint64
+	s               *Service
+	d               *dialog
+	ctx             context.Context
+	turn            int
+	compactionOwner string
+	model           turnModel
+	set             *tools.Set
+	call            string // id исполняемого вызова
+	tool            string // имя исполняемого инструмента
+	last            int64  // последнее сообщение диалога: место действий в истории
+	copy            chan struct{}
+	held            bool            // замок рабочей копии взят этим циклом
+	abort           error           // ход нельзя продолжать: снимок после действия не записан
+	cl              *claudeRun      // запуск claude или codex; nil — ход ведёт fibe сам
+	manual          bool            // сжатие по кнопке (Compact), а не внутри хода
+	images          *bool           // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
+	missed          map[string]bool // правки во вложенных репозиториях, о которых уже сказано
+	paused          bool            // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
 }
 
 // toolSkills собирает каталог invoke_skill. Встроенная инструкция поиска
@@ -269,6 +270,7 @@ func (s *Service) launch(d *dialog, model turnModel) {
 		defer s.wg.Done()
 		defer cancel(nil)
 		state, reason := r.loop()
+		r.flushJournalErrs()
 		d.mu.Lock()
 		d.cancel, d.partial = nil, nil
 		// Закрытие приложения хода не заканчивает (§4.3, Close).
@@ -448,7 +450,7 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 		}
 		return r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
 			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: full, Tools: specs,
-			WebSearch: searches(r.model.profile),
+			WebSearch: searches(r.model.profile), OnAttempt: r.trackUsage("orchestrator"),
 		}), r.delta)
 	}
 	// Отказы могут прийти в любом порядке. На каждый вид восстановления
@@ -579,6 +581,7 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 			return tools.Result{Content: "worktree changed", IsError: true}, false
 		}
 	}
+	executor.RecordTool(r.usageSink(), fmt.Sprintf("turn-%d", r.turn), "orchestrator", r.model.name, r.band())
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
