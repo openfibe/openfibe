@@ -14,7 +14,7 @@ import (
 
 // InstructionSource — один источник инструкций в системном промпте; только метаданные, текста нет.
 type InstructionSource struct {
-	Kind     string // "base", "mode", "web", "paid", "user", "catalog", "repo_rules"
+	Kind     string // "base", "mode", "web", "paid", "user", "catalog", "repo_rules", "adapter"
 	Name     string // "AGENTS.md" для repo_rules, "plan" для mode, иначе ""
 	State    string // "ok", "missing", "unreadable", "truncated"
 	Bytes    int    // байты источника, попавшие в промпт (заголовок раздела не считается)
@@ -36,6 +36,8 @@ type InstructionSnapshot struct {
 	Skills     []SkillUse          // по имени
 	Incomplete bool                // AGENTS.md не прочитан или обрезан
 	Warnings   []string
+	// Fingerprint — отпечаток (fingerprint) полного промпта, собранного вместе со снимком.
+	Fingerprint string
 }
 
 // newSource строит источник по тексту, ушедшему в промпт.

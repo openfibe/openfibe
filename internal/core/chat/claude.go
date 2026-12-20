@@ -166,8 +166,8 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 		return "", "", err
 	}
 	msgs := live(all)
-	system := systemPrompt(r.model)
-	prompt, images, link, resume, err := r.claudePlan(all, msgs, fingerprint(system), fresh)
+	system := r.model.prompt
+	prompt, images, link, resume, err := r.claudePlan(all, msgs, r.model.snapshot.Fingerprint, fresh)
 	if err != nil {
 		return "", "", err
 	}
