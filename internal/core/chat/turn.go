@@ -48,6 +48,11 @@ type turnModel struct {
 	catalog *skills.Catalog
 	skills  []executor.SkillRef
 	rules   string // AGENTS.md
+	// rulesInfo — состояние AGENTS.md; instructions — инструкции пользователя из настроек (без пробелов по краям).
+	rulesInfo    rulesInfo
+	instructions string
+	// snapshot — метаданные источников промпта, собранные вместе с ним (без Skills).
+	snapshot InstructionSnapshot
 	scout   scout  // кому поручать поиск
 	swarm   string // почему рой не предложить; "" — start_swarm объявлен
 	// swarmToolchain — start_swarm объявлен вторым видом: у проекта нет набора, и оркестратор предлагает его.
@@ -161,9 +166,14 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		return turnModel{}, err
 	}
 	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, project: project, key: key, session: x.ID}
-	if m.rules, err = repoRules(x.Repo); err != nil {
+	if m.rules, m.rulesInfo, err = repoRules(x.Repo); err != nil {
 		return turnModel{}, err
 	}
+	app, err := s.app()
+	if err != nil {
+		return turnModel{}, fmt.Errorf("read app settings: %w", err)
+	}
+	m.instructions = strings.TrimSpace(app.Instructions)
 	if s.opts.SkillRoots != nil {
 		if m.catalog, err = skills.Discover(s.opts.SkillRoots(x.Repo), cfg.Skills.AllowShell); err != nil {
 			return turnModel{}, err
@@ -179,6 +189,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		}
 	}
 	m.window = s.window(ctx, p)
+	_, m.snapshot = buildPrompt(m)
 	return m, nil
 }
 

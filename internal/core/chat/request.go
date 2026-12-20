@@ -58,24 +58,63 @@ Writing costs: your own code is paid, while most of the swarm's code is written 
 
 // systemPrompt — промпт режима, каталог скиллов и правила репозитория.
 func systemPrompt(m turnModel) string {
-	out := basePrompt
-	if m.mode == ModePlan {
-		out += planPrompt
+	out, _ := buildPrompt(m)
+	return out
+}
+
+// buildPrompt собирает промпт и снимок его источников одним проходом.
+func buildPrompt(m turnModel) (string, InstructionSnapshot) {
+	var out strings.Builder
+	var snap InstructionSnapshot
+	// add кладёт источник в промпт: header — заголовок раздела, body — учтённые в снимке байты.
+	add := func(kind, name, header, body string) {
+		out.WriteString(header + body)
+		snap.Sources = append(snap.Sources, newSource(kind, name, ruleOK, body, int64(len(body)), ""))
 	}
-	out += webPrompt(m)
+	add("base", "", "", basePrompt)
+	if m.mode == ModePlan {
+		add("mode", "plan", "", planPrompt)
+	}
+	add("web", "", "", webPrompt(m))
+	var paid string
 	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
-		out += "\n\n## OpenFibe global instructions (AGENTS.md)\n" + paidReadingPrompt
+		out.WriteString("\n\n## OpenFibe global instructions (AGENTS.md)\n")
+		out.WriteString(paidReadingPrompt)
+		paid += paidReadingPrompt
 	}
 	if m.profile.Lane == config.LanePaid && m.swarm == "" {
-		out += paidCodePrompt
+		out.WriteString(paidCodePrompt)
+		paid += paidCodePrompt
+	}
+	if paid != "" {
+		snap.Sources = append(snap.Sources, newSource("paid", "", ruleOK, paid, int64(len(paid)), ""))
+	}
+	if m.instructions != "" {
+		add("user", "", "\n\n## User instructions (OpenFibe settings)\n", m.instructions)
 	}
 	if len(m.skills) > 0 {
-		out += native.SkillCatalogSection(m.skills)
+		add("catalog", "", "", native.SkillCatalogSection(m.skills))
 	}
 	if m.rules != "" {
-		out += "\n\n## Repository instructions (AGENTS.md)\n" + m.rules
+		out.WriteString("\n\n## Repository instructions (AGENTS.md)\n" + m.rules)
 	}
-	return out
+	info := m.rulesInfo
+	if info.state == "" { // turnModel собран без чтения файла
+		info = rulesInfo{state: ruleMissing}
+		if m.rules != "" {
+			info = rulesInfo{state: ruleOK, size: int64(len(m.rules))}
+		}
+	}
+	snap.Sources = append(snap.Sources, newSource("repo_rules", "AGENTS.md", info.state, m.rules, info.size, info.err))
+	switch info.state {
+	case ruleTruncated:
+		snap.Incomplete = true
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("AGENTS.md is cut: %d bytes shown of %d", info.shown, info.size))
+	case ruleUnreadable:
+		snap.Incomplete = true
+		snap.Warnings = append(snap.Warnings, "AGENTS.md cannot be read: "+info.err)
+	}
+	return out.String(), snap
 }
 
 // toolCall — вызов инструмента моделью.

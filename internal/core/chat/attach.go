@@ -22,34 +22,56 @@ import (
 // maxRulesBytes — предел AGENTS.md в системном промпте.
 const maxRulesBytes = 64 << 10
 
+// Состояния AGENTS.md в снимке инструкций.
+const (
+	ruleOK         = "ok"
+	ruleMissing    = "missing"
+	ruleUnreadable = "unreadable"
+	ruleTruncated  = "truncated"
+)
+
+// rulesInfo — метаданные AGENTS.md без его текста.
+type rulesInfo struct {
+	state string
+	size  int64  // размер файла
+	shown int    // сколько байт файла осталось в тексте (для truncated)
+	err   string // причина для unreadable
+}
+
 // repoRules читает AGENTS.md из корня рабочей копии; ссылка наружу не читается.
-func repoRules(repo string) (string, error) {
+// Ошибка чтения файла хода не роняет: она уходит в метаданные.
+func repoRules(repo string) (string, rulesInfo, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return "", fmt.Errorf("open the working copy: %w", err)
+		return "", rulesInfo{}, fmt.Errorf("open the working copy: %w", err)
 	}
 	defer root.Close()
 	fi, err := root.Stat("AGENTS.md")
 	if err != nil || !fi.Mode().IsRegular() {
-		return "", nil // нет файла или это ссылка наружу — инструкций нет
+		return "", rulesInfo{state: ruleMissing}, nil // нет файла или это ссылка наружу — инструкций нет
 	}
+	info := rulesInfo{state: ruleUnreadable, size: fi.Size()}
 	f, err := root.Open("AGENTS.md")
 	if err != nil {
-		return "", fmt.Errorf("read AGENTS.md: %w", err)
+		info.err = err.Error()
+		return "", info, nil
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read AGENTS.md: %w", err)
+		info.err = err.Error()
+		return "", info, nil
 	}
 	if len(data) <= maxRulesBytes {
-		return strings.TrimSpace(string(data)), nil
+		info.state = ruleOK
+		return strings.TrimSpace(string(data)), info, nil
 	}
 	cut := maxRulesBytes
 	for cut > 0 && !utf8.RuneStart(data[cut]) {
 		cut--
 	}
-	return string(data[:cut]) + fmt.Sprintf("\n[AGENTS.md is cut: %d bytes shown of %d]", cut, fi.Size()), nil
+	info.state, info.shown = ruleTruncated, cut
+	return string(data[:cut]) + fmt.Sprintf("\n[AGENTS.md is cut: %d bytes shown of %d]", cut, fi.Size()), info, nil
 }
 
 // mentionRe — упоминание файла: @путь или @"путь" в начале, после пробела, скобки или кавычки.
