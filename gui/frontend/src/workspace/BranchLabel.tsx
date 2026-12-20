@@ -43,6 +43,7 @@ export function BranchLabel({ repo, sessionId, running }: BranchLabelProps) {
         }}>
         <span className="branch-name">{label.text}</span>
         {changes && <span className="branch-changes">{changes}</span>}
+        <span className="branch-caret" aria-hidden="true">▾</span>
       </button>
       {open && result && (
         <WorkspacePanel dir={repo} overview={result.Overview} onChanged={() => {

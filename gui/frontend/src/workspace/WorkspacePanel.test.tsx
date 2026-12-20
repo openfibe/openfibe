@@ -66,6 +66,14 @@ describe("Branches tab", () => {
     expect(acts.openProject).toHaveBeenCalledWith("/dev/wt");
   });
 
+  it("opens the worktree of a busy branch straight from the list", () => {
+    const acts = actions();
+    panel(overview({ Branches: [br("main", { Current: true }), br("w", { WorktreePath: "/dev/wt" }), br("g", { WorktreePath: "/dev/g", WorktreeMissing: true })] }), {}, acts);
+    fireEvent.click(screen.getByRole("button", { name: "Open worktree of w" }));
+    expect(acts.openProject).toHaveBeenCalledWith("/dev/wt");
+    expect(screen.queryByRole("button", { name: "Open worktree of g" })).toBeNull();
+  });
+
   it("shows a missing worktree without the open action", async () => {
     const Switch = vi.fn(async () => ({ ...ok, Refusal: { Kind: "branch_in_other_worktree", Path: "/dev/wt", Missing: true } }));
     panel(overview({ Branches: [br("main", { Current: true }), br("w", { WorktreePath: "/dev/wt", WorktreeMissing: true })] }), { Switch });

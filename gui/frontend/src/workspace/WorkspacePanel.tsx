@@ -110,6 +110,12 @@ function BranchesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
                 {sessionsOf(overview, b.WorktreePath)}
               </span>
             )}
+            {b.WorktreePath && !b.WorktreeMissing && (
+              <button type="button" aria-label={`Open worktree of ${b.Name}`}
+                onClick={() => void actions.openProject(b.WorktreePath)}>
+                Open
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -147,7 +153,7 @@ function WorktreeRow({ w, onRemove, onReveal, actions }: {
         <span className="wt-path" title={w.Path}>{w.Path}</span>
         <span className="tag">{worktreeHead(w)}</span>
         {w.Current && <span className="tag">current</span>}
-        {w.Main && <span className="tag">main</span>}
+        {w.Main && <span className="tag">main worktree</span>}
         {w.Broken && <span className="tag">broken: run git worktree repair</span>}
         {w.Locked && <span className="tag">locked</span>}
       </div>

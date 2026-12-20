@@ -1713,6 +1713,15 @@ code.wrap {
 .workspace-panel li {
   padding: 4px 0;
 }
+.workspace-branches li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.workspace-branches li .tag {
+  margin-left: 0;
+}
 .workspace-panel li.current > button,
 .workspace-panel li.current .wt-path {
   font-weight: 600;

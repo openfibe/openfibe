@@ -126,17 +126,8 @@ func (s *Service) branchAction(ctx context.Context, dir, name string, create boo
 		// Уже на этой ветке: git не трогаем.
 		return nil
 	}
-	if cur != nil && !cur.ChangesKnown {
-		// Изменения копии не прочитались: не переключаем вслепую.
-		_, hErr := s.git.HeadState(ctx, cur.Path)
-		if hErr == nil {
-			hErr = errors.New("cannot read the worktree status")
-		}
-		return branchGitRefusal(hErr)
-	}
-	if cur != nil && cur.Tracked > 0 {
-		return &Refusal{Kind: RefusalTrackedChanges, Count: cur.Tracked}
-	}
+	// Отказы по самой ветке — раньше изменений копии: их коммит не снимет,
+	// а «ветка в другом ворктри» ведёт к открытию того ворктри.
 	if create {
 		if target != nil {
 			return &Refusal{Kind: RefusalBranchExists}
@@ -148,6 +139,17 @@ func (s *Service) branchAction(ctx context.Context, dir, name string, create boo
 		if target.WorktreePath != "" {
 			return &Refusal{Kind: RefusalBranchInOtherWorktr, Path: target.WorktreePath, Missing: target.WorktreeMissing}
 		}
+	}
+	if cur != nil && !cur.ChangesKnown {
+		// Изменения копии не прочитались: не переключаем вслепую.
+		_, hErr := s.git.HeadState(ctx, cur.Path)
+		if hErr == nil {
+			hErr = errors.New("cannot read the worktree status")
+		}
+		return branchGitRefusal(hErr)
+	}
+	if cur != nil && cur.Tracked > 0 {
+		return &Refusal{Kind: RefusalTrackedChanges, Count: cur.Tracked}
 	}
 
 	if create {
