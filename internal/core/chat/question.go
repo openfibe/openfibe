@@ -225,6 +225,13 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 			} else {
 				raw = []byte("stopped")
 			}
+		} else if len(out) == 1 && len(out[0].Selected) == 1 && out[0].Selected[0] == fmt.Sprintf("Decline run %d", c.StopRun) {
+			// Отказ от предложенного прогона: блокировка диалога уже взята.
+			if err := s.rejectRunLocked(ctx, d, c.StopRun, ""); err != nil {
+				raw = []byte(err.Error())
+			} else {
+				raw = []byte("declined")
+			}
 		} else {
 			raw = append([]byte("the user declined: "), raw...)
 		}

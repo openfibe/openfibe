@@ -436,6 +436,17 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 	return s.answerCard(d, run.Card, c.ToolUseID, map[string]bool{"confirmed": true}, text, false, model)
 }
 
+// rejectRunLocked отклоняет прогон, ждущий подтверждения; d.mu взят,
+// блокировку брать не нужно. Прогон, уже не ждущий подтверждения, не меняется.
+func (s *Service) rejectRunLocked(ctx context.Context, d *dialog, runID int64, comment string) error {
+	run, err := s.proposed(ctx, d, runID)
+	if err != nil {
+		return err
+	}
+	run.State, run.Error = history.RunRejected, strings.TrimSpace(comment)
+	return s.saveRun(ctx, d, run)
+}
+
 // RejectSwarm отклоняет прогон; оркестратор получает отказ с пояснением.
 func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comment string) error {
 	model, mErr := s.model(ctx, id)
@@ -444,10 +455,10 @@ func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comme
 		return err
 	}
 	defer d.mu.Unlock()
-	run.State, run.Error = history.RunRejected, strings.TrimSpace(comment)
-	if err := s.saveRun(ctx, d, run); err != nil {
+	if err := s.rejectRunLocked(ctx, d, runID, comment); err != nil {
 		return err
 	}
+	run.Error = strings.TrimSpace(comment)
 	if !open {
 		return nil
 	}
