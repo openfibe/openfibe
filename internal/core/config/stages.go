@@ -25,14 +25,15 @@ func (s AppSettings) checkStageProfiles() error {
 	// детерминированной при нескольких неверных профилях.
 	slices.Sort(names)
 	for _, name := range names {
-		if err := checkStageProfile(name, s.StageProfiles[name]); err != nil {
+		if err := s.StageProfiles[name].Validate(name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkStageProfile(name string, prof StageProfile) error {
+// Validate проверяет профиль из настроек или сохранённой версии политики задачи.
+func (prof StageProfile) Validate(name string) error {
 	if !stageNamePattern.MatchString(name) {
 		return fmt.Errorf("stage_profiles: invalid profile name %q", name)
 	}
