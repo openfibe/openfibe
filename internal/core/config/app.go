@@ -32,6 +32,63 @@ type AppSettings struct {
 	NewChatPermissions string `yaml:"new_chat_permissions,omitempty"`
 	// SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
 	SwarmSandbox bool `yaml:"swarm_sandbox,omitempty"`
+	// Instructions — инструкции пользователя для агента; пустая — без них.
+	Instructions string `yaml:"instructions,omitempty"`
+	// StageProfiles — профили стадий по именам; nil — не заданы.
+	StageProfiles map[string]StageProfile `yaml:"stage_profiles,omitempty"`
+}
+
+// StageProfile — последовательность стадий прогона по имени профиля.
+type StageProfile struct {
+	// RequireFullRules — прогону нужны полные правила проекта.
+	RequireFullRules bool    `yaml:"require_full_rules,omitempty"`
+	Stages           []Stage `yaml:"stages"`
+}
+
+// Stage — одна стадия: либо команда, либо ревью.
+type Stage struct {
+	ID         string       `yaml:"id"`
+	Command    []string     `yaml:"command,omitempty"` // argv без оболочки
+	Dir        string       `yaml:"dir,omitempty"`     // относительно корня проекта
+	TimeoutMin int          `yaml:"timeout_min,omitempty"`
+	Review     *ReviewStage `yaml:"review,omitempty"`
+}
+
+// ReviewStage — ревью стадии: два разных профиля-ревьювера.
+type ReviewStage struct {
+	Reviewers []string `yaml:"reviewers"` // имена профилей из profiles.yaml
+}
+
+// MaxInstructionsBytes — наибольший размер Instructions в байтах.
+const MaxInstructionsBytes = 64 << 10
+
+// StageProfile возвращает глубокую копию профиля name, чтобы изменения
+// результата не трогали настройки; нет профиля — (StageProfile{}, false).
+func (s AppSettings) StageProfile(name string) (StageProfile, bool) {
+	prof, ok := s.StageProfiles[name]
+	if !ok {
+		return StageProfile{}, false
+	}
+	out := prof
+	if prof.Stages != nil {
+		out.Stages = make([]Stage, len(prof.Stages))
+		for i, st := range prof.Stages {
+			out.Stages[i] = st
+			if st.Command != nil {
+				out.Stages[i].Command = make([]string, len(st.Command))
+				copy(out.Stages[i].Command, st.Command)
+			}
+			if st.Review != nil {
+				rev := *st.Review
+				if st.Review.Reviewers != nil {
+					rev.Reviewers = make([]string, len(st.Review.Reviewers))
+					copy(rev.Reviewers, st.Review.Reviewers)
+				}
+				out.Stages[i].Review = &rev
+			}
+		}
+	}
+	return out, true
 }
 
 // MinSnapshotDays — наименьший срок хранения снимков (спека app-settings).
@@ -86,7 +143,7 @@ func (s AppSettings) check() error {
 			return errors.New("allowed_commands: empty command")
 		}
 	}
-	return nil
+	return s.checkStageProfiles()
 }
 
 // LoadApp читает настройки приложения; нет файла — пустые настройки.

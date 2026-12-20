@@ -286,6 +286,9 @@ func readLayer(path string, override map[string][]byte) (*Config, error) {
 	if err := checkProfileImages(data); err != nil {
 		return nil, err
 	}
+	if err := checkAppOnlyKeys(data); err != nil {
+		return nil, err
+	}
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse YAML: %w", err)
