@@ -136,6 +136,7 @@ func prdWantNote(t *testing.T, what string, res map[string]prdResult, want map[s
 // Сценарии «Четвёртый вызов чтения», «Повтор» и «Заметка в истории» (2.2):
 // заметка на 4-м и 8-м вызовах, продолжение диалога видит её в истории.
 func TestPaidReadNoteFourthCall(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), prdRead("r4")),
 		chtCalls(prdRead("r5"), prdRead("r6"), prdRead("r7"), prdRead("r8")),
@@ -162,6 +163,7 @@ func TestPaidReadNoteFourthCall(t *testing.T) {
 // при начале, заметку получает ровно один из started-first вызовов; счёт
 // обнуляется с новым ходом.
 func TestPaidReadNoteResetAndParallelStart(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3")),
 		chtCalls(prdGrep("g4"), prdGlob("g5")),
@@ -183,6 +185,7 @@ func TestPaidReadNoteResetAndParallelStart(t *testing.T) {
 // Сценарий «Команда не из списка чтения» (2.1, 2.2): cat, git status и ls —
 // чтение, go test — нет; заметку получает четвёртое чтение.
 func TestPaidReadNoteTerminalClassification(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtTerminal("c1", "cat a.txt"), chtTerminal("c2", "git status"), chtTerminal("c3", "ls"), chtTerminal("c4", "go test ./...")),
 		chtCalls(prdRead("r5")),
@@ -202,6 +205,7 @@ func TestPaidReadNoteTerminalClassification(t *testing.T) {
 // Сценарий «Вызов с ошибкой» (2.2): результат ошибки сохраняет текст и получает
 // заметку после него.
 func TestPaidReadNoteError(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), chtCall("r4", "read_file", `{"path":"no.txt"}`)),
 		chtText("Done."),
@@ -220,6 +224,7 @@ func TestPaidReadNoteError(t *testing.T) {
 // Сценарий «Результат-картинка» (2.2): картинка остаётся, заметка идёт отдельным
 // текстовым блоком после неё, и так же в запросе к модели.
 func TestPaidReadNoteImage(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), chtCall("r4", "read_file", `{"path":"ui/shot.png"}`)),
 		chtText("Done."),
@@ -260,6 +265,7 @@ func TestPaidReadNoteImage(t *testing.T) {
 // Сценарий «Бесплатный оркестратор или поиск не объявлен» (2.2) и «Только
 // бесплатные ходы», «4/0 без explore» (3.1).
 func TestPaidReadNoteAbsent(t *testing.T) {
+	t.Parallel()
 	steps := chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), prdRead("r4")),
 		chtText("Done."),
@@ -290,6 +296,7 @@ func TestPaidReadNoteAbsent(t *testing.T) {
 // Сценарий «Итог чтения» и «Сорванное поручение» (3.1): 10 чтений и одно поручение
 // из двух задач дают 10 и 2, чем бы задачи ни закончились.
 func TestPaidUsageTotalsExplore(t *testing.T) {
+	t.Parallel()
 	for name, fail := range map[string]bool{"обе задачи": false, "срыв поручения": true} {
 		t.Run(name, func(t *testing.T) {
 			x := &agtExplorer{run: func(_ context.Context, req executor.ExecRequest) (executor.ExecResult, error) {
@@ -323,6 +330,7 @@ func TestPaidUsageTotalsExplore(t *testing.T) {
 // Сценарий «Поручение не запущено» (3.1): стенд поиска не отвечает, субагент не
 // запускался — поручений нет; чтения считаются.
 func TestPaidUsageExploreNotLaunched(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), agtExplore("e1", "А")),
 		chtText("Done."),
@@ -355,6 +363,7 @@ func TestPaidUsageExploreNotLaunched(t *testing.T) {
 // Сценарий «Остановленный ход» (3.1): итог видит записанные в историю вызовы и
 // не видит остановленных.
 func TestPaidUsageStoppedTurn(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), prdRead("r4")),
 		chtText("Done."),
@@ -381,6 +390,7 @@ func TestPaidUsageStoppedTurn(t *testing.T) {
 
 // Сценарий «Откат» (3.1): откат к первому сообщению итог не уменьшает.
 func TestPaidUsageRevert(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), prdRead("r4")),
 		chtText("Done."),
@@ -411,6 +421,7 @@ func TestPaidUsageRevert(t *testing.T) {
 // Сценарий «Итог совпадает со счётом хода» на Claude (2.3, 3.1): заметку
 // получает 8-й вызов, ход кончается после 9-го — итог сообщает 9 чтений.
 func TestPaidReadNoteClaude(t *testing.T) {
+	t.Parallel()
 	var calls []fakeCall
 	for i := 1; i <= 9; i++ {
 		calls = append(calls, call(prdID(i), "read_file", `{"path":"a.txt"}`))
@@ -440,6 +451,7 @@ func TestPaidReadNoteClaude(t *testing.T) {
 // Сценарий «Результат-картинка» на Claude (2.3): заметка приходит вместе с
 // результатом после него, ошибка и картинка сохраняются.
 func TestPaidReadNoteClaudeImage(t *testing.T) {
+	t.Parallel()
 	calls := []fakeCall{call("t1", "read_file", `{"path":"a.txt"}`), call("t2", "read_file", `{"path":"a.txt"}`),
 		call("t3", "read_file", `{"path":"a.txt"}`), call("t4", "read_file", `{"path":"ui/shot.png"}`)}
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("Reading.", calls...), step("Done.")}}}, nil)
@@ -463,6 +475,7 @@ func TestPaidReadNoteClaudeImage(t *testing.T) {
 // (2.3, 3.1): параллельные вызовы дают заметку ровно одному; последовательные —
 // 8-му; итог совпадает со записанными вызовами.
 func TestPaidReadNoteCodex(t *testing.T) {
+	t.Parallel()
 	t.Run("параллельные", func(t *testing.T) {
 		var calls []codextest.AppCall
 		for i := 1; i <= 8; i++ {
@@ -491,6 +504,7 @@ func TestPaidReadNoteCodex(t *testing.T) {
 
 // Сценарий «Итог совпадает со счётом хода» на платной модели kind: api (3.1).
 func TestPaidReadNoteAPI(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(prdRead("r1"), prdRead("r2"), prdRead("r3"), prdRead("r4"), prdRead("r5"),
 			prdRead("r6"), prdRead("r7"), prdRead("r8"), prdRead("r9")),

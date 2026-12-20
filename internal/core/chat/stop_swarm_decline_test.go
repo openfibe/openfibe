@@ -78,6 +78,7 @@ func stopSwarmRun(t *testing.T, e *chtEnv, id string, runID int64) history.Run {
 // Сценарий «Отказ от предложенного прогона»: третий прогон ждёт
 // подтверждения, карточка предлагает отклонить его, ответ отклоняет прогон.
 func TestStopSwarmDeclinesProposedRun(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {
@@ -114,6 +115,7 @@ func TestStopSwarmDeclinesProposedRun(t *testing.T) {
 // Сценарий «Предложенный прогон оставить»: ответ «Keep it» не отклоняет
 // прогон, а результат начинается с отказа пользователя.
 func TestStopSwarmProposedKeepIt(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {
@@ -146,6 +148,7 @@ func TestStopSwarmProposedKeepIt(t *testing.T) {
 // Сценарий «Завершённый прогон»: stop_swarm не показывает карточку, а
 // возвращает ошибку о состоянии прогона.
 func TestStopSwarmFinishedRun(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {
@@ -178,6 +181,7 @@ func TestStopSwarmFinishedRun(t *testing.T) {
 
 // Сценарий «Идущий прогон»: карточка и результат остановки не меняются.
 func TestStopSwarmRunningRunUnchanged(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {
@@ -210,6 +214,7 @@ func TestStopSwarmRunningRunUnchanged(t *testing.T) {
 // прогон подтвердили, поэтому отказ по карточке называет новое состояние,
 // а прогон не меняется.
 func TestStopSwarmDeclineAfterQueued(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
@@ -249,6 +254,7 @@ func TestStopSwarmDeclineAfterQueued(t *testing.T) {
 // Сценарий «Описание инструмента»: stop_swarm обещает и остановку активного
 // прогона, и отказ от предложенного.
 func TestStopSwarmDescription(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtText("ok")))
 	e := chtNew(t, st, nil)
 	id := e.create()
@@ -272,6 +278,7 @@ func TestStopSwarmDescription(t *testing.T) {
 // Сценарий «Чужой прогон»: stop_swarm из другого диалога сохраняет прежнее
 // поведение загрузки прогона и не показывает карточку.
 func TestStopSwarmOtherSessionUnchanged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {

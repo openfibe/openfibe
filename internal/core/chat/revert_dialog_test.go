@@ -51,6 +51,7 @@ func rvdReverted(e *chtEnv, id string) (removed, all int) {
 
 // Сценарий «Файлы и диалог» (и «Откат с Claude»: запрос к любой модели собирается одинаково).
 func TestRevertFilesAndDialog(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtText("ответ 1"), chtText("ответ 2"),
 		chtCalls(chtCall("w3", "write_file", `{"path":"a.go","content":"a3"}`)), chtText("ответ 3"),
@@ -99,6 +100,7 @@ func TestRevertFilesAndDialog(t *testing.T) {
 
 // Сценарий «Передумал»: файлы, сообщения и поле ввода — как до отката.
 func TestUnrevertAll(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtText("ответ 1"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"a.go","content":"a2"}`)), chtText("ответ 2"),
@@ -143,6 +145,7 @@ func TestUnrevertAll(t *testing.T) {
 
 // Сценарий «Только диалог»: файлы прежние, следующий запрос без убранного.
 func TestRevertDialogOnly(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("ответ 1"),
 		chtText("ответ 2"),
@@ -167,6 +170,7 @@ func TestRevertDialogOnly(t *testing.T) {
 
 // Сценарий «Только файлы»: сообщения остались, следующий ход знает, какие файлы возвращены.
 func TestRevertFilesNote(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`), chtCall("w2", "write_file", `{"path":"c.go","content":"c1"}`)),
 		chtText("ответ 1"), chtText("ответ 2"), chtText("ответ 3"),
@@ -203,6 +207,7 @@ func TestRevertFilesNote(t *testing.T) {
 
 // Сценарий «Откат до места сжатия»: модель не получает сжатие с убранными ходами.
 func TestRevertPastCompaction(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {
 			return chtText("СВОДКА")
@@ -242,6 +247,7 @@ func TestRevertPastCompaction(t *testing.T) {
 
 // Сценарий «Ответвление»: новый диалог с первыми ходами; его откат не трогает правки исходного.
 func TestFork(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("ответ 1"),
 		chtText("ответ 2"), chtText("ответ 3"),
@@ -297,6 +303,7 @@ func TestFork(t *testing.T) {
 
 // Во время хода ответвление недоступно.
 func TestForkBusy(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtText("ответ"), chtCalls(chtTerminal("t1", "touch x")), chtText("ещё"))
 	rvtTurn(e, id, 1, "раз", 0)
 	msg := rvtUser(e, id, 0)
@@ -309,6 +316,7 @@ func TestForkBusy(t *testing.T) {
 
 // Сжатие после отката не берёт убранного, а отмена отката возвращает его в запрос.
 func TestCompactAfterRevert(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {
 			return chtText("СВОДКА")
@@ -342,6 +350,7 @@ func TestCompactAfterRevert(t *testing.T) {
 
 // Скилл, вставленный в убранное сообщение, вставляется снова: модель его больше не видит.
 func TestRevertSkillAgain(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := chtNew(t, st, func(o *chat.Options) {
 		o.SkillRoots = func(repo string) []skills.Root {
@@ -362,6 +371,7 @@ func TestRevertSkillAgain(t *testing.T) {
 
 // Заполнение контекста после отката — по последнему оставшемуся ответу.
 func TestRevertContextUse(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: chtText("1").blocks, input: 1000}, chtReply{blocks: chtText("2").blocks, input: 50000}))
 	e := chtNew(t, st, nil)
 	e.window = 200000
@@ -382,6 +392,7 @@ func TestRevertContextUse(t *testing.T) {
 
 // Несколько откатов до сообщения: заметка называет пути всех откатов файлов.
 func TestRevertFilesNoteAccumulates(t *testing.T) {
+	t.Parallel()
 	for _, then := range []history.RevertKind{history.RevertFiles, history.RevertDialog} {
 		t.Run(string(then), func(t *testing.T) {
 			st := chtNewStand(t, chtSteps(

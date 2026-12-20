@@ -123,6 +123,7 @@ func apiOrigin(t *testing.T, url string) string {
 
 // «Диалог с моделью в формате OpenAI» и «Поток ответа в формате OpenAI».
 func TestAPIModelOpenAIDialogue(t *testing.T) {
+	t.Parallel()
 	call := apiChunk(`{"role":"assistant","reasoning_content":"look at a.go"}`, "") +
 		apiChunk(`{"content":"Reading."}`, "") +
 		apiChunk(`{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"pa"}}]}`, "") +
@@ -192,6 +193,7 @@ func TestAPIModelOpenAIDialogue(t *testing.T) {
 
 // «Смена формата посреди диалога»: локальная модель получает прежние вызовы блоками Anthropic.
 func TestAPIModelSwitchToLocal(t *testing.T) {
+	t.Parallel()
 	call := apiChunk(`{"reasoning_content":"hmm"}`, "") +
 		apiChunk(`{"tool_calls":[{"index":0,"id":"call_7","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}}]}`, "tool_calls") + "data: [DONE]\n\n"
 	srv := apiNew(t, call, apiText("read it"))
@@ -227,6 +229,7 @@ func TestAPIModelSwitchToLocal(t *testing.T) {
 
 // «Рассуждения без подписи»: тот же профиль после смены формата на anthropic.
 func TestAPIModelUnsignedThinkingDropped(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t, apiChunk(`{"reasoning_content":"secret thoughts"}`, "")+apiText("first"))
 	st := chtNewStand(t, chtSteps(chtText("second")))
 	e := chtNew(t, st, nil)
@@ -263,6 +266,7 @@ func TestAPIModelUnsignedThinkingDropped(t *testing.T) {
 
 // «Ключ только своему адресу»: ключ другого сервиса не уходит своему серверу.
 func TestAPIModelKeyOnlyForItsOrigin(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t, apiText("hi"))
 	e := apiEnv(t, srv, config.LaneFree, apiKeys(t, "https://api.z.ai", "sk-zai"))
 	id := e.create()
@@ -278,6 +282,7 @@ func TestAPIModelKeyOnlyForItsOrigin(t *testing.T) {
 
 // «Ключа нет» и «Свой сервер без ключа».
 func TestAPIModelNoKey(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t, apiText("hi"))
 	e := apiEnv(t, srv, config.LanePaid, nil)
 	origin := apiOrigin(t, srv.url)
@@ -326,6 +331,7 @@ func (apiBrokenStore) Delete(context.Context, string) error      { return nil }
 
 // Сбой хранилища — причина сбоя, а не «ключа нет».
 func TestAPIModelKeyStoreFailure(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t, apiText("hi"))
 	e := apiEnv(t, srv, config.LaneFree, apiBrokenStore{})
 	models, err := e.svc.Models(context.Background(), e.root)
@@ -341,6 +347,7 @@ func TestAPIModelKeyStoreFailure(t *testing.T) {
 
 // «Ключ не в тексте ошибки».
 func TestAPIModelRejectedKey(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t, "401")
 	e := apiEnv(t, srv, config.LanePaid, apiKeys(t, apiOrigin(t, srv.url), "sk-leak-check"))
 	id := e.create()
@@ -357,6 +364,7 @@ func TestAPIModelRejectedKey(t *testing.T) {
 
 // Ручное сжатие профилем API: сводку пишет тот же сервис с ключом и в своём формате.
 func TestAPIModelCompaction(t *testing.T) {
+	t.Parallel()
 	srv := apiNew(t)
 	e := apiEnv(t, srv, config.LanePaid, apiKeys(t, apiOrigin(t, srv.url), "sk-c"))
 	id := e.create()
@@ -389,6 +397,7 @@ func TestAPIModelCompaction(t *testing.T) {
 // Рассуждения без подписи от сервиса с API Anthropic (так отвечает стенд) уходят ему
 // обратно в цикле инструментов: убираются только рассуждения формата openai.
 func TestAPIModelAnthropicThinkingKept(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtReply{blocks: []string{`{"type":"thinking","thinking":"check the file"}`, chtCall("c1", "read_file", `{"path":"a.go"}`)}, stop: "tool_use"},
 		chtText("done"),

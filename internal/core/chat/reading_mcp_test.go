@@ -9,6 +9,7 @@ import (
 )
 
 func TestReadingMCPSequence(t *testing.T) {
+	t.Parallel()
 	var claude []fakeCall
 	var codex []codextest.AppCall
 	for i := 1; i <= 9; i++ {
@@ -26,6 +27,7 @@ func TestReadingMCPSequence(t *testing.T) {
 		}
 	}
 	t.Run("Claude", func(t *testing.T) {
+		t.Parallel()
 		c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("Reading.", claude...), step("Done.")}}}, nil)
 		c.write("a.txt", "alpha")
 		c.send(c.id, "Read")
@@ -42,6 +44,7 @@ func TestReadingMCPSequence(t *testing.T) {
 		}
 	})
 	t.Run("Codex", func(t *testing.T) {
+		t.Parallel()
 		c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{Calls: codex}, codextest.Reply{Text: "Done."})}}, fakeScript{}, nil)
 		c.write("a.txt", "alpha")
 		c.send(c.id, "Read")

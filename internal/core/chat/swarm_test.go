@@ -59,6 +59,7 @@ const swmCall = `{"task":"добавь лимитер","reason":"много ко
 // При предложении нового набора прогон ждёт
 // карточки, ход стоит; подтверждение ставит его в очередь и продолжает ход.
 func TestChatSwarmConfirmed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("s1", "start_swarm", stlCall), chtCall("w1", "write_file", `{"path":"b","content":"2"}`)),
@@ -137,6 +138,7 @@ func TestChatSwarmConfirmed(t *testing.T) {
 
 // Сценарий «Отказ от прогона»: оркестратор получает отказ с пояснением и продолжает.
 func TestChatSwarmRejected(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtCalls(chtCall("w1", "write_file", `{"path":"own.txt","content":"сам"}`)), chtText("сделаю сам")))
 	e, _, _, _ := stlNew(t, st, stlMaven, false, nil)
@@ -163,6 +165,7 @@ func TestChatSwarmRejected(t *testing.T) {
 
 // Сценарий «Режим Plan»: инструмента нет, вызов отклоняется с причиной.
 func TestChatSwarmPlanMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("понял")))
 	e, _ := swmNew(t, st, false)
@@ -185,6 +188,7 @@ func TestChatSwarmPlanMode(t *testing.T) {
 // Сценарий «Проект без набора инструментов» (swarm-any-language): рой недоступен
 // ни кнопкой, ни инструментом, причина называет ключ toolchain.
 func TestChatSwarmNoGoMod(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("понял")))
 	e, _ := swmNew(t, st, false)
@@ -212,6 +216,7 @@ func TestChatSwarmNoGoMod(t *testing.T) {
 // project-toolchain «Рой в проекте на Node»: в проекте с одним package.json
 // рой доступен.
 func TestChatSwarmNodeProject(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps())
 	e, _ := swmNew(t, st, false)
 	git := swmGit(e)
@@ -230,6 +235,7 @@ func TestChatSwarmNodeProject(t *testing.T) {
 // Сценарии «Кнопка роя» и «HEAD сдвинулся»: прогон без хода модели; при новом
 // HEAD подтверждение не проходит, база обновлена, прогон ждёт снова.
 func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps())
 	e, _ := swmNew(t, st, false)
@@ -280,6 +286,7 @@ func TestChatSwarmButtonAndBaseMoved(t *testing.T) {
 
 // Сценарий «Перезапуск при карточке роя»: карточка и ход ждут решения.
 func TestChatSwarmCardSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, _, _, _ := stlNew(t, st, stlMaven, false, nil)
@@ -300,6 +307,7 @@ func TestChatSwarmCardSurvivesRestart(t *testing.T) {
 // Сценарий «Переключатель роя»: положения, потолки, оркестратор режима и
 // положение нового диалога.
 func TestChatSwarmSlider(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, _ := swmNew(t, chtNewStand(t, chtSteps()), false)
 	id := e.create()

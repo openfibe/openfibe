@@ -11,6 +11,7 @@ import (
 // бесплатный оркестратор принял итог за поручение и сам поправил файлы. Правило — в
 // системном промпте, итог узнаётся по началу «Swarm run».
 func TestRunNoticeIsNotARequest(t *testing.T) {
+	t.Parallel()
 	rule := `A message that starts with "Swarm run" is a notice from the app about a swarm run, not a request: tell the user the outcome briefly, and do not change files or retry the task until the user asks.`
 	for _, mode := range []string{ModeBuild, ModePlan} {
 		if !strings.Contains(systemPrompt(turnModel{mode: mode}), rule) {

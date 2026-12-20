@@ -12,6 +12,7 @@ import (
 
 // Два Last, один инструмент и заведомо чужой накопленный итог Codex.
 func TestAccountingEndToEnd(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Text: "Reading.", Calls: []codextest.AppCall{cxCall("call_1", "read_file", `{"path":"a.txt"}`)}, Direct: true}, codextest.Reply{Text: "Done."}),
 	}}, fakeScript{}, nil)
@@ -42,6 +43,7 @@ func TestAccountingEndToEnd(t *testing.T) {
 
 // Нет ответа с расходом: после перезапуска остаётся причина пропуска.
 func TestAccountingFailureEndToEnd(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("done")}}}, nil)
 	if got := rvtTurn(c.chtEnv, c.id, 1, "ok", 0); got.State != history.TurnDone {
 		t.Fatal(got)

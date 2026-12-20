@@ -11,6 +11,7 @@ import (
 
 // Уже отклонённый прогон: stop_swarm возвращает ошибку, карточки нет.
 func TestProbeStopSwarmRejectedRun(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {

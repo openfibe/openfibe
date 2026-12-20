@@ -17,6 +17,7 @@ import (
 // chat-swarm «Проект без коммитов» и desktop-app «Согласие»: рой говорит, что нужен git,
 // прогон не создаётся; после создания коммита рой доступен.
 func TestSwarmNeedsGit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, need := range map[string]chat.SwarmNeed{"outside": chat.NeedRepository, "no commits": chat.NeedCommit} {
 		t.Run(name, func(t *testing.T) {
@@ -60,6 +61,7 @@ func TestSwarmNeedsGit(t *testing.T) {
 
 // Мешает не git: создавать нечего, Needs пуст.
 func TestSwarmReadyOtherReason(t *testing.T) {
+	t.Parallel()
 	e, _ := swmNew(t, chtNewStand(t, chtOK), false)
 	git := swmGit(e)
 	git("rm", "-q", "--cached", "go.mod")
@@ -71,6 +73,7 @@ func TestSwarmReadyOtherReason(t *testing.T) {
 
 // desktop-app «Чужой профиль в папке»: кнопка роя не делает чужой .fibe/profiles.yaml своим.
 func TestSwarmBaseForeignProfile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, _ := swmNew(t, chtNewStand(t, chtOK), false)
 	e.write("go.mod", "module x\n")
@@ -93,6 +96,7 @@ func TestSwarmBaseForeignProfile(t *testing.T) {
 
 // Репозиторий с коммитами: закоммиченный профиль рой не выключает, как и прежде.
 func TestSwarmReadyTrackedProfile(t *testing.T) {
+	t.Parallel()
 	e, _ := swmNew(t, chtNewStand(t, chtOK), false)
 	git := swmGit(e)
 	e.must(os.MkdirAll(filepath.Join(e.root, ".fibe"), 0o755))

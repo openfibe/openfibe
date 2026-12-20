@@ -73,6 +73,7 @@ func rvtEnv(t *testing.T, replies ...chtReply) (*chtEnv, string) {
 
 // Сценарий «Изменение командой терминала»: откат убирает созданное, возвращает изменённое и удалённое.
 func TestRevertCommand(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtTerminal("t0", "go version"), chtTerminal("t1", "touch gen.go && printf a1 > a.go && rm b.go")), chtText("готово"))
 	rvtTurn(e, id, 1, "сгенерируй", 1)
@@ -127,6 +128,7 @@ func maps(a, b map[string]snapshot.PathState) bool {
 
 // Сценарии «Чужие правки не теряются» и «Файл изменили после показа списка».
 func TestRevertKeepsForeignEdits(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`), chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`),
 			chtCall("w3", "write_file", `{"path":"c.go","content":"c1"}`)),
@@ -183,6 +185,7 @@ func TestRevertKeepsForeignEdits(t *testing.T) {
 
 // Сценарий «Правка между откатом и отменой».
 func TestUnrevertKeepsEditsAfterRevert(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`), chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`)),
 		chtText("готово"),
@@ -217,6 +220,7 @@ func TestUnrevertKeepsEditsAfterRevert(t *testing.T) {
 
 // Сценарий «Сбой посреди отката»: видно, что возвращено; после перезапуска — повторить или отменить.
 func TestRevertFailureAndRecovery(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет в закрытый каталог")
 	}
@@ -289,6 +293,7 @@ func TestRevertFailureAndRecovery(t *testing.T) {
 
 // Во время хода откат недоступен.
 func TestRevertBusy(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("готово"),
 		chtCalls(chtTerminal("t1", "touch x && touch y")), chtText("ещё"),
@@ -311,6 +316,7 @@ func TestRevertBusy(t *testing.T) {
 
 // Сообщение для отката — своё сообщение пользователя этого диалога.
 func TestRevertBadMessage(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtText("ответ"))
 	rvtTurn(e, id, 1, "раз", 0)
 	other := e.create()
@@ -326,6 +332,7 @@ func TestRevertBadMessage(t *testing.T) {
 
 // Сценарий «Снимок не удался»: действие не исполняется, модель и окно видят причину.
 func TestSnapshotBeforeFails(t *testing.T) {
+	t.Parallel()
 	blocker := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -346,6 +353,7 @@ func TestSnapshotBeforeFails(t *testing.T) {
 
 // Сценарий «Снимок после действия не удался»: ход стоит, откат не возвращает файлы без явного выбора.
 func TestSnapshotAfterFails(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root читает индекс без прав")
 	}
@@ -384,6 +392,7 @@ func TestSnapshotAfterFails(t *testing.T) {
 
 // Коммит после выбранного сообщения: предупреждение, HEAD и ветки остаются.
 func TestRevertKeepsGitHistory(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("готово"))
 	git := func(args ...string) string {
 		cmd := exec.Command("git", args...)
@@ -421,6 +430,7 @@ func TestRevertKeepsGitHistory(t *testing.T) {
 
 // Сценарий «Игнорируемый файл»: записанный инструментом правки возвращается, изменённый командой — нет.
 func TestRevertIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"config.local.yaml","content":"new"}`), chtTerminal("t1", "printf new > dist/app.js")),
 		chtText("готово"))
@@ -448,6 +458,7 @@ func TestRevertIgnoredFiles(t *testing.T) {
 
 // Остановленная команда записывается со снимком после: её правки откатываются.
 func TestStopKeepsActionSnapshot(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(chtTerminal("t1", "printf a1 > a.go; sleep 30")), chtText("не дойдёт"))
 	e.send(id, "раз")
 	p := e.card(id, 1)
@@ -469,6 +480,7 @@ func TestStopKeepsActionSnapshot(t *testing.T) {
 
 // Откат, затем новая правка того же файла, затем откат к тому же месту: правки отката — не чужие.
 func TestRevertAfterRevert(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("1"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"a.go","content":"a2"}`)), chtText("2"),
@@ -497,6 +509,7 @@ func TestRevertAfterRevert(t *testing.T) {
 
 // Выбранная к перезаписи чужая правка, изменённая ещё раз после показа, остаётся.
 func TestRevertOverwriteChangedAgain(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(chtCall("w1", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("готово"))
 	rvtTurn(e, id, 1, "раз", 0)
 	ctx := context.Background()

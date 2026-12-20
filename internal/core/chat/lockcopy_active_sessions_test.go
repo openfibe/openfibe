@@ -13,6 +13,7 @@ import (
 
 // Замок копии блокирует повторный захват того же корня до unlock.
 func TestLockCopyBlocksSameRootUntilUnlock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtText("ok"))), nil)
 	unlock, err := e.svc.LockCopy(ctx, e.root)
@@ -112,6 +113,7 @@ func TestLockCopyBlocksSameRootUntilUnlock(t *testing.T) {
 
 // Активные сессии — те, у кого идёт ход, в отсортированном порядке.
 func TestActiveSessionsDuringTurns(t *testing.T) {
+	t.Parallel()
 	hold1 := make(chan struct{})
 	hold2 := make(chan struct{})
 	holds := []chan struct{}{hold1, hold2}

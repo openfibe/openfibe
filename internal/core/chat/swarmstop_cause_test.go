@@ -12,6 +12,7 @@ import (
 // Инцидент 2026-12-17: остановленный прогон хранил только «context canceled» —
 // по нему не отличить кнопку от закрытия приложения.
 func TestChatSwarmStopKeepsCause(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtText("вижу итог")))
 	e, _ := swmNew(t, st, false)

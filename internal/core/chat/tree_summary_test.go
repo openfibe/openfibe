@@ -8,6 +8,7 @@ import (
 )
 
 func TestChatTreeSummary(t *testing.T) {
+	t.Parallel()
 	e, _ := isolatedChat(t)
 	git := swmGit(e)
 	e.write("large.bin", "untracked data")

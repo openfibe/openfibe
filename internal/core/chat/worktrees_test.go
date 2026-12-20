@@ -121,6 +121,7 @@ func wtErr(t *testing.T, err error, want string) {
 // 1.3, 2.1: два диалога сразу, повтор одного запроса, выбор без записи на диске,
 // перенос из B не ждёт прогона роя в A.
 func TestWorktreeConcurrentCreate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g, wt := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	dir := *wt
@@ -215,6 +216,7 @@ func TestWorktreeConcurrentCreate(t *testing.T) {
 
 // 2.2: сбой после резервирования, регистрации и копирования; занятый путь; подмена.
 func TestWorktreeRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	git := swmGit(e)
@@ -299,6 +301,7 @@ func TestWorktreeRecovery(t *testing.T) {
 
 // 2.3: удаление отклоняется при занятости и пользовательских данных, ветка и история остаются.
 func TestWorktreeRemoval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	e.write(".gitignore", "*.log\n.fibe/\n")
@@ -406,6 +409,7 @@ func TestWorktreeFolderStates(t *testing.T) {
 
 // 3.1: инструкции, субагенты и инструменты — в копии; настройки — по ключу проекта.
 func TestWorktreeExecutionRoot(t *testing.T) {
+	t.Parallel()
 	x := &agtExplorer{run: func(context.Context, executor.ExecRequest) (executor.ExecResult, error) {
 		return executor.ExecResult{ResultText: "found"}, nil
 	}}
@@ -454,6 +458,7 @@ func TestWorktreeExecutionRoot(t *testing.T) {
 
 // 3.1: codex получает каталог копии, его правки остаются в ней.
 func TestWorktreeCodexRoot(t *testing.T) {
+	t.Parallel()
 	wt := filepath.Join(t.TempDir(), "worktrees")
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(
 		codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-1", "write_file", `{"path":"cx.txt","content":"codex"}`)}},
@@ -477,6 +482,7 @@ func TestWorktreeCodexRoot(t *testing.T) {
 // 3.2: A и B одновременно меняют одноимённый файл в своих копиях; общая папка
 // вне Git по-прежнему ждёт замка.
 func TestWorktreeParallelDialogs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		last := r.last()
@@ -527,6 +533,7 @@ func TestWorktreeParallelDialogs(t *testing.T) {
 
 // 3.3: соседние чаты проекта видны, чужой проект и его прогон — нет.
 func TestWorktreeSessionTools(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var other string
 	var runID int64
@@ -562,6 +569,7 @@ func jsonInt(n int64) string {
 
 // 3.4: откат внутри копии, защита снимков прежнего поколения, перенесённое в источник не трогается.
 func TestWorktreeRevertGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("w1", "write_file", `{"path":"old.txt","content":"old"}`)), chtText("ok1"),
@@ -621,6 +629,7 @@ func TestWorktreeRevertGeneration(t *testing.T) {
 
 // 3.5: рой из модели получает корень и HEAD копии; прогон прежнего поколения не применяется.
 func TestWorktreeSwarmGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("wait"), chtText("next")))
 	e, g, wt := wtEnv(t, st, nil)
@@ -676,6 +685,7 @@ func TestWorktreeSwarmGeneration(t *testing.T) {
 
 // 4.1: просмотр видит коммиты копии, незакоммиченные и новые файлы.
 func TestWorktreePreviewCommits(t *testing.T) {
+	t.Parallel()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	swmGit(e)
 	id := e.create()
@@ -693,6 +703,7 @@ func TestWorktreePreviewCommits(t *testing.T) {
 
 // 4.2: смена ветки, сбой посреди записи с восстановлением, прерванный перенос.
 func TestWorktreeTransferRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	wtWrite(t, e.path("z/keep"), "keep")

@@ -40,6 +40,7 @@ func clImageInput(t *testing.T, stdin string) (texts []string, images []imgBlock
 }
 
 func TestClaudeImageInput(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "red"}}, {{Text: "ok"}}}}, nil)
 	data := imgPNG(t, 1)
 	c.must(imgSend(c.chtEnv, c.id, "what color?", chat.ImageInput{Name: "shot.png", Data: data}))
@@ -65,6 +66,7 @@ func TestClaudeImageInput(t *testing.T) {
 
 // Картинка в продолженной сессии Claude уходит вводом stream-json с --resume.
 func TestClaudeImageResumed(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "hi"}}, {{Text: "red"}}}}, nil)
 	c.send(c.id, "hello")
 	c.ended(c.id, 1)
@@ -84,6 +86,7 @@ func TestClaudeImageResumed(t *testing.T) {
 }
 
 func TestClaudeImageRetold(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "ok"}}}}, nil)
 	ctx := context.Background()
 	data := imgPNG(t, 2)
@@ -102,6 +105,7 @@ func TestClaudeImageRetold(t *testing.T) {
 }
 
 func TestClaudeImageReadFile(t *testing.T) {
+	t.Parallel()
 	read := fakeCall{ID: "toolu_1", Name: "read_file", Input: json.RawMessage(`{"path":"shot.png"}`)}
 	read2 := read
 	read2.ID = "toolu_2"

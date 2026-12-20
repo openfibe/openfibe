@@ -69,6 +69,7 @@ func sdlHang(t *testing.T) (e *chtEnv, g *swmEngine, hang *atomic.Bool, asked ch
 }
 
 func TestSwarmTrialDeliveryKeepsDecision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tt := range []struct {
 		name string
@@ -94,6 +95,7 @@ func TestSwarmTrialDeliveryKeepsDecision(t *testing.T) {
 }
 
 func TestSwarmTrialDeliveryKeepsEdits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g, hang, asked, id, r := sdlHang(t)
 	first := <-asked
@@ -118,6 +120,7 @@ func TestSwarmTrialDeliveryKeepsEdits(t *testing.T) {
 
 // Прогон никто не трогал: итог, который не ушёл, остаётся за следующим ходом.
 func TestSwarmTrialDeliveryFailedWaitsForNextTurn(t *testing.T) {
+	t.Parallel()
 	e, _, hang, asked, id, r := sdlHang(t)
 	first := <-asked
 	close(first)
@@ -127,6 +130,7 @@ func TestSwarmTrialDeliveryFailedWaitsForNextTurn(t *testing.T) {
 
 // Набор записан в конфиг, пока шла проба: зелёная проба его не затирает.
 func TestSwarmToolchainAppearedDuringTrial(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)

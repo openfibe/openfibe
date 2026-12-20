@@ -12,6 +12,7 @@ import (
 )
 
 func TestMixedAccounting(t *testing.T) {
+	t.Parallel()
 	l := executor.NewAttemptLedger()
 	for _, owner := range []string{"turn-1", "summary-1", "summary-2"} {
 		a := l.Plan(owner, "role", "m", executor.BandFree)
@@ -30,6 +31,7 @@ func TestMixedAccounting(t *testing.T) {
 }
 
 func TestImportUsageSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := history.Open(ctx, filepath.Join(t.TempDir(), "s.db"), time.Now)
 	if err != nil {

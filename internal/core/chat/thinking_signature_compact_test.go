@@ -8,6 +8,7 @@ import (
 )
 
 func TestThinkingSignatureCompaction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                       string
 		signature, overflow, count int

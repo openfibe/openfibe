@@ -14,6 +14,7 @@ import (
 // Сценарий «Две полосы»: ход Claude с 1 000 и 100 поручил поиск двум субагентам
 // (каждый — 5 000 и 200), затем ход локальной модели (300 и 30).
 func TestUsageTwoLanes(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{
 		{Number: 1, Model: "opus", Paid: true},
 		{Number: 2, Model: "local", Paid: false},
@@ -37,6 +38,7 @@ func TestUsageTwoLanes(t *testing.T) {
 // Сценарий «Смена модели между ходами»: ход начат платной моделью, во время хода
 // выбрана бесплатная — вызов и токены хода в платной полосе (полосу задаёт ход).
 func TestUsageLaneByTurnNotModel(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Model: "opus", Paid: true}}
 	msgs := []history.Message{
 		{Turn: 1, Role: "assistant", Model: "local-free", InputTokens: 10, CachedTokens: 0, OutputTokens: 5},
@@ -49,6 +51,7 @@ func TestUsageLaneByTurnNotModel(t *testing.T) {
 
 // Сценарий «Откат»: откат итог не уменьшает — убранные откатом сообщения входят.
 func TestUsageRevertKeepsTotals(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Model: "opus", Paid: true}}
 	msgs := []history.Message{
 		{Turn: 1, Role: "assistant", Model: "opus", InputTokens: 10, OutputTokens: 5},
@@ -63,6 +66,7 @@ func TestUsageRevertKeepsTotals(t *testing.T) {
 // Сценарий «Сорванный субагент»: субагент остановлен по сроку, модель успела
 // сообщить 300 и 20 — один бесплатный вызов с этими токенами.
 func TestUsageStoppedSubagent(t *testing.T) {
+	t.Parallel()
 	agents := []history.Agent{{Turn: 1, Model: "local", State: history.TurnStopped, InputTokens: 300, OutputTokens: 20}}
 	u := usageOf(nil, nil, nil, agents, nil)
 	if u.Free.Calls != 1 || u.Free.InputTokens != 300 || u.Free.OutputTokens != 20 {
@@ -73,6 +77,7 @@ func TestUsageStoppedSubagent(t *testing.T) {
 // Таблица design §4: ручное сжатие — вызов, автоматическое — только токены;
 // старый ход без модели — бесплатная полоса.
 func TestUsageCompactionAndOldTurns(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Model: "", Paid: false}}
 	comps := []history.Compaction{
 		{Model: "opus", Paid: true, Manual: true, InputTokens: 100, OutputTokens: 10},
@@ -91,6 +96,7 @@ func TestUsageCompactionAndOldTurns(t *testing.T) {
 // Сценарии «Старый прогон» и «Прогон не начинался» таблицы design §4: начатый
 // прогон без счёта даёт платные вызовы и Unrecorded; неначатый — ничего.
 func TestUsageRunsWithoutAccounting(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	runs := []history.Run{
 		{State: history.RunFinished, PaidCalls: 4, StartedAt: at}, // начатый без счёта

@@ -11,6 +11,7 @@ import (
 // Сбор секретов для песочницы диалога: подкаталоги, найденный каталог не
 // обходится, .git пропускается, корень-ссылка, предел обхода.
 func TestSecretPaths(t *testing.T) {
+	t.Parallel()
 	real, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

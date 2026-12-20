@@ -12,6 +12,7 @@ import (
 // «Режим у Claude»: команда не из списка через сервер инструментов fibe —
 // без карточки в Allow all и отказ без карточки в Deny.
 func TestClaudePermissions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("t1", "terminal", `{"command":"echo one >> log; true"}`)), step("Done.")},

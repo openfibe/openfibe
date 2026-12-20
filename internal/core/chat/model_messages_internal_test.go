@@ -60,6 +60,7 @@ func mmSent(t *testing.T, msgs ...history.Message) []string {
 // ответами, бывают повторными и чужими. Модель по API принимает только пары «вызов —
 // результат» в соседних сообщениях (codex-subscription 4.4).
 func TestModelMessagesPairsResults(t *testing.T) {
+	t.Parallel()
 	got := mmSent(t, mmText("user", "go"),
 		mmCall("a"), mmCall("b"), mmCall("lost"),
 		mmResult("a", "A"),
@@ -75,6 +76,7 @@ func TestModelMessagesPairsResults(t *testing.T) {
 // Серверу, который не шлёт номеров, fibe ставит call_0, call_1 заново в каждом ответе:
 // незаконченный вызов не получает результат другого вызова с тем же номером.
 func TestModelMessagesRepeatedIDs(t *testing.T) {
+	t.Parallel()
 	got := mmSent(t, mmText("user", "go"),
 		mmCall("call_0"), mmResult("call_0", "old"),
 		mmCall("call_0"), mmText("user", "stopped, go on"), // этот прерван

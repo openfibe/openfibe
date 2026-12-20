@@ -216,6 +216,7 @@ func stlStartSwarm(t *testing.T, r chtRequest) (desc string, props map[string]js
 // Требование «Предложение набора», сценарий «Проект на Maven»: карточка с набором,
 // ни одна команда набора до подтверждения не запускается; кнопка пользователя недоступна.
 func TestSwarmToolchainProposalMaven(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, git := stlNew(t, st, stlMaven, true, nil)
 	head := git("rev-parse", "HEAD")
@@ -256,6 +257,7 @@ func TestSwarmToolchainProposalMaven(t *testing.T) {
 // Сценарий «Проект с набором»: набор, переданный в проекте с go.mod, — ошибка с названием
 // действующего; карточки нет. Схема start_swarm — прежняя, без параметра toolchain.
 func TestSwarmToolchainRefusedWhenProjectHasToolchain(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("понял")))
 	e, g, _, _ := stlNew(t, st, map[string]string{"go.mod": "module x\n", "a.go": "package x\n"}, true, nil)
 	id := e.create()
@@ -273,6 +275,7 @@ func TestSwarmToolchainRefusedWhenProjectHasToolchain(t *testing.T) {
 
 // Сценарий «Монорепозиторий»: подпроекты — автозапуск без предложения набора.
 func TestSwarmToolchainMonorepoProposalWithoutToolchain(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
 	e, _, _, _ := stlNew(t, st, map[string]string{"web/package.json": "{}\n", "api/go.mod": "module api\n"}, true, nil)
 	id := e.create()
@@ -292,6 +295,7 @@ func TestSwarmToolchainMonorepoProposalWithoutToolchain(t *testing.T) {
 // Сценарий «Конфиг под git»: .fibe/profiles.yaml отслеживается — рой недоступен, причина
 // называет файл и ключ toolchain, start_swarm не объявлен.
 func TestSwarmToolchainTrackedConfig(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtText("понял")))
 	files := map[string]string{"pom.xml": "<project/>\n", ".fibe/profiles.yaml": "gate_timeout_min: 7\n"}
 	e, _, _, _ := stlNew(t, st, files, true, nil)
@@ -310,6 +314,7 @@ func TestSwarmToolchainTrackedConfig(t *testing.T) {
 
 // Options.SaveToolchain == nil — набор сохранить нечем, рой без набора недоступен, как раньше.
 func TestSwarmToolchainNoSaver(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtText("понял")))
 	e, _, _, _ := stlNew(t, st, stlMaven, true, func(o *chat.Options) { o.SaveToolchain = nil })
 	id := e.create()
@@ -324,6 +329,7 @@ func TestSwarmToolchainNoSaver(t *testing.T) {
 // Требование «Отказ в предложении набора»: сценарии «Предложение без набора»,
 // «Шаблон мимо тестов», «Скрытая вторая строка» — карточки нет, ошибка называет причину.
 func TestSwarmToolchainProposalRefused(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, input string
 		want        []string
@@ -353,6 +359,7 @@ func TestSwarmToolchainProposalRefused(t *testing.T) {
 // Требование «Набор на карточке», сценарий «Правка шаблона»: шаблон без файлов
 // сохраняется на карточке, но не даёт подтвердить: прогон не встаёт в очередь.
 func TestSwarmToolchainEditPatternRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, _ := stlNew(t, st, stlMaven, true, nil)
@@ -388,6 +395,7 @@ func TestSwarmToolchainEditPatternRefused(t *testing.T) {
 
 // Сценарий «Все разрешения»: в режиме Allow all карточка с набором всё равно ждёт пользователя.
 func TestSwarmToolchainAllowAllStillAsks(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, _ := stlNew(t, st, stlMaven, true, nil)
 	id := e.create()
@@ -404,6 +412,7 @@ func TestSwarmToolchainAllowAllStillAsks(t *testing.T) {
 
 // Сценарий «Гейт задан конфигом»: gate_cmd важнее предложенной проверки и на карточке, и в пробе.
 func TestSwarmToolchainGateFromConfig(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
 	store.gateCmd = "make ci"
@@ -422,6 +431,7 @@ func TestSwarmToolchainGateFromConfig(t *testing.T) {
 
 // Требование «Предупреждения о наборе», сценарии «Незащищённые тесты» и «Сеть без песочницы».
 func TestSwarmToolchainWarnings(t *testing.T) {
+	t.Parallel()
 	for _, sandboxOn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("песочница %v", sandboxOn), func(t *testing.T) {
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
@@ -445,6 +455,7 @@ func TestSwarmToolchainWarnings(t *testing.T) {
 // Требование «Пробная проверка набора», сценарий «Зелёная проба»: проба, запись набора,
 // затем обычный прогон с заново прочитанным конфигом; во время пробы ни DoTask, ни платных вызовов.
 func TestSwarmToolchainTrialGreen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, git := stlNew(t, st, stlMaven, true, nil)
@@ -493,6 +504,7 @@ func TestSwarmToolchainTrialGreen(t *testing.T) {
 
 // Срок проверки из предложения уходит в пробу и записывается ключом gate_timeout_min.
 func TestSwarmToolchainGateTimeoutSaved(t *testing.T) {
+	t.Parallel()
 	input := `{"task":"t","toolchain":{"check":"make check","tests":["src/test/**"],"gate_timeout_min":15,"serial":true,"env":["A=1"]}}`
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", input)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
@@ -510,6 +522,7 @@ func TestSwarmToolchainGateTimeoutSaved(t *testing.T) {
 
 // Проба идёт в той же среде, что прогон: песочница из настроек приложения.
 func TestSwarmToolchainTrialSandbox(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{false, true} {
 		st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 		e, g, _, _ := stlNew(t, st, stlMaven, true, func(o *chat.Options) {
@@ -529,6 +542,7 @@ func TestSwarmToolchainTrialSandbox(t *testing.T) {
 // Сценарий «Остановка пробы»: процессы сняты (контекст отменён), карточка снова ждёт;
 // отчёта и статуса INTERRUPTED нет, набор не сохранён, оркестратору ничего не сообщено.
 func TestSwarmToolchainTrialStopped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, false, nil)
@@ -562,6 +576,7 @@ func TestSwarmToolchainTrialStopped(t *testing.T) {
 
 // Сценарий «Закрытие во время пробы»: после запуска карточка снова ждёт, набор не сохранён.
 func TestSwarmToolchainTrialClosed(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
 	started := make(chan struct{})
@@ -589,6 +604,7 @@ func TestSwarmToolchainTrialClosed(t *testing.T) {
 // «Use anyway» — только если проверка завершилась сама с кодом не 0, 126, 127.
 // Сценарии «Команды нет», «На базе уже падает тест», «Подготовка упала», «Зависимости не скрыты».
 func TestSwarmToolchainTrialFailed(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		res    run.TryResult
@@ -603,6 +619,7 @@ func TestSwarmToolchainTrialFailed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду"), chtText("понял")))
 			e, g, store, _ := stlNew(t, st, stlMaven, false, nil)
 			g.try = func(context.Context, run.TrySpec) (run.TryResult, error) { return c.res, nil }
@@ -652,6 +669,7 @@ func TestSwarmToolchainTrialFailed(t *testing.T) {
 
 // Проба не состоялась (сбой среды): карточка ждёт, причина — в Trial.Error, принять нельзя.
 func TestSwarmToolchainTrialError(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, _ := stlNew(t, st, stlMaven, true, nil)
 	g.try = func(context.Context, run.TrySpec) (run.TryResult, error) {
@@ -671,6 +689,7 @@ func TestSwarmToolchainTrialError(t *testing.T) {
 
 // Правка набора стирает итог пробы; подтверждение после правки пробует заново.
 func TestSwarmToolchainEditErasesTrial(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, _ := stlNew(t, st, stlMaven, true, nil)
@@ -706,6 +725,7 @@ func TestSwarmToolchainEditErasesTrial(t *testing.T) {
 
 // Смена HEAD тоже стирает итог пробы: подтверждение возвращает ErrBaseMoved, база новая.
 func TestSwarmToolchainBaseMovedErasesTrial(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, _, git := stlNew(t, st, stlMaven, true, nil)
@@ -734,6 +754,7 @@ func TestSwarmToolchainBaseMovedErasesTrial(t *testing.T) {
 // Требование «Сохранение набора», сценарий «Сбой записи»: файл прежний, прогон не начался,
 // карточка показывает причину и ждёт; оркестратор получает её сообщением «Swarm run N».
 func TestSwarmToolchainSaveFailed(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду"), chtText("понял")))
 	e, g, store, _ := stlNew(t, st, stlMaven, false, nil)
 	store.err = errors.New("write .fibe/profiles.yaml: disk full")
@@ -756,6 +777,7 @@ func TestSwarmToolchainSaveFailed(t *testing.T) {
 
 // Второй прогон с сохранённым набором запускается без подтверждения и пробы.
 func TestSwarmToolchainSecondRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду"), chtText("итог получен"),
@@ -792,6 +814,7 @@ func TestSwarmToolchainSecondRun(t *testing.T) {
 // Сценарий «Набор появился, пока карточка ждала»: подтверждение стирает предложение и
 // называет действующий набор; прогон снова ждёт, проба не идёт.
 func TestSwarmToolchainAppearedBeforeConfirm(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
@@ -821,6 +844,7 @@ func TestSwarmToolchainAppearedBeforeConfirm(t *testing.T) {
 
 // Тот же сценарий, но набор появился, пока прогон стоял в очереди.
 func TestSwarmToolchainAppearedInQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	e, g, store, _ := stlNew(t, st, stlMaven, true, nil)
@@ -850,6 +874,7 @@ func TestSwarmToolchainAppearedInQueue(t *testing.T) {
 // Запись набора в настоящий .fibe/profiles.yaml через config.Save: чужие ключи и комментарии
 // сохраняются, срок — только если был в предложении; следующая загрузка конфига видит набор.
 func TestSwarmToolchainSavedToFile(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 	g := &swmEngine{}
 	var e *chtEnv

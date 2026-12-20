@@ -193,6 +193,38 @@ func Install(t testing.TB, s Script) string {
 	return bin
 }
 
+// InstallLocal — Install, который не меняет окружение тестов и потому годится для
+// t.Parallel: вместе с путём к подделке возвращает каталог её журналов. Exec, Login,
+// AppLaunch и Dir эту установку не видят.
+func InstallLocal(t testing.TB, s Script) (bin, dir string) {
+	t.Helper()
+	s.Dir = t.TempDir()
+	path := filepath.Join(s.Dir, "script.json")
+	save(path, s)
+	return Launcher(t, scriptEnv, path), s.Dir
+}
+
+// Launcher возвращает программу, которая запускает этот тестовый бинарник с key=val
+// в окружении: переменная видна только подделке.
+func Launcher(t testing.TB, key, val string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	path := filepath.Join(t.TempDir(), "launch")
+	// Пока файл открыт на запись, новых процессов нет: унаследованный дескриптор
+	// дал бы в Linux «text file busy» при запуске.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(path, []byte("#!/bin/sh\n"+key+"="+quote(val)+" exec "+quote(exe)+" \"$@\"\n"), 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // Exec — запуск codex exec; false — его не было.
 func Exec(t testing.TB) (Launch, bool) { return launch(t, "exec.json") }
 

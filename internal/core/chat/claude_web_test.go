@@ -33,6 +33,7 @@ func (f *clFetcher) read() []string {
 }
 
 func TestClaudeWebSearch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	found := `Web search results for query: "go 1.30"` + "\n" + `Links: [{"title":"Go 1.30","url":"https://go.dev/doc/go1.30"}]`
 	search := fakeCall{ID: "s1", Name: "WebSearch", Input: []byte(`{"query":"go 1.30"}`), Builtin: true, Result: found}

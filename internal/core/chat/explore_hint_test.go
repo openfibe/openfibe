@@ -11,6 +11,7 @@ import (
 // Сценарий «Платный оркестратор отдаёт чтение субагентам» (add-gui 6.5): живой ход
 // 2026-12-13 — Claude сам читал проект, хотя explore был: о цене чтения он не знал.
 func TestPaidOrchestratorDelegatesReading(t *testing.T) {
+	t.Parallel()
 	sc := scout{name: "stand"}
 	paid := config.Profile{Kind: config.KindClaudeSub, Lane: config.LanePaid}
 	free := config.Profile{Kind: config.KindLocalStand, Lane: config.LaneFree}
@@ -32,6 +33,7 @@ func TestPaidOrchestratorDelegatesReading(t *testing.T) {
 }
 
 func TestNoExploreSkillFallback(t *testing.T) {
+	t.Parallel()
 	codex := config.Profile{Kind: config.KindCodexSub, Lane: config.LanePaid}
 	local := scout{name: "stand"}
 	broken := &skills.Catalog{Problems: []skills.Problem{{Name: "multi-agent"}}}
@@ -47,6 +49,7 @@ func TestNoExploreSkillFallback(t *testing.T) {
 }
 
 func TestCodexGlobalExploreInstructions(t *testing.T) {
+	t.Parallel()
 	for _, rules := range []string{"", "Project rule"} {
 		got := systemPrompt(turnModel{mode: ModeBuild, profile: config.Profile{Kind: config.KindCodexSub, Lane: config.LanePaid}, scout: scout{name: "stand"}, rules: rules})
 		if !strings.Contains(got, "OpenFibe global instructions (AGENTS.md)") || !strings.Contains(got, "Spawn local search subagents through the OpenFibe explore tool") || (rules != "" && !strings.HasSuffix(got, rules)) {

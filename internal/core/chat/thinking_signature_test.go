@@ -85,6 +85,7 @@ func sigSeed(t *testing.T, e *chtEnv, id string) {
 // «hi» повторяется один раз без рассуждений и заканчивается успехом; ход
 // «again» уходит одним запросом: старые рассуждения убраны, свежие — на месте.
 func TestThinkingSignatureRecovery(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if sigHasOld(r) && strings.Contains(r.last(), "hi") {
 			return chtReply{status: http.StatusBadRequest, reason: sigRefusal}
@@ -143,6 +144,7 @@ func TestThinkingSignatureRecovery(t *testing.T) {
 // с вызовом инструмента получает результат и уходит снова — без рассуждений
 // до границы и со свежими.
 func TestThinkingSignatureFilteredWithinTurn(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if sigHasOld(r) {
 			return chtReply{status: http.StatusBadRequest, reason: sigRefusal}
@@ -181,6 +183,7 @@ func TestThinkingSignatureFilteredWithinTurn(t *testing.T) {
 // Сценарий «Граница не выходит за диалог»: восстановление одного диалога не
 // убирает рассуждения из запросов другого.
 func TestThinkingSignatureDialogueIsolation(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if sigHasOld(r) && strings.Contains(r.last(), "hi") {
 			return chtReply{status: http.StatusBadRequest, reason: sigRefusal}
@@ -211,6 +214,7 @@ func TestThinkingSignatureDialogueIsolation(t *testing.T) {
 // Сценарий «Повторный отказ»: повторный запрос снова получает тот же отказ —
 // ход кончается сбоем с текстом сервера, третьего запроса нет.
 func TestThinkingSignatureRepeatedRefusal(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(int, chtRequest) chtReply {
 		return chtReply{status: http.StatusBadRequest, reason: sigRefusal}
 	})
@@ -229,6 +233,7 @@ func TestThinkingSignatureRepeatedRefusal(t *testing.T) {
 // Контрпример «Чужая ошибка 400»: другой отказ не повторяется — ход кончается
 // сбоем сразу, сервер получил один запрос.
 func TestThinkingSignatureUnrelated400(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(int, chtRequest) chtReply {
 		return chtReply{status: http.StatusBadRequest, reason: "messages.0: invalid request"}
 	})
@@ -247,6 +252,7 @@ func TestThinkingSignatureUnrelated400(t *testing.T) {
 // Сценарий «Проверка статуса и точного текста»: отказ с тем же текстом при
 // другом статусе и 400 со строчными буквами не повторяются.
 func TestThinkingSignatureStatusAndText(t *testing.T) {
+	t.Parallel()
 	// n 0 — тот же отказ при статусе 500; n 1 — 400 со строчными буквами.
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		if n == 0 {
@@ -274,6 +280,7 @@ func TestThinkingSignatureStatusAndText(t *testing.T) {
 // и следующий отказ сдвигает границу на новое место — последний ход уходит
 // одним запросом без любых старых рассуждений.
 func TestThinkingSignatureBoundaryAdvances(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		s := sigAll(r)
 		if strings.Contains(s, sigOld1) || strings.Contains(s, sigOld2) || strings.Contains(s, sigNew) {

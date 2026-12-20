@@ -12,6 +12,7 @@ import (
 // После отказа через инструмент прогон нельзя подтвердить, соседний
 // предложенный прогон не затронут, Error пуст.
 func TestProbeStopSwarmDeclineIsolated(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {

@@ -12,6 +12,7 @@ import (
 // источник — пользователь, найденное и успешный web_fetch; остальные
 // результаты, ошибки и вход вызовов — нет.
 func TestWebSourceMatch(t *testing.T) {
+	t.Parallel()
 	msgs := []history.Message{
 		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"смотри (https://Go.DEV:443/doc/go1.30). И http://example.com:80/a?b=1, ещё [https://x.org/p_(q)]"}]`)},
 		{Role: "assistant", Content: json.RawMessage(`[{"type":"text","text":"а вот https://model.example/secret"},` +
@@ -48,6 +49,7 @@ func TestWebSourceMatch(t *testing.T) {
 
 // «Число поисков»: блоки web_search и вызовы WebSearch Claude, откаченные — тоже.
 func TestUsageSearches(t *testing.T) {
+	t.Parallel()
 	msgs := []history.Message{
 		{Role: "assistant", Model: "ws", Content: json.RawMessage(`[{"type":"server_tool_use","id":"a","name":"web_search","input":{}},{"type":"server_tool_use","id":"b","name":"web_search","input":{}},{"type":"server_tool_use","id":"c","name":"code_execution","input":{}}]`)},
 		{Role: "assistant", Model: "ws", RevertedBy: 1, Content: json.RawMessage(`[{"type":"server_tool_use","id":"d","name":"web_search","input":{}}]`)},

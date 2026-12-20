@@ -50,6 +50,7 @@ func chgFile(t *testing.T, c chat.Changes, path string) chat.FileDiff {
 
 // Сценарий «Изменения диалога»: вид диалога — только его файлы, рабочая копия — все.
 func TestSessionChanges(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(dfsEdit("e1", "a.go", "a0", "a1"), dfsWrite("w1", "c.go", "new\n")), chtText("готово"))
 	git := chgGit(e, e.root)
 	git("init", "-q")
@@ -91,6 +92,7 @@ func TestSessionChanges(t *testing.T) {
 
 // Файл, который диалог изменил, а пользователь вернул как было, в вид диалога не входит.
 func TestSessionChangesNetZero(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(dfsEdit("e1", "a.go", "a0", "a1")), chtText("готово"))
 	rvtTurn(e, id, 1, "поправь", 0)
 	e.write("a.go", "a0")
@@ -101,6 +103,7 @@ func TestSessionChangesNetZero(t *testing.T) {
 }
 
 func TestSessionChangesNoActions(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtText("привет"))
 	rvtTurn(e, id, 1, "привет", 0)
 	got, err := e.svc.SessionChanges(context.Background(), id)
@@ -114,6 +117,7 @@ func TestSessionChangesNoActions(t *testing.T) {
 
 // Снимки убраны — вид диалога называет причину, а не молчит.
 func TestSessionChangesSnapshotsGone(t *testing.T) {
+	t.Parallel()
 	var snaps string
 	e := chtNew(t, chtNewStand(t, chtSteps(chtCalls(dfsEdit("e1", "a.go", "a0", "a1")), chtText("готово"))), func(o *chat.Options) {
 		snaps = o.SnapshotRoot
@@ -134,6 +138,7 @@ func TestSessionChangesSnapshotsGone(t *testing.T) {
 }
 
 func TestWorkingChangesNotRepo(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	e.write("a.go", "x")
 	got, err := e.svc.WorkingChanges(context.Background(), e.root)
@@ -145,6 +150,7 @@ func TestWorkingChangesNotRepo(t *testing.T) {
 // Удалённый, без коммитов, игнорируемый, двоичный, с пробелом и не-ASCII в имени;
 // настройки git пользователя (без префиксов, цвет, внешний диф) разбору не мешают.
 func TestWorkingChangesKinds(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	git := chgGit(e, e.root)
 	git("init", "-q")
@@ -198,6 +204,7 @@ func TestWorkingChangesKinds(t *testing.T) {
 
 // Проект в подкаталоге репозитория: пути от проекта, файлы вне проекта не видны.
 func TestWorkingChangesSubdir(t *testing.T) {
+	t.Parallel()
 	top, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +233,7 @@ func TestWorkingChangesSubdir(t *testing.T) {
 
 // Большой диф показывается без строк, со счётом; файлов не больше MaxChangeFiles.
 func TestWorkingChangesLimits(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	git := chgGit(e, e.root)
 	git("init", "-q")
@@ -264,6 +272,7 @@ func TestWorkingChangesLimits(t *testing.T) {
 
 // Снимки диалога убраны сроком хранения, а теневой репозиторий проекта жив.
 func TestSessionChangesExpired(t *testing.T) {
+	t.Parallel()
 	e, _ := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("свежий"),
@@ -290,6 +299,7 @@ func TestSessionChangesExpired(t *testing.T) {
 // Диф нового файла — тот же, что печатает git: одна строка, без перевода строки
 // в конце, пустой, исполняемый, ссылка. Вложенный репозиторий не входит.
 func TestWorkingChangesNewFilesLikeGit(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	git := chgGit(e, e.root)
 	git("init", "-q")
@@ -328,6 +338,7 @@ func TestWorkingChangesNewFilesLikeGit(t *testing.T) {
 
 // Список изменений не переписывает индекс пользователя.
 func TestWorkingChangesKeepsIndex(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	git := chgGit(e, e.root)
 	git("init", "-q")

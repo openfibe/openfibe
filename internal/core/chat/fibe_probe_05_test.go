@@ -12,6 +12,7 @@ import (
 
 // Свободный текст вместо варианта не отклоняет предложенный прогон.
 func TestProbeStopSwarmProposedFreeText(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {

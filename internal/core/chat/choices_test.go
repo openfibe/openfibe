@@ -16,6 +16,7 @@ import (
 
 // Возле поля ввода — профили, годные оркестратором: локальные, Claude и по API, с пометкой платных.
 func TestModelChoices(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	exe, err := os.Executable()
 	if err != nil {
@@ -53,6 +54,7 @@ func TestModelChoices(t *testing.T) {
 }
 
 func TestModelChoicesConfigError(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtOK), nil)
 	e.cfgErr = errors.New("broken yaml")
 	if _, err := e.svc.Models(context.Background(), e.root); err == nil {
@@ -62,6 +64,7 @@ func TestModelChoicesConfigError(t *testing.T) {
 
 // Подсказка после «/» — скиллы того же каталога, что видит ход.
 func TestSkillChoices(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtOK), func(o *chat.Options) {
 		o.SkillRoots = func(repo string) []skills.Root {
 			return []skills.Root{{Label: "claude", Dir: filepath.Join(repo, ".claude", "skills")}}
@@ -81,6 +84,7 @@ func TestSkillChoices(t *testing.T) {
 }
 
 func TestSkillChoicesWithoutRoots(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtOK), nil)
 	got, err := e.svc.Skills(context.Background(), e.root)
 	if err != nil || len(got) != 0 {
@@ -90,6 +94,7 @@ func TestSkillChoicesWithoutRoots(t *testing.T) {
 
 // Подсказка после «@» — файлы рабочей копии без игнорируемых и секретных.
 func TestFileChoices(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtOK), nil)
 	choGit(t, e.root, "init", "-q")
 	for _, d := range []string{"pkg", "certs", "build"} {
@@ -118,6 +123,7 @@ func TestFileChoices(t *testing.T) {
 
 // desktop-app «Папка вне git»: подсказка есть, секретов и зависимостей в ней нет.
 func TestFileChoicesNotGit(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtOK), nil)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "node_modules"), 0o700); err != nil {

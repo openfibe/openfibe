@@ -14,6 +14,7 @@ import (
 // project-toolchain «Рой в монорепозитории»: без манифеста в корне, но с
 // несколькими подпроектами рой доступен.
 func TestChatSwarmMonorepo(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps())
 	e, _ := swmNew(t, st, false)
 	git := swmGit(e)
@@ -38,6 +39,7 @@ func TestChatSwarmMonorepo(t *testing.T) {
 // gate-verification «Посторонние падения на базе»: итог роя говорит, что
 // проверка падала до роя, и приводит её вывод.
 func TestChatSwarmBaseCheckFailed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)

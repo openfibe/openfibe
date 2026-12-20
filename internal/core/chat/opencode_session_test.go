@@ -110,6 +110,7 @@ func ocEnv(t *testing.T, rt *ocRT) *chtEnv {
 // «Ходы одного диалога»: вызов инструмента, ответ, второй ход после перезапуска —
 // все запросы несут один и тот же номер.
 func TestOCGoDialogueTurns(t *testing.T) {
+	t.Parallel()
 	rt := &ocRT{replies: []string{
 		ocStream([]string{`{"type":"tool_use","id":"t1","name":"read_file","input":{"path":"a.go"}}`}, "tool_use"),
 		ocText("done"),
@@ -136,6 +137,7 @@ func TestOCGoDialogueTurns(t *testing.T) {
 
 // «Два диалога»: значения номеров различаются.
 func TestOCGoTwoDialogues(t *testing.T) {
+	t.Parallel()
 	rt := &ocRT{}
 	e := ocEnv(t, rt)
 	id1, id2 := e.create(), e.create()
@@ -156,6 +158,7 @@ func TestOCGoTwoDialogues(t *testing.T) {
 
 // «Сжатие диалога»: запрос сводки несёт тот же номер, что и ходы.
 func TestOCGoCompaction(t *testing.T) {
+	t.Parallel()
 	rt := &ocRT{}
 	e := ocEnv(t, rt)
 	id := e.create()
@@ -182,6 +185,7 @@ func TestOCGoCompaction(t *testing.T) {
 
 // «Содержание номера»: номер диалога — его случайный идентификатор из истории.
 func TestOCGoSessionContent(t *testing.T) {
+	t.Parallel()
 	rt := &ocRT{}
 	e := ocEnv(t, rt)
 	id := e.create()

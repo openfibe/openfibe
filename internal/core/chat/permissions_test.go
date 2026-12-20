@@ -77,6 +77,7 @@ func prmResult(t *testing.T, st *chtStand, id string) (string, bool) {
 // «Разрешить всё»: команда, секрет и .fibe без карточки; инструмент записи
 // в .fibe отказывает; адрес без источника читается, адрес машины — нет.
 func TestChatPermAllowAll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
@@ -121,6 +122,7 @@ func TestChatPermAllowAll(t *testing.T) {
 // «Отказывать без вопроса», «Разрешённое раньше», «Смена режима при открытой
 // карточке»: карточка, открытая до смены, ждёт ответа; «всегда» действует.
 func TestChatPermDeny(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
@@ -172,6 +174,7 @@ func TestChatPermDeny(t *testing.T) {
 // перезапуск и переходит в ответвление; новый диалог берёт режим из настроек,
 // «Умолчание Sandbox без песочницы» — Ask.
 func TestChatPermStoredAndDefault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := &config.AppSettings{NewChatPermissions: "deny"}
 	box := &prmBox{}
@@ -213,6 +216,7 @@ func TestChatPermStoredAndDefault(t *testing.T) {
 // чтение с закрытым .env, без карточки; команда из списка — на машине;
 // «Раздел sandbox пропал» и «Без раздела sandbox».
 func TestChatPermSandbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := &prmBox{}
 	st := chtNewStand(t, chtSteps(
@@ -273,6 +277,7 @@ func TestChatPermSandbox(t *testing.T) {
 
 // При известном наборе во всех режимах ход продолжается сразу.
 func TestChatPermAutoStartSwarm(t *testing.T) {
+	t.Parallel()
 	for _, perm := range []string{chat.PermAsk, chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
 		t.Run(perm, func(t *testing.T) {
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
@@ -294,6 +299,7 @@ func TestChatPermAutoStartSwarm(t *testing.T) {
 }
 
 func TestChatPermKeepsLimits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	st2 := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "rm -f keep.txt")), chtText("нельзя")))
@@ -316,6 +322,7 @@ func TestChatPermKeepsLimits(t *testing.T) {
 // Проект перенесли, на старом месте — ссылка: секреты ищутся в настоящем
 // каталоге, заглушки ложатся туда, где смонтирована копия.
 func TestChatPermSandboxMovedRepo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	box := &prmBox{on: true}
 	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "make check")), chtText("готово")))
@@ -347,6 +354,7 @@ func TestChatPermSandboxMovedRepo(t *testing.T) {
 
 // Каталог копии не прочитать — секреты не найти: отказ без контейнера.
 func TestChatPermSandboxUnreadable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root читает любой каталог")
 	}
@@ -375,6 +383,7 @@ func TestChatPermSandboxUnreadable(t *testing.T) {
 
 // В режиме Sandbox адрес без источника спрашивает, как в Ask.
 func TestChatPermSandboxFetchAsks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	box := &prmBox{on: true}

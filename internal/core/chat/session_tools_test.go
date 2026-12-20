@@ -15,6 +15,7 @@ import (
 )
 
 func TestSwarmProgressPaid(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"), chtText("noticed"), chtText("done")))
 	e, g := swmNew(t, st, true)
 	load := e.load
@@ -60,6 +61,7 @@ func TestSwarmProgressPaid(t *testing.T) {
 }
 
 func TestSessionToolScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var other string
 	var n int64
@@ -88,6 +90,7 @@ func TestSessionToolScope(t *testing.T) {
 }
 
 func TestStopSwarmQuestion(t *testing.T) {
+	t.Parallel()
 	for _, choice := range []int{1, 0} {
 		var n int64
 		st := chtNewStand(t, func(i int, r chtRequest) chtReply {
@@ -123,6 +126,7 @@ func TestStopSwarmQuestion(t *testing.T) {
 }
 
 func TestThinkingSignatureRetry(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{`{"type":"thinking","thinking":"secret-old","signature":"sig"}`, `{"type":"text","text":"first"}`}}, chtReply{status: 400, reason: "Invalid `signature` in `thinking` block"}, chtText("retry"), chtText("later")))
 	e := chtNew(t, st, nil)
 	id := e.create()
@@ -139,6 +143,7 @@ func TestThinkingSignatureRetry(t *testing.T) {
 }
 
 func TestSignatureRetryBounded(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"Invalid `signature` in `thinking` block", "other error"} {
 		refusal := chtReply{status: 400, reason: reason}
 		st := chtNewStand(t, chtSteps(refusal, refusal))

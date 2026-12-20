@@ -106,6 +106,7 @@ func wfNoCards(t *testing.T, e *chtEnv, id string) {
 // «Адрес от пользователя», «Адрес в конце предложения», «Страница HTML» и адрес
 // из результата прежнего web_fetch — без вопроса.
 func TestChatFetchUserURL(t *testing.T) {
+	t.Parallel()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
 		chtCalls(wfCall("f1", site.url+"/doc/go1.30#notes")),
@@ -134,6 +135,7 @@ func TestChatFetchUserURL(t *testing.T) {
 
 // «Адрес, составленный моделью»: карточка, чтения нет до решения; отказ с пояснением.
 func TestChatFetchComposedURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
@@ -170,6 +172,7 @@ func TestChatFetchComposedURL(t *testing.T) {
 
 // «Сайт всегда»: тот же сайт — без вопроса, другой — снова карточка.
 func TestChatFetchSiteAlways(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site, other := wfNewSite(t), wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
@@ -198,6 +201,7 @@ func TestChatFetchSiteAlways(t *testing.T) {
 
 // «Адрес из найденного»: адрес результата поиска читается без вопроса.
 func TestChatFetchFoundURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	found := `{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"` + site.url + `/net/http","title":"net/http","encrypted_content":"E"}]}`
@@ -220,6 +224,7 @@ func TestChatFetchFoundURL(t *testing.T) {
 
 // «Перезапуск во время ожидания чтения»: страница не читается, ход прерван.
 func TestChatFetchRestart(t *testing.T) {
+	t.Parallel()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(chtCalls(wfCall("f1", site.url+"/x"))))
 	e := chtNew(t, st, wfOptions)
@@ -241,6 +246,7 @@ func TestChatFetchRestart(t *testing.T) {
 
 // В режиме Plan web_fetch есть.
 func TestChatFetchPlanMode(t *testing.T) {
+	t.Parallel()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(chtCalls(wfCall("f1", site.url+"/p")), chtText("план")))
 	e := chtNew(t, st, wfOptions)
@@ -257,6 +263,7 @@ func TestChatFetchPlanMode(t *testing.T) {
 
 // Адрес машины: ошибка инструмента от настоящей проверки адресов.
 func TestChatFetchLocalRefused(t *testing.T) {
+	t.Parallel()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(chtCalls(wfCall("f1", site.url+"/")), chtText("ок")))
 	e := chtNew(t, st, nil)
@@ -273,6 +280,7 @@ func TestChatFetchLocalRefused(t *testing.T) {
 
 // «Повтор после отказа»: текст отказа не делает адрес источником.
 func TestChatFetchRetryAfterReject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(
@@ -300,6 +308,7 @@ func TestChatFetchRetryAfterReject(t *testing.T) {
 // «Адрес из результата другого инструмента»: эхо адреса в ошибке read_file
 // не делает его источником.
 func TestChatFetchToolEcho(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	site := wfNewSite(t)
 	st := chtNewStand(t, chtSteps(

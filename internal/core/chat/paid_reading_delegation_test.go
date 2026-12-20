@@ -20,6 +20,7 @@ import (
 // через субагентов; сам оркестратор читает только правимый файл или точный текст;
 // порога в числе файлов или команд промпт не называет.
 func TestPaidReadingPromptText(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{
 		"your own reading is paid", // фраза сохраняется
 		"free local model",
@@ -51,6 +52,7 @@ func TestPaidReadingPromptText(t *testing.T) {
 // Условие указания сохраняется: платный оркестратор с доступным explore; у
 // бесплатного и без субагентов указания нет.
 func TestPaidReadingPromptGating(t *testing.T) {
+	t.Parallel()
 	sc := scout{name: "stand"}
 	paid := config.Profile{Kind: config.KindClaudeSub, Lane: config.LanePaid}
 	free := config.Profile{Kind: config.KindLocalStand, Lane: config.LaneFree}
@@ -75,6 +77,7 @@ func TestPaidReadingPromptGating(t *testing.T) {
 // бесплатную локальную модель; описание одно для всех видов оркестратора
 // (exploreSpec — единая переменная ядра).
 func TestExploreSpecNamesFreeLocalModel(t *testing.T) {
+	t.Parallel()
 	desc := exploreSpec.Description
 	for _, want := range []string{"free local model", "subagent"} {
 		if !strings.Contains(desc, want) {
@@ -99,6 +102,7 @@ func prdMsgs(blocks ...json.RawMessage) []history.Message {
 // Таблица классификации чтения (2.1): read_file, grep, glob и terminal по белому
 // списку readonly; cat и git status — чтение, go test и git commit — нет.
 func TestPaidReadsClassification(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Model: "paid", Paid: true}}
 	for _, tc := range []struct {
 		name string
@@ -134,6 +138,7 @@ func TestPaidReadsClassification(t *testing.T) {
 // поручения — строки agents с ролью explore платных ходов, чем бы задача ни
 // закончилась; без платных ходов оба числа — ноль.
 func TestPaidExploreTasksCount(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{
 		{Number: 1, Model: "paid", Paid: true},
 		{Number: 2, Model: "local", Paid: false},
@@ -156,6 +161,7 @@ func TestPaidExploreTasksCount(t *testing.T) {
 
 // Сценарий «Откат» (3.1): откат итог не уменьшает — убранное сообщение входит.
 func TestPaidReadsKeepReverted(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Model: "paid", Paid: true}}
 	msgs := prdMsgs(prdBlock("read_file", map[string]string{"path": "a.go"}), prdBlock("grep", map[string]string{"pattern": "x"}))
 	msgs[0].RevertedBy = 2

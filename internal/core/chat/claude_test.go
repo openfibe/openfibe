@@ -14,6 +14,7 @@ import (
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
+	"github.com/openfibe/openfibe/internal/core/codex/codextest"
 	"github.com/openfibe/openfibe/internal/core/config"
 )
 
@@ -33,11 +34,7 @@ func clNew(t *testing.T, script fakeScript, options func(*chat.Options)) *clEnv 
 	if err := os.WriteFile(filepath.Join(dir, "script.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(fakeEnv, dir)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	exe := codextest.Launcher(t, fakeEnv, dir)
 	st := chtNewStand(t, chtOK)
 	e := chtNew(t, st, func(o *chat.Options) {
 		o.Claude = exe
@@ -103,6 +100,7 @@ const clQuestion = `{"questions":[{"question":"Colour?","kind":"text"}]}`
 // Сценарий «Ход с Claude»: поток, инструменты через MCP, учёт токенов и окна;
 // следующее сообщение продолжает ту же сессию.
 func TestClaudeTurn(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("Reading.", call("t1", "read_file", `{"path":"a.txt"}`)), step("Done.")},
 		{step("More.")},
@@ -169,6 +167,7 @@ func TestClaudeTurn(t *testing.T) {
 
 // Откат того, что знает сессия, — новая сессия с пересказом оставшегося.
 func TestClaudeRevertStartsNewSession(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("w1", "write_file", `{"path":"a.txt","content":"beta"}`)), step("One.")},
 		{step("Two.")},
@@ -205,6 +204,7 @@ func TestClaudeRevertStartsNewSession(t *testing.T) {
 
 // Другая модель — новая сессия с пересказом.
 func TestClaudeModelChangeStartsNewSession(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}}}, nil)
 	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
 	c.must(c.svc.SetModel(context.Background(), c.id, "sonnet"))
@@ -218,6 +218,7 @@ func TestClaudeModelChangeStartsNewSession(t *testing.T) {
 
 // Сценарий «Вопрос ждёт ответа внутри вызова»: процесс тот же, ответ — результат вызова.
 func TestClaudeQuestionAnsweredInCall(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("q1", "ask_user", clQuestion)), step("Blue it is.")},
 	}}, nil)
@@ -241,6 +242,7 @@ func TestClaudeQuestionAnsweredInCall(t *testing.T) {
 }
 
 func TestClaudeAutoStartSwarm(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("s1", "start_swarm", swmCall)), step("Done.")},
 	}}, func(o *chat.Options) { o.Swarm = &swmEngine{} })
@@ -255,6 +257,7 @@ func TestClaudeAutoStartSwarm(t *testing.T) {
 // Ответ на карточку, которую ждёт вызов claude, не требует исправной текущей
 // модели: ход продолжает сам вызов.
 func TestClaudeCardsWithModelDown(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("q1", "ask_user", clQuestion)), step("", call("s1", "start_swarm", stlCall)), step("Done.")},
@@ -280,6 +283,7 @@ func TestClaudeCardsWithModelDown(t *testing.T) {
 }
 
 func TestClaudeQuestionDeclined(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("q1", "ask_user", clQuestion)), step("never")},
 		{step("ok")},
@@ -303,6 +307,7 @@ func TestClaudeQuestionDeclined(t *testing.T) {
 
 // Закрытие приложения с открытым вопросом: ответ продолжает ход новой сессией.
 func TestClaudeQuestionAfterRestart(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("q1", "ask_user", clQuestion))},
 		{step("Blue it is.")},
@@ -323,6 +328,7 @@ func TestClaudeQuestionAfterRestart(t *testing.T) {
 
 // Карточка команды ждёт решения внутри вызова.
 func TestClaudeCommandDecision(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{
 		{step("", call("c1", "terminal", `{"command":"touch b.txt"}`)), step("ok")},
 	}}, nil)
@@ -345,6 +351,7 @@ func TestClaudeCommandDecision(t *testing.T) {
 
 // claude умер, пока команда ждала решения: ход кончается сбоем, карточка закрыта.
 func TestClaudeDiedOnCommandCard(t *testing.T) {
+	t.Parallel()
 	died := fakeStep{Abandon: true, Calls: []fakeCall{call("c1", "terminal", `{"command":"touch b.txt"}`)}}
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{died}, {step("ok")}}}, nil)
 	c.send(c.id, "make b")
@@ -365,6 +372,7 @@ func TestClaudeDiedOnCommandCard(t *testing.T) {
 
 // Остановка снимает процесс и сохраняет начатый текст.
 func TestClaudeStop(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{{Text: "Partial answer", Hang: true}}, {step("ok")}}}, nil)
 	c.send(c.id, "go")
 	c.wait(c.id, 1, "часть ответа", func(ev chat.Event) bool { return ev.Kind == chat.EventDelta })
@@ -381,6 +389,7 @@ func TestClaudeStop(t *testing.T) {
 
 // Сессия пропала: тот же ход начинает новую.
 func TestClaudeLostSession(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{NoResume: true, Runs: [][]fakeStep{{step("One.")}, nil, {step("Two.")}}}, nil)
 	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
 	if got := rvtTurn(c.chtEnv, c.id, 2, "second", 0); got.State != history.TurnDone {
@@ -394,6 +403,7 @@ func TestClaudeLostSession(t *testing.T) {
 }
 
 func TestClaudeFailures(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		run  []fakeStep
 		want []string
@@ -424,6 +434,7 @@ func TestClaudeFailures(t *testing.T) {
 // Приложение упало посреди хода: связь с сессией осталась, но ход не кончился
 // успешно — следующий ход начинает новую сессию.
 func TestClaudeInterruptedTurnStartsNewSession(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}}}, nil)
 	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
 	ctx := context.Background()
@@ -448,6 +459,7 @@ func TestClaudeInterruptedTurnStartsNewSession(t *testing.T) {
 // Ответ API записан по частям (вызов пришёл раньше конца ответа): вход и шаг
 // у него посчитаны один раз.
 func TestClaudeSplitReplyCountedOnce(t *testing.T) {
+	t.Parallel()
 	early := fakeStep{Early: true, Tail: "after", Calls: []fakeCall{call("r1", "read_file", `{"path":"a.txt"}`)}}
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{early, step("done")}}}, nil)
 	c.write("a.txt", "alpha")
@@ -462,6 +474,7 @@ func TestClaudeSplitReplyCountedOnce(t *testing.T) {
 }
 
 func TestClaudeStepLimit(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{
 		step("", call("t1", "read_file", `{"path":"a.txt"}`)),
 		step("", call("t2", "read_file", `{"path":"a.txt"}`)),
@@ -476,6 +489,7 @@ func TestClaudeStepLimit(t *testing.T) {
 
 // Сценарий «claude не установлен».
 func TestClaudeMissing(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{}, func(o *chat.Options) { o.Claude = filepath.Join(t.TempDir(), "claude") })
 	err := c.svc.Send(context.Background(), c.id, "hi")
 	if err == nil || !strings.Contains(err.Error(), chat.ClaudeMissing) {
@@ -493,6 +507,7 @@ func TestClaudeMissing(t *testing.T) {
 // Сценарий «Счёт платных ходов»: три хода локальной модели, два хода Claude и
 // сжатие Claude по кнопке — три платных хода и токены каждой модели отдельно.
 func TestClaudeUsage(t *testing.T) {
+	t.Parallel()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Two.")}, {step("SUMMARY of the chat")}, {step("Three.")}}}, nil)
 	ctx := context.Background()
 	c.must(c.svc.SetModel(ctx, c.id, "local"))

@@ -10,6 +10,7 @@ import (
 
 // Замок копии через симлинк на корень — тот же замок.
 func TestProbeLockCopySymlinkAlias(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtText("ok"))), nil)
 	link := filepath.Join(t.TempDir(), "alias")

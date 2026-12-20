@@ -31,6 +31,7 @@ func brokenApp(o *chat.Options) {
 // Спека app-settings «Где живут настройки»: модель оркестратора новых диалогов —
 // из настроек приложения; оркестратор режима важнее, неизвестный профиль не берётся.
 func TestNewChatOrchestratorSetting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := &config.AppSettings{Orchestrator: "other"}
 	e := chtNew(t, chtNewStand(t, chtSteps()), appSettings(s))
@@ -55,6 +56,7 @@ func TestNewChatOrchestratorSetting(t *testing.T) {
 
 // Спека app-settings «Поведение, вид и данные»: режим новых диалогов.
 func TestNewChatModeSetting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := &config.AppSettings{}
 	e := chtNew(t, chtNewStand(t, chtSteps()), appSettings(s))
@@ -70,6 +72,7 @@ func TestNewChatModeSetting(t *testing.T) {
 // Сценарий «Разрешённая команда»: команда из списка выполняется без вопроса,
 // похожая — спрашивает.
 func TestChatAllowedCommands(t *testing.T) {
+	t.Parallel()
 	s := &config.AppSettings{AllowedCommands: []string{"echo one >> log"}}
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtTerminal("t1", "echo one >> log")),
@@ -90,6 +93,7 @@ func TestChatAllowedCommands(t *testing.T) {
 // Срок хранения снимков из настроек: дольше 30 дней — снимки 40-дневного диалога
 // остаются, 61-дневного уходят.
 func TestSnapshotRetentionSetting(t *testing.T) {
+	t.Parallel()
 	e, _ := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("средний"),
@@ -119,6 +123,7 @@ func TestSnapshotRetentionSetting(t *testing.T) {
 // Ревью этапа 5: битый app.yaml не сокращает срок до 30 дней — уборка ничего не
 // убирает и называет причину; прочее идёт по умолчаниям.
 func TestCleanupBrokenAppSettings(t *testing.T) {
+	t.Parallel()
 	e, _ := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
 	)
@@ -143,6 +148,7 @@ func TestCleanupBrokenAppSettings(t *testing.T) {
 // Сценарий «Удаление данных проекта»: диалоги и снимки проекта исчезают,
 // файлы, .fibe/runs и диалоги другого проекта остаются.
 func TestDeleteProjectData(t *testing.T) {
+	t.Parallel()
 	e, a := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("1"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"c.go","content":"c1"}`)), chtText("2"),

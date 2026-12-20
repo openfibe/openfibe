@@ -77,6 +77,7 @@ func hlpGet(e *chtEnv, id string) chat.Helpers {
 var hlpGo = map[string]string{"go.mod": "module x\n"}
 
 func TestHelpers(t *testing.T) {
+	t.Parallel()
 	live, _ := hlpStand(t, nil)
 	dead := hlpDead()
 	ok := chat.Helper{Profile: "stand", Address: live}
@@ -138,6 +139,7 @@ func TestHelpers(t *testing.T) {
 
 // Сценарии «Рой недоступен в проекте» и «Набор предложит модель».
 func TestHelpersSwarmInProject(t *testing.T) {
+	t.Parallel()
 	live, _ := hlpStand(t, nil)
 	cfg := &config.Config{DefaultLocal: "stand", Profiles: map[string]config.Profile{"stand": hlpLocal(live), "paid": hlpPaid()}}
 	save := func(o *chat.Options) {
@@ -156,6 +158,7 @@ func TestHelpersSwarmInProject(t *testing.T) {
 
 // Сценарий «Один стенд у поиска и роя»: один запрос, хвостовой «/» адреса не различает.
 func TestHelpersAskSharedStandOnce(t *testing.T) {
+	t.Parallel()
 	url, asked := hlpStand(t, nil)
 	cfg := &config.Config{DefaultLocal: "a", Profiles: map[string]config.Profile{"a": hlpLocal(url), "b": hlpLocal(url + "/"), "paid": hlpPaid()},
 		Modes: config.Modes{Balanced: &config.ModeSettings{Local: "b"}}}
@@ -167,6 +170,7 @@ func TestHelpersAskSharedStandOnce(t *testing.T) {
 
 // Сценарий «Недоверенный конфиг»: к адресу из конфига под git запроса нет.
 func TestHelpersUntrustedConfig(t *testing.T) {
+	t.Parallel()
 	url, asked := hlpStand(t, nil)
 	cfg := &config.Config{DefaultLocal: "stand", Profiles: map[string]config.Profile{"stand": hlpLocal(url), "paid": hlpPaid()}}
 	files := map[string]string{"go.mod": "module x\n", ".fibe/profiles.yaml": "default_local: stand\n"}
@@ -185,6 +189,7 @@ func TestHelpersUntrustedConfig(t *testing.T) {
 
 // Сценарии «Зависший стенд» и «Ход не ждёт проверку».
 func TestHelpersDoNotHoldTurn(t *testing.T) {
+	t.Parallel()
 	asked, release := make(chan struct{}, 1), make(chan struct{})
 	url, _ := hlpStand(t, func(_ http.ResponseWriter, r *http.Request) {
 		asked <- struct{}{}
@@ -223,6 +228,7 @@ func TestHelpersDoNotHoldTurn(t *testing.T) {
 
 // Требование «Профиль субагентов поиска»: запасной профиль, несколько годных, исправный default_local.
 func TestExploreProfile(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, def string
 		names     []string

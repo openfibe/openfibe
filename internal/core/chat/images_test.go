@@ -129,6 +129,7 @@ func imgEnv(t *testing.T, st *chtStand) *chtEnv {
 
 // «Снимок экрана» и «Снимок диалога».
 func TestImageMessage(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	id := e.create()
@@ -174,6 +175,7 @@ func TestImageMessage(t *testing.T) {
 
 // «Только картинка».
 func TestImageOnly(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	id := e.create()
@@ -186,6 +188,7 @@ func TestImageOnly(t *testing.T) {
 
 // «Неподходящий формат», «Больше 10 картинок», «Отправка картинки».
 func TestImageRefused(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	st.models = `{"data":[{"id":"qwen-test","architecture":{"input_modalities":["text"]}}]}`
 	e := imgEnv(t, st)
@@ -233,6 +236,7 @@ func TestImageRefused(t *testing.T) {
 
 // «Формат по содержимому», «Упоминание картинки», «Слишком большая картинка».
 func TestImageMention(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	imgDir(t, e, "docs")
@@ -257,6 +261,7 @@ func TestImageMention(t *testing.T) {
 
 // «Картинка в очереди» и «Смена модели с очередью».
 func TestImageQueued(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		reply := chtText("ok")
@@ -286,6 +291,7 @@ func TestImageQueued(t *testing.T) {
 
 // «Смена модели»: прежняя картинка — отметкой у модели без картинок.
 func TestImageSwitchModel(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	id := e.create()
@@ -308,6 +314,7 @@ func TestImageSwitchModel(t *testing.T) {
 
 // «Чтение картинки».
 func TestImageReadFile(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("c1", "read_file", `{"path":"ui/shot.png"}`)), chtText("red")))
 	e := imgEnv(t, st)
 	data := imgPNG(t, 6)
@@ -337,6 +344,7 @@ func TestImageReadFile(t *testing.T) {
 
 // «Предел картинок в запросе»: 25 картинок → 20 последних и 5 отметок.
 func TestImageRequestLimit(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	id := e.create()
@@ -363,6 +371,7 @@ func TestImageRequestLimit(t *testing.T) {
 
 // «Предел объёма картинок»: в запрос идут последние картинки до 20 МБ, ранние — отметкой.
 func TestImageRequestBytes(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := imgEnv(t, st)
 	id := e.create()
@@ -381,6 +390,7 @@ func TestImageRequestBytes(t *testing.T) {
 
 // «Сжатие с картинкой»: пересказ получает отметку без данных.
 func TestImageCompaction(t *testing.T) {
+	t.Parallel()
 	var summary *chtRequest
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {

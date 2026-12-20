@@ -16,6 +16,7 @@ import (
 // каталог копии, проект в подкаталоге.
 
 func TestWorktreeClaudeDirectory(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	c := clNew(t, fakeScript{Runs: [][]fakeStep{{step("Done.")}}}, func(o *chat.Options) { o.WorktreeRoot = home })
 	swmGit(c.chtEnv)
@@ -28,6 +29,7 @@ func TestWorktreeClaudeDirectory(t *testing.T) {
 }
 
 func TestWorktreeQueuedTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("ask", "ask_user", clQuestion)), chtText("ok"),
@@ -56,6 +58,7 @@ func TestWorktreeQueuedTurn(t *testing.T) {
 
 // Ссылки не копируются и не переносятся, но и не мешают остальным путям.
 func TestWorktreeSymlinksSkipped(t *testing.T) {
+	t.Parallel()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	swmGit(e)
 	e.write("a.go", "package x // своё\n")
@@ -86,6 +89,7 @@ func TestWorktreeSymlinksSkipped(t *testing.T) {
 // Ответвление переносит в копию родителя; занятый родитель не принимает перенос,
 // копию родителя с живыми ответвлениями не удалить; пропавшая копия удаляется.
 func TestWorktreeForkTransfer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g, _ := wtEnv(t, chtNewStand(t, chtSteps(chtText("ok"))), nil)
 	git := swmGit(e)
@@ -152,6 +156,7 @@ func TestWorktreeForkTransfer(t *testing.T) {
 }
 
 func TestWorktreeInterruptedParent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps(chtText("ok"))), nil)
 	swmGit(e)
@@ -206,6 +211,7 @@ func TestWorktreeForeignGitEnv(t *testing.T) {
 }
 
 func TestWorktreeTransferKeepsStagedVersion(t *testing.T) {
+	t.Parallel()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	git := swmGit(e)
 	id := e.create()
@@ -223,6 +229,7 @@ func TestWorktreeTransferKeepsStagedVersion(t *testing.T) {
 
 // Проект открыт в подкаталоге репозитория: копия и перенос — в том же подкаталоге.
 func TestWorktreeSubdirectoryProject(t *testing.T) {
+	t.Parallel()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
 	wtWrite(t, e.path("sub/a.txt"), "a")
 	wtWrite(t, e.path("top.txt"), "top")

@@ -22,7 +22,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native"
 )
 
-const chtWait = 10 * time.Second
+const chtWait = 30 * time.Second
 
 // chtRequest — запрос, полученный фальшивым стендом.
 type chtRequest struct {
@@ -394,6 +394,7 @@ func chtContains(t *testing.T, what, got string, want ...string) {
 
 // Сценарий «Задача без неясностей».
 func TestChatTaskWithoutQuestions(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(`{"type":"text","text":"Читаю."}`, chtCall("t1", "read_file", `{"path":"a.go"}`),
 			chtCall("t2", "edit_file", `{"path":"a.go","old_string":"func a","new_string":"func b"}`)),
@@ -443,6 +444,7 @@ func TestChatTaskWithoutQuestions(t *testing.T) {
 
 // Сценарий «Ответ виден до окончания» и согласованность снимка с событиями.
 func TestChatPartialReplyVisible(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{`{"type":"thinking","thinking":"думаю"}`, `{"type":"text","text":"первая часть"}`}, hold: hold}))
 	e := chtNew(t, st, nil)
@@ -477,6 +479,7 @@ func TestChatPartialReplyVisible(t *testing.T) {
 
 // Сценарий «Сбой модели».
 func TestChatModelFailure(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "write_file", `{"path":"made.txt","content":"x"}`)),
 		chtReply{status: http.StatusInternalServerError},
@@ -504,6 +507,7 @@ func TestChatModelFailure(t *testing.T) {
 }
 
 func TestChatReplyCutOff(t *testing.T) {
+	t.Parallel()
 	cut := chtText("начало")
 	cut.stop = "max_tokens"
 	e := chtNew(t, chtNewStand(t, chtSteps(cut)), nil)
@@ -517,6 +521,7 @@ func TestChatReplyCutOff(t *testing.T) {
 
 // Сценарий «Предел шагов».
 func TestChatStepLimit(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		if n == 5 {
 			return chtText("всё")
@@ -545,6 +550,7 @@ func TestChatStepLimit(t *testing.T) {
 
 // Сценарий «Остановка во время команды».
 func TestChatStopDuringCommand(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "write_file", `{"path":"made.txt","content":"x"}`),
 			chtTerminal("t2", "(sleep 3; touch late.txt) & touch began.txt; wait"),
@@ -590,6 +596,7 @@ func TestChatStopDuringCommand(t *testing.T) {
 }
 
 func TestChatStopDuringReplyKeepsText(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		if n == 0 {
 			r := chtReply{blocks: []string{`{"type":"thinking","thinking":"мысль"}`, `{"type":"text","text":"половина ответа"}`}}
@@ -616,6 +623,7 @@ func TestChatStopDuringReplyKeepsText(t *testing.T) {
 
 // Сценарии «Два сообщения подряд» и «Остановка с очередью».
 func TestChatQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hold := make(chan struct{})
 	first := chtText("первый")
@@ -674,6 +682,7 @@ func TestChatQueue(t *testing.T) {
 }
 
 func TestChatQueueWaitsAfterFailure(t *testing.T) {
+	t.Parallel()
 	// Ответ со сбоем задержан картой команды: так очередь успевает наполниться.
 	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "echo a; echo b")), chtReply{status: http.StatusBadRequest}))
 	e := chtNew(t, st, nil)
@@ -691,6 +700,7 @@ func TestChatQueueWaitsAfterFailure(t *testing.T) {
 
 // Сценарий «Правка в режиме Plan».
 func TestChatPlanMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "edit_file", `{"path":"a.txt","old_string":"x","new_string":"y"}`),
@@ -729,6 +739,7 @@ func TestChatPlanMode(t *testing.T) {
 }
 
 func TestChatCompletionToolIsUnknown(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("t1", "attempt_completion", `{"result":"x"}`)), chtText("ок")))
 	e := chtNew(t, st, nil)
 	id := e.create()
@@ -738,6 +749,7 @@ func TestChatCompletionToolIsUnknown(t *testing.T) {
 }
 
 func TestChatSendErrorsChangeNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps())
 	e := chtNew(t, st, nil)
@@ -770,6 +782,7 @@ func TestChatSendErrorsChangeNothing(t *testing.T) {
 }
 
 func TestChatSettersAndDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := chtNew(t, chtNewStand(t, func(int, chtRequest) chtReply {
 		return chtReply{blocks: []string{`{"type":"text","text":"ab"}`}, hold: make(chan struct{})}
@@ -815,6 +828,7 @@ func TestChatSettersAndDelete(t *testing.T) {
 
 // Сценарий «Смена модели посреди диалога»: рассуждения прежней модели не уходят новой.
 func TestChatModelSwitch(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtReply{blocks: []string{`{"type":"thinking","thinking":"тайное"}`, `{"type":"text","text":"первый ответ"}`}},
 		chtReply{blocks: []string{`{"type":"thinking","thinking":"только мысль"}`}}, chtText("третий ответ")))
@@ -842,6 +856,7 @@ func TestChatModelSwitch(t *testing.T) {
 }
 
 func TestChatClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := chtNew(t, chtNewStand(t, func(int, chtRequest) chtReply {
 		return chtReply{blocks: []string{`{"type":"text","text":"ab"}`}, hold: make(chan struct{})}
@@ -863,6 +878,7 @@ func TestChatClosed(t *testing.T) {
 }
 
 func TestChatQueueGoesAfterLimit(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "echo a; echo b")), chtText("ок")))
 	e := chtNew(t, st, func(o *chat.Options) { o.MaxSteps = 1 })
 	id := e.create()
@@ -879,6 +895,7 @@ func TestChatQueueGoesAfterLimit(t *testing.T) {
 
 // Повтор запроса: показанная часть оборванного ответа пропадает.
 func TestChatRetryDropsPartial(t *testing.T) {
+	t.Parallel()
 	again := chtText("целое")
 	again.hold = make(chan struct{})
 	st := chtNewStand(t, chtSteps(chtReply{blocks: chtText("обрыв").blocks, broken: true}, again))
@@ -898,6 +915,7 @@ func TestChatRetryDropsPartial(t *testing.T) {
 
 // Файлы, созданные оркестратором, остаются своими и после смены режима.
 func TestChatOwnFilesSurviveModes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "write_file", `{"path":"tmp.txt","content":"x"}`)), chtText("ок"),
@@ -922,6 +940,7 @@ func TestChatOwnFilesSurviveModes(t *testing.T) {
 }
 
 func TestChatCommandTimeout(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "echo begin; sleep 5")), chtText("ок")))
 	e := chtNew(t, st, func(o *chat.Options) { o.CommandTimeout = 300 * time.Millisecond })
 	id := e.create()

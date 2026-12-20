@@ -13,6 +13,7 @@ import (
 // Прогон отклонили через RejectSwarm, пока карточка ждала: ответ «Decline»
 // называет состояние rejected и не трогает прогон.
 func TestProbeStopSwarmDeclineAfterRejected(t *testing.T) {
+	t.Parallel()
 	var n int64
 	st := chtNewStand(t, func(i int, r chtRequest) chtReply {
 		if i == 0 {

@@ -27,6 +27,7 @@ func viewTree(e *chtEnv, id, action, token string, paths ...string) chat.TreeVie
 	return v
 }
 func TestIsolatedSessionFlow(t *testing.T) {
+	t.Parallel()
 	e, g := isolatedChat(t)
 	ctx := t.Context()
 	git := swmGit(e)
@@ -117,6 +118,7 @@ func TestIsolatedSessionFlow(t *testing.T) {
 }
 
 func TestIsolatedSessionImport(t *testing.T) {
+	t.Parallel()
 	e, _ := isolatedChat(t)
 	id := e.create()
 	if viewTree(e, id, "status", "").State != "shared" {

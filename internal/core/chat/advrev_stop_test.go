@@ -11,6 +11,7 @@ import (
 // Сценарий «Остановка во время ревью» (advisory-reviewers): отчёт готов — прогон
 // закончен, а не прерван.
 func TestAdvRevStopDuringReview(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)

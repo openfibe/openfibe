@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionPage(t *testing.T) {
+	t.Parallel()
 	var ms []history.Message
 	for i := range 60 {
 		ms = append(ms, history.Message{Role: "assistant", Content: mustJSON([]map[string]any{{"type": "thinking", "thinking": "hidden"}, {"type": "text", "text": strings.Repeat("x", i+1)}})})

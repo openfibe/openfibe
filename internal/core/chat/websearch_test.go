@@ -77,6 +77,7 @@ func wsTexts(r chtRequest) string {
 
 // «Запрос с поиском» и «Ответ с поиском»: инструмент в запросе, блоки без изменений.
 func TestChatWebSearch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{wsUse, wsResult, wsCited}}, chtText("подробности")))
 	e := wsEnv(t, st, nil, nil)
@@ -106,6 +107,7 @@ func TestChatWebSearch(t *testing.T) {
 
 // «Модель без поиска»: у стенда нет web_search, подсказка говорит об этом.
 func TestChatNoWebSearch(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtText("ок")))
 	e := wsEnv(t, st, nil, nil)
 	id := e.create()
@@ -128,6 +130,7 @@ func TestChatNoWebSearch(t *testing.T) {
 
 // «Продолжение после паузы»: запрос без нового сообщения; бесконечная пауза — предел шагов.
 func TestChatSearchPause(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		switch n {
@@ -167,6 +170,7 @@ func TestChatSearchPause(t *testing.T) {
 
 // «Ошибка поиска»: ход продолжается, блок ошибки идёт модели в следующем запросе.
 func TestChatSearchError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{wsUse, wsFailed, `{"type":"text","text":"не нашёл"}`}}, chtText("ок")))
 	e := wsEnv(t, st, nil, nil)
@@ -186,6 +190,7 @@ func TestChatSearchError(t *testing.T) {
 
 // «Поиск и вызов fibe в одном ответе»: read_file выполняется, server_tool_use остаётся.
 func TestChatSearchWithCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(wsUse, chtCall("t1", "read_file", `{"path":"a.go"}`)), chtText("ок")))
 	e := wsEnv(t, st, nil, nil)
@@ -207,6 +212,7 @@ func TestChatSearchWithCall(t *testing.T) {
 
 // «Смена модели после поиска»: стенд получает текст поиска без блоков и ссылок.
 func TestChatSearchModelSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{wsUse, wsResult, wsCited}}, chtText("ок")))
 	e := wsEnv(t, st, nil, nil)
@@ -230,6 +236,7 @@ func TestChatSearchModelSwitch(t *testing.T) {
 
 // «Формат OpenAI после поиска»: ответ ассистента несёт текст поиска.
 func TestChatSearchOpenAI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: []string{wsUse, wsFailed, `{"type":"text","text":"не нашёл"}`}}))
 	srv := apiNew(t, apiText("ок"))
@@ -263,6 +270,7 @@ func TestChatSearchOpenAI(t *testing.T) {
 
 // «Сжатие после поиска»: пересказ той же модели — текст поиска без зашифрованного содержимого.
 func TestChatSearchCompact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {

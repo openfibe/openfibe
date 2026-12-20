@@ -11,6 +11,7 @@ import (
 
 // Сценарии stand-profiles (chat-web): умолчание поиска по виду профиля и адресу.
 func TestModelChoicesWebSearch(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	exe, err := os.Executable()
 	if err != nil {

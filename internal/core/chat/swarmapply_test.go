@@ -22,8 +22,13 @@ import (
 // swmBranch создаёт ветку fibe/<task> от base с файлами files (nil — удалить),
 // не трогая рабочую копию, индекс и HEAD.
 func swmBranch(repo, base, task string, files map[string][]byte) error {
-	index := filepath.Join(os.TempDir(), "swm-index-"+task)
-	defer os.Remove(index)
+	// Свой каталог на вызов: номера задач параллельных тестов совпадают (в них время до секунды).
+	tmp, err := os.MkdirTemp("", "swm-index-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	index := filepath.Join(tmp, "index")
 	git := func(stdin []byte, args ...string) (string, error) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
@@ -104,6 +109,7 @@ func swmApplyEnv(t *testing.T, do func(context.Context, run.DoSpec) (*run.RunRep
 // Сценарий «Чистое применение»: изменения ветки, в том числе двоичный файл, в
 // рабочей копии; HEAD и индекс прежние; откат к сообщению их убирает.
 func TestChatSwarmApply(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, id, r, git := swmApplyEnv(t, swmWinner)
 	e.write("own.txt", "своё") // незакоммиченное пользователя не мешает
@@ -153,6 +159,7 @@ func TestChatSwarmApply(t *testing.T) {
 
 // Сценарий «Конфликт»: ни один файл не изменён, названы файлы и ветка.
 func TestChatSwarmApplyConflict(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, id, r, _ := swmApplyEnv(t, swmWinner)
 	e.write("a.go", "package x // своя правка\n")
@@ -183,6 +190,7 @@ func TestChatSwarmApplyConflict(t *testing.T) {
 
 // Сценарий «Прогон без победителя»: применять нечего.
 func TestChatSwarmApplyNoWinner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, status := range []run.Status{run.StatusNeedsHuman, run.StatusInterrupted, run.StatusJudgeUnavailable} {
 		e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
@@ -225,6 +233,7 @@ func TestChatSwarmApplyNoWinner(t *testing.T) {
 
 // Проект — подкаталог репозитория: пути ветки шире проекта, применение отказывает.
 func TestChatSwarmApplySubdir(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	e.must(os.Mkdir(e.path("sub"), 0o755))
@@ -246,6 +255,7 @@ func TestChatSwarmApplySubdir(t *testing.T) {
 
 // Кандидат записал .fibe в другом написании: применение отказывает до записи.
 func TestChatSwarmApplyFibe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
 		if err := swmBranch(spec.RepoRoot, spec.BaseRef, spec.TaskID, map[string][]byte{
@@ -269,6 +279,7 @@ func TestChatSwarmApplyFibe(t *testing.T) {
 
 // Файл пользователя на месте каталога ветки: конфликт до записи.
 func TestChatSwarmApplyFileOnDirectory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, id, r, _ := swmApplyEnv(t, func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
 		if err := swmBranch(spec.RepoRoot, spec.BaseRef, spec.TaskID, map[string][]byte{
@@ -290,6 +301,7 @@ func TestChatSwarmApplyFileOnDirectory(t *testing.T) {
 
 // git apply упал посередине (нет прав): файлы ветки возвращены, правка пользователя цела.
 func TestChatSwarmApplyFailsMidway(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет и в каталог только для чтения")
 	}

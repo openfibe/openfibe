@@ -22,6 +22,7 @@ func dfsEdit(id, path, from, to string) string {
 }
 
 func TestActionDiffs(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t,
 		chtCalls(dfsEdit("e1", "a.go", "a0", "a1\nadded"), dfsWrite("w1", "c.go", "one\ntwo\nthree\n"), chtTerminal("t1", "go version")),
 		chtText("готово"))
@@ -63,6 +64,7 @@ func TestActionDiffs(t *testing.T) {
 }
 
 func TestActionDiffsUnknownChat(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	if _, err := e.svc.ActionDiffs(context.Background(), "nope"); err == nil {
 		t.Fatal("нет ошибки для неизвестного диалога")
@@ -71,6 +73,7 @@ func TestActionDiffsUnknownChat(t *testing.T) {
 
 // Путь с пробелом и не-ASCII подписан как есть: без TAB в конце и восьмеричных кодов.
 func TestActionDiffsPathNames(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(dfsWrite("w1", "a b.go", "x\n"), dfsWrite("w2", "файл.go", "y\n")), chtText("готово"))
 	rvtTurn(e, id, 1, "создай", 0)
 	diffs, err := e.svc.ActionDiffs(context.Background(), id)

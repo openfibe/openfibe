@@ -151,6 +151,7 @@ func swmPropose(e *chtEnv, id, task string) history.Run {
 
 // Автозапуск идёт как fibe do, итог приходит бесплатной модели сам.
 func TestChatSwarmRunDelivered(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду итога"), chtText("итог получен")))
 	e, g := swmNew(t, st, false)
 	git := swmGit(e)
@@ -199,6 +200,7 @@ func TestChatSwarmRunDelivered(t *testing.T) {
 // Сценарии «Сообщение во время прогона» и «Смена во время прогона»; одна
 // очередь на приложение: второй прогон ждёт первого.
 func TestChatSwarmQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtText("отвечаю")))
 	e, g := swmNew(t, st, true)
@@ -236,6 +238,7 @@ func TestChatSwarmQueue(t *testing.T) {
 
 // Сценарий «Остановка прогона»: идущий кончается INTERRUPTED, ждущий не начинается.
 func TestChatSwarmStop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)
@@ -268,6 +271,7 @@ func TestChatSwarmStop(t *testing.T) {
 
 // При запуске кнопкой ни repair, ни итог не начинают платный ход. Итог уходит со следующим сообщением.
 func TestChatSwarmPaidModelWaits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtText("вижу итог"), chtText("дальше")))
 	e, g := swmNew(t, st, true)
@@ -303,6 +307,7 @@ func TestChatSwarmPaidModelWaits(t *testing.T) {
 
 // Сценарий «Коммит до старта»: HEAD сменился, пока прогон ждал очереди.
 func TestChatSwarmBaseMovedInQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	git := swmGit(e)
@@ -333,6 +338,7 @@ func TestChatSwarmBaseMovedInQueue(t *testing.T) {
 // Сценарии «Закрытие приложения» и «Перезапуск до старта»: идущий прерван,
 // ждущий в очереди снова ждёт подтверждения и сам не начинается.
 func TestChatSwarmClose(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
@@ -361,6 +367,7 @@ func TestChatSwarmClose(t *testing.T) {
 
 // Сценарии «Судья недоступен» и «Отказ до отчёта».
 func TestChatSwarmJudgeAndFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)
@@ -384,7 +391,7 @@ func TestChatSwarmJudgeAndFailure(t *testing.T) {
 		t.Fatal("прогон новой версии без счёта")
 	}
 	// Прогон, который вела версия приложения без счёта: столбец usage пуст.
-	db, err := sql.Open("sqlite", e.db)
+	db, err := sql.Open("sqlite", "file:"+e.db+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,6 +435,7 @@ func TestChatSwarmJudgeAndFailure(t *testing.T) {
 
 // Удаление диалога прерывает его прогон; без роя в приложении запуск недоступен.
 func TestChatSwarmDeleteAndAbsent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)
@@ -473,6 +481,7 @@ func TestChatSwarmDeleteAndAbsent(t *testing.T) {
 // Повтор выбора судьи сорвался до вызовов (отчёта и событий нет): известные платные
 // вызовы прогона остаются.
 func TestChatSwarmReselectFailureKeepsPaidCalls(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	swmGit(e)
 	id := e.create()
@@ -492,6 +501,7 @@ func TestChatSwarmReselectFailureKeepsPaidCalls(t *testing.T) {
 }
 
 func TestChatSwarmReselectAfterRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
 	git := swmGit(e)
@@ -543,6 +553,7 @@ func swmAutoRun(e *chtEnv, id string, n int) history.Run {
 
 // Смена HEAD в очереди возвращает автозапуск к ручному подтверждению.
 func TestChatSwarmAutoRunBackToProposed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
 	e, g := swmNew(t, st, true)
@@ -578,6 +589,7 @@ func TestChatSwarmAutoRunBackToProposed(t *testing.T) {
 
 // В Allow all кнопка ждёт подтверждения. После перезапуска ждёт и автозапуск из очереди.
 func TestChatSwarmAutoQueuedRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", swmCall)), chtText("жду")))
 	e, g := swmNew(t, st, true)
@@ -605,6 +617,7 @@ func TestChatSwarmAutoQueuedRestart(t *testing.T) {
 }
 
 func TestChatSwarmStoppedWithCard(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s2", "start_swarm", stlCall))))
 	e, _, _, _ := stlNew(t, st, stlMaven, true, nil)
@@ -627,6 +640,7 @@ func TestChatSwarmStoppedWithCard(t *testing.T) {
 // add-gui 5.9, спека app-settings «Разрешения и рой»: прогон роя из диалога идёт в
 // песочнице, если она включена в настройках приложения; без настройки — на машине.
 func TestChatSwarmSandboxSetting(t *testing.T) {
+	t.Parallel()
 	g := &swmEngine{do: swmReady}
 	app := &config.AppSettings{}
 	var built []string
@@ -698,6 +712,7 @@ func swmWaitProgress(e *chtEnv, id string, runID int64) run.Event {
 // Сценарий «Счёт переживает перезапуск»: прогон закончился со счётом, приложение
 // запущено заново — у прогона тот же счёт вызовов и токенов.
 func TestChatSwarmRunUsageSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
 	want := run.Usage{Paid: run.Spend{Calls: 5, InputTokens: 1000, OutputTokens: 100}, Free: run.Spend{Calls: 4, InputTokens: 300, OutputTokens: 30}}
@@ -719,6 +734,7 @@ func TestChatSwarmRunUsageSurvivesRestart(t *testing.T) {
 // Сценарий «Отказ до отчёта»: планировщик потратил два платных вызова и не дал
 // годного плана — у прогона сохранены вызовы и токены планировщика.
 func TestChatSwarmRunUsageBeforeReport(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
 	g.set(func(_ context.Context, spec run.DoSpec) (*run.RunReport, error) {
@@ -743,6 +759,7 @@ func TestChatSwarmRunUsageBeforeReport(t *testing.T) {
 // Сценарий «Приложение оборвалось»: прогон сообщал два платных вызова, приложение
 // завершилось посреди прогона — прогон прерван, счёт сохранён до обрыва.
 func TestChatSwarmRunUsageOnCrash(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
 	g.set(func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
@@ -769,6 +786,7 @@ func TestChatSwarmRunUsageOnCrash(t *testing.T) {
 // Сценарий «Остановка до первого вызова»: пользователь остановил прогон до
 // первого вызова модели — у прогона нулевой счёт.
 func TestChatSwarmRunUsageZeroOnEarlyStop(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
 	g.set(swmHold)

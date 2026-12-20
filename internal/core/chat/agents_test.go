@@ -100,6 +100,7 @@ func (e *chtEnv) agtMain(id string, n int, what string, match func(chat.AgentSta
 
 // Сценарий «Параллельный поиск»: каждый ждёт, пока начнёт другой, первый отвечает последним.
 func TestChatExploreInParallel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	both, second, step := make(chan struct{}), make(chan struct{}), make(chan struct{}, 2)
 	x := &agtExplorer{started: make(chan string, 2)}
@@ -188,6 +189,7 @@ func TestChatExploreInParallel(t *testing.T) {
 
 // Сценарии «Запись субагентом» и «Текущее действие» — на настоящем исполнителе.
 func TestChatExploreReadsOnly(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	n := 0
 	var bodies []string
@@ -262,6 +264,7 @@ func TestChatExploreReadsOnly(t *testing.T) {
 
 // Сценарий «Сбой субагента»: причина вместо ответа, второй ответ на месте.
 func TestChatExploreFailures(t *testing.T) {
+	t.Parallel()
 	type outcome struct {
 		res executor.ExecResult
 		err error
@@ -316,6 +319,7 @@ func TestChatExploreFailures(t *testing.T) {
 
 // Сценарий «Остановка»: и работающий, и ждущий места.
 func TestChatExploreStopped(t *testing.T) {
+	t.Parallel()
 	x := &agtExplorer{started: make(chan string, 2), run: func(ctx context.Context, _ executor.ExecRequest) (executor.ExecResult, error) {
 		<-ctx.Done()
 		return executor.ExecResult{ResultText: "не успел", IsError: true}, nil
@@ -353,6 +357,7 @@ func TestChatExploreStopped(t *testing.T) {
 
 // Приложение закрыли во время поиска: после запуска субагент прерван, а не остановлен человеком.
 func TestChatExploreInterruptedByClose(t *testing.T) {
+	t.Parallel()
 	x := &agtExplorer{started: make(chan string, 1), run: func(ctx context.Context, _ executor.ExecRequest) (executor.ExecResult, error) {
 		<-ctx.Done()
 		return executor.ExecResult{}, ctx.Err()
@@ -371,6 +376,7 @@ func TestChatExploreInterruptedByClose(t *testing.T) {
 
 // Мест столько, сколько optimal_jobs, и они общие для всех диалогов.
 func TestChatExploreSlotsAreShared(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*config.Profile){
 		"профиль": func(p *config.Profile) { p.OptimalJobs = 2 },
 		"модель":  func(p *config.Profile) { p.Models = map[string]config.StandModel{p.Model: {OptimalJobs: 2}} },
@@ -417,6 +423,7 @@ func TestChatExploreSlotsAreShared(t *testing.T) {
 
 // Сценарий «Локальная модель недоступна»: причина модели, ход продолжается.
 func TestChatExploreStandDown(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(agtExplore("e1", "А")), chtText("обойдусь")))
 	e := chtNew(t, st, agtUse(native.New(native.Options{RetryDelays: []time.Duration{time.Millisecond}})))
 	down := httptest.NewServer(http.NotFoundHandler())
@@ -444,6 +451,7 @@ func TestChatExploreStandDown(t *testing.T) {
 }
 
 func TestChatExploreNeedsLocalStand(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(agtExplore("e1", "А")), chtText("ок")))
 	x := &agtExplorer{}
 	e := chtNew(t, st, agtUse(x))
@@ -467,6 +475,7 @@ func TestChatExploreNeedsLocalStand(t *testing.T) {
 }
 
 func TestChatExploreBadInput(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ input, want string }{
 		"не объект":     {`[]`, "invalid explore input"},
 		"нет поручений": {`{"tasks":[]}`, "got 0"},
@@ -494,6 +503,7 @@ func TestChatExploreBadInput(t *testing.T) {
 
 // Состояние оркестратора: действие, ожидание человека, расход, заполнение, модель.
 func TestChatOrchestratorState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "read_file", `{"path":"a.txt"}`), chtTerminal("t2", "echo 1 && echo 2")), chtText("готово"),
@@ -588,6 +598,7 @@ func TestChatOrchestratorState(t *testing.T) {
 
 // Сжатие видно в состоянии оркестратора, а после него заполнение неизвестно.
 func TestChatOrchestratorCompaction(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		if chtIsSummary(r) {
 			return chtText("сводка")
@@ -624,6 +635,7 @@ func TestChatOrchestratorCompaction(t *testing.T) {
 
 // Профиль без model: и диалог, и субагенты работают с активной моделью стенда.
 func TestChatModelFromStand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := &agtExplorer{run: func(context.Context, executor.ExecRequest) (executor.ExecResult, error) {
 		return executor.ExecResult{ResultText: "нашёл"}, nil
@@ -684,6 +696,7 @@ func TestChatModelFromStand(t *testing.T) {
 
 // Остановка прерывает и опрос стенда, который молчит.
 func TestChatExploreStoppedWhileStandIsSilent(t *testing.T) {
+	t.Parallel()
 	asked := make(chan string, 1)
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		asked <- r.URL.Path

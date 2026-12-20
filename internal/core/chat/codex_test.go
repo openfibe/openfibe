@@ -28,8 +28,8 @@ type cxEnv struct {
 
 func cxNew(t *testing.T, app codextest.App, claude fakeScript, options func(*chat.Options)) *cxEnv {
 	t.Helper()
-	bin := codextest.Install(t, codextest.Script{App: app})
-	c := &cxEnv{clEnv: clNew(t, claude, options), log: codextest.Dir()}
+	bin, log := codextest.InstallLocal(t, codextest.Script{App: app})
+	c := &cxEnv{clEnv: clNew(t, claude, options), log: log}
 	load := c.load
 	c.load = func(repo string) (*config.Config, error) {
 		cfg, err := load(repo)
@@ -98,6 +98,7 @@ func (c *cxEnv) roles(turn int) []string {
 // Сценарии «Вызов инструмента», «Второй ход», «Окно от codex»; вызов приходит и
 // после учёта токенов (режим кода), и до него.
 func TestCodexTurn(t *testing.T) {
+	t.Parallel()
 	for name, direct := range map[string]bool{"code mode": false, "direct": true} {
 		t.Run(name, func(t *testing.T) {
 			id := "exec-1"
@@ -152,6 +153,7 @@ func TestCodexTurn(t *testing.T) {
 }
 
 func TestCodexExploreSkill(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, want string
 		project    bool
@@ -189,6 +191,7 @@ func TestCodexExploreSkill(t *testing.T) {
 }
 
 func TestCodexExplicitProfile(t *testing.T) {
+	t.Parallel()
 	for _, sandbox := range []string{"readOnly", ""} {
 		c := cxNew(t, codextest.App{SandboxType: sandbox, ApprovalPolicy: "on-request", Turns: []codextest.Turn{cxText("One"), cxText("Two")}}, fakeScript{}, nil)
 		load := c.load
@@ -224,6 +227,7 @@ func TestCodexExplicitProfile(t *testing.T) {
 }
 
 func TestCodexProjectPermissions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, name := range []string{chat.PermAsk, "approve", chat.PermAllow, chat.PermDeny, chat.PermSandbox} {
 		t.Run(name, func(t *testing.T) {
@@ -295,6 +299,7 @@ func TestCodexProjectGit(t *testing.T) {
 
 // Сценарий «Вопрос пользователю».
 func TestCodexQuestion(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-q", "ask_user", clQuestion)}}, codextest.Reply{Text: "Blue it is."}),
 	}}, fakeScript{}, nil)
@@ -337,6 +342,7 @@ func (c *cxEnv) results(turn int) map[string]int {
 // Вызовы из исполнителя кода идут одновременно; тот, которого codex не дождался в
 // очереди, не исполняется, и у каждого вызова в истории один результат.
 func TestCodexParallelCalls(t *testing.T) {
+	t.Parallel()
 	late := cxCall("exec-late", "write_file", `{"path":"late.txt","content":"x"}`)
 	late.After, late.GiveUp = 300*time.Millisecond, 300*time.Millisecond
 	calls := []codextest.AppCall{cxCall("exec-slow", "terminal", `{"command":"sleep 2"}`), late}
@@ -365,6 +371,7 @@ func TestCodexParallelCalls(t *testing.T) {
 // codex перестал ждать ответа на карточку: она остаётся открытой, а ответ человека —
 // единственный результат вызова.
 func TestCodexCardLeft(t *testing.T) {
+	t.Parallel()
 	ask := cxCall("exec-q", "ask_user", clQuestion)
 	ask.GiveUp = 300 * time.Millisecond
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
@@ -388,6 +395,7 @@ func TestCodexCardLeft(t *testing.T) {
 
 // Сценарий «Остановка хода диалога»: часть ответа остаётся, сессия не продолжается.
 func TestCodexStop(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{Text: "Partial answer", Hang: true}), cxText("ok")}}, fakeScript{}, nil)
 	c.send(c.id, "go")
 	c.wait(c.id, 1, "часть ответа", func(ev chat.Event) bool { return ev.Kind == chat.EventDelta })
@@ -405,6 +413,7 @@ func TestCodexStop(t *testing.T) {
 // Сбои: «Лимит подписки», «Вход в codex не выполнен», «Список серверов не получен»,
 // процесс вышел, codex взялся за свой инструмент.
 func TestCodexFailures(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		app  codextest.App
 		want []string
@@ -432,6 +441,7 @@ func TestCodexFailures(t *testing.T) {
 
 // Сценарий «Предел шагов»: и с вызовами fibe, и когда codex ходит к модели без них.
 func TestCodexStepLimit(t *testing.T) {
+	t.Parallel()
 	read := func(id string) codextest.Reply {
 		return codextest.Reply{Calls: []codextest.AppCall{cxCall(id, "read_file", `{"path":"a.txt"}`)}}
 	}
@@ -452,6 +462,7 @@ func TestCodexStepLimit(t *testing.T) {
 
 // Последний разрешённый ответ без вызовов — обычный конец хода.
 func TestCodexStepLimitLastReply(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{}, codextest.Reply{Text: "fine"})}}, fakeScript{}, func(o *chat.Options) { o.MaxSteps = 2 })
 	if got := rvtTurn(c.chtEnv, c.id, 1, "go", 0); got.State != history.TurnDone {
 		t.Fatalf("ход: %+v", got)
@@ -460,6 +471,7 @@ func TestCodexStepLimitLastReply(t *testing.T) {
 
 // Сценарий «Смена модели» в обе стороны: новая сессия с пересказом.
 func TestCodexModelChange(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxText("Two.")}}, fakeScript{Runs: [][]fakeStep{{step("One.")}, {step("Three.")}}}, nil)
 	ctx := context.Background()
 	c.must(c.svc.SetModel(ctx, c.id, "opus"))
@@ -479,6 +491,7 @@ func TestCodexModelChange(t *testing.T) {
 
 // Сценарий «Сессия удалена».
 func TestCodexLostSession(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{NoResume: true, Turns: []codextest.Turn{cxText("One."), cxText("Two.")}}, fakeScript{}, nil)
 	rvtTurn(c.chtEnv, c.id, 1, "first", 0)
 	if got := rvtTurn(c.chtEnv, c.id, 2, "second", 0); got.State != history.TurnDone {
@@ -493,6 +506,7 @@ func TestCodexLostSession(t *testing.T) {
 
 // Откат того, что знает сессия, — новая сессия.
 func TestCodexRevert(t *testing.T) {
+	t.Parallel()
 	write := codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-w", "write_file", `{"path":"a.txt","content":"beta"}`)}}
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(write, codextest.Reply{Text: "Written."}), cxText("Two."), cxText("Three.")}}, fakeScript{}, nil)
 	c.write("a.txt", "alpha")
@@ -517,6 +531,7 @@ func TestCodexRevert(t *testing.T) {
 
 // Сценарий «Сжатие диалога»: сводка той же моделью без инструментов, дальше — новая сессия.
 func TestCodexCompact(t *testing.T) {
+	t.Parallel()
 	long := cxText(strings.Repeat("word ", 400))
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{long, long, long, long, cxText("SUMMARY of the chat"), cxText("Five.")}}, fakeScript{}, nil)
 	for i := 1; i <= 4; i++ {
@@ -574,6 +589,7 @@ func TestCodexImage(t *testing.T) {
 
 // Картинка из файла проекта доходит результатом инструмента.
 func TestCodexImageFromTool(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
 		cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("exec-i", "read_file", `{"path":"shot.png"}`)}}, codextest.Reply{Text: "red"}),
 	}}, fakeScript{}, nil)
@@ -586,6 +602,7 @@ func TestCodexImageFromTool(t *testing.T) {
 
 // Сценарий «codex не установлен»: профиль виден недоступным, остальные работают.
 func TestCodexMissing(t *testing.T) {
+	t.Parallel()
 	c := cxNew(t, codextest.App{}, fakeScript{}, nil)
 	ctx := context.Background()
 	models, err := c.svc.Models(ctx, c.root)

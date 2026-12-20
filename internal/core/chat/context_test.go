@@ -64,6 +64,7 @@ func chtCompactions(e *chtEnv, id string) int {
 
 // Сценарии «После ответа модели», «Данных ещё нет», «Окно неизвестно».
 func TestChatContextUse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtReply{blocks: chtText("ок").blocks, input: 83993}))
 	e := chtNew(t, st, nil)
@@ -103,6 +104,7 @@ func TestChatContextUse(t *testing.T) {
 }
 
 func TestChatWindowFromServer(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(int, chtRequest) chtReply { return chtText("ок") })
 	st.models = `{"data":[{"id":"a","meta":{"n_ctx":7}},{"id":"qwen-test","meta":{"n_ctx":4000}}]}`
 	e := chtNew(t, st, nil)
@@ -120,6 +122,7 @@ func TestChatWindowFromServer(t *testing.T) {
 
 // Сценарий «Автоматическое сжатие»: первой ступени хватает.
 func TestChatAutoCompactCondenses(t *testing.T) {
+	t.Parallel()
 	long := "НАЧАЛО " + chtLong("шум")
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if n < 8 {
@@ -177,6 +180,7 @@ func TestChatAutoCompactCondenses(t *testing.T) {
 
 // Вторая ступень: первая почти ничего не дала, нужна сводка.
 func TestChatAutoCompactSummarizes(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		switch {
 		case chtIsSummary(r):
@@ -226,6 +230,7 @@ func TestChatAutoCompactSummarizes(t *testing.T) {
 // Сценарий «Окно неизвестно, сервер отказал по длине» и повторное сжатие:
 // задача пользователя переживает обе сводки.
 func TestChatCompactOnRefusal(t *testing.T) {
+	t.Parallel()
 	var refuse int
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		switch {
@@ -259,6 +264,7 @@ func TestChatCompactOnRefusal(t *testing.T) {
 
 // Сценарий «Сжать не удалось».
 func TestChatCompactDoesNotHelp(t *testing.T) {
+	t.Parallel()
 	refused := 0
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {
@@ -293,6 +299,7 @@ func TestChatCompactDoesNotHelp(t *testing.T) {
 }
 
 func TestChatManualCompact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	hold := make(chan struct{})
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
@@ -357,6 +364,7 @@ func TestChatManualCompact(t *testing.T) {
 }
 
 func TestChatCompactStopped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		reply := chtText("ответ")
@@ -398,6 +406,7 @@ func TestChatCompactStopped(t *testing.T) {
 // Сводка длиннее истории: сжатия нет, но вызов и его токены — в счёте, а следующий
 // ход видит историю целиком.
 func TestChatCompactInVain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
 		if chtIsSummary(r) {
@@ -432,6 +441,7 @@ func TestChatCompactInVain(t *testing.T) {
 
 // Хвост не начинается с результата: его вызов ушёл в сводку.
 func TestChatCompactKeepsPairs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	empty := false
 	st := chtNewStand(t, func(n int, r chtRequest) chtReply {
@@ -472,6 +482,7 @@ func TestChatCompactKeepsPairs(t *testing.T) {
 
 // Сообщения, ждавшие до сжатия, сжатие не отправляет: их отпускает только новый Send.
 func TestChatCompactKeepsWaitingQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, stopped := range []bool{true, false} {
 		for _, sendMore := range []bool{false, true} {

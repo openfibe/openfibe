@@ -10,6 +10,7 @@ import (
 // prefer-swarm-for-code 1.1, спека chat-swarm «Платный оркестратор отдаёт код рою» и
 // «Что платный оркестратор делает сам».
 func TestPaidCodeHint(t *testing.T) {
+	t.Parallel()
 	paid := func(kind config.Kind) config.Profile { return config.Profile{Kind: kind, Lane: config.LanePaid} }
 	free := config.Profile{Kind: config.KindLocalStand, Lane: config.LaneFree}
 	for _, tc := range []struct {
@@ -42,6 +43,7 @@ func TestPaidCodeHint(t *testing.T) {
 
 // Спека chat-swarm «Задача для роя без просьбы о тестах»: оба вида описания.
 func TestSwarmSpecAboutTests(t *testing.T) {
+	t.Parallel()
 	for name, desc := range map[string]string{"с набором": startSwarmSpec.Description, "без набора": startSwarmToolchainSpec.Description} {
 		if strings.Contains(desc, "a lot of code") {
 			t.Errorf("%s: рой только для больших задач", name)
@@ -56,6 +58,7 @@ func TestSwarmSpecAboutTests(t *testing.T) {
 
 // Спека chat-swarm «Команды набора для одного теста», сценарий «Описание для модели».
 func TestSwarmSpecCommands(t *testing.T) {
+	t.Parallel()
 	desc, schema := startSwarmToolchainSpec.Description, string(startSwarmToolchainSpec.InputSchema)
 	for _, part := range []string{"starts with its words", "`make test` allows `make test T=AnyTest`", "one test", "Leave a separate command of the full check out", "list that command (`./mvnw -B test`)", "time limit"} {
 		if !strings.Contains(desc, part) {

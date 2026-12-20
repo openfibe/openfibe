@@ -10,6 +10,7 @@ import (
 )
 
 func TestReadingHistoryStopped(t *testing.T) {
+	t.Parallel()
 	turns := []history.Turn{{Number: 1, Paid: true, State: history.TurnStopped}}
 	for _, tc := range []struct {
 		name, command string
@@ -31,6 +32,7 @@ func TestReadingHistoryStopped(t *testing.T) {
 }
 
 func TestReadingConcurrentStarts(t *testing.T) {
+	t.Parallel()
 	var r turnRun
 	r.model.profile.Lane = config.LanePaid
 	r.model.scout.name = "local"

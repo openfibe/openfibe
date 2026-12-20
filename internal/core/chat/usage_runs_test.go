@@ -16,6 +16,7 @@ import (
 // Сценарий «Прогон роя в итоге»: идущий прогон сообщил счёт — итог диалога вырос
 // ровно на него и по ходу, и после окончания, без двойного учёта.
 func TestUsageSwarmRunInTotals(t *testing.T) {
+	t.Parallel()
 	e, g := swmNew(t, chtNewStand(t, chtSteps()), false)
 	swmGit(e)
 	u := run.Usage{Paid: run.Spend{Calls: 3, InputTokens: 30, OutputTokens: 3}, Free: run.Spend{Calls: 2, InputTokens: 20, OutputTokens: 2}}
@@ -52,6 +53,7 @@ func TestUsageSwarmRunInTotals(t *testing.T) {
 // Сценарий «Старый прогон»: прогон без счёта с четырьмя известными платными
 // вызовами — итог включает их и сообщает один не полностью учтённый прогон.
 func TestUsageOldRunInTotals(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	id := e.create()
 	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
@@ -72,6 +74,7 @@ func TestUsageOldRunInTotals(t *testing.T) {
 // Сценарий «Прогон не начинался»: отклонённый прогон и прогон, ждущий
 // подтверждения, итог и число не полностью учтённых прогонов не меняют.
 func TestUsageUnstartedRunsInTotals(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps()), nil)
 	id := e.create()
 	for _, st := range []history.RunState{history.RunRejected, history.RunQueued} {

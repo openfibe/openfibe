@@ -15,6 +15,7 @@ import (
 // session-rollback «Границы меняются внутри действия»: чего не было в снимке до
 // действия, то действием не создано, и откат этого не удаляет.
 func TestRevertKeepsWhatWasNotCaptured(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("x", snapshot.MaxNewFile+1)
 	for name, c := range map[string]struct {
 		repo    bool
@@ -73,6 +74,7 @@ func TestRevertKeepsWhatWasNotCaptured(t *testing.T) {
 
 // session-rollback «Вложенный репозиторий»: правку в нём откат не вернёт, и об этом сказано.
 func TestNestedRepositoryEditIsNamed(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(
 		chtCall("w0", "write_file", `{"path":"a.go","content":"a1"}`),
 		chtCall("w1", "write_file", `{"path":"sub/x.go","content":"new"}`),
@@ -96,6 +98,7 @@ func TestNestedRepositoryEditIsNamed(t *testing.T) {
 
 // Предупреждения нет, когда правка не удалась и когда имя записано в другом регистре.
 func TestNestedRepositoryNoticeOnlyForRealEdits(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(
 		chtCall("w1", "edit_file", `{"path":"sub/x.go","old_string":"нет такого","new_string":"new"}`),
 		chtCall("w2", "write_file", `{"path":"readme.md","content":"new"}`)), chtText("ok"))
@@ -113,6 +116,7 @@ func TestNestedRepositoryNoticeOnlyForRealEdits(t *testing.T) {
 	}
 }
 func TestNestedWorktreeGrouped(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtCalls(
 		chtCall("w0", "write_file", `{"path":"sub/z.go","content":"a1"}`),
 		chtCall("w1", "write_file", `{"path":"sub/x.go","content":"new"}`),

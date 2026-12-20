@@ -24,6 +24,7 @@ func chtCommandCard(t *testing.T, p history.Pending) chat.CommandCard {
 
 // Сценарии «Команда не из списка» и «Похожая команда».
 func TestChatCommandDecisions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtTerminal("t1", "echo one >> log")),
@@ -68,6 +69,7 @@ func TestChatCommandDecisions(t *testing.T) {
 }
 
 func TestChatAlwaysIsPerDialogue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		if strings.Contains(r.last(), "tool_result") {
@@ -95,6 +97,7 @@ func TestChatAlwaysIsPerDialogue(t *testing.T) {
 
 // Сценарии «Отказ с пояснением» и «Команда называет файл секрета».
 func TestChatCommandRejected(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "touch made; node --env-file=.env app.js")), chtText("понял")))
 	e := chtNew(t, st, nil)
 	id := e.create()
@@ -115,6 +118,7 @@ func TestChatCommandRejected(t *testing.T) {
 
 // Сценарий «Команда, которой нужна сеть».
 func TestChatGoModAsks(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtCalls(chtTerminal("t0", "ls"), chtTerminal("t1", "go mod tidy")))), nil)
 	id := e.create()
 	e.send(id, "работай")
@@ -131,6 +135,7 @@ func TestChatGoModAsks(t *testing.T) {
 
 // Сценарий «Перезапуск во время ожидания решения».
 func TestChatRestartDuringCommandCard(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtCalls(chtTerminal("t1", "touch made; true")))), nil)
 	id := e.create()
 	e.send(id, "работай")
@@ -156,6 +161,7 @@ const chtThreeQuestions = `{"questions":[
 
 // Сценарии «Один вариант или свой ответ», «Несколько вариантов», «Несколько вопросов сразу».
 func TestChatQuestions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "write_file", `{"path":"a","content":"1"}`), chtCall("t2", "ask_user", chtThreeQuestions),
@@ -218,6 +224,7 @@ func TestChatQuestions(t *testing.T) {
 
 // Сценарий «Отказ отвечать».
 func TestChatQuestionDeclined(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("t1", "ask_user", chtThreeQuestions)), chtText("ок")))
 	e := chtNew(t, st, nil)
@@ -240,6 +247,7 @@ func TestChatQuestionDeclined(t *testing.T) {
 
 // Сценарий «Перезапуск во время вопроса».
 func TestChatQuestionSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("t1", "ask_user", `{"questions":[{"question":"Как?","kind":"text"}]}`), chtCall("t2", "write_file", `{"path":"b","content":"2"}`)),
@@ -271,6 +279,7 @@ func TestChatQuestionSurvivesRestart(t *testing.T) {
 }
 
 func TestChatStopWhileQuestionWaits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("t1", "ask_user", chtThreeQuestions)), chtText("ок")))
 	e := chtNew(t, st, nil)
@@ -290,6 +299,7 @@ func TestChatStopWhileQuestionWaits(t *testing.T) {
 }
 
 func TestChatBadQuestionsGoBackToModel(t *testing.T) {
+	t.Parallel()
 	two := `"options":[{"label":"a"},{"label":"b"}]`
 	for name, input := range map[string]string{
 		"не объект":          `[]`,
@@ -319,6 +329,7 @@ func TestChatBadQuestionsGoBackToModel(t *testing.T) {
 
 // Сценарий «Ожидание человека не держит очередь».
 func TestChatWaitingHumanDoesNotBlockCopy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		first := string(r.Messages[0].Content[0])
@@ -351,6 +362,7 @@ func TestChatWaitingHumanDoesNotBlockCopy(t *testing.T) {
 
 // Сценарий «Два диалога в одном проекте»: изменяющие инструменты идут по одному.
 func TestChatCopyIsSerialized(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const command = "if [ -e busy ]; then echo overlap >> log; fi; touch busy; sleep 0.3; rm busy; echo ran >> log"
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
@@ -379,6 +391,7 @@ func TestChatCopyIsSerialized(t *testing.T) {
 
 // Остановка прерывает и ожидание чужой команды.
 func TestChatStopWhileCopyIsBusy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		if strings.Contains(string(r.Messages[0].Content[0]), "долго") {
@@ -409,6 +422,7 @@ func TestChatStopWhileCopyIsBusy(t *testing.T) {
 
 // Сценарий «Запись в .fibe» (add-gui 3.0): запрет без карточки, под любым именем.
 func TestChatFibeWriteForbidden(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtSteps(
 		chtCalls(chtCall("w1", "write_file", `{"path":".fibe/profiles.yaml","content":"default_local: evil\n"}`),
 			chtCall("w2", "write_file", `{"path":".FIBE/profiles.yaml","content":"default_local: evil\n"}`)),

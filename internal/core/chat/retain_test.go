@@ -65,6 +65,7 @@ func rtnObject(e *chtEnv, tree string) bool {
 // Сценарий «Старый диалог»: снимки по сроку убраны, диалог читается, откат файлов
 // недоступен с причиной; снимки свежего диалога того же проекта на месте.
 func TestSnapshotsExpire(t *testing.T) {
+	t.Parallel()
 	e, _ := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("старый"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("свежий"),
@@ -116,6 +117,7 @@ func TestSnapshotsExpire(t *testing.T) {
 
 // Удаление диалога убирает его снимки и не трогает снимки другого диалога.
 func TestDeleteRemovesSnapshots(t *testing.T) {
+	t.Parallel()
 	e, a := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("1"),
 		chtCalls(chtCall("w2", "write_file", `{"path":"b.go","content":"b1"}`)), chtText("2"),
@@ -140,6 +142,7 @@ func TestDeleteRemovesSnapshots(t *testing.T) {
 
 // Уборка находит снимки проекта, которого уже нет.
 func TestCleanupProjectGone(t *testing.T) {
+	t.Parallel()
 	e := chtNew(t, chtNewStand(t, chtSteps(chtCalls(chtCall("w1", "write_file", `{"path":"c.go","content":"c1"}`)), chtText("ок"))), nil)
 	ctx := context.Background()
 	gone := filepath.Join(t.TempDir(), "proj")
@@ -184,6 +187,7 @@ func TestCleanupProjectGone(t *testing.T) {
 
 // Удаление диалога без снимков не создаёт теневого репозитория.
 func TestDeleteWithoutSnapshots(t *testing.T) {
+	t.Parallel()
 	e, id := rvtEnv(t, chtText("ок"))
 	rvtTurn(e, id, 1, "раз", 0)
 	e.must(e.svc.Delete(context.Background(), id))
@@ -194,6 +198,7 @@ func TestDeleteWithoutSnapshots(t *testing.T) {
 
 // Превью ждёт замка рабочей копии: уборка снимков под тем же замком не удалит его деревья.
 func TestPreviewWaitsForCopy(t *testing.T) {
+	t.Parallel()
 	e, a := rvtEnv(t,
 		chtCalls(chtCall("w1", "write_file", `{"path":"a.go","content":"a1"}`)), chtText("1"),
 		chtCalls(chtTerminal("t1", "touch started.txt && sleep 1 && touch done.txt")), chtText("2"),
@@ -224,6 +229,7 @@ func TestPreviewWaitsForCopy(t *testing.T) {
 
 // Сбой уборки объектов не мешает удалению: ссылки убраны, ошибка названа.
 func TestDeletePruneFails(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root пишет в закрытый каталог")
 	}
@@ -264,6 +270,7 @@ func TestDeletePruneFails(t *testing.T) {
 // Диалог, оживший, пока уборка ждала замка рабочей копии, своих снимков не теряет.
 // Порядок держат сигналы, а не время: команда занимает замок, пока тест её не отпустит.
 func TestCleanupSkipsRevived(t *testing.T) {
+	t.Parallel()
 	signals := t.TempDir()
 	started, release := filepath.Join(signals, "started"), filepath.Join(signals, "release")
 	e, _ := rvtEnv(t,

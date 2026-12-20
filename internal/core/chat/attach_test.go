@@ -30,6 +30,7 @@ func chtBlocks(r chtRequest) []string {
 
 // Сценарий «Упоминание файла».
 func TestChatMentionAttachesFile(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := chtNew(t, st, nil)
 	e.must(os.MkdirAll(e.path("internal/x"), 0o700))
@@ -63,6 +64,7 @@ func TestChatMentionAttachesFile(t *testing.T) {
 
 // Сценарий «Упоминание секрета» и другие файлы, которые читать нельзя.
 func TestChatMentionRefused(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	st := chtNewStand(t, func(int, chtRequest) chtReply { r := chtText("ок"); r.hold = hold; return r })
 	e := chtNew(t, st, nil)
@@ -98,6 +100,7 @@ func TestChatMentionRefused(t *testing.T) {
 
 // Файл из очереди читается в момент отправки.
 func TestChatMentionReadWhenSent(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		r := chtText("ок")
@@ -139,6 +142,7 @@ func chtSkill(t *testing.T, root, name, front, body string) {
 }
 
 func TestChatSkills(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(n int, _ chtRequest) chtReply {
 		if n == 4 {
@@ -201,6 +205,7 @@ func TestChatSkills(t *testing.T) {
 }
 
 func TestChatRepositoryRules(t *testing.T) {
+	t.Parallel()
 	st := chtNewStand(t, chtOK)
 	e := chtNew(t, st, nil)
 	id := e.create()
@@ -232,6 +237,7 @@ func TestChatRepositoryRules(t *testing.T) {
 
 // Сценарий «Чужой адрес модели»: ни одного запроса, даже за списком моделей.
 func TestChatUntrustedRepository(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := chtNewStand(t, func(_ int, r chtRequest) chtReply {
 		if strings.Contains(r.last(), "спроси") {
@@ -287,6 +293,7 @@ func TestChatUntrustedRepository(t *testing.T) {
 
 // Очередь, которую не удалось отправить, остаётся, а причина видна.
 func TestChatQueueSendFailureIsShown(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	e := chtNew(t, chtNewStand(t, func(int, chtRequest) chtReply { r := chtText("ок"); r.hold = hold; return r }), nil)
 	id := e.create()
