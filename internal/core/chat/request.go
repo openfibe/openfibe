@@ -56,14 +56,29 @@ Writing costs: your own code is paid, while most of the swarm's code is written 
 - the user or the repository instructions ask you to do it here;
 - the user declined the swarm for this task, or start_swarm returned an error that a corrected call cannot fix.`
 
-// systemPrompt — промпт режима, каталог скиллов и правила репозитория.
+// codexAdapterPrompt — дополнение Codex к промпту: нативная песочница и подтверждения
+// управляют нативными действиями. Текст без разделителя; buildPrompt ставит его в
+// самом конце промпта профилей Codex через "\n\n".
+const codexAdapterPrompt = "Codex native sandbox and approval settings govern native actions. OpenFibe exposes separate MCP tools through fibe, subject to OpenFibe permissions and explicit environment and user restrictions. Native read-only alone does not establish that fibe cannot write. Use available fibe write_file, edit_file and terminal for authorized project work, including checks and requested Git operations. Let OpenFibe handle confirmation. Do not delegate available actions to the user. Respect tool errors and denials, report the specific reason and never bypass a restriction through another tool or command."
+
+// systemPrompt — базовый промпт режима, каталог скиллов и правила репозитория,
+// без адаптерного дополнения Codex: параграф про нативную песочницу добавляет
+// только полный сбор buildPrompt. Адаптеры берут промпт из Service.model
+// (buildPrompt), а не отсюда; systemPrompt остался для внутренних проверок
+// базового промпта, в частности что правила репозитория — его конец.
 func systemPrompt(m turnModel) string {
-	out, _ := buildPrompt(m)
+	out, _ := buildPromptParts(m, false)
 	return out
 }
 
 // buildPrompt собирает промпт и снимок его источников одним проходом.
 func buildPrompt(m turnModel) (string, InstructionSnapshot) {
+	return buildPromptParts(m, true)
+}
+
+// buildPromptParts — сбор промпта; withAdapter включает адаптерное дополнение
+// Codex (последний источник снимка) для профилей Codex.
+func buildPromptParts(m turnModel, withAdapter bool) (string, InstructionSnapshot) {
 	var out strings.Builder
 	var snap InstructionSnapshot
 	// add кладёт источник в промпт: header — заголовок раздела, body — учтённые в снимке байты.
@@ -116,7 +131,13 @@ func buildPrompt(m turnModel) (string, InstructionSnapshot) {
 		snap.Incomplete = true
 		snap.Warnings = append(snap.Warnings, "AGENTS.md cannot be read: "+info.err)
 	}
-	return out.String(), snap
+	if withAdapter && isCodex(m.profile) {
+		out.WriteString("\n\n" + codexAdapterPrompt)
+		snap.Sources = append(snap.Sources, newSource("adapter", "codex", ruleOK, codexAdapterPrompt, int64(len(codexAdapterPrompt)), ""))
+	}
+	prompt := out.String()
+	snap.Fingerprint = fingerprint(prompt)
+	return prompt, snap
 }
 
 // toolCall — вызов инструмента моделью.

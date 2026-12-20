@@ -51,10 +51,12 @@ type turnModel struct {
 	// rulesInfo — состояние AGENTS.md; instructions — инструкции пользователя из настроек (без пробелов по краям).
 	rulesInfo    rulesInfo
 	instructions string
-	// snapshot — метаданные источников промпта, собранные вместе с ним (без Skills).
+	// snapshot — метаданные источников промпта, собранные вместе с ним (без Skills);
+	// prompt — сам промпт этого сбора, чтобы адаптеры отправляли именно его.
+	prompt   string
 	snapshot InstructionSnapshot
-	scout   scout  // кому поручать поиск
-	swarm   string // почему рой не предложить; "" — start_swarm объявлен
+	scout    scout  // кому поручать поиск
+	swarm    string // почему рой не предложить; "" — start_swarm объявлен
 	// swarmToolchain — start_swarm объявлен вторым видом: у проекта нет набора, и оркестратор предлагает его.
 	swarmToolchain bool
 	key            string // ключ API профиля kind api; в историю и события не попадает
@@ -189,7 +191,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 		}
 	}
 	m.window = s.window(ctx, p)
-	_, m.snapshot = buildPrompt(m)
+	m.prompt, m.snapshot = buildPrompt(m)
 	return m, nil
 }
 
@@ -460,7 +462,7 @@ func (r *turnRun) ask(msgs []history.Message) (history.TurnState, string) {
 			return native.StreamReply{}, err
 		}
 		return r.s.opts.Client.Send(r.ctx, r.model.stream(native.StreamRequest{
-			MaxTokens: maxReplyTokens, System: systemPrompt(r.model), Messages: full, Tools: specs,
+			MaxTokens: maxReplyTokens, System: r.model.prompt, Messages: full, Tools: specs,
 			WebSearch: searches(r.model.profile), OnAttempt: r.trackUsage("orchestrator"),
 		}), r.delta)
 	}
