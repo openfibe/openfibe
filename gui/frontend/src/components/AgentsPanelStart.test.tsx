@@ -65,4 +65,21 @@ test("the start button is disabled with the reason when the swarm is unavailable
 test("a running run has no start button", () => {
   show(view([{ ID: 7, SessionID: "s", State: "running", Task: "t", StartedAt: "2026-12-17T10:00:00Z" } as unknown as history.Run]));
   expect(screen.queryByRole("button", { name: "Start swarm" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+});
+
+// Ждущий прогон отклоняется из панели так же, как в карточке.
+test("a proposed run is declined from the agents panel", async () => {
+  const reject = vi.fn(async () => {});
+  show(view([proposed(9)]), { RejectSwarm: reject });
+  await userEvent.click(screen.getByRole("button", { name: "Decline" }));
+  expect(reject).toHaveBeenCalledWith("s", 9, "");
+});
+
+// Прогон с предложенным набором тоже можно отклонить из панели; ошибка — под кнопками.
+test("a run with a proposed toolchain can be declined and shows a decline error", async () => {
+  const reject = vi.fn().mockRejectedValueOnce(new Error("run 6 is not proposed"));
+  show(view([proposed(6)], { Proposals: { "6": { Gate: "make ci" } } }), { RejectSwarm: reject });
+  await userEvent.click(screen.getByRole("button", { name: "Decline" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("not proposed");
 });

@@ -257,15 +257,13 @@ function StartRun({ view, r }: { view: SessionView; r: RunRow }) {
   const backend = useBackend();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  if (view.swarm.Proposals?.[String(r.id) as `${number}`]) {
-    return <p className="notice">Review the proposed toolchain on the run card in the chat</p>;
-  }
+  const toolchain = !!view.swarm.Proposals?.[String(r.id) as `${number}`];
   const unavailable = view.swarm.Unavailable;
-  const start = async () => {
+  const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
     try {
-      await backend.chat.ConfirmSwarm(view.session.ID, r.id);
+      await fn();
     } catch (e) {
       // Сменившийся HEAD ядро уже записало новой базой: повторное нажатие запустит прогон.
       setError(reason(e));
@@ -273,10 +271,20 @@ function StartRun({ view, r }: { view: SessionView; r: RunRow }) {
       setBusy(false);
     }
   };
+  const start = () => act(() => backend.chat.ConfirmSwarm(view.session.ID, r.id));
+  // Отклонение — как в карточке, без комментария; доступно и для прогона с набором.
+  const decline = () => act(() => backend.chat.RejectSwarm(view.session.ID, r.id, ""));
   return (
     <div className="card-actions">
-      <button type="button" disabled={busy || !!unavailable} title={unavailable || undefined} onClick={() => void start()}>
-        Start swarm
+      {toolchain ? (
+        <p className="notice">Review the proposed toolchain on the run card in the chat</p>
+      ) : (
+        <button type="button" disabled={busy || !!unavailable} title={unavailable || undefined} onClick={() => void start()}>
+          Start swarm
+        </button>
+      )}
+      <button type="button" disabled={busy} onClick={() => void decline()}>
+        Decline
       </button>
       {error && (
         <p role="alert" className="error">
