@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 13 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели
+const SchemaVersion = 14 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -345,6 +345,37 @@ CREATE TABLE IF NOT EXISTS usage_attempts (
  state TEXT NOT NULL, observations TEXT NOT NULL, gaps TEXT NOT NULL,
  PRIMARY KEY(session_id,key)
 );
+`, `
+CREATE TABLE IF NOT EXISTS chat_tasks (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ title TEXT NOT NULL, active INTEGER NOT NULL CHECK (active IN (0,1)),
+ created_at TEXT NOT NULL, closed_at TEXT NOT NULL DEFAULT '',
+ final_status TEXT NOT NULL DEFAULT '',
+ UNIQUE (session_id,id),
+ CHECK (active = 0 OR closed_at = '')
+);
+CREATE UNIQUE INDEX IF NOT EXISTS chat_tasks_active ON chat_tasks(session_id) WHERE active = 1;
+CREATE TABLE IF NOT EXISTS task_policies (
+ session_id TEXT NOT NULL, task_id INTEGER NOT NULL, version INTEGER NOT NULL CHECK (version > 0),
+ profile TEXT NOT NULL, paths TEXT NOT NULL, policy TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY (session_id,task_id,version),
+ FOREIGN KEY (session_id,task_id) REFERENCES chat_tasks(session_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS task_turns (
+ session_id TEXT NOT NULL, turn INTEGER NOT NULL, task_id INTEGER NOT NULL, version INTEGER NOT NULL,
+ PRIMARY KEY (session_id,turn),
+ FOREIGN KEY (session_id,turn) REFERENCES turns(session_id,number) ON DELETE CASCADE,
+ FOREIGN KEY (session_id,task_id,version) REFERENCES task_policies(session_id,task_id,version) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS stage_attempts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ session_id TEXT NOT NULL, task_id INTEGER NOT NULL, version INTEGER NOT NULL,
+ stage_id TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NOT NULL DEFAULT '',
+ request TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}',
+ FOREIGN KEY (session_id,task_id,version) REFERENCES task_policies(session_id,task_id,version) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS stage_attempts_task ON stage_attempts(session_id,task_id,version,id);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
