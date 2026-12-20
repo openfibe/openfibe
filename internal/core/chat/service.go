@@ -700,6 +700,28 @@ func (s *Service) Stop(ctx context.Context, id string) error {
 	return s.finish(d, history.TurnStopped, errStopped.Error())
 }
 
+// ActiveSessions возвращает отсортированные id диалогов с ходом или сжатием.
+func (s *Service) ActiveSessions() []string {
+	// Снимок под s.mu; d.mu берут после её снятия, чтобы не инвертировать порядок.
+	s.mu.Lock()
+	dialogs := make([]*dialog, 0, len(s.dialogs))
+	for _, d := range s.dialogs {
+		dialogs = append(dialogs, d)
+	}
+	s.mu.Unlock()
+	out := []string{}
+	for _, d := range dialogs {
+		d.mu.Lock()
+		busy := d.busy()
+		d.mu.Unlock()
+		if busy {
+			out = append(out, d.id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // busy — идёт ход или сжатие: сообщения становятся в очередь.
 func (d *dialog) busy() bool { return d.turn != 0 || d.compacting }
 

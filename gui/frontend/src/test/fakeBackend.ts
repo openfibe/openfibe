@@ -29,6 +29,7 @@ export function fakeBackend(over: {
   diagrams?: Record<string, unknown>;
   runs?: Record<string, unknown>;
   settings?: Record<string, unknown>;
+  workspace?: Record<string, unknown>;
   dialogs?: Record<string, unknown>;
 } = {}): FakeBackend {
   const subs = new Set<(ev: ChatEvent) => void>();
@@ -40,6 +41,7 @@ export function fakeBackend(over: {
     diagrams: section(over.diagrams ?? {}) as unknown as Backend["diagrams"],
     runs: section(over.runs ?? {}) as unknown as Backend["runs"],
     settings: section(over.settings ?? {}) as unknown as Backend["settings"],
+    workspace: section(over.workspace ?? {}) as unknown as Backend["workspace"],
     dialogs: section(over.dialogs ?? {}) as unknown as Backend["dialogs"],
     subscribe(fn) {
       subs.add(fn);

@@ -13,6 +13,7 @@ import { EnvScreen } from "./components/EnvScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
+import { ProjectActionsContext, type ProjectActions } from "./workspace/context";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { ChatView } from "./components/ChatView";
 import { runRoot } from "./swarm/SwarmCard";
@@ -88,6 +89,8 @@ export function App() {
   // Правая колонка показывает одно: файл, диф, прогон или сводку журнала.
   const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState(false);
+  // wsVersion — меняется после действий с ветками и ворктри: подписи проектов перечитываются.
+  const [wsVersion, setWsVersion] = useState(0);
   // closing — проект, о закрытии которого спрашивают (в нём идёт работа).
   const [closing, setClosing] = useState("");
   const nonce = useRef(0);
@@ -302,6 +305,36 @@ export function App() {
     }
   };
 
+  // Действия панели ворктри: открыть каталог как проект (или переключиться на
+  // открытый) и начать в нём сеанс — той же дорогой, что выбор в полосе проектов.
+  const projectActions: ProjectActions = {
+    openProject: async (dir) => {
+      try {
+        const p = await backend.app.OpenProject(dir);
+        showProject(p.Root, p);
+        toChat();
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    newSession: async (dir) => {
+      try {
+        const p = await backend.app.OpenProject(dir);
+        showProject(p.Root, p);
+        await model.create(p.Root);
+        toChat();
+        setHistoryVersion((v) => v + 1);
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    openSession: (id) => {
+      toChat();
+      model.open(id);
+    },
+    changed: () => setWsVersion((v) => v + 1),
+  };
+
   // Число работающих агентов — на кнопке скрытой панели.
   const agentsHidden =
     !agentsOpen && activeTab?.view ? workingAgents(activeTab.view) : 0;
@@ -355,6 +388,7 @@ export function App() {
   };
 
   return (
+    <ProjectActionsContext.Provider value={projectActions}>
     <main className={`app${isMac() ? " mac" : ""}`}>
       {/* Заголовок окна: открытие проекта, проекты и настройки справа; пустое место тянет окно. */}
       <header className="titlebar">
@@ -365,6 +399,7 @@ export function App() {
           onSelect={(root) => showProject(root)}
           onClose={requestCloseProject}
           status={(root) => projectStatus(tabs.tabs, root)}
+          version={wsVersion}
         />
         {screenKind !== "chat" && (
           <button
@@ -616,6 +651,7 @@ export function App() {
         />
       )}
     </main>
+    </ProjectActionsContext.Provider>
   );
 }
 

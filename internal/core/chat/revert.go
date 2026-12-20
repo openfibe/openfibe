@@ -12,6 +12,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/snapshot"
+	"github.com/openfibe/openfibe/internal/core/store"
 	"github.com/openfibe/openfibe/internal/core/tooldiag"
 )
 
@@ -95,6 +96,15 @@ func (s *Service) copyLock(ctx context.Context, repo string) (func(), error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// LockCopy берёт замок записи рабочей копии root, как ходы перед правками.
+func (s *Service) LockCopy(ctx context.Context, root string) (func(), error) {
+	key, err := store.RepoKey(root)
+	if err != nil {
+		return nil, fmt.Errorf("lock working copy: %w", err)
+	}
+	return s.copyLock(ctx, key)
 }
 
 // userHead — HEAD пользователя; "" — не репозиторий или коммитов нет.

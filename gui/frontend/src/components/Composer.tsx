@@ -13,6 +13,7 @@ import { HelpersNotice } from "./HelpersNotice";
 import { SwarmRepository } from "./SwarmRepository";
 import { useSwarmReady } from "./useSwarmReady";
 import { useTreeRoot } from "./Worktree";
+import { BranchLabel } from "../workspace/BranchLabel";
 import { insert, rankFiles, rankSkills, trigger, type Trigger } from "../chat/suggest";
 import { attachedImages, base64, canvasCodec, imageFiles, imageLimits, prepareImage, type Attached, type Codec } from "../chat/images";
 
@@ -29,6 +30,8 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
   const id = view.session.ID;
   const repo = view.session.Repo;
   const running = lastTurn(view)?.State === "running";
+  // Метка ветки — у копии, где работает сеанс: своя копия чата или корень проекта.
+  const workDir = useTreeRoot(backend, id, view.turns.length) ?? repo;
   const [error, setError] = useState("");
   const fail = useCallback((e: unknown) => setError(reason(e)), []);
 
@@ -71,6 +74,7 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
       <HelpersNotice view={view} paid={paid} onOpenSettings={onOpenSettings} />
       <div className="composer" aria-label="Message composer" role="group">
         <div className="composer-bar">
+          <BranchLabel repo={workDir} sessionId={id} running={running} />
           <div role="radiogroup" aria-label="Mode" className="segmented">
             {[
               { value: "build", label: "Build" },

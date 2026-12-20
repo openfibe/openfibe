@@ -7,23 +7,30 @@ import * as DiagramAPI from "./diagramapi.js";
 import * as FilesAPI from "./filesapi.js";
 import * as RunsAPI from "./runsapi.js";
 import * as SettingsAPI from "./settingsapi.js";
+import * as WorkspaceAPI from "./workspaceapi.js";
 export {
     AppAPI,
     ChatAPI,
     DiagramAPI,
     FilesAPI,
     RunsAPI,
-    SettingsAPI
+    SettingsAPI,
+    WorkspaceAPI
 };
 
 export type {
+    ActionResult,
     DataInfo,
     DataPath,
     EnvItem,
     EnvReport,
     JournalSummary,
+    OverviewResult,
     PathResult,
     Project,
+    PrunePlanResult,
+    Refusal,
+    RemovePlanResult,
     SandboxOptions,
     Settings
 } from "./models.js";

@@ -200,6 +200,12 @@ func (s *Store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
 		"SELECT "+runColumns+" FROM runs WHERE session_id = ? ORDER BY id", sessionID)
 }
 
+// AllRuns возвращает прогоны всех диалогов по порядку id.
+func (s *Store) AllRuns(ctx context.Context) ([]Run, error) {
+	return collect(ctx, s.db, "read all swarm runs", scanRun,
+		"SELECT "+runColumns+" FROM runs ORDER BY id ASC")
+}
+
 // GetRun возвращает прогон диалога; чужой или несуществующий — ErrNotFound.
 func (s *Store) GetRun(ctx context.Context, sessionID string, id int64) (Run, error) {
 	r, err := scanRun(s.db.QueryRowContext(ctx, "SELECT "+runColumns+" FROM runs WHERE session_id = ? AND id = ?", sessionID, id).Scan)

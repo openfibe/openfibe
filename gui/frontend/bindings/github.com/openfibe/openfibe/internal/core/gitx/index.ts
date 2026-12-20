@@ -7,5 +7,6 @@ export {
 
 export type {
     FirstCommit,
+    HeadState,
     Left
 } from "./models.js";

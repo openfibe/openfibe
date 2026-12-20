@@ -1662,6 +1662,108 @@ code.wrap {
 .context-details > .context-note {
   margin: 8px 0 0;
 }
+/* Метка ветки у поля ввода и панель веток и ворктри (git-workspaces). */
+.branch-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.branch-label > button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 220px;
+}
+.branch-label .branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-label .branch-changes {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.workspace-panel {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  width: min(560px, 80vw);
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--control-strong);
+  border-radius: 8px;
+  background: var(--bar);
+  box-shadow: var(--shadow);
+}
+.workspace-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.workspace-tabs [aria-selected="true"] {
+  font-weight: 600;
+}
+.workspace-panel ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.workspace-panel li {
+  padding: 4px 0;
+}
+.workspace-panel li.current > button,
+.workspace-panel li.current .wt-path {
+  font-weight: 600;
+}
+.workspace-panel .tag {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.workspace-panel .wt-head,
+.workspace-panel .wt-meta,
+.workspace-panel .wt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.workspace-panel .wt-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.workspace-panel .wt-meta {
+  color: var(--muted);
+}
+.workspace-panel .stale {
+  color: var(--warning, var(--muted));
+}
+.workspace-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.workspace-confirm {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--control-strong);
+  border-radius: 6px;
+}
+.workspace-error {
+  margin: 6px 0;
+}
+.project-caption {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 0.9em;
+  white-space: nowrap;
+}
 .suggest {
   position: absolute;
   bottom: calc(100% + 6px);

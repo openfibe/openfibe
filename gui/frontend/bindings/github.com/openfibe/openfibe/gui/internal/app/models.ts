@@ -10,6 +10,18 @@ import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as store$0 from "../../../internal/core/store/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as workspace$0 from "../../../internal/core/workspace/models.js";
+
+/**
+ * ActionResult — итог действия: отказ, путь созданного ворктри и предупреждения.
+ */
+export interface ActionResult {
+    "Refusal": Refusal | null;
+    "Path": string;
+    "Warnings": workspace$0.Warning[] | null;
+}
 
 /**
  * DataInfo — где лежат данные приложения и сколько занимают.
@@ -85,6 +97,14 @@ export interface JournalSummary {
 }
 
 /**
+ * OverviewResult — сводка проекта или отказ её построить.
+ */
+export interface OverviewResult {
+    "Overview": workspace$0.Overview;
+    "Refusal": Refusal | null;
+}
+
+/**
  * PathResult — PATH, с которым приложение ищет программы пользователя.
  */
 export interface PathResult {
@@ -110,6 +130,37 @@ export interface Project {
      */
     "Root": string;
     "Name": string;
+}
+
+/**
+ * PrunePlanResult — план очистки отсутствующих ворктри или отказ.
+ */
+export interface PrunePlanResult {
+    "Plan": workspace$0.PrunePlan | null;
+    "Refusal": Refusal | null;
+}
+
+/**
+ * Refusal — отказ действия без цепочки ошибок: вид и параметры для текста окна.
+ */
+export interface Refusal {
+    "Kind": string;
+    "Count": number;
+    "Path": string;
+    "Missing": boolean;
+    "By": string;
+    "RunID": number;
+    "State": string;
+    "Reason": string;
+    "GitStderr": string;
+}
+
+/**
+ * RemovePlanResult — план удаления для подтверждения или отказ.
+ */
+export interface RemovePlanResult {
+    "Plan": workspace$0.RemovalPlan | null;
+    "Refusal": Refusal | null;
 }
 
 /**

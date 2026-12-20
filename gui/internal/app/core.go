@@ -21,6 +21,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/snapshot"
 	"github.com/openfibe/openfibe/internal/core/store"
 	"github.com/openfibe/openfibe/internal/core/tooldiag"
+	"github.com/openfibe/openfibe/internal/core/workspace"
 )
 
 // Paths — где приложение берёт данные; пустое поле — как у fibe.
@@ -40,6 +41,8 @@ type Paths struct {
 type Core struct {
 	Chat    *chat.Service
 	Store   *history.Store
+	// Workspace — ветки и ворктри проектов; реестр блокировок ворктри общий с роем.
+	Workspace *workspace.Service
 	Keys    secrets.Store // ключи моделей по API
 	Journal string        // путь журнала прогонов
 	Paths   Paths         // пути данных, все заполнены (кроме журнала без дома)
@@ -88,6 +91,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		return nil, fmt.Errorf("open chat history: %w", err)
 	}
 	journal := store.New(p.Journal)
+	engine := run.NewEngine(swarmExecutor(p), nil).WithJournal(journal)
 	c := &Core{Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
 	opts := chat.Options{
 		Store:  st,
@@ -107,7 +111,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		},
 		Keys:          p.Keys,
 		SaveToolchain: c.SaveToolchain,
-		Swarm:         run.NewEngine(swarmExecutor(p), nil).WithJournal(journal),
+		Swarm:         engine,
 		SwarmHistory: func(repo string, cfg *config.Config) []store.Cell {
 			key, err := store.RepoKey(repo)
 			if err != nil {
@@ -140,6 +144,7 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close(), c.closeDiag())
 	}
 	c.Chat = svc
+	c.Workspace = newWorkspace(engine.WorktreeLocks(), st, svc)
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
 	c.stopCleanup = cancel

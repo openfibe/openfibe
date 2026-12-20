@@ -14,6 +14,45 @@ export interface FirstCommit {
 }
 
 /**
+ * HeadState — состояние HEAD и рабочего дерева репозитория.
+ */
+export interface HeadState {
+    /**
+     * Unborn — HEAD символьно ссылается на локальную ветку, которой ещё нет
+     * (нет первого коммита).
+     */
+    "Unborn": boolean;
+
+    /**
+     * Branch — короткое имя ветки, когда HEAD привязан (в том числе при Unborn);
+     * пустая строка при отключённом HEAD.
+     */
+    "Branch": string;
+
+    /**
+     * Detached — HEAD не символьная ссылка и указывает на коммит.
+     */
+    "Detached": boolean;
+
+    /**
+     * ShortSHA — git rev-parse --short HEAD, когда HEAD указывает на коммит;
+     * пустая строка при Unborn.
+     */
+    "ShortSHA": string;
+
+    /**
+     * Changes — число записей в статусе porcelain (отслеживаемые и
+     * неотслеживаемые вместе).
+     */
+    "Changes": number;
+
+    /**
+     * Tracked — записи статуса, которые не являются неотслеживаемыми («??»).
+     */
+    "Tracked": number;
+}
+
+/**
  * Left — путь, который в первый коммит не войдёт, и почему; каталог — с «/» на конце.
  */
 export interface Left {

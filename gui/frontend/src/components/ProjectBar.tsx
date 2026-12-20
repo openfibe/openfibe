@@ -4,6 +4,7 @@ import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
 import type { TabStatus } from "../chat/tabs";
 import { STATUS_TEXT } from "./TabBar";
+import { ProjectCaption } from "../workspace/ProjectCaption";
 
 export interface ProjectBarProps {
   open: app.Project[];
@@ -14,6 +15,8 @@ export interface ProjectBarProps {
   onClose?(root: string): void;
   // status — состояние вкладок проекта; у активного проекта метки нет, его вкладки видны.
   status?(root: string): TabStatus;
+  // version — меняется после действий с ветками и ворктри: подписи проектов перечитываются.
+  version?: unknown;
 }
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -25,6 +28,7 @@ export function ProjectBar({
   onSelect,
   onClose,
   status,
+  version,
 }: ProjectBarProps) {
   const backend = useBackend();
   const [recent, setRecent] = useState<app.Project[]>([]);
@@ -86,6 +90,7 @@ export function ProjectBar({
             >
               {p.Name}
             </button>
+            <ProjectCaption root={p.Root} version={version} />
             {st !== "idle" && (
               <span
                 className={`project-status status-${st}`}

@@ -7,6 +7,7 @@ import * as FilesAPI from "../../bindings/github.com/openfibe/openfibe/gui/inter
 import * as RunsAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/runsapi";
 import * as SettingsAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/settingsapi";
 import * as DiagramAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/diagramapi";
+import * as WorkspaceAPI from "../../bindings/github.com/openfibe/openfibe/gui/internal/app/workspaceapi";
 import * as Dialogs from "../../bindings/github.com/openfibe/openfibe/gui/dialogs";
 import { subscribeChat, subscribeOpenChat } from "./chat";
 import type { ChatEvent } from "./models";
@@ -21,6 +22,7 @@ export interface Backend {
   diagrams: Api<typeof DiagramAPI>;
   runs: Api<typeof RunsAPI>;
   settings: Api<typeof SettingsAPI>;
+  workspace: Api<typeof WorkspaceAPI>;
   dialogs: Api<typeof Dialogs>;
   subscribe(fn: (ev: ChatEvent) => void): () => void;
   onOpenChat(fn: (id: string) => void): () => void;
@@ -33,6 +35,7 @@ export const wailsBackend: Backend = {
   diagrams: DiagramAPI as unknown as Api<typeof DiagramAPI>,
   runs: RunsAPI as unknown as Api<typeof RunsAPI>,
   settings: SettingsAPI as unknown as Api<typeof SettingsAPI>,
+  workspace: WorkspaceAPI as unknown as Api<typeof WorkspaceAPI>,
   dialogs: Dialogs as unknown as Api<typeof Dialogs>,
   subscribe: subscribeChat,
   onOpenChat: subscribeOpenChat,
