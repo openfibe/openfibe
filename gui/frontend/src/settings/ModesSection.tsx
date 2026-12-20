@@ -14,8 +14,8 @@ const MAX_REVIEWERS = 3;
 // Параметры режима, которые у него есть (modeParams в ядре).
 const PARAMS: Record<string, string[]> = {
   cheap: ["local", "paid", "candidates", "orchestrator", "planner"],
-  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner"],
-  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner"],
+  balanced: ["local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner", "test_author"],
+  quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner", "test_author"],
 };
 
 export function ModesSection({
@@ -78,7 +78,7 @@ function paidRoles(name: string, d: Draft): string {
   if (!d.planner) roles.push("planner");
   if (name !== "cheap") {
     if (!d.judge) roles.push("judge");
-    roles.push("test author");
+    if (!d.test_author || d.test_author === d.paid) roles.push("test author");
     if (name === "quality") roles.push("extra candidate");
     roles.push("probes", "escalation");
   }
@@ -87,7 +87,23 @@ function paidRoles(name: string, d: Draft): string {
 
 const join = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string; judge: string; planner: string };
+type Draft = { local: string; paid: string; candidates: string; max_paid_calls: string; probes: string; orchestrator: string; judge: string; planner: string; test_author: string };
+
+function AuthorHint({ draft: d, profiles, mode }: { draft: Draft; profiles: Profiles; mode: string }) {
+  if (!d.test_author) {
+    return <p className="muted">{mode === "balanced" ? "Local first, then the paid model if rejected." : "The paid model writes the test."} A local model can fix the test after the swarm.</p>;
+  }
+  const reserve = profiles[d.orchestrator];
+  const unavailable = !reserve ? "no orchestrator set" : reserve.kind === "api" ? "API profiles cannot write swarm tests" : "";
+  const paid = !unavailable && reserve?.lane === "paid" ? 2 : 1;
+  return (
+    <p className="muted">
+      {d.test_author} (paid) writes the test first.{" "}
+      {unavailable ? "CLI fallback unavailable — " + unavailable + ". " : "One fallback on " + d.orchestrator + " (" + reserve?.lane + ") for either creating or fixing the test. "}
+      Up to {paid} of {d.max_paid_calls} paid calls. In chat the queued model is the fallback. Skipping test creation uses no calls.
+    </p>
+  );
+}
 
 function ModeCard({
   title,
@@ -111,6 +127,7 @@ function ModeCard({
     orchestrator: mode.orchestrator ?? "",
     judge: mode.judge ?? "",
     planner: mode.planner ?? "",
+    test_author: mode.test_author ?? "",
   };
   const [d, setD] = useState<Draft>(orig);
   const origReviewers = mode.reviewers ?? [];
@@ -194,6 +211,8 @@ function ModeCard({
       {pick("orchestrator", "Orchestrator", names(profiles), "Not set")}
       {judged && pick("judge", "Judge", names(profiles, "paid"), "Same as paid model")}
       {pick("planner", "Planner", names(profiles, "paid"), "Same as paid model")}
+      {judged && pick("test_author", "Test author", names(profiles, "paid"), "Default")}
+      {judged && <AuthorHint draft={d} profiles={profiles} mode={mode.name} />}
       {reviewed && (
         <fieldset aria-label="Reviewers" className="mode-reviewers">
           <legend>Reviewers</legend>

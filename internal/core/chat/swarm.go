@@ -31,7 +31,9 @@ type SwarmCard struct {
 
 // SwarmState — переключатель и прогоны диалога.
 type SwarmState struct {
-	Slider string
+	TestAuthors  map[string]string `json:",omitempty"`
+	ReserveLanes map[string]string `json:",omitempty"`
+	Slider       string
 	// Ceilings — потолок платных вызовов прогона в каждом положении (вместе с планировщиком).
 	Ceilings map[string]int
 	// Unavailable — почему рой не запустить кнопкой; "" — можно. В проекте без набора
@@ -173,6 +175,20 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 	for _, name := range sliders {
 		if m, err := cfg.Mode(name); err == nil {
 			st.Ceilings[name] = m.MaxPaidCalls
+			if m.TestAuthor != "" {
+				if st.TestAuthors == nil {
+					st.TestAuthors = map[string]string{}
+					st.ReserveLanes = map[string]string{}
+					for id, p := range cfg.Profiles {
+						if p.Kind == config.KindAPI {
+							st.ReserveLanes[id] = "api"
+						} else {
+							st.ReserveLanes[id] = string(p.Lane)
+						}
+					}
+				}
+				st.TestAuthors[name] = m.TestAuthor
+			}
 		}
 	}
 	exec, execErr := s.execution(ctx, x.ID, 0, 0)
@@ -226,6 +242,7 @@ func (s *Service) newRun(ctx context.Context, x history.Session, fromModel bool,
 		}
 	}
 	if fromModel && tc == nil {
+		run.ReserveModel = x.Model
 		return s.opts.Store.AddQueuedRun(ctx, run)
 	}
 	return s.opts.Store.AddRun(ctx, run)
@@ -418,6 +435,9 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 				return err
 			}
 		}
+	}
+	if run.TaskID == "" {
+		run.ReserveModel = x.Model
 	}
 	run.State, run.QueuedAt, run.Error = history.RunQueued, time.Now().UTC(), ""
 	if err := s.saveRun(ctx, d, run); err != nil {

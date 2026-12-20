@@ -46,15 +46,16 @@ type RunUsage struct {
 
 // Run — прогон роя, предложенный в диалоге.
 type Run struct {
-	ID        int64
-	SessionID string
-	Card      int64 // номер карточки подтверждения, если она была
-	FromModel bool  // прогон инициирован оркестратором
-	Task      string
-	Reason    string
-	Slider    string
-	Base      string   // коммит, с которого пойдёт рой
-	Dirty     []string // незакоммиченные файлы на момент предложения
+	ID           int64
+	SessionID    string
+	Card         int64 // номер карточки подтверждения, если она была
+	ReserveModel string
+	FromModel    bool // прогон инициирован оркестратором
+	Task         string
+	Reason       string
+	Slider       string
+	Base         string   // коммит, с которого пойдёт рой
+	Dirty        []string // незакоммиченные файлы на момент предложения
 	// Toolchain — предложенный набор (JSON); пусто — набор не предлагался.
 	Toolchain json.RawMessage
 	// Trial — итог неудачной пробы (JSON); пусто — пробы не было или она зелёная.
@@ -112,10 +113,10 @@ func (s *Store) addRun(ctx context.Context, r Run, state RunState) (Run, error) 
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO runs (session_id, card, from_model, task, reason, slider, base, dirty, state,
-			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage)
-			VALUES (?,?,?,?,?,?,?,?,?,'','','','',0,0,?,?,'','',?,?,?)`,
+			task_id, status, run_dir, error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage,reserve_model)
+			VALUES (?,?,?,?,?,?,?,?,?,'','','','',0,0,?,?,'','',?,?,?,?)`,
 			r.SessionID, r.Card, r.FromModel, r.Task, r.Reason, r.Slider, r.Base, string(dirty), r.State, formatTime(r.CreatedAt), formatOptionalTime(r.QueuedAt),
-			string(r.Toolchain), string(r.Trial), usage)
+			string(r.Toolchain), string(r.Trial), usage, r.ReserveModel)
 		if err != nil {
 			return err
 		}
@@ -136,7 +137,7 @@ func nonNil(v []string) []string {
 }
 
 const runColumns = `id, session_id, card, from_model, task, reason, slider, base, dirty, state, task_id, status, run_dir,
-	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage`
+	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage,reserve_model`
 
 // jsonRunUsage — строка столбца usage: пустая — счёта нет.
 func jsonRunUsage(u *RunUsage) (string, error) {
@@ -154,7 +155,7 @@ func scanRun(scan func(...any) error) (Run, error) {
 	var r Run
 	var dirty, created, queued, started, ended, toolchain, trial, usage string
 	err := scan(&r.ID, &r.SessionID, &r.Card, &r.FromModel, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
-		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage)
+		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage, &r.ReserveModel)
 	if err != nil {
 		return Run{}, err
 	}
@@ -266,11 +267,11 @@ func (s *Store) UpdateRunUsage(ctx context.Context, r Run, records []AttemptReco
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
 			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?,
-			toolchain = ?, trial = ?, usage = ?
+			toolchain = ?, trial = ?, usage = ?,reserve_model=?
 			WHERE id = ? AND session_id = ?`,
 			r.Card, r.Task, r.Slider, r.Base, string(dirty), r.State, r.TaskID, r.Status, r.RunDir, r.Error, r.PaidCalls, r.Noted,
 			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt),
-			string(r.Toolchain), string(r.Trial), usage, r.ID, r.SessionID)
+			string(r.Toolchain), string(r.Trial), usage, r.ReserveModel, r.ID, r.SessionID)
 		if err != nil {
 			return err
 		}

@@ -426,3 +426,27 @@ test("a finished run shows each reviewer's verdict and counts or the reason; app
   expect(within(list).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["glm: concerns: 1 high, 2 low", "gemini: skipped: paid call budget exhausted"]);
   expect((screen.getByRole("button", { name: "Apply to working copy" }) as HTMLButtonElement).disabled).toBe(false);
 });
+
+test("the queued profile stays visible when the chat model changes", () => {
+  const r = mkRun({ State: "queued", ReserveModel: "astra" });
+  const v = mkView(r);
+  v.swarm.TestAuthors = { balanced: "terra" };
+  v.swarm.ReserveLanes = { astra: "paid" };
+  show(r, { view: v });
+  expect(card().textContent).toContain("One fallback on astra (paid)");
+});
+
+test("a finished run shows actual attempts instead of today's profiles", async () => {
+  const r = mkRun({ State: "finished", TaskID: "t1", ReserveModel: "astra" });
+  const view = mkView(r);
+  view.swarm.TestAuthors = { balanced: "new-author" };
+  const test_author = { rechecked: true, attempts: [
+    { attempt: 1, profile: "terra", lane: "paid", accepted: true, input_tokens: 7, output_tokens: 2 },
+    { attempt: 2, profile: "astra", lane: "free", fix: true, fallback: true, accepted: true, input_tokens: 15, output_tokens: 5 },
+  ] };
+  const Load = vi.fn(async () => ({ ...detail, Report: { ...detail.Report, test_author } }));
+  show(r, { view, runs: { Load } });
+  expect(await screen.findByText(/fallback fix · astra \(free\) · fixed and rechecked/)).toBeTruthy();
+  expect(card().textContent).toContain("terra (paid)");
+  expect(card().textContent).not.toContain("new-author");
+});

@@ -180,6 +180,7 @@ export interface Run {
      * номер карточки подтверждения, если она была
      */
     "Card": number;
+    "ReserveModel": string;
 
     /**
      * прогон инициирован оркестратором

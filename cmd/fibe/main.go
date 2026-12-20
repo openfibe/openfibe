@@ -77,6 +77,16 @@ func formatEvent(ev run.Event) string {
 	ts := ev.Time.Local().Format("15:04:05")
 	switch ev.Kind {
 	case run.EventStageStart:
+		if ev.Stage == run.StageTestAuthor {
+			role := "test_author"
+			if ev.Fallback {
+				role += " fallback"
+			}
+			if ev.Fix {
+				role += " fix"
+			}
+			return fmt.Sprintf("[%s] step: %s (%s, paid=%t)", ts, role, ev.Model, ev.Paid)
+		}
 		return fmt.Sprintf("[%s] step: %s", ts, ev.Stage)
 	case run.EventCandidateStart:
 		return fmt.Sprintf("[%s] c%d [%s] start", ts, ev.Index, ev.Lens)
@@ -560,8 +570,29 @@ func testAuthorNotes(rep *run.RunReport) []string {
 		return nil
 	}
 	var notes []string
+	for _, d := range rep.TestAuthor.Errors {
+		notes = append(notes, fmt.Sprintf("test_author: %s:%d: %s", d.File, d.Line, d.Message))
+	}
 	for _, a := range rep.TestAuthor.Attempts {
-		if a.Accepted {
+		if a.Fix || a.Fallback || (rep.Mode != nil && rep.Mode.TestAuthor != "") {
+			role := "test_author"
+			if a.Fallback {
+				role += " fallback"
+			}
+			if a.Fix {
+				role += " fix"
+			}
+			result := "rejected: " + a.Failure
+			if a.Accepted {
+				result = "accepted on base"
+				if !a.Fix {
+					result = "tests " + strings.Join(a.Files, ", ")
+				} else if rep.TestAuthor.Rechecked {
+					result = "fixed " + strings.Join(a.Files, ", ")
+				}
+			}
+			notes = append(notes, fmt.Sprintf("%s (%s, attempt %d, %s): %s", role, a.Lane, a.Attempt, a.ProfileName, result))
+		} else if a.Accepted {
 			notes = append(notes, fmt.Sprintf("test_author (%s, attempt %d): tests %s", a.Lane, a.Attempt, strings.Join(a.Files, ", ")))
 		} else {
 			notes = append(notes, fmt.Sprintf("test_author (%s, attempt %d) rejected: %s", a.Lane, a.Attempt, a.Failure))
@@ -569,6 +600,9 @@ func testAuthorNotes(rep *run.RunReport) []string {
 		if len(a.IgnoredFiles) > 0 {
 			notes = append(notes, fmt.Sprintf("Changes by test_author outside the new tests were discarded: %s", strings.Join(a.IgnoredFiles, ", ")))
 		}
+	}
+	if strings.HasPrefix(rep.Error, "test_author:") {
+		notes = append(notes, rep.Error)
 	}
 	return notes
 }

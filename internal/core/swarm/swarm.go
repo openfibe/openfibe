@@ -526,6 +526,10 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 	cand.DiffLines = diff.DiffLines
 	cand.SourceFiles = diff.SourceFiles
 
+	return checkPatch(ctx, opts, ws, name, cand)
+}
+
+func checkPatch(ctx context.Context, opts BestOfNOptions, ws *gitx.Workspace, name string, cand CandidateResult) (CandidateResult, error) {
 	tampered, err := gate.VerifyManifest(ws.Path, opts.Manifest)
 	if err != nil {
 		return cand, fmt.Errorf("check frozen tests of %s: %w", name, err)
@@ -543,7 +547,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 	onGate := func(waiting bool) {
 		if opts.OnCandidateGate != nil {
-			opts.OnCandidateGate(index, lens, waiting)
+			opts.OnCandidateGate(cand.Index, cand.Lens, waiting)
 		}
 	}
 	var gRes gate.Result
@@ -564,7 +568,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		// Гейт платного кандидата прерван сигналом: проверяем контекст, а не тип ошибки
 		// (с снятым контейнером в песочнице возможна sandbox.ErrRuntime); оплаченный
 		// патч сохраняется, но честно помечается как непроверенный (design §1).
-		if ctx.Err() != nil && profile.Lane == config.LanePaid {
+		if ctx.Err() != nil && cand.Lane == config.LanePaid {
 			cand.GateInterrupted = true
 		}
 		return cand, fmt.Errorf("run gate for %s: %w", name, err)

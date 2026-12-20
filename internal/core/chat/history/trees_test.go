@@ -19,7 +19,7 @@ func TestSessionTreeMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("DROP TABLE session_trees; PRAGMA user_version=11"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE session_trees; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version=11"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {

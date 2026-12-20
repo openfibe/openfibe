@@ -57,6 +57,9 @@ export enum AgentRole {
  * Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
  */
 export interface Event {
+    "Fix": boolean;
+    "Fallback": boolean;
+    "Accepted": boolean;
     "Time": string;
     "TaskID": string;
     "Kind": EventKind;
@@ -425,6 +428,7 @@ export enum Stage {
     StagePreflight = "preflight",
     StageTestAuthor = "test_author",
     StageSwarm = "swarm",
+    StageRecheck = "recheck",
     StageProbes = "probes",
     StageJudge = "judge",
     StageRepair = "repair",
@@ -467,6 +471,9 @@ export enum Status {
  * TestAuthorReport — шаг test_author в отчёте прогона.
  */
 export interface TestAuthorReport {
+    "errors"?: testauthor$0.Diagnostic[] | null;
+    "rechecked"?: boolean;
+
     /**
      * файлы принятой попытки
      */

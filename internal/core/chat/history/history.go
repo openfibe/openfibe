@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 16 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы
+const SchemaVersion = 17 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -401,6 +401,8 @@ CREATE TABLE IF NOT EXISTS message_skills (
  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
  skills TEXT NOT NULL
 );
+`, `
+ALTER TABLE runs ADD COLUMN reserve_model TEXT NOT NULL DEFAULT '';
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора

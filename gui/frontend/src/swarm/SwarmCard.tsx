@@ -5,6 +5,7 @@ import { useBackend } from "../api/backend";
 import type { chat, history, run, runs } from "../api/models";
 import { duration, gateText, known, runNodes } from "../agents/tree";
 import { STATE_TEXT } from "../components/AgentsPanel";
+import { AuthorAttempts } from "../runs/AuthorAttempts";
 import { reviewText } from "../runs/format";
 import type { SessionView } from "../chat/session";
 
@@ -36,6 +37,18 @@ export const paidCalls = (n: number) => `${n} paid call${n === 1 ? "" : "s"}`;
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+function TestAuthor({ view, slider, reserve }: { view: SessionView; slider: string; reserve: string }) {
+  const author = view.swarm.TestAuthors?.[slider];
+  if (!author) return null;
+  const lane = view.swarm.ReserveLanes?.[reserve];
+  const why = !reserve ? "no chat model selected" : !lane ? "profile missing" : lane === "api" ? "API profile" : "";
+  return (
+    <p className="muted">
+      Test author {author} (paid) · {why ? "Fallback unavailable — " + why : "One fallback on " + reserve + " (" + lane + ") for creation or correction"}
+    </p>
+  );
+}
+
 export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: SessionView; onOpenRun?: OpenRun }) {
   const dirty = run.Dirty ?? [];
   const ended = run.State === "finished" || run.State === "failed" || run.State === "interrupted";
@@ -47,6 +60,7 @@ export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: Se
       <h3>
         Swarm run #{run.ID} · <span className="badge">{badge}</span>
       </h3>
+      {!ended && run.State !== "proposed" && run.State !== "rejected" && <TestAuthor view={view} slider={run.Slider} reserve={run.ReserveModel} />}
       {dirty.length > 0 && (run.State === "proposed" || run.State === "queued" || run.State === "trying" || run.State === "running") && (
         <div className="notice">
           <p>The swarm starts from the commit without your uncommitted changes:</p>
@@ -169,6 +183,7 @@ function Proposed({ run, view }: { run: history.Run; view: SessionView }) {
           );
         })}
       </div>
+      <TestAuthor view={view} slider={slider} reserve={view.session.Model} />
       <dl className="run-facts">
         <dt>Ceiling</dt>
         <dd>{cap === undefined ? "unknown" : `At most ${paidCalls(cap)}`}</dd>
@@ -406,6 +421,7 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
           Artifacts: <code>{run.RunDir}</code>
         </p>
       )}
+      <AuthorAttempts author={d?.Report.test_author} />
       {loadError && <p className="notice">Cannot read the run: {loadError}</p>}
       {winner && <p>{`Winner: ${winner.Label}${winner.Result.lens ? ` (${winner.Result.lens})` : ""}`}</p>}
       {cands.length > 0 && (

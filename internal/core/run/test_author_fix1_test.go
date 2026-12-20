@@ -8,10 +8,9 @@ import (
 	"testing"
 )
 
-// add-test-author fix1: платная попытка test_author, завершившаяся системным сбоем
-// шага, учитывается в paid_calls (в отчёте и в report.json).
+// add-test-author fix1: сбой до старта агента не расходует бюджет.
 
-func TestRunTaskTestAuthorSystemFailureCountsPaidAttempt(t *testing.T) {
+func TestRunTaskTestAuthorWorkspaceFailureDoesNotCountPaidAttempt(t *testing.T) {
 	skipIfRoot(t)
 	repoDir := initDemoRepo(t)
 	// Остаток на месте рабочей копии ВТОРОЙ (платной) попытки, который нельзя удалить.
@@ -35,12 +34,12 @@ func TestRunTaskTestAuthorSystemFailureCountsPaidAttempt(t *testing.T) {
 	if rep == nil || rep.Status != StatusNeedsHuman {
 		t.Fatalf("ожидали отчёт NEEDS_HUMAN, получили %+v", rep)
 	}
-	if rep.PaidCalls != 1 {
-		t.Fatalf("начатая платная попытка учитывается и при системном сбое: paid_calls=%d", rep.PaidCalls)
+	if rep.PaidCalls != 0 {
+		t.Fatalf("незапущенная платная попытка не учитывается: paid_calls=%d", rep.PaidCalls)
 	}
 	m := readReportMap(t, rep.RunDir)
-	if pc, _ := m["paid_calls"].(float64); pc != 1 {
-		t.Fatalf("report.json: paid_calls=%v, ожидали 1", m["paid_calls"])
+	if pc, _ := m["paid_calls"].(float64); pc != 0 {
+		t.Fatalf("report.json: paid_calls=%v, ожидали 0", m["paid_calls"])
 	}
 	if n := len(taCalls(rec)); n != 1 {
 		t.Fatalf("агент платной попытки не запускался (рабочая копия не создана), вызовов test_author: %d", n)

@@ -9,6 +9,8 @@ import * as config$0 from "../config/models.js";
  * Attempt — итог одной попытки test_author (элемент test_author.attempts в report.json).
  */
 export interface Attempt {
+    "fix"?: boolean;
+    "fallback"?: boolean;
     "attempt": number;
     "lane": config$0.Lane;
     "profile": string;
@@ -34,4 +36,10 @@ export interface Attempt {
     "input_tokens": number;
     "output_tokens": number;
     "duration_sec": number;
+}
+
+export interface Diagnostic {
+    "file": string;
+    "line": number;
+    "message": string;
 }

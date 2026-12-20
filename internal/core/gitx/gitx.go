@@ -1426,6 +1426,19 @@ func (w *Workspace) ReadStaged(ctx context.Context, rel string) ([]byte, error) 
 	return blobRes.Stdout, nil
 }
 
+// ReadBaseFile читает blob из исходного коммита копии. Коммиты агента
+// не меняют базу, цель символической ссылки на диске не читается.
+func (w *Workspace) ReadBaseFile(ctx context.Context, rel string) ([]byte, error) {
+	if w.IsolatedSnapshot || w.baseSHA == "" {
+		return nil, errors.New("read base file: no working copy base")
+	}
+	res, err := w.git(ctx, "cat-file", "blob", w.baseSHA+":"+rel)
+	if err != nil {
+		return nil, fmt.Errorf("read base file %s: %w", rel, err)
+	}
+	return res.Stdout, nil
+}
+
 // parseNameStatus разбирает вывод git diff --cached --name-status --no-renames -z:
 // записи «status\0path\0status\0path\0...» (с --no-renames — по одному пути на запись).
 // Неизвестный статус — ошибка с названием статуса и пути, а не пропуск записи:

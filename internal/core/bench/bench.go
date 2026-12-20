@@ -106,6 +106,7 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	if slider != run.SliderCheap {
 		mode.Probes = config.ProbesAlways
 	}
+	mode.TestAuthor = ""
 	mode.Reviewers = nil // ревьюеры в бенче не работают (advisory-reviewers)
 	if err := ensureOutDir(opts.OutDir); err != nil {
 		return nil, err

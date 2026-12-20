@@ -480,3 +480,14 @@ test("runTone colors a finished run by its own state and status", () => {
   expect(runTone({ state: "finished", status: "JUDGE_UNAVAILABLE" })).toBe("");
   expect(runTone({ state: "running", status: "" })).toBe("");
 });
+test("a paid fallback corrects tests without changing candidate time or calls", () => {
+  const events = [
+    stage("test_author", 0, "terra", true), stage("swarm", 2), candStart(1, "surgical", 3),
+    candDone(1, 4, { gate_passed: false }), { ...stage("test_author", 5, "astra", true), Fix: true, Fallback: true },
+    { ...stageUsage("test_author", 6, 120, 50), Accepted: true }, stage("recheck", 7), candDone(1, 10, {}),
+  ];
+  const rows = runNodes(runView("running", events, []))[0].rows;
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toMatchObject({ ended: at(4), gate: "gate passed" });
+  expect(rows[2]).toMatchObject({ label: "Test author · fallback fix", paid: true, model: "astra", gate: "accepted", tokens: { input: 120, output: 50 } });
+});

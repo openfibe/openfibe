@@ -663,6 +663,8 @@ export interface SwarmReady {
  * SwarmState — переключатель и прогоны диалога.
  */
 export interface SwarmState {
+    "TestAuthors"?: { [_ in string]?: string } | null;
+    "ReserveLanes"?: { [_ in string]?: string } | null;
     "Slider": string;
 
     /**

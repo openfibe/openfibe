@@ -35,6 +35,8 @@ type ModeSettings struct {
 	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 	// Judge — судья режима; только у balanced и quality.
 	Judge string `yaml:"judge,omitempty" json:"judge,omitempty"`
+	// TestAuthor — явный платный автор тестов в balanced и quality.
+	TestAuthor string `yaml:"test_author,omitempty" json:"test_author,omitempty"`
 	// Planner — планировщик режима.
 	Planner string `yaml:"planner,omitempty" json:"planner,omitempty"`
 }
@@ -78,7 +80,9 @@ type Mode struct {
 	// Reviewers — ревьюеры итогового патча в порядке конфига; пуст — ревьюеров нет.
 	Reviewers []string `json:"reviewers,omitempty"`
 	// Judge и Planner — судья и планировщик; пусто — платный профиль режима.
-	Judge   string `json:"judge,omitempty"`
+	Judge      string `json:"judge,omitempty"`
+	TestAuthor string `json:"test_author,omitempty"`
+	// Planner — планировщик режима.
 	Planner string `json:"planner,omitempty"`
 }
 
@@ -115,8 +119,8 @@ const (
 // modeParams — параметры, которые есть у режима.
 var modeParams = map[string][]string{
 	ModeCheap:    {"local", "paid", "candidates", "orchestrator", "planner"},
-	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner"},
-	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner"},
+	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner", "test_author"},
+	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner", "test_author"},
 }
 
 // Mode возвращает действующие параметры режима name (cheap, balanced, quality;
@@ -167,6 +171,7 @@ func (c *Config) Mode(name string) (Mode, error) {
 	m.Orchestrator = s.Orchestrator
 	m.Judge = s.Judge
 	m.Planner = s.Planner
+	m.TestAuthor = s.TestAuthor
 	// Копия среза: вызывающий (бенч) может его обнулить, конфиг не портится.
 	if len(s.Reviewers) > 0 {
 		m.Reviewers = slices.Clone(s.Reviewers)
@@ -240,7 +245,7 @@ func validateModes(c *Config) error {
 			continue
 		}
 		field := func(f string) string { return "modes." + name + "." + f }
-		for f, prof := range map[string]string{"local": s.Local, "paid": s.Paid, "orchestrator": s.Orchestrator, "judge": s.Judge, "planner": s.Planner} {
+		for f, prof := range map[string]string{"local": s.Local, "paid": s.Paid, "orchestrator": s.Orchestrator, "judge": s.Judge, "planner": s.Planner, "test_author": s.TestAuthor} {
 			if prof == "" {
 				continue
 			}
@@ -248,9 +253,9 @@ func validateModes(c *Config) error {
 				return fmt.Errorf("%s: profile %q is not configured", field(f), prof)
 			}
 		}
-		// Судья и планировщик — только платная полоса и не api (spec run-modes
+		// Судья, планировщик и явный автор тестов — только платная полоса и не api (spec run-modes
 		// «Режим не ослабляет гарантии»).
-		for _, role := range [][2]string{{"judge", s.Judge}, {"planner", s.Planner}} {
+		for _, role := range [][2]string{{"judge", s.Judge}, {"planner", s.Planner}, {"test_author", s.TestAuthor}} {
 			f, prof := role[0], role[1]
 			if prof == "" {
 				continue

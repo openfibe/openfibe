@@ -223,6 +223,11 @@ export interface Mode {
      * Judge и Planner — судья и планировщик; пусто — платный профиль режима.
      */
     "judge"?: string;
+    "test_author"?: string;
+
+    /**
+     * Planner — планировщик режима.
+     */
     "planner"?: string;
 }
 
@@ -247,6 +252,11 @@ export interface ModeSettings {
      * Judge — судья режима; только у balanced и quality.
      */
     "judge"?: string;
+
+    /**
+     * TestAuthor — явный платный автор тестов в balanced и quality.
+     */
+    "test_author"?: string;
 
     /**
      * Planner — планировщик режима.

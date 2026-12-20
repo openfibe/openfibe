@@ -81,7 +81,7 @@ export function ProfilesSection({
         {all.map((name) => {
           const p = profiles[name];
           if (!p) return null;
-          const used = uses[name] ?? [];
+          const used = (uses[name] ?? []).map((key) => key.endsWith(".test_author") ? key + " (Test author)" : key);
           return (
             <li key={name} aria-label={name}>
               <div>

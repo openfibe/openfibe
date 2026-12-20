@@ -25,7 +25,7 @@ func TestTasksMigrateFromV13(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`DROP TABLE stage_attempts; DROP TABLE task_turns;
-		DROP TABLE task_policies; DROP TABLE chat_tasks; PRAGMA user_version = 13`); err != nil {
+		DROP TABLE task_policies; DROP TABLE chat_tasks; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version = 13`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -119,7 +119,7 @@ func TestTaskAuthorsMigrateFromV14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("DROP TABLE task_authors; DROP TABLE run_authors; DROP TABLE task_versions; PRAGMA user_version=14"); err != nil {
+	if _, err := db.Exec("DROP TABLE task_authors; DROP TABLE run_authors; DROP TABLE task_versions; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version=14"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

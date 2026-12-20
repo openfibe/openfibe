@@ -68,6 +68,7 @@ const (
 	StagePreflight  Stage = "preflight"
 	StageTestAuthor Stage = "test_author"
 	StageSwarm      Stage = "swarm"
+	StageRecheck    Stage = "recheck"
 	StageProbes     Stage = "probes"
 	StageJudge      Stage = "judge"
 	StageRepair     Stage = "repair"
@@ -130,16 +131,17 @@ func (d *UsageDetail) empty() bool {
 // Event — типизированное событие прогресса прогона задачи.
 // Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
 type Event struct {
-	Time      time.Time
-	TaskID    string
-	Kind      EventKind
-	Stage     Stage                  // для stage_start и stage_usage
-	Index     int                    // для candidate_*
-	Lens      swarm.Lens             // для candidate_*
-	Candidate *swarm.CandidateResult // для candidate_done
-	Waiting   bool                   // для candidate_gate: гейт ещё ждёт очереди
-	Status    Status                 // для task_done
-	Reason    string                 // для task_done: причина JUDGE_UNAVAILABLE / ошибки
+	Fix, Fallback, Accepted bool
+	Time                    time.Time
+	TaskID                  string
+	Kind                    EventKind
+	Stage                   Stage                  // для stage_start и stage_usage
+	Index                   int                    // для candidate_*
+	Lens                    swarm.Lens             // для candidate_*
+	Candidate               *swarm.CandidateResult // для candidate_done
+	Waiting                 bool                   // для candidate_gate: гейт ещё ждёт очереди
+	Status                  Status                 // для task_done
+	Reason                  string                 // для task_done: причина JUDGE_UNAVAILABLE / ошибки
 	// Role и Progress — для agent_progress; Index — номер кандидата
 	// (у test_author — номер попытки). Содержимого файлов и вывода команд нет.
 	Role     AgentRole

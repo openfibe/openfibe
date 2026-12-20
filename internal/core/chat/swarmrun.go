@@ -220,7 +220,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	if reselect {
 		return r, run.DoSpec{}, &run.SelectSpec{AgentTimeout: agentTimeout, RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
 	}
-	spec := run.DoSpec{PlanSpec: run.PlanSpec{AgentTimeout: agentTimeout, TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
+	spec := run.DoSpec{ReserveModel: &r.ReserveModel, PlanSpec: run.PlanSpec{AgentTimeout: agentTimeout, TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
 		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
 	if s.opts.SwarmHistory != nil {
 		spec.History = s.opts.SwarmHistory(project, cfg)
@@ -350,6 +350,9 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 		}
 		if r.Error == "" && rep.BaseCheckOutput != "" && !goodOrInterrupted(rep.Status) {
 			r.Error = baseCheckFailed + rep.BaseCheckOutput
+		}
+		if r.Error == "" {
+			r.Error = rep.Error
 		}
 	}
 	if runErr != nil {

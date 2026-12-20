@@ -228,7 +228,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 					continue
 				}
 				a := candidateAgent(string(stage), *ev.Candidate)
-				if stage == run.StageSwarm {
+				if stage == run.StageSwarm || stage == run.StageRecheck {
 					a.Role = "candidate"
 				}
 				found := false
@@ -314,6 +314,9 @@ func (n *runNotes) observe(ev run.Event) string {
 		}
 	}
 	if ev.Kind == run.EventStageStart {
+		if n.stage == run.StageSwarm && ev.Stage == run.StageTestAuthor {
+			parts = append(parts, "the swarm is fixing its broken test and will recheck the existing patches")
+		}
 		n.stage = ev.Stage
 		if ev.Stage == run.StageSwarm && n.started == nil {
 			n.started = map[int]bool{}

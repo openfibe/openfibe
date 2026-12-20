@@ -154,8 +154,10 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
         // Номер кандидата — с 1, как c1, c2 в отчёте; порядок — по номеру, не по старту.
         const starts = steps.filter((x) => x.Kind === "candidate_start").sort((a, b) => a.Index - b.Index);
         for (const c of starts) {
-          const done = steps.find((x) => x.Kind === "candidate_done" && x.Index === c.Index);
-          const res = done?.Candidate;
+          // Время агента заканчивается первым итогом, гейт берём из последней проверки.
+          const results = steps.filter((x) => x.Kind === "candidate_done" && x.Index === c.Index);
+          const done = results[0];
+          const res = results.at(-1)?.Candidate;
           const prog = last("candidate", c.Index);
           // Гейт идёт после работы агента, поэтому его событие новее хода.
           const check = steps.filter((x) => x.Kind === "candidate_gate" && x.Index === c.Index).at(-1);
@@ -219,9 +221,10 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
       const res = own.find((x) => x.Kind === "candidate_done")?.Candidate; // дожим и эскалация
       rows.push({
         key: `run:${r.ID}:${s.Stage}:${i}`,
-        label: agent.label,
+        label: s.Fix ? (s.Fallback ? "Test author · fallback fix" : "Test author · fix") : s.Fallback ? "Test author · fallback" : agent.label,
         title: "",
-        state: running ? "running" : next || r.State === "finished" ? "done" : "stopped",
+        gate: attempt && usage ? (usage.Reason ? "rejected — " + usage.Reason : usage.Accepted ? "accepted" : undefined) : undefined,
+        state: attempt && usage?.Reason ? "failed" : running ? "running" : next || r.State === "finished" ? "done" : "stopped",
         model: res?.model || s.Model,
         paid: s.Paid,
         action: running ? action(prog) : "",

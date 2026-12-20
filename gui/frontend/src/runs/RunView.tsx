@@ -6,6 +6,7 @@ import { useBackend } from "../api/backend";
 import type { chat, runs } from "../api/models";
 import { DiffView } from "../components/DiffView";
 import { splitPatch } from "../feed/patch";
+import { AuthorAttempts } from "./AuthorAttempts";
 import { duration, gate, reviewText } from "./format";
 
 // show — метка кандидата, чей диф открыть сразу (диф победителя из карточки прогона).
@@ -87,6 +88,7 @@ export function RunView({ repo, id, show, onClose }: { repo: string; id: string;
                 <code>{rep.gate_cmd}</code> · {rep.gate_mode}
               </dd>
             </dl>
+            <AuthorAttempts author={rep.test_author} />
             {rep.error && <p className="notice error">{rep.error}</p>}
             {rep.judge_unavailable && <p className="notice">Judge unavailable: {rep.judge_unavailable}</p>}
             {rep.probes_unavailable && <p className="notice">Probes unavailable: {rep.probes_unavailable}</p>}

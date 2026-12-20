@@ -293,7 +293,8 @@ func planPolicy(cfg *config.Config, tc *toolchain.Toolchain) planner.Policy {
 
 // DoSpec описывает входные параметры fibe do.
 type DoSpec struct {
-	PlanSpec // текст задачи, id, ползунок, конфиг, история, события
+	ReserveModel *string
+	PlanSpec     // текст задачи, id, ползунок, конфиг, история, события
 	// Plan — готовый план (fibe do --plan); nil — строить планировщиком.
 	Plan        *planner.Saved
 	GateTimeout time.Duration
@@ -450,6 +451,7 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 	}
 	if err == nil {
 		rep, err = e.RunTask(ctx, RunSpec{
+			ReserveModel:    spec.ReserveModel,
 			TaskID:          spec.TaskID,
 			RepoRoot:        spec.RepoRoot,
 			TaskPrompt:      taskPrompt,

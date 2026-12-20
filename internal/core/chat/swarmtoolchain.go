@@ -299,6 +299,7 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 		return fmt.Errorf("save the toolchain: %w", err)
 	}
 	r.Toolchain, r.Trial, r.Error = nil, nil, ""
+	r.ReserveModel = x.Model
 	r.State, r.QueuedAt = history.RunQueued, time.Now().UTC()
 	if err := s.saveRun(ctx, d, r); err != nil {
 		return err

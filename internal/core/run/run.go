@@ -81,9 +81,10 @@ type StandProber interface {
 
 // RunSpec описывает входные параметры одного запуска fibe run.
 type RunSpec struct {
-	TaskID     string
-	RepoRoot   string
-	TaskPrompt string
+	ReserveModel *string // nil — оркестратор режима, иначе выбор диалога при постановке в очередь
+	TaskID       string
+	RepoRoot     string
+	TaskPrompt   string
 	// Class — класс задачи из store.Classes; пусто — класс не указан.
 	Class   string
 	BaseRef string
@@ -239,8 +240,10 @@ type RunReport struct {
 
 // TestAuthorReport — шаг test_author в отчёте прогона.
 type TestAuthorReport struct {
-	Files    []string             `json:"files,omitempty"` // файлы принятой попытки
-	Attempts []testauthor.Attempt `json:"attempts"`
+	Errors    []testauthor.Diagnostic `json:"errors,omitempty"`
+	Rechecked bool                    `json:"rechecked,omitempty"`
+	Files     []string                `json:"files,omitempty"` // файлы принятой попытки
+	Attempts  []testauthor.Attempt    `json:"attempts"`
 }
 
 // testAuthorProfiles строит список попыток test_author по ползунку (дизайн §5.8):
@@ -404,6 +407,8 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 		case report.Status == StatusJudgeUnavailable:
 			// Штатный исход без ошибки: task_done несёт причину отказа судьи (design §1).
 			reason = report.JudgeUnavailable
+		default:
+			reason = report.Error
 		}
 		em.taskDone(report.Status, reason)
 	}
@@ -602,103 +607,36 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	report.setArtifactSum("task.md", []byte(spec.TaskPrompt))
 
 	// 3.5 Шаг test_author: пишущий тест до роя, если база зелёная и --frozen-tests не заданы.
+	author := authorStep{e, repo, em, spec, report, localProf, paidProf}
+	stopAuthor := func(reason string, err error) (*RunReport, error) {
+		if ctx.Err() != nil {
+			return interruptedReport(em, report, ctx.Err(), t0)
+		}
+		if err != nil {
+			err = fmt.Errorf("test_author step: %w", err)
+			report.Error = err.Error()
+		} else {
+			report.Error = "test_author: " + reason
+		}
+		report.WallSeconds = time.Since(t0).Seconds()
+		return report, saveStamped(em, saveArtifacts, report, err)
+	}
+	var accepted testauthor.Attempt
 	if needTestAuthor {
 		report.TestAuthor = &TestAuthorReport{Attempts: []testauthor.Attempt{}}
-		accepted := false
-		var stepErr error
-		for i, prof := range testAuthorProfiles(spec.Slider, localProf, paidProf) {
-			// Платная попытка выполняется, только если бюджет платных вызовов позволяет.
-			if prof.Lane == config.LanePaid && report.PaidCalls >= spec.MaxPaidCalls {
-				continue
-			}
-			em.startAgent(StageTestAuthor, prof)
-			if prof.Lane != config.LanePaid {
-				em.startFreeCall()
-			}
-			a, aErr := testauthor.Run(ctx, repo, e.exec, testauthor.Options{
-				TaskID:       spec.TaskID,
-				TaskPrompt:   spec.TaskPrompt,
-				BaseCommit:   frozenSHA,
-				Attempt:      i + 1,
-				Profile:      prof,
-				GateCmd:      spec.GateCmd,
-				GateTimeout:  spec.GateTimeout,
-				AgentTimeout: spec.AgentTimeout,
-				Sandbox:      spec.Sandbox,
-				OnProgress:   attemptProgress(em, i+1),
-				Toolchain:    tc,
-				UsageSink:    em.usageSink(),
-			})
-			em.usage(StageTestAuthor, a.InputTokens, a.OutputTokens)
-			em.addTokens(prof.Lane == config.LanePaid, a.InputTokens, a.OutputTokens)
-			if prof.Lane == config.LanePaid {
-				// Отказ платной попытки учитываем в бюджете: таймаут мог стоить денег.
-				em.spend(&report.PaidCalls)
-			} else {
-				report.LocalInTokens += a.InputTokens
-				report.LocalOutTokens += a.OutputTokens
-			}
-			// Прерванная попытка в Attempts не добавляется.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(em, report, ctxErr, t0)
-			}
-			if aErr != nil {
-				stepErr = aErr
-				break
-			}
-			report.TestAuthor.Attempts = append(report.TestAuthor.Attempts, a)
-			if a.Accepted {
-				accepted = true
-				checkDur = max(checkDur, a.GateDuration)
-				frozenSHA = a.CommitSHA
-				report.FrozenSHA = frozenSHA
-				report.TestAuthor.Files = a.Files
-				spec.TaskPrompt += frozenTestsNote + strings.Join(a.Files, ", ")
-				break
-			}
+		var reason string
+		accepted, reason, err = author.create(ctx)
+		if err != nil || !accepted.Accepted {
+			return stopAuthor(reason, err)
 		}
-		if stepErr != nil {
-			// Системный сбой шага (git, файловая система): прогон завершается ошибкой.
-			wrapped := fmt.Errorf("test_author step: %w", stepErr)
-			report.Error = wrapped.Error()
-			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveStamped(em, saveArtifacts, report, wrapped)
+		checkDur = max(checkDur, accepted.GateDuration)
+		frozenSHA = accepted.CommitSHA
+		report.TestAuthor.Files = accepted.Files
+		spec.TaskPrompt += frozenTestsNote + strings.Join(accepted.Files, ", ")
+		manifest, err = author.freeze(ctx, frozenSHA)
+		if err != nil {
+			return stopAuthor("", err)
 		}
-		if !accepted {
-			// Рой не запускается: статус NEEDS_HUMAN по умолчанию, ошибки выполнения нет.
-			report.Error = "test_author: no attempt was accepted"
-			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveStamped(em, saveArtifacts, report, nil)
-		}
-		// Манифест перестраивается на новом frozenSHA: старый снят с базы без тестов
-		// и не защитил бы новые файлы от DQ_TEST_TAMPERED.
-		mWS, mErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
-			TaskID:           spec.TaskID,
-			Name:             "manifest",
-			BaseCommit:       frozenSHA,
-			IsolatedSnapshot: spec.IsolatedSnapshot,
-		})
-		if mErr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(em, report, ctxErr, t0)
-			}
-			wrapped := fmt.Errorf("test_author step: %w", mErr)
-			report.Error = wrapped.Error()
-			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveStamped(em, saveArtifacts, report, wrapped)
-		}
-		newManifest, bErr := gate.BuildManifestFor(mWS.Path, nil, tc.IsTest, tc.Deps)
-		_ = mWS.Cleanup(context.Background())
-		if bErr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return interruptedReport(em, report, ctxErr, t0)
-			}
-			wrapped := fmt.Errorf("test_author step: %w", bErr)
-			report.Error = wrapped.Error()
-			report.WallSeconds = time.Since(t0).Seconds()
-			return report, saveStamped(em, saveArtifacts, report, wrapped)
-		}
-		manifest = newManifest
 		// task.md перезаписывается дополненным текстом: fibe select без --spec
 		// отдаст судье текст с путями замороженных тестов. Сумма task.md обновляется
 		// в момент записи, независимо от результата записи.
@@ -760,6 +698,18 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		return report, saveStamped(em, saveArtifacts, report, err)
 	}
 
+	paidFix := false
+	if needTestAuthor && tc.GoSyntax {
+		reason, err := author.correct(ctx, runner, &swarmOpts, accepted)
+		if reason != "" || err != nil || ctx.Err() != nil {
+			return stopAuthor(reason, err)
+		}
+		candidates = report.Candidates
+		frozenSHA = report.FrozenSHA
+		manifest = swarmOpts.Manifest
+		last := report.TestAuthor.Attempts[len(report.TestAuthor.Attempts)-1]
+		paidFix = last.Fix && last.Lane == config.LanePaid
+	}
 	// 5. Отбор победителя (+ слепые зонды + judge) и при необходимости repair(1).
 	// Платные роли видят только патчи семейства локального автора (Cross-Family);
 	// report.Candidates — полный список.
@@ -790,6 +740,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 				if tc.Dir != "" && tc.GoSyntax {
 					report.ProbesUnavailable = ProbesNotInSubproject
 				}
+				runProbes = false
+			}
+			if runProbes && paidFix && spec.MaxPaidCalls-report.PaidCalls <= 1 {
+				report.ProbesUnavailable = "last paid call reserved for the judge after test correction"
 				runProbes = false
 			}
 			if runProbes && report.PaidCalls < spec.MaxPaidCalls {
@@ -1213,6 +1167,21 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 
 	// codex проверяется, когда его ведёт хотя бы одна платная роль (design §9);
 	// модель не вызывается — только наличие и вход.
+	if !opts.Cheap && cfg != nil {
+		for _, m := range doctorRoles(cfg) {
+			if m.TestAuthor == "" {
+				continue
+			}
+			p, ok := cfg.Profiles[m.Orchestrator]
+			if !ok || p.Kind == config.KindAPI {
+				reason := "no orchestrator configured"
+				if ok {
+					reason = "API profiles cannot run swarm roles"
+				}
+				add(m.Name+":test_author", true, "warning: fallback unavailable: "+reason)
+			}
+		}
+	}
 	if progs := doctorCodexPrograms(cfg, opts.Cheap); len(progs) > 0 {
 		ok := true
 		details := make([]string, 0, len(progs))
@@ -1335,6 +1304,10 @@ func doctorCodexPrograms(cfg *config.Config, cheap bool) []string {
 		add(m.Paid)
 		add(m.JudgeProfile())
 		add(m.PlannerProfile())
+		if m.TestAuthor != "" {
+			add(m.TestAuthor)
+			add(m.Orchestrator)
+		}
 		for _, r := range m.Reviewers {
 			add(r)
 		}
@@ -1360,6 +1333,8 @@ func doctorClaudeNotNeeded(cfg *config.Config) bool {
 		switch p.Kind {
 		case config.KindClaudeSub:
 			return true
+		case config.KindLocalStand:
+			return p.ExecutorName() == config.ExecutorCLI && (p.Program == "" || filepath.Base(p.Program) == "claude")
 		case config.KindCLITemplate:
 			return p.Program == "" || strings.EqualFold(filepath.Base(p.Program), "claude")
 		default:
@@ -1370,7 +1345,11 @@ func doctorClaudeNotNeeded(cfg *config.Config) bool {
 		if m.Paid == "" {
 			return false // платной роли нет вовсе — прежняя проверка
 		}
-		for _, role := range append([]string{m.Paid, m.JudgeProfile(), m.PlannerProfile()}, m.Reviewers...) {
+		names := []string{m.Paid, m.JudgeProfile(), m.PlannerProfile()}
+		if m.TestAuthor != "" {
+			names = append(names, m.TestAuthor, m.Orchestrator)
+		}
+		for _, role := range append(names, m.Reviewers...) {
 			if runsClaude(role) {
 				return false
 			}
@@ -1840,7 +1819,14 @@ func saveArtifacts(rep *RunReport) error {
 		for _, a := range rep.TestAuthor.Attempts {
 			prefix := fmt.Sprintf("test_author%d", a.Attempt)
 			_ = writeOrRemove(filepath.Join(rep.RunDir, prefix+".patch"), []byte(a.Patch))
-			_ = writeOrRemove(filepath.Join(rep.RunDir, prefix+".gate.log"), []byte(a.GateOutput))
+			logPath := filepath.Join(rep.RunDir, prefix+".gate.log")
+			if a.Fix && !a.GateStarted {
+				if err := os.Remove(logPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("remove stale correction log: %w", err))
+				}
+			} else {
+				_ = writeOrRemove(logPath, []byte(a.GateOutput))
+			}
 		}
 	}
 	if rep.Escalation != nil {

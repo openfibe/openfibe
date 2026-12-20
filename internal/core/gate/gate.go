@@ -197,6 +197,11 @@ func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout ti
 	if strings.TrimSpace(gateCmd) == "" {
 		return Result{}, errors.New("gate command is empty")
 	}
+	return RunCommand(ctx, env, dir, timeout, "sh", "-c", gateCmd)
+}
+
+// RunCommand выполняет команду без интерпретации её аргументов оболочкой.
+func RunCommand(ctx context.Context, env sandbox.Env, dir string, timeout time.Duration, program string, args ...string) (Result, error) {
 	if env == nil {
 		env = sandbox.Host{}
 	}
@@ -207,7 +212,7 @@ func RunIn(ctx context.Context, env sandbox.Env, dir, gateCmd string, timeout ti
 		defer cancel()
 	}
 
-	pr, err := env.Run(runCtx, dir, "sh", "-c", gateCmd)
+	pr, err := env.Run(runCtx, dir, program, args...)
 	combined := string(pr.Stdout) + string(pr.Stderr)
 	res := Result{
 		Passed:   err == nil && pr.ExitCode == 0 && !pr.TimedOut,
