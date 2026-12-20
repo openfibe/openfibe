@@ -12,6 +12,9 @@ import * as executor$0 from "../executor/models.js";
 import * as native$0 from "../native/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as review$0 from "../review/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as run$0 from "../run/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -299,6 +302,72 @@ export interface ImageRef {
 }
 
 /**
+ * InstructionSnapshot — снимок источников инструкций, которые уходят модели каждый ход.
+ */
+export interface InstructionSnapshot {
+    /**
+     * в порядке промпта
+     */
+    "Sources": InstructionSource[] | null;
+
+    /**
+     * по имени
+     */
+    "Skills": SkillUse[] | null;
+
+    /**
+     * AGENTS.md не прочитан или обрезан
+     */
+    "Incomplete": boolean;
+    "Warnings": string[] | null;
+
+    /**
+     * Fingerprint — отпечаток (fingerprint) полного промпта, собранного вместе со снимком.
+     */
+    "Fingerprint": string;
+}
+
+/**
+ * InstructionSource — один источник инструкций в системном промпте; только метаданные, текста нет.
+ */
+export interface InstructionSource {
+    /**
+     * "base", "mode", "web", "paid", "user", "catalog", "repo_rules", "adapter"
+     */
+    "Kind": string;
+
+    /**
+     * "AGENTS.md" для repo_rules, "plan" для mode, иначе ""
+     */
+    "Name": string;
+
+    /**
+     * "ok", "missing", "unreadable", "truncated"
+     */
+    "State": string;
+
+    /**
+     * байты источника, попавшие в промпт (заголовок раздела не считается)
+     */
+    "Bytes": number;
+
+    /**
+     * размер оригинала; для не-файлов равен Bytes
+     */
+    "FullSize": number;
+
+    /**
+     * SHA-256 (hex) ровно тех байт, что в промпте; "" при Bytes == 0
+     */
+    "Hash": string;
+
+    /**
+     * текст ошибки для unreadable
+     */
+    "Error": string;
+}
+
+/**
  * ModelChoice — профиль, который можно выбрать моделью диалога.
  */
 export interface ModelChoice {
@@ -426,6 +495,47 @@ export interface RunProgress {
 export interface SkillChoice {
     "Name": string;
     "Description": string;
+}
+
+/**
+ * SkillUse — скилл хода: объявлен в каталоге и/или его тело уже доставлено в диалог.
+ */
+export interface SkillUse {
+    "Name": string;
+    "Declared": boolean;
+    "Loaded": boolean;
+}
+
+export interface StageReadiness {
+    "Command": string[] | null;
+    "Dir": string;
+    "TimeoutMin": number;
+    "ID": string;
+    "Status": string;
+    "Reason": string;
+    "AttemptID": number;
+    "ChangedFiles": string[] | null;
+    "Sandbox": boolean;
+    "MissingReviewers": string[] | null;
+    "Calls": number;
+    "Limit": number;
+    "PushSHA": string;
+    "PushChecked": string;
+    "Outcome": string;
+    "ExitCode": number | null;
+    "Reports": StageReview[] | null;
+    "Reviewers": TaskReviewer[] | null;
+}
+
+/**
+ * StageReview — результат уже разобранного ответа обязательного ревьюера.
+ */
+export interface StageReview {
+    "Reviewer": string;
+    "SHA": string;
+    "Verdict": string;
+    "Severities": string[] | null;
+    "Findings": review$0.Finding[] | null;
 }
 
 /**
@@ -618,6 +728,56 @@ export interface SwarmTrial {
     "timed_out"?: boolean;
     "output"?: string;
     "error"?: string;
+}
+
+export interface TaskItem {
+    "ID": number;
+    "Title": string;
+    "FinalStatus": string;
+}
+
+export interface TaskPanel {
+    "Tasks": TaskItem[] | null;
+    "Profiles": string[] | null;
+    "Active": TaskSettings;
+    "Ready": TaskReadiness;
+    "Busy": boolean;
+}
+
+export interface TaskReadiness {
+    "Authors": history$0.TaskAuthor[] | null;
+    "ExternalChanges": boolean;
+    "TaskID": number;
+    "Version": number;
+    "Status": string;
+    "Stages": StageReadiness[] | null;
+    "Reasons": string[] | null;
+    "Warnings": string[] | null;
+    "ExtraPaths": string[] | null;
+    "UncommittedOutside": string[] | null;
+    "ChangedChecks": string[] | null;
+    "ChecksUnavailable": string;
+    "BaseSHA": string;
+    "HeadSHA": string;
+}
+
+export interface TaskReviewer {
+    "Name": string;
+    "Model": string;
+    "Family": string;
+    "State": string;
+    "Reason": string;
+}
+
+export interface TaskSettings {
+    "Ref": history$0.TaskRef;
+    "Title": string;
+    "Profile": string;
+    "BaseSHA": string;
+    "RemoteURL": string;
+    "Branch": string;
+    "Paths": string[] | null;
+    "AllowExternal": boolean;
 }
 
 /**

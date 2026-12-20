@@ -385,3 +385,68 @@ func (s *Store) StageAttempts(ctx context.Context, sessionID string, taskID int6
 		`SELECT id, session_id, task_id, version, stage_id, state, started_at, ended_at, request, result
 		FROM stage_attempts WHERE session_id = ? AND task_id = ? ORDER BY id`, sessionID, taskID)
 }
+
+type TaskAuthor struct{ Source, Family string }
+
+func (s *Store) TaskAuthors(ctx context.Context, id string, task int64) ([]TaskAuthor, error) {
+	return collect(ctx, s.db, "read task authors", func(scan func(...any) error) (TaskAuthor, error) {
+		var a TaskAuthor
+		err := scan(&a.Source, &a.Family)
+		return a, err
+	}, `SELECT source,family FROM task_authors WHERE session_id=? AND task_id=? ORDER BY source`, id, task)
+}
+
+// Сохраняем из результата движка, не перечитывая файлы рабочей копии.
+func (s *Store) SaveRunAuthors(ctx context.Context, id string, run int64, families []string) error {
+	return s.tx(ctx, "record run authors", func(tx *sql.Tx) error {
+		for i, f := range families {
+			source := fmt.Sprintf("run %d author %d", run, i+1)
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO run_authors VALUES(?,?,?,?)`, id, run, source, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) AcceptRunAuthors(ctx context.Context, id string, run int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO task_authors
+ SELECT t.session_id,t.id,COALESCE(a.source,'run '||?),COALESCE(a.family,'')
+ FROM chat_tasks t LEFT JOIN run_authors a ON a.session_id=t.session_id AND a.run=?
+ WHERE t.session_id=? AND t.active=1`, run, run, id)
+	if err != nil {
+		return fmt.Errorf("record accepted authors: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ReviewCalls(ctx context.Context, id string) ([]StageAttempt, error) {
+	return collect(ctx, s.db, "read review calls", scanStageAttempt,
+		`SELECT id,session_id,task_id,version,stage_id,state,started_at,ended_at,request,result
+ FROM stage_attempts WHERE session_id=? AND json_extract(request,'$.Reviewer')<>'' ORDER BY id`, id)
+}
+
+// TaskWork — последняя версия копии, которую наблюдало приложение.
+type TaskWork struct {
+	Head, Inputs string
+	External     bool
+}
+
+func (s *Store) TaskWork(ctx context.Context, id string, task int64) (TaskWork, error) {
+	var v TaskWork
+	err := s.db.QueryRowContext(ctx, "SELECT head,inputs,external FROM task_versions WHERE session_id=? AND task_id=?", id, task).Scan(&v.Head, &v.Inputs, &v.External)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TaskWork{}, nil
+	}
+	if err != nil {
+		return v, fmt.Errorf("read task work version: %w", err)
+	}
+	return v, nil
+}
+func (s *Store) SaveTaskWork(ctx context.Context, id string, task int64, v TaskWork) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO task_versions VALUES(?,?,?,?,?) ON CONFLICT(session_id,task_id) DO UPDATE SET head=excluded.head,inputs=excluded.inputs,external=MAX(external,excluded.external)`, id, task, v.Head, v.Inputs, v.External)
+	if err != nil {
+		return fmt.Errorf("record task work version: %w", err)
+	}
+	return nil
+}

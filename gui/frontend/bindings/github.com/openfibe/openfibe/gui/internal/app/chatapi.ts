@@ -50,6 +50,10 @@ export function ApplySwarm(id: string, runID: number): $CancellablePromise<chat$
     return $Call.ByID(2416624957, id, runID);
 }
 
+export function CloseTask(id: string, ref: history$0.TaskRef): $CancellablePromise<void> {
+    return $Call.ByID(1623628050, id, ref);
+}
+
 export function Compact(id: string): $CancellablePromise<void> {
     return $Call.ByID(1930712054, id);
 }
@@ -118,6 +122,10 @@ export function ImageLimits(): $CancellablePromise<chat$0.ImageLimits> {
     return $Call.ByID(1644830430);
 }
 
+export function Instructions(id: string): $CancellablePromise<chat$0.InstructionSnapshot> {
+    return $Call.ByID(523852404, id);
+}
+
 export function List(repo: string, query: string): $CancellablePromise<history$0.Session[] | null> {
     return $Call.ByID(53899953, repo, query);
 }
@@ -162,6 +170,18 @@ export function RetryRevert(id: string): $CancellablePromise<chat$0.RevertResult
 
 export function Revert(id: string, message: number, kind: history$0.RevertKind, shown: snapshot$0.PathPlan[] | null, overwrite: string[] | null): $CancellablePromise<chat$0.RevertResult> {
     return $Call.ByID(3307006259, id, message, kind, shown, overwrite);
+}
+
+export function ReviewTask(id: string, ref: history$0.TaskRef, stage: string, checkOnly: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1594220352, id, ref, stage, checkOnly);
+}
+
+export function SaveTask(id: string, $in: chat$0.TaskSettings): $CancellablePromise<void> {
+    return $Call.ByID(1960220061, id, $in);
+}
+
+export function SelectTask(id: string, taskID: number): $CancellablePromise<void> {
+    return $Call.ByID(1785575124, id, taskID);
 }
 
 /**
@@ -232,6 +252,10 @@ export function SwarmBase(repo: string): $CancellablePromise<gitx$0.FirstCommit>
  */
 export function SwarmReady(repo: string): $CancellablePromise<chat$0.SwarmReady> {
     return $Call.ByID(2188135486, repo);
+}
+
+export function TaskPanel(id: string): $CancellablePromise<chat$0.TaskPanel> {
+    return $Call.ByID(2886270650, id);
 }
 
 export function Trees(project: string): $CancellablePromise<chat$0.TreeView[] | null> {

@@ -157,9 +157,10 @@ type Container struct {
 	network bool
 	// readOnly — песочница команд диалога (chat-permissions): рабочая копия
 	// только на чтение, пути hide закрыты пустыми, обхода .git и карантина нет.
-	readOnly bool
-	hideRoot string // корень, от которого собран hide; должен совпасть с монтируемым каталогом
-	hide     []string
+	readOnly   bool
+	commandDir string
+	hideRoot   string // корень, от которого собран hide; должен совпасть с монтируемым каталогом
+	hide       []string
 }
 
 // ReadOnly — та же среда для команд диалога: рабочая копия смонтирована только
@@ -471,8 +472,12 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 		// podman подставляет прокси из своих настроек; --http-proxy=false выключает это.
 		out = append(out, "--userns", "keep-id", "--http-proxy=false")
 	}
+	workDir := dir
+	if c.commandDir != "" {
+		workDir = c.commandDir
+	}
 	out = append(out,
-		"--workdir", dir,
+		"--workdir", workDir,
 		// Рабочая копия монтируется по своему же пути: пути в выводе компилятора
 		// и абсолютные пути агента совпадают с путями на машине.
 		"-v", dir+":"+dir+map[bool]string{true: ":ro"}[c.readOnly],
@@ -580,6 +585,17 @@ func (c *Container) runtimeErr(ctx context.Context, res proc.Result, err error) 
 		return fmt.Errorf("%w: %s: %s", ErrRuntime, c.runtime, stderr)
 	}
 	return fmt.Errorf("%w: runtime %s returned code 125", ErrRuntime, c.runtime)
+}
+
+// RunIn сохраняет корень монтирования и маски секретов при смене каталога.
+func (c *Container) RunIn(ctx context.Context, root, dir, name string, args ...string) (proc.Result, error) {
+	rel, err := filepath.Rel(root, dir)
+	if !c.readOnly || err != nil || !filepath.IsLocal(rel) {
+		return proc.Result{}, errors.New("sandbox: invalid command directory")
+	}
+	cp := *c
+	cp.commandDir = dir
+	return cp.Run(ctx, root, name, args...)
 }
 
 // runReadOnly исполняет команду песочницы диалога: заглушки секретов живут

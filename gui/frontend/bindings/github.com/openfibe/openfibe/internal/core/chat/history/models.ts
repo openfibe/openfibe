@@ -340,6 +340,19 @@ export interface Spend {
     "ordinary_input_tokens"?: number;
 }
 
+export interface TaskAuthor {
+    "Source": string;
+    "Family": string;
+}
+
+/**
+ * TaskRef — неизменяемая привязка хода к задаче и версии её политики.
+ */
+export interface TaskRef {
+    "TaskID": number;
+    "Version": number;
+}
+
 /**
  * Turn — ход диалога; EndedAt нулевое, пока ход идёт.
  */

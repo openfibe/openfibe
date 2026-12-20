@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -148,7 +149,11 @@ func (s *Service) usage(ctx context.Context, id string, turns []history.Turn, ms
 	if err != nil {
 		return Usage{}, nil, err
 	}
-	u, a := accountedUsage(turns, msgs, comps, agents, runs, records)
+	calls, err := s.opts.Store.ReviewCalls(ctx, id)
+	if err != nil {
+		return Usage{}, nil, err
+	}
+	u, a := accountedUsage(turns, msgs, comps, agents, runs, records, calls...)
 	return u, a, nil
 }
 
@@ -188,7 +193,7 @@ type Accounting struct {
 
 // Для старой истории остаются суммы без выдуманных обращений.
 // Записи попыток замещают только свой ход, сжатие, агента или часть прогона.
-func accountedUsage(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run, records []executor.Record) (Usage, *Accounting) {
+func accountedUsage(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run, records []executor.Record, calls ...history.StageAttempt) (Usage, *Accounting) {
 	u := usageOf(turns, msgs, comps, agents, runs)
 	covered := map[string]bool{}
 	type pair struct{ in, out int }
@@ -261,6 +266,16 @@ func accountedUsage(turns []history.Turn, msgs []history.Message, comps []histor
 			}
 		}
 	}
+	for _, call := range calls {
+		var q StageRequest
+		var v StageResult
+		if json.Unmarshal(call.Request, &q) != nil || q.Reviewer == "" {
+			continue
+		}
+		u.Paid.Calls++
+		invalid := json.Unmarshal(call.Result, &v) != nil
+		legacy(reviewOwner(call.ID), "task_reviewer", q.Reviewer, true, v.InputTokens, v.OutputTokens, invalid || v.InputTokens+v.OutputTokens == 0)
+	}
 	a := &Accounting{Turns: len(turns)}
 	a.Total, a.Groups = executor.ProjectRecords(records)
 	a.Models, a.Bands = executor.Breakdown(records)
@@ -289,3 +304,5 @@ func accountedUsage(turns []history.Turn, msgs []history.Message, comps []histor
 	}
 	return u, a
 }
+
+func reviewOwner(id int64) string { return fmt.Sprintf("task-review-%d", id) }

@@ -14,6 +14,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
@@ -32,6 +33,8 @@ type TaskPolicyData struct {
 	Profile                    config.StageProfile
 	BaseSHA, RemoteURL, Branch string
 	AllowExternal              bool
+	TargetVersion              int
+	InitialHead, InitialInputs string
 }
 
 // WithProfile сохраняет адрес, разрешение и базу при смене профиля или путей.
@@ -44,6 +47,9 @@ func (p TaskPolicyData) WithProfile(profile config.StageProfile) TaskPolicyData 
 func (p TaskPolicyData) WithRemote(url, branch string) TaskPolicyData {
 	if p.RemoteURL != url || p.Branch != branch {
 		p.AllowExternal = false
+		if p.RemoteURL != "" || p.Branch != "" {
+			p.TargetVersion++
+		}
 	}
 	p.RemoteURL, p.Branch = url, branch
 	return p
@@ -52,39 +58,57 @@ func (p TaskPolicyData) WithRemote(url, branch string) TaskPolicyData {
 // StageRequest и StageResult — формат журнала. Отсутствие кода выхода
 // отличается от успешного выхода. В журнале нет вывода процесса.
 type StageRequest struct {
-	Stage                      config.Stage
-	DefinitionHash, BeforeHash string
-	SHA, RemoteURL, Branch     string
+	Turn                          int
+	Stage                         config.Stage
+	DefinitionHash, BeforeHash    string
+	SHA, RemoteURL, Branch        string
+	Base, Reviewer, Model, Family string
+	TargetVersion                 int
 }
 
 type StageResult struct {
-	Outcome      string
-	ExitCode     *int
-	Sandbox      bool
-	AfterHash    string
-	ChangedFiles []string
-	Reason       string
-	PushSHA      string
-	Reviews      []StageReview
+	Outcome                   string
+	ExitCode                  *int
+	Sandbox                   bool
+	AfterHash                 string
+	ChangedFiles              []string
+	Reason                    string
+	PushSHA                   string
+	Reviews                   []StageReview
+	InputTokens, OutputTokens int
 }
 
 // StageReview — результат уже разобранного ответа обязательного ревьюера.
 type StageReview struct {
 	Reviewer, SHA, Verdict string
 	Severities             []string
+	Findings               []review.Finding
 }
 
 type StageReadiness struct {
-	ID               string
-	Status           string
-	Reason           string
-	AttemptID        int64
-	ChangedFiles     []string
-	Sandbox          bool
-	MissingReviewers []string
+	Command                       []string
+	Dir                           string
+	TimeoutMin                    int
+	ID                            string
+	Status                        string
+	Reason                        string
+	AttemptID                     int64
+	ChangedFiles                  []string
+	Sandbox                       bool
+	MissingReviewers              []string
+	Calls, Limit                  int
+	PushSHA, PushChecked, Outcome string
+	ExitCode                      *int
+	Reports                       []StageReview
+	Reviewers                     []TaskReviewer
 }
 
+type TaskReviewer struct{ Name, Model, Family, State, Reason string }
+
 type TaskReadiness struct {
+	inputs                                        string
+	Authors                                       []history.TaskAuthor
+	ExternalChanges                               bool
 	TaskID                                        int64
 	Version                                       int
 	Status                                        string
@@ -101,9 +125,20 @@ func (r *TaskReadiness) issue(status string, reason string) {
 	r.Reasons = append(r.Reasons, reason)
 }
 
+// Лимит ограничивает новые запуски и не отменяет прежние одобрения.
+func definition(st config.Stage) config.Stage {
+	if st.Review != nil {
+		r := *st.Review
+		r.MaxCalls = 0
+		st.Review = &r
+	}
+	return st
+}
+
 // StageDefinitionHash учитывает границы аргументов и порядок ревьюеров.
 // В определение не входят версия политики, база и настройка песочницы.
 func StageDefinitionHash(stage config.Stage) string {
+	stage = definition(stage)
 	data, err := json.Marshal(stage)
 	if err != nil {
 		return ""
@@ -139,7 +174,40 @@ func (s *Service) TaskReadiness(ctx context.Context, id string) (TaskReadiness, 
 	if tcErr == nil {
 		isTest = tc.IsTest
 	}
-	r, err := EvaluateTask(ctx, x.Repo, task, attempts, isTest)
+	authors, err := s.opts.Store.TaskAuthors(ctx, id, task.ID)
+	if err != nil {
+		return TaskReadiness{}, err
+	}
+	r, err := evaluateTask(ctx, x.Repo, task, attempts, isTest, func(st config.Stage, p TaskPolicyData, head string, rows []history.StageAttempt) StageReadiness {
+		v := evaluateReviews(st, p, head, rows, cfg.Profiles)
+		if _, err := s.reviewers(ctx, cfg, st, authors); err != nil {
+			v.Status = Blocked
+			v.Reason = strings.Trim(v.Reason+", "+err.Error(), ", ")
+		}
+		return v
+	})
+	r.Authors = authors
+	if err == nil {
+		if r.inputs == "" && len(r.Stages) > 0 {
+			if inputs, e := CaptureStageInputs(ctx, x.Repo); e == nil {
+				r.inputs = inputs.Hash
+			} else {
+				r.Warnings = append(r.Warnings, "cannot identify external edits: "+e.Error())
+			}
+		}
+		last, e := s.opts.Store.TaskWork(ctx, id, task.ID)
+		if e != nil {
+			return TaskReadiness{}, e
+		}
+		if last.Head == "" && last.Inputs == "" {
+			var initial TaskPolicyData
+			if e := json.Unmarshal(task.Policy.Policy, &initial); e != nil {
+				return TaskReadiness{}, e
+			}
+			last.Head, last.Inputs = initial.InitialHead, initial.InitialInputs
+		}
+		r.ExternalChanges = last.External || last.Head != "" && last.Head != r.HeadSHA || last.Inputs != "" && r.inputs != "" && last.Inputs != r.inputs
+	}
 	if tcErr != nil && r.ChecksUnavailable == noTaskToolchain {
 		r.ChecksUnavailable = fmt.Sprintf("cannot identify tests: %v", tcErr)
 	}
@@ -149,6 +217,12 @@ func (s *Service) TaskReadiness(ctx context.Context, id string) (TaskReadiness, 
 // EvaluateTask проверяет только рабочую копию и записи ядра. Состояние хода,
 // текст ответа и отметки плана не являются подтверждениями этапов.
 func EvaluateTask(ctx context.Context, root string, task history.Task, attempts []history.StageAttempt, isTest func(string) bool) (TaskReadiness, error) {
+	return evaluateTask(ctx, root, task, attempts, isTest, reviewReadiness)
+}
+
+type reviewAssessment func(config.Stage, TaskPolicyData, string, []history.StageAttempt) StageReadiness
+
+func evaluateTask(ctx context.Context, root string, task history.Task, attempts []history.StageAttempt, isTest func(string) bool, assess reviewAssessment) (TaskReadiness, error) {
 	r := TaskReadiness{TaskID: task.ID, Version: task.Policy.Version, Status: Unassessed}
 	if task.Policy.Profile == "" {
 		return r, nil
@@ -194,6 +268,7 @@ func EvaluateTask(ctx context.Context, root string, task history.Task, attempts 
 			}
 		}
 	}
+	r.inputs = inputs.Hash
 	// Попытки других задач и будущих версий не участвуют в оценке.
 	byStage := make(map[string][]history.StageAttempt)
 	for _, a := range attempts {
@@ -207,8 +282,9 @@ func EvaluateTask(ctx context.Context, root string, task history.Task, attempts 
 		var status StageReadiness
 		if stage.Review == nil {
 			status = commandReadiness(stage, inputs.Hash, records)
+			status.Command, status.Dir, status.TimeoutMin = stage.Command, stage.Dir, stage.TimeoutMin
 		} else {
-			status = reviewReadiness(stage, policy, r.HeadSHA, records)
+			status = assess(stage, policy, r.HeadSHA, records)
 		}
 		r.Stages = append(r.Stages, status)
 		if status.Status != Complete {
@@ -222,7 +298,7 @@ func EvaluateTask(ctx context.Context, root string, task history.Task, attempts 
 }
 
 func (q *StageRequest) matches(raw json.RawMessage, stage config.Stage, hash string) bool {
-	return json.Unmarshal(raw, q) == nil && hash != "" && q.DefinitionHash == hash && reflect.DeepEqual(q.Stage, stage)
+	return json.Unmarshal(raw, q) == nil && hash != "" && q.DefinitionHash == hash && reflect.DeepEqual(definition(q.Stage), definition(stage))
 }
 
 func commandReadiness(stage config.Stage, current string, records []history.StageAttempt) StageReadiness {
@@ -252,10 +328,11 @@ func commandReadiness(stage config.Stage, current string, records []history.Stag
 			}
 			continue
 		}
-		v := StageReadiness{ID: stage.ID, AttemptID: a.ID, Status: Incomplete, Reason: a.State, Sandbox: result.Sandbox, ChangedFiles: result.ChangedFiles}
+		v := StageReadiness{ID: stage.ID, AttemptID: a.ID, Status: Incomplete, Reason: a.State, Sandbox: result.Sandbox, Outcome: result.Outcome, ExitCode: result.ExitCode, ChangedFiles: result.ChangedFiles}
 		running = a.State == "running"
 		switch a.State {
 		case "running":
+			v.Outcome = "running"
 		// Текущий запуск ещё может изменить результат.
 		case "denied", "blocked":
 			v.Status = Blocked
@@ -297,6 +374,22 @@ func commandReadiness(stage config.Stage, current string, records []history.Stag
 }
 
 func commandChanged(id string, attemptID int64, result StageResult) StageReadiness {
-	return StageReadiness{ID: id, AttemptID: attemptID, Status: Incomplete,
+	return StageReadiness{ID: id, AttemptID: attemptID, Status: Incomplete, Outcome: result.Outcome, ExitCode: result.ExitCode,
 		Reason: "command changed inputs: " + strings.Join(result.ChangedFiles, ", "), ChangedFiles: result.ChangedFiles, Sandbox: result.Sandbox}
+}
+
+// Блок записывается вместе с сообщением, чтобы история Native сохраняла префикс.
+func taskNote(r TaskReadiness) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[OpenFibe task progress, source: stage journal and working copy]\nTask %d, policy %d: %s", r.TaskID, r.Version, r.Status)
+	if r.Status == Complete {
+		b.WriteString(" (required stages passed)")
+	}
+	for _, reason := range r.Reasons {
+		fmt.Fprintf(&b, "\n- %s", reason)
+	}
+	if r.Status != Complete {
+		b.WriteString("\nUse run_stage with the listed stage id in Build mode. Only the current task progress applies. Do not retry a denied action without user authorization.")
+	}
+	return b.String()
 }

@@ -83,6 +83,9 @@ func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile,
 		return p, fmt.Errorf("%w: %w", run.ErrStandUnavailable, err)
 	}
 	p.Model = res.ModelID
+	if res.Family != "" {
+		p.Family = res.Family
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.served[p.BaseURL] = p.Model

@@ -19,5 +19,7 @@ export type {
     RunUsage,
     Session,
     Spend,
+    TaskAuthor,
+    TaskRef,
     Turn
 } from "./models.js";

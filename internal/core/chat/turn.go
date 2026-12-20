@@ -62,6 +62,8 @@ type turnModel struct {
 	key            string // ключ API профиля kind api; в историю и события не попадает
 	// session — номер разговора: ID диалога; заголовком уходит только адресу OpenCode (opencode-go, design §2).
 	session string
+	stages  bool
+	task    history.TaskRef
 }
 
 // turnRun — один запуск цикла хода.
@@ -175,6 +177,12 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if err != nil {
 		return turnModel{}, fmt.Errorf("read app settings: %w", err)
 	}
+	if task, ok, err := s.opts.Store.ActiveTask(ctx, id); err != nil {
+		return turnModel{}, err
+	} else if ok {
+		m.stages = task.Policy.Profile != ""
+		m.task = history.TaskRef{TaskID: task.ID, Version: task.Policy.Version}
+	}
 	m.instructions = strings.TrimSpace(app.Instructions)
 	if s.opts.SkillRoots != nil {
 		if m.catalog, err = skills.Discover(s.opts.SkillRoots(x.Repo), cfg.Skills.AllowShell); err != nil {
@@ -215,12 +223,26 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		msgs = slices.Clone(msgs)
 		msgs[0] = withText(msgs[0], results)
 	}
-	turn, err := s.opts.Store.StartTurn(ctx, d.id, model.name, model.profile.Lane == config.LanePaid)
+	turn, err := s.opts.Store.StartTurnWithFamily(ctx, d.id, model.name, model.profile.Lane == config.LanePaid, model.profile.Family)
 	if err != nil {
 		return err
 	}
 	d.turn = turn.Number
 	d.hold = false
+	// Привязка и семейство этого хода уже есть в журнале.
+	ready, err := s.TaskReadiness(ctx, d.id)
+	if err != nil {
+		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+	}
+	model.task = history.TaskRef{TaskID: ready.TaskID, Version: ready.Version}
+	model.stages = ready.Status != Unassessed
+	if model.stages {
+		if err := s.opts.Store.SaveTaskWork(ctx, d.id, ready.TaskID, history.TaskWork{Head: ready.HeadSHA, Inputs: ready.inputs, External: ready.ExternalChanges}); err != nil {
+			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+		}
+		msgs = slices.Clone(msgs)
+		msgs[0] = withText(msgs[0], taskNote(ready))
+	}
 	// После сообщения прежние откаты не отменить.
 	if err := s.opts.Store.SealReverts(ctx, d.id); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
@@ -319,6 +341,15 @@ func (s *Service) finish(d *dialog, state history.TurnState, reason string) erro
 		t.State, t.Reason = history.TurnFailed, err.Error()
 	} else if turns, tErr := s.opts.Store.Turns(ctx, d.id); tErr == nil && len(turns) > 0 {
 		t = turns[len(turns)-1]
+	}
+	if d.run != nil && d.run.turn == d.turn && d.run.model.stages {
+		if v, e := s.TaskReadiness(ctx, d.id); e != nil {
+			s.emit(d, Event{Kind: EventNotice, Notice: e.Error()})
+		} else if v.TaskID != 0 && v.Status != Unassessed {
+			if e := s.opts.Store.SaveTaskWork(ctx, d.id, v.TaskID, history.TaskWork{Head: v.HeadSHA, Inputs: v.inputs}); e != nil {
+				s.emit(d, Event{Kind: EventNotice, Notice: e.Error()})
+			}
+		}
 	}
 	d.turn = 0
 	clear(d.decisions)
@@ -598,6 +629,8 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
+	case "run_stage":
+		return r.stageTool(ctx, c.Input), false
 	case "list_sessions", "read_session", "swarm_status", "stop_swarm":
 		data, err := r.sessionTool(c)
 		if err != nil {

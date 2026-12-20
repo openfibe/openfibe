@@ -52,6 +52,16 @@ export interface AppSettings {
      * SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
      */
     "SwarmSandbox": boolean;
+
+    /**
+     * Instructions — инструкции пользователя для агента; пустая — без них.
+     */
+    "Instructions": string;
+
+    /**
+     * StageProfiles — профили стадий по именам; nil — не заданы.
+     */
+    "StageProfiles": { [_ in string]?: StageProfile } | null;
 }
 
 /**
@@ -289,6 +299,23 @@ export interface Profile {
 }
 
 /**
+ * ReviewLimit отличает пропущенный предел от явного нуля.
+ */
+export type ReviewLimit = number;
+
+/**
+ * ReviewStage — ревью стадии: два разных профиля-ревьювера.
+ */
+export interface ReviewStage {
+    "MaxCalls"?: ReviewLimit;
+
+    /**
+     * имена профилей из profiles.yaml
+     */
+    "Reviewers": string[] | null;
+}
+
+/**
  * SandboxConfig — настройки песочницы (design add-sandbox §9). Раздел читается
  * только из глобального конфига: конфиг репозитория приходит вместе с чужим кодом
  * и не должен менять среду исполнения.
@@ -304,6 +331,36 @@ export interface SandboxConfig {
  */
 export interface SkillsConfig {
     "allow_shell"?: string[] | null;
+}
+
+/**
+ * Stage — одна стадия: либо команда, либо ревью.
+ */
+export interface Stage {
+    "ID": string;
+
+    /**
+     * argv без оболочки
+     */
+    "Command": string[] | null;
+
+    /**
+     * относительно корня проекта
+     */
+    "Dir": string;
+    "TimeoutMin": number;
+    "Review": ReviewStage | null;
+}
+
+/**
+ * StageProfile — последовательность стадий прогона по имени профиля.
+ */
+export interface StageProfile {
+    /**
+     * RequireFullRules — прогону нужны полные правила проекта.
+     */
+    "RequireFullRules": boolean;
+    "Stages": Stage[] | null;
 }
 
 /**

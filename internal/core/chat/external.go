@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -74,6 +75,10 @@ func fingerprint(system string) string {
 // ходы пересказаны текстом (§6).
 func (r *turnRun) claudePlan(all, msgs []history.Message, fp string, fresh bool) (prompt string, images []json.RawMessage, link history.ClaudeLink, resume bool, err error) {
 	ctx := context.Background()
+	// Прогресс и версия политики не меняют отпечаток сессии.
+	if r.model.task.TaskID != 0 {
+		fp = fingerprint(fmt.Sprintf("%s/task/%d", fp, r.model.task.TaskID))
+	}
 	link, ok, err := r.s.opts.Store.ClaudeLink(ctx, r.d.id)
 	if err != nil {
 		return "", nil, link, false, err

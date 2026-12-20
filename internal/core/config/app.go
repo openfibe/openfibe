@@ -56,7 +56,8 @@ type Stage struct {
 
 // ReviewStage — ревью стадии: два разных профиля-ревьювера.
 type ReviewStage struct {
-	Reviewers []string `yaml:"reviewers"` // имена профилей из profiles.yaml
+	MaxCalls  ReviewLimit `yaml:"max_calls,omitempty" json:",omitempty"`
+	Reviewers []string    `yaml:"reviewers"` // имена профилей из profiles.yaml
 }
 
 // MaxInstructionsBytes — наибольший размер Instructions в байтах.

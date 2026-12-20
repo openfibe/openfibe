@@ -3,6 +3,7 @@
 import type { ChatEvent, chat, history, native, run } from "../api/models";
 
 export interface SessionView {
+  taskVersion?: number;
   session: history.Session;
   turns: history.Turn[];
   messages: history.Message[];
@@ -130,6 +131,9 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
   if (ev.Seq !== v.seq + 1) return { view: v, reload: true };
   const next: SessionView = { ...v, seq: ev.Seq };
   switch (ev.Kind) {
+    case "task":
+      next.taskVersion = ev.Seq;
+      break;
     case "session":
       if (ev.Session) next.session = ev.Session;
       break;

@@ -100,3 +100,34 @@ func TestTaskSchemaConstraints(t *testing.T) {
 		t.Fatalf("журнал после удаления диалога: %d, %v", n, err)
 	}
 }
+
+func TestTaskAuthorsMigrateFromV14(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	s := hstOpen(t, path)
+	x := hstSession(t, s, history.Session{})
+	task, err := s.CreateTask(ctx, x.ID, "old", history.TaskPolicy{Profile: "mr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := hstTurn(t, s, x.ID)
+	hstFinish(t, s, x.ID, turn, history.TurnDone)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE task_authors; DROP TABLE run_authors; DROP TABLE task_versions; PRAGMA user_version=14"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = hstOpen(t, path)
+	authors, err := s.TaskAuthors(ctx, x.ID, task.ID)
+	if err != nil || len(authors) != 1 || authors[0].Source != "turn 1" || authors[0].Family != "" {
+		t.Fatal(authors, err)
+	}
+}

@@ -11,12 +11,12 @@ This file is binding for every agent: the planner, the local swarm (`Qwen 4 35B-
 - **The desktop app `gui/`** is a separate Go module (`github.com/openfibe/openfibe/gui`: Wails 3 with cgo, a React + TypeScript frontend). It holds no product rules — only the bindings of `internal/core` to the window and the rendering. The root module stays cgo-free and never depends on Wails.
 
 ## 2. Product invariants that must not be broken
-1. **The `RED → GREEN` protocol:** for `bugfix`/`feature` the gate must be **RED** on the base commit with the frozen tests before candidates start. The only exception is an explicit `gate_mode: regression` (refactoring). Direct edits made by the chat orchestrator of the desktop app do not go through this protocol and are never shown as verified; the protocol, the frozen tests and the cross-family judge apply inside the swarm.
+1. **The `RED → GREEN` protocol:** for `bugfix`/`feature` the gate must be **RED** on the base commit with the frozen tests before candidates start. The only exception is an explicit `gate_mode: regression` (refactoring). Direct edits made by the chat orchestrator of the desktop app do not go through this protocol and are never shown as verified; the protocol, the frozen tests and the cross-family judge apply inside the swarm. For direct edits, `required stages passed` only describes the selected task policy and never means `verified`.
 2. **Frozen tests (`Hash Lock`):** existing `*_test.go`, `testdata/**` and `--frozen-tests` are pinned by SHA-256. A candidate that changes or deletes them is disqualified at once with `DQ_TEST_TAMPERED`.
 3. **Never pick the winner by `min(diff_lines)`** (11 wrong picks out of 11 in the experiment).
 4. **The `Cross-Family` rule:** no checking role (`critic`, `judge`, `probe_author`, `reviewer`) may belong to the same `family` as the author of the code it checks.
-5. **A single local critic has no hard `veto`**, and neither do the advisory reviewers (`modes.<mode>.reviewers`): they read the winning patch after the branch is built and never change the status, the winner or the branch.
-6. **At most 1 paid escalation per task**; automatic merging into `dev`/`main` is forbidden.
+5. **A single local critic has no hard `veto`**, and neither do the advisory reviewers (`modes.<mode>.reviewers`): they read the winning patch after the branch is built and never change the status, the winner or the branch. Mandatory task reviewers assess task readiness separately and have no effect on the swarm.
+6. **At most 1 paid escalation per swarm task**. Mandatory task reviews have their own `max_calls` limit. Automatic merging into `dev`/`main` is forbidden.
 
 ## 3. Working with specs and decisions
 - **Specs are the source of truth.** Before a task is implemented, a change must exist in `openspec/changes/<name>/` (or an up-to-date spec in `openspec/specs/`).

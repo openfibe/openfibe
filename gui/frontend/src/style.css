@@ -2686,3 +2686,35 @@ td.probe.compile_error {
   top: 16px;
   right: 16px;
 }
+
+/* Задача активной вкладки. */
+.task-bar {
+  flex: none;
+  width: calc(100% - 64px);
+  max-width: 760px;
+  margin: 0 auto 8px;
+  font-size: .94rem;
+  background: var(--side);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.task-head, .task-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-head { width: 100%; text-align: left; border: none; padding: 7px 12px; background: transparent; }
+.task-head strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-head [data-status] { max-width: 60%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.task-head [data-status="Complete"] { color: var(--ok); }
+.task-head [data-status="Incomplete"], .task-reason { color: var(--warn); }
+.task-head [data-status="Blocked"] { color: var(--danger); }
+.task-content { max-height: min(42vh, 480px); padding: 0 12px 10px; overflow: auto; }
+.task-content article, .task-content details, .task-content fieldset { border: none; border-top: 1px solid var(--border); padding: 8px 0; margin: 6px 0; }
+.task-content fieldset, .task-content label { display: grid; gap: 6px; min-width: 0; }
+.task-content .task-permission { display: flex; align-items: center; }
+.task-content .task-line { align-items: end; margin-block: 4px; }
+.task-line label, .task-line select { flex: 1 1 120px; min-width: 0; }
+.task-content input:not([type="checkbox"]), .task-content textarea, .task-content select {
+  min-width: 0; background: var(--bg); color: var(--fg); padding: 5px 7px;
+  font: inherit; border: 1px solid var(--control); border-radius: var(--radius);
+}
+.task-content summary { cursor: pointer; color: var(--link); }
+.task-content .task-save { color: var(--on-accent); background: var(--accent); }

@@ -216,3 +216,22 @@ func (a *ChatAPI) ReselectSwarm(ctx context.Context, id string, runID int64) err
 func (a *ChatAPI) ApplySwarm(ctx context.Context, id string, runID int64) (chat.ApplyResult, error) {
 	return a.svc.ApplySwarm(ctx, id, runID)
 }
+
+func (a *ChatAPI) TaskPanel(ctx context.Context, id string) (chat.TaskPanel, error) {
+	return a.svc.TaskPanel(ctx, id)
+}
+func (a *ChatAPI) Instructions(ctx context.Context, id string) (chat.InstructionSnapshot, error) {
+	return a.svc.Instructions(ctx, id)
+}
+func (a *ChatAPI) SaveTask(ctx context.Context, id string, in chat.TaskSettings) error {
+	return a.svc.SaveTask(ctx, id, in)
+}
+func (a *ChatAPI) SelectTask(ctx context.Context, id string, taskID int64) error {
+	return a.svc.SelectTask(ctx, id, taskID)
+}
+func (a *ChatAPI) CloseTask(ctx context.Context, id string, ref history.TaskRef) error {
+	return a.svc.CloseTask(ctx, id, ref)
+}
+func (a *ChatAPI) ReviewTask(ctx context.Context, id string, ref history.TaskRef, stage string, checkOnly bool) error {
+	return a.svc.ReviewTask(ctx, id, ref, stage, checkOnly)
+}

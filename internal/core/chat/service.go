@@ -52,6 +52,7 @@ type Options struct {
 	MaxSteps       int                             // 0 — 200 ответов модели на ход
 	CommandTimeout time.Duration                   // 0 — 10 минут
 	SkillRoots     func(repo string) []skills.Root // nil — скиллы не ищутся
+	Reviewer       executor.Executor               // обязательное ревью задачи
 	Explorer       executor.Executor               // nil — native.New
 	SnapshotRoot   string                          // "" — snapshot.DefaultRoot
 	// Swarm — fibe do и fibe select для прогонов роя; nil — рой в приложении недоступен.
@@ -128,6 +129,8 @@ type State struct {
 
 // EventKind — вид события диалога.
 type EventKind string
+
+const EventTask EventKind = "task"
 
 const (
 	EventSession  EventKind = "session"
@@ -210,7 +213,8 @@ type dialog struct {
 	mu         sync.Mutex
 	deleted    bool
 	seq        uint64
-	turn       int                     // идущий ход; 0 — хода нет
+	turn       int // идущий ход; 0 — хода нет
+	reviewing  bool
 	compacting bool                    // идёт Compact
 	cancel     context.CancelCauseFunc // nil — цикл не работает: хода нет или он ждёт человека
 	done       chan struct{}           // закрыт, когда цикл вышел
@@ -731,7 +735,7 @@ func (s *Service) ActiveSessions() []string {
 }
 
 // busy — идёт ход или сжатие: сообщения становятся в очередь.
-func (d *dialog) busy() bool { return d.turn != 0 || d.compacting }
+func (d *dialog) busy() bool { return d.turn != 0 || d.compacting || d.reviewing }
 
 // waitLoop ждёт выхода цикла; cause не nil — прерывает его. d.mu взят при входе и выходе.
 func (d *dialog) waitLoop(ctx context.Context, cause error) error {

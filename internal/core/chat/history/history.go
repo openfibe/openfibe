@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 14 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы
+const SchemaVersion = 15 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -376,6 +376,22 @@ CREATE TABLE IF NOT EXISTS stage_attempts (
  FOREIGN KEY (session_id,task_id,version) REFERENCES task_policies(session_id,task_id,version) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS stage_attempts_task ON stage_attempts(session_id,task_id,version,id);
+`, `
+CREATE TABLE IF NOT EXISTS task_authors (
+ session_id TEXT NOT NULL, task_id INTEGER NOT NULL, source TEXT NOT NULL, family TEXT NOT NULL,
+ PRIMARY KEY(session_id,task_id,source),
+ FOREIGN KEY(session_id,task_id) REFERENCES chat_tasks(session_id,id) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO task_authors SELECT session_id,task_id,'turn '||turn,'' FROM task_turns;
+CREATE TABLE IF NOT EXISTS task_versions (
+ session_id TEXT NOT NULL,task_id INTEGER NOT NULL,head TEXT NOT NULL,inputs TEXT NOT NULL,external INTEGER NOT NULL,
+ PRIMARY KEY(session_id,task_id),
+ FOREIGN KEY(session_id,task_id) REFERENCES chat_tasks(session_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS run_authors (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, run INTEGER NOT NULL,
+ source TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY(session_id,run,source)
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -710,6 +726,11 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 
 // StartTurn начинает следующий ход диалога.
 func (s *Store) StartTurn(ctx context.Context, sessionID, model string, paid bool) (Turn, error) {
+	return s.StartTurnWithFamily(ctx, sessionID, model, paid, "")
+}
+
+// StartTurnWithFamily сохраняет семейство до возможной смены профиля.
+func (s *Store) StartTurnWithFamily(ctx context.Context, sessionID, model string, paid bool, family string) (Turn, error) {
 	t := Turn{SessionID: sessionID, State: TurnRunning, StartedAt: s.stamp(), Model: model, Paid: paid}
 	err := s.tx(ctx, "start chat turn", func(tx *sql.Tx) error {
 		if err := touch(ctx, tx, sessionID, t.StartedAt); err != nil {
@@ -733,6 +754,10 @@ func (s *Store) StartTurn(ctx context.Context, sessionID, model string, paid boo
 			SELECT t.session_id, ?, t.id, (SELECT MAX(version) FROM task_policies
 				WHERE session_id = t.session_id AND task_id = t.id)
 			FROM chat_tasks t WHERE t.session_id = ? AND t.active = 1`, t.Number, sessionID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_authors SELECT session_id,task_id,'turn '||turn,? FROM task_turns WHERE session_id=? AND turn=?`, family, sessionID, t.Number)
 		return err
 	})
 	if err != nil {

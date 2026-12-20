@@ -15,6 +15,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { ProjectBar } from "./components/ProjectBar";
 import { ProjectActionsContext, type ProjectActions } from "./workspace/context";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
+import { useTaskPanel } from "./components/TaskPanel";
 import { ChatView } from "./components/ChatView";
 import { runRoot } from "./swarm/SwarmCard";
 import { TreeContext, TreesPanel, useActiveTree } from "./components/Worktree";
@@ -259,6 +260,7 @@ export function App() {
   const turn = activeTab?.view && lastTurn(activeTab.view);
   const activeTree = useActiveTree(backend, activeTab?.view?.session.ID ?? null, `${turn?.Number}:${turn?.State}:${wsVersion}`);
   const treeRoot = activeTree.root;
+  const taskPanel = useTaskPanel(activeTab?.view, treeRoot, wsVersion);
   useEffect(() => {
     if (!ws || !tabRepo || ws.active === tabRepo) return;
     const projects = ws.projects.some((p) => p.Root === tabRepo)
@@ -574,6 +576,9 @@ export function App() {
             }
             onNew={() => void newChat()}
           />
+          {activeTab?.view && screenKind === "chat" && (
+            <button type="button" className="agents-toggle" aria-pressed={taskPanel.open} onClick={taskPanel.toggle}>Tasks</button>
+          )}
           <button
             type="button"
             className="agents-toggle"
@@ -595,6 +600,7 @@ export function App() {
           ) : activeTab?.view ? (
             <TreeContext.Provider value={activeTree}>
               <ChatView
+                taskPanel={taskPanel}
                 onOpenSettings={() => setScreen("settings")}
                 view={activeTab.view}
                 onFork={(id) => model.open(id)}
@@ -640,7 +646,7 @@ export function App() {
                 <JournalView repo={project.Root} onClose={closePane} />
               )}
               {agentsOpen && activeTab?.view && (
-                <AgentsPanel key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
+                <AgentsPanel task={taskPanel.data} key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
               )}
             </div>
           )}

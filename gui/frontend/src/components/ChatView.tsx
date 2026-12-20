@@ -6,6 +6,7 @@ import type { SessionView } from "../chat/session";
 import { ChatActionsContext, MessageActionsContext, type ChatActions, type MessageActions } from "../chat/actions";
 import { lastTurn } from "../chat/tabs";
 import { feedItems } from "../feed/items";
+import { TaskBar, type PanelState } from "./TaskPanel";
 import { Composer } from "./Composer";
 import { Feed } from "./Feed";
 import { RevertBar, RevertDialog } from "./RevertDialog";
@@ -14,12 +15,14 @@ import type { OpenFile } from "./Markdown";
 import type { OpenRun } from "../swarm/SwarmCard";
 
 export function ChatView({
+  taskPanel,
   view,
   onOpenFile,
   onOpenRun,
   onFork,
   onOpenSettings,
 }: {
+  taskPanel?: PanelState;
   view: SessionView;
   onOpenFile?: OpenFile;
   onOpenRun?: OpenRun;
@@ -85,6 +88,7 @@ export function ChatView({
       {/* Ключи соседей различны: одинаковый key у соседей оставлял в DOM старые копии плашки. */}
       <WorktreeBar key={`worktree:${id}`} view={view} />
       <RevertBar key={`revert-bar:${id}`} view={view} locked={locked} />
+      {taskPanel && <TaskBar key={"task:" + id} panel={taskPanel} view={view} />}
       <Composer key={`composer:${id}`} view={view} onOpenSettings={onOpenSettings} />
     </section>
   );

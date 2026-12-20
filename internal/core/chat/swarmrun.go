@@ -370,6 +370,24 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	default:
 		r.State = history.RunFinished
 	}
+	if ready(rep) {
+		families := []string{rep.AuthorFamily}
+		if rep.TestAuthor != nil {
+			found := false
+			for _, a := range rep.TestAuthor.Attempts {
+				if a.Accepted {
+					families = append(families, a.Family)
+					found = true
+				}
+			}
+			if !found && len(rep.TestAuthor.Files) > 0 {
+				families = append(families, "")
+			}
+		}
+		if err := s.opts.Store.SaveRunAuthors(ctx, d.id, id, families); err != nil {
+			return r, err
+		}
+	}
 	r.Noted = false
 	return r, s.saveRun(ctx, d, r)
 }

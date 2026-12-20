@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // stageNamePattern — допустимое имя профиля стадий и id этапа.
@@ -70,6 +73,9 @@ func checkStage(name string, st Stage) error {
 		if !validStageDir(st.Dir) {
 			return fmt.Errorf("%sdir must be a relative path inside the project", prefix)
 		}
+		if int64(st.TimeoutMin) > int64((1<<63-1)/time.Minute) {
+			return fmt.Errorf("%stimeout_min exceeds the supported duration", prefix)
+		}
 		if st.TimeoutMin < 0 {
 			return fmt.Errorf("%stimeout_min must not be negative", prefix)
 		}
@@ -78,6 +84,9 @@ func checkStage(name string, st Stage) error {
 	// Этап ревью: dir и timeout_min ему не положены, и это раньше проверки ревьюверов.
 	if st.Dir != "" || st.TimeoutMin != 0 {
 		return fmt.Errorf("%sdir and timeout_min apply only to command", prefix)
+	}
+	if st.Review.MaxCalls != 0 && st.Review.MaxCalls < 2 {
+		return fmt.Errorf("%smax_calls must be at least 2", prefix)
 	}
 	if !validReviewers(st.Review.Reviewers) {
 		return fmt.Errorf("%sreview needs two different reviewers", prefix)
@@ -110,4 +119,24 @@ func validReviewers(reviewers []string) bool {
 		return false
 	}
 	return reviewers[0] != reviewers[1]
+}
+
+// CallLimit задаёт две пары по умолчанию.
+func (r ReviewStage) CallLimit() int {
+	if r.MaxCalls == 0 {
+		return 4
+	}
+	return int(r.MaxCalls)
+}
+
+// ReviewLimit отличает пропущенный предел от явного нуля.
+type ReviewLimit int
+
+func (l *ReviewLimit) UnmarshalYAML(n *yaml.Node) error {
+	var x int
+	if n.Tag != "!!int" || n.Decode(&x) != nil || x < 2 {
+		return fmt.Errorf("max_calls must be an integer of at least 2")
+	}
+	*l = ReviewLimit(x)
+	return nil
 }

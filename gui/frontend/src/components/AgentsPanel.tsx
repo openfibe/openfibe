@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useBackend } from "../api/backend";
 import { calls, compact, duration, known, panelTree, runNodes, runTone, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
-import type { history } from "../api/models";
+import type { chat, history } from "../api/models";
 import type { SessionView } from "../chat/session";
 import type { OpenRun } from "../swarm/SwarmCard";
 
@@ -34,7 +34,7 @@ export function workingAgents(view: SessionView): number {
   return working(view, runNodes(view));
 }
 
-export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?: OpenRun }) {
+export function AgentsPanel({ view, onOpenRun, task }: { view: SessionView; task?: chat.TaskPanel; onOpenRun?: OpenRun }) {
   // Дерево строится один раз на вид: панель перерисовывается на каждый чанк ответа и раз в секунду.
   const nodes = useMemo(() => runNodes(view, view.recent), [view]);
   const tree = useMemo(() => panelTree(view, nodes), [view, nodes]);
@@ -50,12 +50,19 @@ export function AgentsPanel({ view, onOpenRun }: { view: SessionView; onOpenRun?
 
   const toggle = (key: string) => setSelected((s) => (s === key ? "" : key));
   const sel = (key: string) => selected === key;
-  const empty = !tree.active.request && tree.active.subs.length === 0 && tree.active.runs.length === 0;
+  const reviews = task?.Ready.Stages?.filter((s) => s.Reviewers?.some((r) => r.State === "running")) ?? [];
+  const empty = !reviews.length && !tree.active.request && tree.active.subs.length === 0 && tree.active.runs.length === 0;
 
   return (
     <aside className="agents" aria-label="Agents">
       <div className="agents-top">
         <ul className="agent-list" aria-label="Active agents">
+          {reviews.map((s) => (
+            <li className="agent" key={s.ID}>
+              <strong>Required review · {s.ID}</strong>
+              {s.Reviewers?.map((r) => <div key={r.Name}>{r.Name} · {r.Model} · paid · {r.State}</div>)}
+            </li>
+          ))}
           {tree.active.request && (
             <li key={tree.active.request.key} className={`agent request agent-group state-${tree.active.request.state}`}>
               <ReqBody r={tree.active.request} now={now} sel={sel} toggle={toggle} />
