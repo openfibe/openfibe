@@ -31,7 +31,7 @@ type Service struct {
 	prune     PruneOps
 }
 
-// New создаёт Service; now задаёт «сейчас» (для позднейших изменений).
+// New создаёт Service; now задаёт «сейчас» для признаков устаревания.
 func New(git Git, sessions Sessions, runs Runs, turns ActiveTurns, now func() time.Time) *Service {
 	return &Service{git: git, sessions: sessions, runs: runs, turns: turns, now: now}
 }
@@ -340,7 +340,7 @@ func linkSwarm(w *Worktree, owner string, sessions []Session, runList []Run) {
 }
 
 // fillStale — первая подходящая причина устаревания: отсутствующая копия,
-// завершённый прогон роя, слитая база и 오래кая тишина; основная копия и
+// завершённый прогон роя, влитый HEAD и долгое бездействие; основная копия и
 // занятая (working) — никогда. Обзор ничего не пишет: результат повторного
 // обзора совпадает.
 func (s *Service) fillStale(ctx context.Context, w *Worktree, base gitx.BaseBranch, baseFound bool) {
@@ -364,7 +364,8 @@ func (s *Service) fillStale(ctx context.Context, w *Worktree, base gitx.BaseBran
 			return
 		}
 	}
-	if len(w.Sessions) == 0 && now.Sub(w.Activity) > 14*24*time.Hour {
+	// Неизвестная активность (все источники не ответили) — не «давно без дела».
+	if len(w.Sessions) == 0 && !w.Activity.IsZero() && now.Sub(w.Activity) > 14*24*time.Hour {
 		w.Stale = &Stale{Kind: StaleNoActivity, Days: int(now.Sub(w.Activity) / (24 * time.Hour))}
 	}
 }

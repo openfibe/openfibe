@@ -21,7 +21,10 @@ type GitError struct {
 // Error возвращает «<Op>: <Err>», а если stderr не пуст — добавляет его
 // (обрезанный по краям пробелы) через «: ».
 func (e *GitError) Error() string {
-	s := e.Op + ": " + e.Err.Error()
+	s := e.Op
+	if e.Err != nil {
+		s += ": " + e.Err.Error()
+	}
 	if se := strings.TrimSpace(e.Stderr); se != "" {
 		s += ": " + se
 	}

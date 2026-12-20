@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"runtime"
-	"syscall"
+	"strings"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/gitx"
+	"github.com/openfibe/openfibe/internal/core/proc"
 	"github.com/openfibe/openfibe/internal/core/workspace"
 )
 
@@ -230,14 +230,22 @@ func RevealCommand(goos, path string) (string, []string) {
 	}
 }
 
-// Reveal показывает каталог path в системном файловом менеджере.
+// revealTimeout — сколько ждём лаунчер файлового менеджера: xdg-open иногда
+// не возвращается, пока открытое приложение работает.
+const revealTimeout = 10 * time.Second
+
+// Reveal показывает каталог path в системном файловом менеджере. Запуск —
+// через proc ядра: своя группа процессов и остановка всей группы по отмене.
 func (a *WorkspaceAPI) Reveal(ctx context.Context, path string) error {
 	name, args := RevealCommand(runtime.GOOS, path)
-	cmd := exec.CommandContext(ctx, name, args...)
-	// Свой группа процессов: отмена контекста не оставит потомков.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("show %s in the file manager: %w (%s)", path, err, out)
+	cctx, cancel := context.WithTimeout(ctx, revealTimeout)
+	defer cancel()
+	res, err := proc.Run(cctx, "", nil, nil, time.Second, name, args...)
+	if err == nil && res.ExitCode != 0 && runtime.GOOS != "windows" {
+		err = fmt.Errorf("exit code %d", res.ExitCode)
+	}
+	if err != nil && cctx.Err() == nil {
+		return fmt.Errorf("show %s in the file manager: %w (%s)", path, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return nil
 }

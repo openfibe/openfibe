@@ -267,8 +267,8 @@ func TestParseWorktreeList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseWorktreeList: %v", err)
 	}
-	if len(entries) != 8 {
-		t.Fatalf("ожидали 8 записей, получили %d: %+v", len(entries), entries)
+	if len(entries) != 7 {
+		t.Fatalf("ожидали 7 записей, получили %d: %+v", len(entries), entries)
 	}
 
 	e0 := entries[0]
@@ -319,17 +319,15 @@ func TestParseWorktreeList(t *testing.T) {
 		t.Fatalf("путь записи /tmp/g: %q", e5.Path)
 	}
 
+	// Последняя запись без терминатора сбрасывается один раз, без дубля.
 	e6 := entries[6]
-	if !e6.Prunable || e6.PrunableReason != "gone" {
-		t.Fatalf("prunable запись: ожидали Prunable=true причиной %q, получили %+v", "gone", e6)
+	if !e6.Prunable || e6.PrunableReason != "gone" || e6.Path != "/tmp/h" {
+		t.Fatalf("prunable запись: ожидали /tmp/h с Prunable=true причиной %q, получили %+v", "gone", e6)
 	}
 
-	e7 := entries[7]
-	if !e7.Prunable || e7.PrunableReason != "" {
-		t.Fatalf("голый prunable должен разбираться: %+v", e7)
-	}
-	if e7.Path != "/tmp/h" {
-		t.Fatalf("последняя запись без терминатора должна сбрасываться: %+v", e7)
+	bare, err := ParseWorktreeList([]byte("worktree /tmp/x\x00prunable"))
+	if err != nil || len(bare) != 1 || !bare[0].Prunable || bare[0].PrunableReason != "" {
+		t.Fatalf("голый prunable должен разбираться: %+v, %v", bare, err)
 	}
 }
 

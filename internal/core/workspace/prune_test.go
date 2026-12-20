@@ -211,11 +211,17 @@ func TestPruneMissingGitdirGone(t *testing.T) {
 	if ref.Kind != RefusalGitFailed {
 		t.Errorf("kind = %q, want %q", ref.Kind, RefusalGitFailed)
 	}
-	// Ничего не очищено: registrations на месте.
-	want := []string{main, w1, w2, w3}
+	// Ничего не очищено: каталоги регистраций на месте (git не показывает
+	// регистрацию без gitdir в worktree list, поэтому сверяем каталоги).
+	for _, id := range []string{"w1", "w2", "w3"} {
+		if _, err := os.Stat(filepath.Join(main, ".git", "worktrees", id)); err != nil {
+			t.Errorf("registration %s removed: %v", id, err)
+		}
+	}
+	want := []string{main, w2, w3}
 	sort.Strings(want)
 	if got := pruneRegisteredPaths(t, ctx, main); !slices.Equal(got, want) {
-		t.Errorf("registered = %v, want %v (ничего не очищено)", got, want)
+		t.Errorf("registered = %v, want %v", got, want)
 	}
 }
 

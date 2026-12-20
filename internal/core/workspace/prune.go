@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/openfibe/openfibe/internal/core/gitx"
 )
@@ -99,9 +97,14 @@ func (s *Service) PlanPrune(ctx context.Context, dir string) (PrunePlan, error) 
 			// Detached с пустым HEAD не проверяем: база не определяется.
 			if w.Detached && w.HEAD != "" {
 				ref := ""
-				// Сбой DetectBase молчаливо оставляем без базы.
+				// Сбой определения базы — отказ: иначе риск потери коммитов
+				// считался бы без базы.
 				if s.inspector != nil {
-					if b, ok, dErr := s.inspector.DetectBase(ctx, dir); dErr == nil && ok {
+					b, ok, dErr := s.inspector.DetectBase(ctx, dir)
+					if dErr != nil {
+						return PrunePlan{}, gitFailed(dErr)
+					}
+					if ok {
 						ref = b.Ref
 					}
 				}
@@ -119,30 +122,6 @@ func (s *Service) PlanPrune(ctx context.Context, dir string) (PrunePlan, error) 
 	sort.Strings(paths)
 	sort.Slice(warnings, func(i, j int) bool { return warnings[i].Path < warnings[j].Path })
 	return PrunePlan{Paths: paths, Warnings: warnings}, nil
-}
-
-// restoreGitdir восстанавливает файл gitdir регистрации <common>/worktrees/<ID>
-// по подтверждённому пути плана: имя каталога регистрации равно имени пути
-// копии. Best-effort: без подходящего пути плана или при сбое записи файл не
-// трогаем — исходный отказ от очистки это не меняет.
-func (s *Service) restoreGitdir(ctx context.Context, dir, id string, plan PrunePlan) {
-	path := ""
-	for _, p := range plan.Paths {
-		if filepath.Base(p) == id {
-			path = p
-			break
-		}
-	}
-	if path == "" {
-		return
-	}
-	res, rErr := gitx.Run(ctx, dir, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if rErr != nil {
-		return
-	}
-	common := filepath.Clean(strings.TrimSuffix(string(res.Stdout), "\n"))
-	gitdir := filepath.Join(common, "worktrees", id, "gitdir")
-	_ = os.WriteFile(gitdir, []byte(filepath.Join(path, ".git")+"\n"), 0o644)
 }
 
 // PruneMissing выполняет подтверждённый план: свежий план пересчитывается
@@ -167,14 +146,10 @@ func (s *Service) PruneMissing(ctx context.Context, dir string, plan PrunePlan) 
 	for _, p := range fresh.Paths {
 		freshSet[normalize(p)] = true
 	}
-	// ID регистрации с пропавшим файлом gitdir: после отказа восстанавливаем
-	// регистрацию из плана, иначе git перестал бы её репортить вовсе.
-	missingGitdir := ""
 	check := func(cands []gitx.PruneCandidate) error {
 		for _, c := range cands {
 			// Файл gitdir пропал — путь копии неизвестен, чистить нельзя.
 			if c.Path == "" {
-				missingGitdir = c.ID
 				return &Refusal{Kind: RefusalGitFailed,
 					Err: fmt.Errorf("worktree registration %s has no gitdir path", c.ID)}
 			}
@@ -194,12 +169,8 @@ func (s *Service) PruneMissing(ctx context.Context, dir string, plan PrunePlan) 
 	if err := s.prune.PruneChecked(ctx, dir, check); err != nil {
 		var ref *Refusal
 		if errors.As(err, &ref) {
-			// Регистрация с пропавшим gitdir восстанавливается из подтверждённого
-			// плана: каталог регистрации остался, а без файла gitdir git копию
-			// не репортит — чистить её всё равно нельзя, отказ сохраняется.
-			if missingGitdir != "" {
-				s.restoreGitdir(ctx, dir, missingGitdir, plan)
-			}
+			// Служебные файлы git не трогаем: регистрация без gitdir остаётся
+			// как есть, отказ GitFailed называет её ID.
 			return nil, err
 		}
 		// Прочие сбои (в том числе *gitx.GitError) — git_failed со stderr.

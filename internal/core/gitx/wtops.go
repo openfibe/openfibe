@@ -31,15 +31,33 @@ func (r *Repo) AddWorktreeBranch(ctx context.Context, dir, branch, from string) 
 	}
 	defer unlock()
 	// git создаёт ветку до проверки каталога: при отказе она остаётся.
-	// Запоминаем существование ветки; созданную при отказе удаляем.
-	refRes, _ := r.hsGit(ctx, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	existed := refRes.ExitCode == 0
+	// Удаляем только ветку, созданную этим вызовом: её не было (show-ref
+	// ответил кодом 1, а не сбоем) и она всё ещё указывает на коммит from.
+	refRes, refErr := r.hsGit(ctx, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	existed := refErr == nil
+	if refErr != nil && (refRes.ExitCode != 1 || ctx.Err() != nil) {
+		return hsErr("git show-ref", refRes, refErr)
+	}
+	fromRes, err := r.hsGit(ctx, "rev-parse", "--verify", "refs/heads/"+from+"^{commit}")
+	if err != nil {
+		return hsErr("git rev-parse", fromRes, err)
+	}
+	fromSHA := strings.TrimSpace(string(fromRes.Stdout))
 	res, err := r.hsGit(ctx, "worktree", "add", "-b", branch, dir, "refs/heads/"+from)
 	if err != nil {
+		addErr := hsErr("git worktree add", res, err)
 		if !existed {
-			_, _ = r.hsGit(ctx, "branch", "-D", branch)
+			// Откат — и при отменённом контексте вызова.
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if dres, dErr := r.hsGit(cctx, "update-ref", "-d", "refs/heads/"+branch, fromSHA); dErr != nil {
+				if _, gone := r.hsGit(cctx, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); gone != nil {
+					return addErr // ветки нет — откатывать нечего
+				}
+				return errors.Join(addErr, hsErr("roll back branch "+branch, dres, dErr))
+			}
 		}
-		return hsErr("git worktree add", res, err)
+		return addErr
 	}
 	return nil
 }
@@ -61,7 +79,7 @@ func (r *Repo) RemoveWorktree(ctx context.Context, dir string, force bool) error
 	if force {
 		args = append(args, "--force")
 	}
-	args = append(args, dir)
+	args = append(args, "--", dir)
 	res, err := r.hsGit(ctx, args...)
 	if err != nil {
 		return hsErr("git worktree remove", res, err)

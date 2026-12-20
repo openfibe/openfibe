@@ -16,9 +16,14 @@ export interface WorkspacePanelProps {
   onChanged(): void;
 }
 
+// План уходит обратно в ядро ровно таким, каким пришёл: тип — из привязки Wails.
+type Backend = ReturnType<typeof useBackend>;
+type RemovalPlan = Parameters<Backend["workspace"]["Remove"]>[1];
+type PrunePlan = Parameters<Backend["workspace"]["Prune"]>[1];
+
 type Confirm =
-  | { kind: "remove"; plan: RemovalPlanLike; detached: boolean }
-  | { kind: "prune"; plan: PrunePlanLike };
+  | { kind: "remove"; plan: RemovalPlan; view: RemovalPlanLike; detached: boolean }
+  | { kind: "prune"; plan: PrunePlan; view: PrunePlanLike };
 
 export function WorkspacePanel({ dir, overview, onChanged }: WorkspacePanelProps) {
   const [tab, setTab] = useState<"branches" | "worktrees">("branches");
@@ -188,9 +193,10 @@ function WorktreesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
   const askRemove = async (w: WorktreeLike) => {
     setMessage("");
     try {
-      const r = (await backend.workspace.PlanRemove(dir, w.Path)) as { Plan: RemovalPlanLike | null; Refusal: RefusalLike | null };
-      if (r.Refusal) setMessage(refusalText(r.Refusal));
-      else if (r.Plan) setConfirm({ kind: "remove", plan: r.Plan, detached: w.Detached });
+      const r = await backend.workspace.PlanRemove(dir, w.Path);
+      if (r.Refusal) setMessage(refusalText(r.Refusal as RefusalLike));
+      else if (r.Plan) setConfirm({ kind: "remove", plan: r.Plan, view: r.Plan as unknown as RemovalPlanLike, detached: w.Detached });
+      else setMessage("the core returned neither a plan nor a refusal");
     } catch (e) {
       setMessage(String(e));
     }
@@ -198,9 +204,9 @@ function WorktreesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
   const askPrune = async () => {
     setMessage("");
     try {
-      const r = (await backend.workspace.PlanPrune(dir)) as { Plan: PrunePlanLike | null; Refusal: RefusalLike | null };
-      if (r.Refusal) setMessage(refusalText(r.Refusal));
-      else if (r.Plan && (r.Plan.Paths ?? []).length > 0) setConfirm({ kind: "prune", plan: r.Plan });
+      const r = await backend.workspace.PlanPrune(dir);
+      if (r.Refusal) setMessage(refusalText(r.Refusal as RefusalLike));
+      else if (r.Plan && (r.Plan.Paths ?? []).length > 0) setConfirm({ kind: "prune", plan: r.Plan, view: r.Plan as unknown as PrunePlanLike });
       else setMessage("no missing worktrees to clean up");
     } catch (e) {
       setMessage(String(e));
@@ -210,8 +216,8 @@ function WorktreesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
     const c = confirm;
     setConfirm(null);
     if (!c) return;
-    if (c.kind === "remove") await run(() => backend.workspace.Remove(dir, c.plan as never));
-    else await run(() => backend.workspace.Prune(dir, c.plan as never));
+    if (c.kind === "remove") await run(() => backend.workspace.Remove(dir, c.plan));
+    else await run(() => backend.workspace.Prune(dir, c.plan));
   };
   const reveal = (path: string) => {
     backend.workspace.Reveal(path).catch((e: unknown) => setMessage(String(e)));
@@ -243,17 +249,17 @@ function WorktreesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
       {confirm && (
         <div className="workspace-confirm" role="alertdialog" aria-label="Confirm">
           {confirm.kind === "remove" ? (
-            <p>Remove worktree {confirm.plan.Path}?</p>
+            <p>Remove worktree {confirm.view.Path}?</p>
           ) : (
             <>
               <p>Clean up registrations of missing worktrees?</p>
               <ul aria-label="Paths to clean up">
-                {(confirm.plan.Paths ?? []).map((p) => <li key={p}>{p}</li>)}
+                {(confirm.view.Paths ?? []).map((p) => <li key={p}>{p}</li>)}
               </ul>
             </>
           )}
           <ul aria-label="Confirmation warnings">
-            {(confirm.plan.Warnings ?? []).map((w, i) => (
+            {(confirm.view.Warnings ?? []).map((w, i) => (
               <li key={i}>{warningText(w, confirm.kind === "remove" && confirm.detached)}</li>
             ))}
           </ul>

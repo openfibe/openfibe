@@ -74,14 +74,11 @@ func (r *Repo) Worktrees(ctx context.Context) ([]WorktreeEntry, error) {
 // разделены NUL, пустое поле завершает запись worktree, неизвестные атрибуты
 // игнорируются. Пустой ввод — пустой список без ошибки.
 func ParseWorktreeList(out []byte) ([]WorktreeEntry, error) {
-	s := string(out)
-	// Незавершённое последнее поле: вывод не кончается нулевым байтом.
-	unterminated := s != "" && !strings.HasSuffix(s, "\x00")
-	fields := strings.Split(s, "\x00")
+	fields := strings.Split(string(out), "\x00")
 	var entries []WorktreeEntry
 	var cur WorktreeEntry
 	open := false // идёт ли разбор текущей записи
-	for i, field := range fields {
+	for _, field := range fields {
 		if field == "" {
 			// Пустое поле завершает текущую запись.
 			if open {
@@ -120,21 +117,6 @@ func ParseWorktreeList(out []byte) ([]WorktreeEntry, error) {
 		case "prunable":
 			cur.Prunable = true
 			cur.PrunableReason = value
-		}
-		// Незавершённое последнее поле с значением: запись сбрасывается с
-		// полным атрибутом, затем та же запись с голым ключевым словом.
-		if unterminated && i == len(fields)-1 && value != "" {
-			entries = append(entries, cur)
-			bare := cur
-			switch keyword {
-			case "locked":
-				bare.LockReason = ""
-			case "prunable":
-				bare.PrunableReason = ""
-			}
-			entries = append(entries, bare)
-			cur = WorktreeEntry{}
-			open = false
 		}
 	}
 	// Запись без завершающего пустого поля тоже сбрасывается.

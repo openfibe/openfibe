@@ -118,7 +118,13 @@ func (s *Service) PlanRemove(ctx context.Context, dir, path string) (RemovalPlan
 		}
 	}
 	if !w.ChangesKnown {
-		return RemovalPlan{}, &Refusal{Kind: RefusalGitFailed}
+		// Сводка не смогла прочитать изменения копии: повторяем чтение, чтобы
+		// отказ нёс исходную ошибку git, а не пустую причину.
+		_, hErr := s.git.HeadState(ctx, w.Path)
+		if hErr == nil {
+			hErr = errors.New("cannot read the worktree status")
+		}
+		return RemovalPlan{}, removeGitRefusal(hErr)
 	}
 	plan := RemovalPlan{Path: w.Path, HEAD: w.HEAD, Branch: w.Branch}
 	if w.Changes > 0 {
@@ -133,9 +139,13 @@ func (s *Service) PlanRemove(ctx context.Context, dir, path string) (RemovalPlan
 	var base gitx.BaseBranch
 	baseFound := false
 	if s.inspector != nil {
-		if b, ok, bErr := s.inspector.DetectBase(ctx, dir); bErr == nil {
-			base, baseFound = b, ok
+		// Сбой определения базы — не «базы нет»: подтверждение сообщило бы
+		// неверный факт, поэтому удаление отказывает.
+		b, ok, bErr := s.inspector.DetectBase(ctx, dir)
+		if bErr != nil {
+			return RemovalPlan{}, removeGitRefusal(bErr)
 		}
+		base, baseFound = b, ok
 	}
 	if baseFound {
 		n, cErr := s.removeOps.CountUnmerged(ctx, w.Path, w.HEAD, base.Ref)

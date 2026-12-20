@@ -43,6 +43,11 @@ export function useOverview(dir: string, refreshKey: unknown = 0) {
       if (my === seq.current) setError(String(e));
     }
   }, [backend, dir]);
+  // Сводка прежнего каталога не показывается для нового.
+  useEffect(() => {
+    setResult(null);
+    setError("");
+  }, [dir]);
   useEffect(() => {
     if (dir) void refresh();
   }, [dir, refresh, refreshKey]);

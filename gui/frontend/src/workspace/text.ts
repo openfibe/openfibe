@@ -190,7 +190,7 @@ export function staleText(s: StaleLike): string {
     case "no_activity":
       return `no activity for ${plural(s.Days ?? 0, "day")}`;
     default:
-      return `stale: ${s.Kind || "unknown"}`;
+      return s.Kind || "unknown reason";
   }
 }
 
