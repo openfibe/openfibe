@@ -10,6 +10,8 @@ import (
 
 func TestReadingMCPSequence(t *testing.T) {
 	t.Parallel()
+	// Номер как у настоящего codex: вызов с другой приставкой ждал бы конца ответа.
+	codexID := func(i int) string { return "exec-" + prdID(i) }
 	var claude []fakeCall
 	var codex []codextest.AppCall
 	for i := 1; i <= 9; i++ {
@@ -18,7 +20,7 @@ func TestReadingMCPSequence(t *testing.T) {
 			input = `{"path":"missing.txt"}`
 		}
 		claude = append(claude, call(prdID(i), "read_file", input))
-		codex = append(codex, cxCall(prdID(i), "read_file", input))
+		codex = append(codex, cxCall(codexID(i), "read_file", input))
 	}
 	check := func(t *testing.T, i int, s string) {
 		t.Helper()
@@ -57,7 +59,7 @@ func TestReadingMCPSequence(t *testing.T) {
 		c.ended(c.id, 1)
 		ans := codextest.Answers(c.log)
 		for i := 1; i <= 9; i++ {
-			a, ok := ans[prdID(i)]
+			a, ok := ans[codexID(i)]
 			if !ok {
 				t.Fatal(i)
 			}
