@@ -725,6 +725,14 @@ func (s *Store) StartTurn(ctx context.Context, sessionID, model string, paid boo
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO turns (session_id, number, state, reason, started_at, ended_at, model, paid)
 			VALUES (?,?,?,'',?,'',?,?)`, sessionID, t.Number, t.State, formatTime(t.StartedAt), model, paid)
+		if err != nil {
+			return err
+		}
+		// Версию фиксируем в той же транзакции. Без активной задачи строк нет.
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_turns (session_id, turn, task_id, version)
+			SELECT t.session_id, ?, t.id, (SELECT MAX(version) FROM task_policies
+				WHERE session_id = t.session_id AND task_id = t.id)
+			FROM chat_tasks t WHERE t.session_id = ? AND t.active = 1`, t.Number, sessionID)
 		return err
 	})
 	if err != nil {
@@ -789,6 +797,10 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 		count = len(broken)
 		// Агент не переживает приложение, даже если его ход ждёт человека.
 		if _, err := tx.ExecContext(ctx, "UPDATE agents SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at); err != nil {
+			return err
+		}
+		// Незаконченный этап прерван, даже если ход ждёт ответа на вопрос.
+		if _, err := tx.ExecContext(ctx, "UPDATE stage_attempts SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at); err != nil {
 			return err
 		}
 		if err := recoverUsageAttempts(ctx, tx); err != nil {
