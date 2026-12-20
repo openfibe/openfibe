@@ -1,6 +1,6 @@
 // Всплывающая панель веток и ворктри у поля ввода: вкладки «Branches» и «Worktrees».
 // Логика проверок — в ядре; панель показывает сводку, зовёт действия и тексты отказов.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import { useProjectActions } from "./context";
 import { activityText, canRemove, filterBranches, worktreeHead } from "./labels";
@@ -186,6 +186,11 @@ function WorktreesTab({ dir, overview, onChanged }: WorkspacePanelProps) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [branch, setBranch] = useState("");
   const [from, setFrom] = useState(overview.Head.Branch || (overview.Branches ?? [])[0]?.Name || "");
+  // Список веток обновился и выбранной базы в нём нет — берём текущую или первую.
+  const names = (overview.Branches ?? []).map((b) => b.Name);
+  useEffect(() => {
+    if (!names.includes(from)) setFrom(overview.Head.Branch && names.includes(overview.Head.Branch) ? overview.Head.Branch : names[0] ?? "");
+  }, [names.join("\n"), from, overview.Head.Branch]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = overview.Worktrees ?? [];
   const swarm = overview.Swarm ?? [];
   const missing = [...list, ...swarm].some((w) => w.Missing);

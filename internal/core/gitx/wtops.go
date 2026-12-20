@@ -20,6 +20,10 @@ func (r *Repo) AddWorktreeBranch(ctx context.Context, dir, branch, from string) 
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("worktree directory must be absolute: %s", dir)
 	}
+	// Имя с ведущим «-» git принял бы за опцию: проверяем, как у CreateBranch.
+	if err := r.CheckBranchName(ctx, branch); err != nil {
+		return err
+	}
 	unlockWt, err := r.LockWorktrees(ctx)
 	if err != nil {
 		return err

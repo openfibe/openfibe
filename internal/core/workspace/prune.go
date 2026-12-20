@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/openfibe/openfibe/internal/core/gitx"
@@ -145,6 +146,18 @@ func (s *Service) PruneMissing(ctx context.Context, dir string, plan PrunePlan) 
 	freshSet := make(map[string]bool, len(fresh.Paths))
 	for _, p := range fresh.Paths {
 		freshSet[normalize(p)] = true
+	}
+	// Предупреждения по подтверждённым путям должны совпасть с показанными:
+	// иначе (например, вырос риск потери detached-коммитов) пользователь
+	// подтверждал другое — отказ state_changed до очистки.
+	var freshWarn []Warning
+	for _, w := range fresh.Warnings {
+		if planSet[normalize(w.Path)] {
+			freshWarn = append(freshWarn, w)
+		}
+	}
+	if !slices.Equal(freshWarn, plan.Warnings) {
+		return nil, &Refusal{Kind: RefusalStateChanged}
 	}
 	check := func(cands []gitx.PruneCandidate) error {
 		for _, c := range cands {

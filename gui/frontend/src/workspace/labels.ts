@@ -5,9 +5,10 @@ import { plural } from "./text";
 // branchLabel — текст метки у поля ввода; null — метку не показываем
 // (вне репозитория, bare, ветка без первого коммита).
 export function branchLabel(ov: OverviewLike | null | undefined): { text: string; changes: number } | null {
-  if (!ov || ov.Availability !== "available") return null;
+  if (!ov || ov.Availability !== "available" || ov.Head.Unborn) return null;
   const h = ov.Head;
   const text = h.Detached ? `${h.ShortSHA} (detached)` : h.Branch;
+  if (!text) return null;
   return { text, changes: h.Changes };
 }
 
@@ -35,7 +36,7 @@ export function projectCaption(ov: OverviewLike | null | undefined): string | nu
   const main = mainWorktree(ov);
   const repo = main ? baseName(main.Path) : baseName(ov.Root);
   const head = ov.Head.Detached ? ov.Head.ShortSHA : ov.Head.Branch;
-  return `${repo} · ${head}`;
+  return head ? `${repo} · ${head}` : null;
 }
 
 // worktreeHead — ветка или короткий SHA строки ворктри.

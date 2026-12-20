@@ -25,9 +25,9 @@ func (r *Repo) CheckBranchName(ctx context.Context, name string) error {
 	}
 	res, err := r.hsGit(ctx, "check-ref-format", "refs/heads/"+name)
 	if err != nil {
-		// Корректное имя при живом контексте git отклоняет кодом выхода: это
-		// ErrInvalidBranchName; прочее (отмена, сбой запуска) — *GitError.
-		if res.ExitCode > 0 && ctx.Err() == nil {
+		// Недопустимое имя check-ref-format отклоняет кодом 1: это
+		// ErrInvalidBranchName; прочее (128, отмена, сбой запуска) — *GitError.
+		if res.ExitCode == 1 && ctx.Err() == nil {
 			return fmt.Errorf("%w: %q", ErrInvalidBranchName, name)
 		}
 		return hsErr("check branch name", res, err)

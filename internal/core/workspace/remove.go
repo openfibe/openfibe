@@ -147,7 +147,8 @@ func (s *Service) PlanRemove(ctx context.Context, dir, path string) (RemovalPlan
 		}
 		base, baseFound = b, ok
 	}
-	if baseFound {
+	// Без HEAD (ветка копии без коммитов) считать нечего — как в PlanPrune.
+	if baseFound && w.HEAD != "" {
 		n, cErr := s.removeOps.CountUnmerged(ctx, w.Path, w.HEAD, base.Ref)
 		if cErr != nil {
 			return RemovalPlan{}, removeGitRefusal(cErr)
@@ -155,10 +156,10 @@ func (s *Service) PlanRemove(ctx context.Context, dir, path string) (RemovalPlan
 		if n > 0 {
 			plan.Warnings = append(plan.Warnings, Warning{Kind: WarningUnmergedCommits, Count: n, Base: base.Name})
 		}
-	} else {
+	} else if !baseFound {
 		plan.Warnings = append(plan.Warnings, Warning{Kind: WarningNoBase})
 	}
-	if w.Detached {
+	if w.Detached && w.HEAD != "" {
 		ref := ""
 		if baseFound {
 			ref = base.Ref

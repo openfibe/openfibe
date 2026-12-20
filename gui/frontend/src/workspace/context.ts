@@ -24,33 +24,31 @@ export function useProjectActions(): ProjectActions {
   return useContext(ProjectActionsContext);
 }
 
-// useOverview — сводка проекта dir; refresh перечитывает её. Ответ устаревшего
-// запроса (dir сменился) отбрасывается.
+// useOverview — сводка проекта dir; refresh перечитывает её. Сводка хранится
+// вместе со своим каталогом и отдаётся только для текущего dir: ни в одном
+// кадре панель не покажет (и не отправит в действия) сводку прежнего каталога.
+// Ответ устаревшего запроса отбрасывается.
 export function useOverview(dir: string, refreshKey: unknown = 0) {
   const backend = useBackend();
-  const [result, setResult] = useState<OverviewResultLike | null>(null);
-  const [error, setError] = useState<string>("");
+  const [state, setState] = useState<{ dir: string; result: OverviewResultLike | null; error: string }>({
+    dir: "", result: null, error: "",
+  });
   const seq = useRef(0);
   const refresh = useCallback(async () => {
     const my = ++seq.current;
     try {
       const r = (await backend.workspace.Overview(dir)) as unknown as OverviewResultLike;
-      if (my === seq.current) {
-        setResult(r);
-        setError("");
-      }
+      if (my === seq.current) setState({ dir, result: r, error: "" });
     } catch (e) {
-      if (my === seq.current) setError(String(e));
+      if (my === seq.current) setState({ dir, result: null, error: String(e) });
     }
   }, [backend, dir]);
-  // Сводка прежнего каталога не показывается для нового.
   useEffect(() => {
     seq.current++; // ответ запроса прежнего каталога отбрасывается
-    setResult(null);
-    setError("");
   }, [dir]);
   useEffect(() => {
     if (dir) void refresh();
   }, [dir, refresh, refreshKey]);
-  return { result, error, refresh };
+  const own = state.dir === dir;
+  return { result: own ? state.result : null, error: own ? state.error : "", refresh };
 }
