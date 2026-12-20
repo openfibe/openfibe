@@ -75,7 +75,9 @@ func buildPrompt(m turnModel) (string, InstructionSnapshot) {
 	if m.mode == ModePlan {
 		add("mode", "plan", "", planPrompt)
 	}
-	add("web", "", "", webPrompt(m))
+	if web := webPrompt(m); web != "" {
+		add("web", "", "", web)
+	}
 	var paid string
 	if m.profile.Lane == config.LanePaid && m.scout.name != "" {
 		out.WriteString("\n\n## OpenFibe global instructions (AGENTS.md)\n")
