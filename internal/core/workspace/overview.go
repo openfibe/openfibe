@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 )
 
@@ -52,11 +53,25 @@ func normalize(p string) string {
 	return filepath.Clean(p)
 }
 
-// workingStates — состояния прогонов, занимающие сессию.
-var workingStates = map[string]bool{"queued": true, "trying": true, "running": true}
+// isWorking — состояние прогона занимает сессию (queued, trying, running).
+func isWorking(state string) bool {
+	switch history.RunState(state) {
+	case history.RunQueued, history.RunTrying, history.RunRunning:
+		return true
+	}
+	return false
+}
 
-// finishedStates — состояния прогонов, после которых роевая копия устарела.
-var finishedStates = map[string]bool{"finished": true, "failed": true, "interrupted": true}
+// isFinished — прогон достоверно завершён (finished, failed, interrupted):
+// только после этого роевая копия устаревает и может быть удалена; любое
+// иное, в том числе незнакомое, состояние защищает копию.
+func isFinished(state string) bool {
+	switch history.RunState(state) {
+	case history.RunFinished, history.RunFailed, history.RunInterrupted:
+		return true
+	}
+	return false
+}
 
 // gitFailed — отказ git_failed с текстом stderr, если сбой типизирован.
 func gitFailed(cause error) error {
@@ -72,7 +87,7 @@ func gitFailed(cause error) error {
 func (s *Service) Overview(ctx context.Context, dir string) (Overview, error) {
 	inside, bare, top, err := s.git.Inside(ctx, dir)
 	if err != nil {
-		return Overview{}, err
+		return Overview{}, gitFailed(err)
 	}
 	if !inside {
 		return Overview{Availability: OutsideGit}, nil
@@ -327,8 +342,8 @@ func linkSwarm(w *Worktree, owner string, sessions []Session, runList []Run) {
 		link.State = matched[0].State
 		link.Try = try
 		// Защита снята только для не-пробы в завершённом состоянии.
-		link.Protected = try || !finishedStates[link.State]
-		if workingStates[link.State] {
+		link.Protected = try || !isFinished(link.State)
+		if isWorking(link.State) {
 			w.Busy = Busy{Kind: BusyWorking, By: "run", RunID: link.RunID}
 		}
 	case len(matched) > 1:
@@ -351,7 +366,7 @@ func (s *Service) fillStale(ctx context.Context, w *Worktree, base gitx.BaseBran
 		w.Stale = &Stale{Kind: StaleMissing}
 		return
 	}
-	if w.Swarm != nil && w.Swarm.Linked && finishedStates[w.Swarm.State] {
+	if w.Swarm != nil && w.Swarm.Linked && isFinished(w.Swarm.State) {
 		w.Stale = &Stale{Kind: StaleSwarmRunNotActive, RunID: w.Swarm.RunID}
 		return
 	}
@@ -379,7 +394,7 @@ func busy(own []Session, runList []Run, ids map[string]bool, active []string) Bu
 	}
 	lowest := int64(0)
 	for _, r := range runList {
-		if !ids[r.SessionID] || !workingStates[r.State] {
+		if !ids[r.SessionID] || !isWorking(r.State) {
 			continue
 		}
 		if lowest == 0 || r.ID < lowest {

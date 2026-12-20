@@ -7,6 +7,10 @@ import (
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 )
 
+// treeRemoved — состояние удалённой копии чата в history.Tree (у истории нет
+// для него константы; так его пишет internal/core/chat/trees.go).
+const treeRemoved = "removed"
+
 // HistorySessions — адаптер history.Store к Sessions для всех проектов.
 func HistorySessions(st *history.Store) Sessions {
 	return &historySessions{st: st}
@@ -35,7 +39,7 @@ func (a *historySessions) ListSessions(ctx context.Context) ([]Session, error) {
 			}
 			byID = make(map[string]string, len(trees))
 			for _, t := range trees {
-				if t.Path != "" && t.State != "removed" {
+				if t.Path != "" && t.State != treeRemoved {
 					byID[t.ID] = t.Path
 				}
 			}

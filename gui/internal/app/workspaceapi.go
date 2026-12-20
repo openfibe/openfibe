@@ -244,7 +244,8 @@ func (a *WorkspaceAPI) Reveal(ctx context.Context, path string) error {
 	if err == nil && res.ExitCode != 0 && runtime.GOOS != "windows" {
 		err = fmt.Errorf("exit code %d", res.ExitCode)
 	}
-	if err != nil && cctx.Err() == nil {
+	// Молча проходит только истёкший срок ожидания лаунчера; отмена вызова — ошибка.
+	if err != nil && !(errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil) {
 		return fmt.Errorf("show %s in the file manager: %w (%s)", path, err, strings.TrimSpace(string(res.Stderr)))
 	}
 	return nil

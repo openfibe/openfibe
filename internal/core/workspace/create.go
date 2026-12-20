@@ -97,8 +97,9 @@ func (s *Service) CreateWorktree(ctx context.Context, dir, branch, from string) 
 	if !mainFound {
 		return Created{}, gitFailed(fmt.Errorf("main worktree not found"))
 	}
+	// Недопустимое имя и сбой git различаются, как в branchAction.
 	if err := s.worktrees.CheckBranchName(ctx, dir, branch); err != nil {
-		return Created{}, &Refusal{Kind: RefusalInvalidBranchName, Err: err}
+		return Created{}, branchGitRefusal(err)
 	}
 	for _, b := range ov.Branches {
 		if b.Name == branch {
@@ -123,7 +124,7 @@ func (s *Service) CreateWorktree(ctx context.Context, dir, branch, from string) 
 		return Created{}, fmt.Errorf("create worktrees directory: %w", err)
 	}
 	if err := s.worktrees.AddWorktreeBranch(ctx, dir, target, branch, from); err != nil {
-		return Created{}, gitFailed(err)
+		return Created{}, branchGitRefusal(err)
 	}
 	created := Created{Path: target}
 	// Сбой копирования конфига копию не отменяет: только предупреждение.

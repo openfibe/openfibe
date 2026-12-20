@@ -45,6 +45,7 @@ export function useOverview(dir: string, refreshKey: unknown = 0) {
   }, [backend, dir]);
   // Сводка прежнего каталога не показывается для нового.
   useEffect(() => {
+    seq.current++; // ответ запроса прежнего каталога отбрасывается
     setResult(null);
     setError("");
   }, [dir]);

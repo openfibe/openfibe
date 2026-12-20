@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 )
 
+// Контракт check: вызывается под обеими блокировками и не должен вызывать
+// методы Repo, которые их берут (Prune, PruneChecked, AddWorktreeBranch,
+// RemoveWorktree, LockWorktrees) — мьютексы не реентерабельны.
+//
 // PruneChecked под теми же блокировками, что Prune и AddWorktreeBranch
 // (LockWorktrees, затем lockRegistry в том же порядке, обе на весь вызов),
 // выполняет dry run (PruneDryRun, блокировки не берёт) и передаёт

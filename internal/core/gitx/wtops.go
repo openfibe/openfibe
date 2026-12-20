@@ -146,7 +146,11 @@ func (r *Repo) PruneDryRun(ctx context.Context) ([]PruneCandidate, error) {
 			cands[i].Path = ""
 			continue
 		}
-		p := strings.TrimSuffix(strings.TrimRight(string(data), "\n"), "/.git")
+		p := strings.TrimSuffix(strings.TrimRight(string(data), "\r\n"), "/.git")
+		// Не абсолютный путь — путь копии неизвестен (вызывающий откажет).
+		if !filepath.IsAbs(p) {
+			p = ""
+		}
 		cands[i].Path = p
 		if p != "" && strings.Contains(cands[i].Reason, "non-existent location") {
 			if _, dErr := os.Stat(p); dErr == nil {

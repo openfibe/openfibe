@@ -126,6 +126,14 @@ func (s *Service) branchAction(ctx context.Context, dir, name string, create boo
 		// Уже на этой ветке: git не трогаем.
 		return nil
 	}
+	if cur != nil && !cur.ChangesKnown {
+		// Изменения копии не прочитались: не переключаем вслепую.
+		_, hErr := s.git.HeadState(ctx, cur.Path)
+		if hErr == nil {
+			hErr = errors.New("cannot read the worktree status")
+		}
+		return branchGitRefusal(hErr)
+	}
 	if cur != nil && cur.Tracked > 0 {
 		return &Refusal{Kind: RefusalTrackedChanges, Count: cur.Tracked}
 	}
