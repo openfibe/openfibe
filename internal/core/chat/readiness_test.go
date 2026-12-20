@@ -375,37 +375,53 @@ func TestReadinessReviewJournal(t *testing.T) {
 	if p.WithRemote("other", "branch").AllowExternal || p.WithRemote("server", "other").AllowExternal || p.WithProfile(p.Profile).BaseSHA != head {
 		t.Fatal("смена разрешений")
 	}
-	req := chat.StageRequest{Stage: stage, DefinitionHash: chat.StageDefinitionHash(stage), SHA: head, RemoteURL: p.RemoteURL, Branch: p.Branch}
-	a := history.StageAttempt{ID: 1, SessionID: "s", TaskID: 1, Version: 2, StageID: stage.ID, Request: readyJSON(t, req), State: "passed"}
-	result := chat.StageResult{PushSHA: head, Reviews: []chat.StageReview{{Reviewer: "a", SHA: head, Verdict: "approve"}}}
-	check := func(want string) chat.TaskReadiness {
-		t.Helper()
-		a.Result = readyJSON(t, result)
-		return readyEval(t, dir, p, []history.StageAttempt{a}, want)
+	request := chat.StageRequest{Stage: stage, DefinitionHash: chat.StageDefinitionHash(stage), Base: head, SHA: head, RemoteURL: p.RemoteURL, Branch: p.Branch}
+	row := func(id int64, q chat.StageRequest, v chat.StageResult) history.StageAttempt {
+		return history.StageAttempt{ID: id, SessionID: "s", TaskID: 1, Version: 2, StageID: q.Stage.ID, Request: readyJSON(t, q), Result: readyJSON(t, v), State: "passed"}
 	}
-	r := check("Incomplete")
-	if !slices.Equal(r.Stages[0].MissingReviewers, []string{"b"}) {
-		t.Fatal(r)
+	approval := func(id int64, name string) history.StageAttempt {
+		q := request
+		q.Reviewer, q.Model, q.Family = name, name, name
+		return row(id, q, chat.StageResult{Outcome: "passed", ResponseModel: name, PushSHA: head, Reviews: []chat.StageReview{{SHA: head, Reviewer: name, Verdict: "approve", Severities: []string{"Minor"}}}})
 	}
-	result.Reviews = append(result.Reviews, chat.StageReview{Reviewer: "b", SHA: head, Verdict: "approve"})
-	for _, severity := range []string{"Important", "Critical", "unknown"} {
-		result.Reviews[1].Severities = []string{severity}
-		check("Incomplete")
+	push := row(1, request, chat.StageResult{Outcome: "push", PushSHA: head})
+	a, b := approval(2, "a"), approval(3, "b")
+	check := func(want string, rows ...history.StageAttempt) chat.StageReadiness {
+		return readyEval(t, dir, p, rows, want).Stages[0]
 	}
-	result.Reviews[1].Severities = []string{"Minor"}
-	check("Complete")
-	result.PushSHA = "wrong"
-	check("Incomplete")
-	result.PushSHA = head
-	a.State = "timeout"
-	check("Incomplete")
-	a.State = "blocked"
-	result.Reason = "cross-family violation"
-	check("Blocked")
-	a.State = "passed"
-	result.Reason = ""
+	fake := row(1, request, chat.StageResult{Outcome: "push", PushSHA: head, Reviews: []chat.StageReview{{Reviewer: "a", SHA: head, Verdict: "approve"}, {Reviewer: "b", SHA: head, Verdict: "approve"}}})
+	if s := check("Incomplete", fake); len(s.MissingReviewers) != 2 || s.Calls != 0 {
+		t.Fatal(s)
+	}
+	if s := check("Incomplete", push, a); !slices.Equal(s.MissingReviewers, []string{"b"}) {
+		t.Fatal(s)
+	}
+	check("Complete", push, a, b)
+	check("Incomplete", a, b)
+	for _, severity := range []string{"Critical", "Important", "unknown"} {
+		bad := a
+		var v chat.StageResult
+		if err := json.Unmarshal(a.Result, &v); err != nil {
+			t.Fatal(err)
+		}
+		v.Reviews[0].Severities = []string{severity}
+		bad.Result = readyJSON(t, v)
+		check("Incomplete", push, bad, b)
+		if severity != "unknown" {
+			check("Incomplete", push, bad, b, approval(4, "a"))
+		}
+	}
+	changed := request
+	changed.Stage = config.Stage{ID: "review", Review: &config.ReviewStage{Reviewers: []string{"c", "d"}}}
+	changed.DefinitionHash = chat.StageDefinitionHash(changed.Stage)
+	latest := row(4, changed, chat.StageResult{Outcome: "push", PushSHA: "other"})
+	latest.State = "failed"
+	check("Incomplete", push, a, b, latest)
+	denied := b
+	denied.State = "blocked"
+	check("Blocked", push, a, denied)
 	git("commit", "--allow-empty", "-qm", "new")
-	check("Incomplete")
+	check("Incomplete", push, a, b)
 }
 
 func TestReadinessBoundaries(t *testing.T) {
@@ -481,5 +497,75 @@ func TestReadinessNoStageSideEffects(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.root, "must-not-exist")); !os.IsNotExist(err) {
 		t.Fatal("команда запущена")
+	}
+}
+
+func TestTaskScopeSubdirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	git := func(args ...string) string { return readyGit(t, dir, args...) }
+	git("init", "-q")
+	readyWrite(t, dir, "src/file", "old")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	readyWrite(t, dir, "src/file", "new")
+	readyWrite(t, dir, "docs/other", "out")
+	git("add", ".")
+	git("commit", "-qm", "mixed")
+	stage := config.Stage{ID: "test", Command: []string{"go", "version"}}
+	root := filepath.Join(dir, "src")
+	p := readyPolicy(stage, base)
+	task := history.Task{ID: 1, SessionID: "s", Policy: history.TaskPolicy{Version: 2, Profile: "local", Policy: readyJSON(t, p), Paths: []string{"."}}}
+	r, err := chat.EvaluateTask(t.Context(), root, task, []history.StageAttempt{readyPass(t, stage, readyCapture(t, root).Hash)}, nil)
+	if err != nil || r.Status != chat.Incomplete || !slices.Equal(r.ExtraPaths, []string{"../docs/other"}) {
+		t.Fatal(r, err)
+	}
+}
+
+func TestTaskAutomaticMergeSameFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	git := func(args ...string) string { return readyGit(t, dir, args...) }
+	write := func(text string) { readyWrite(t, dir, "shared", text); git("add", "."); git("commit", "-qm", "change") }
+	git("init", "-qb", "task")
+	write("a\nb\nc\nd\ne\n")
+	git("switch", "-qc", "dev")
+	write("a\nb\nc\nd\nnew\n")
+	git("switch", "-q", "task")
+	write("old\nb\nc\nd\ne\n")
+	base := git("rev-parse", "HEAD")
+	git("merge", "-qm", "auto", "dev")
+	stage := config.Stage{ID: "test", Command: []string{"go", "version"}}
+	readyEval(t, dir, readyPolicy(stage, base), []history.StageAttempt{readyPass(t, stage, readyCapture(t, dir).Hash)}, chat.Complete)
+}
+
+func TestTaskCommandRestoresEarlierContent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	readyWrite(t, root, "TestX", "A")
+	h := readyCapture(t, root).Hash
+	st := config.Stage{ID: "full", Command: []string{"go", "test", "-run", "TestX"}}
+	p := readyPolicy(st, "")
+	pass := readyPass(t, st, h)
+	restored := readyPass(t, st, "B")
+	restored.ID = 2
+	restored.State = "failed"
+	code := 0
+	restored.Result = readyJSON(t, chat.StageResult{Outcome: "exit", ExitCode: &code, AfterHash: h, ChangedFiles: []string{"TestX"}})
+	got := readyEval(t, root, p, []history.StageAttempt{pass, restored}, chat.Incomplete)
+	if got.Stages[0].AttemptID != 2 || len(got.Stages[0].ChangedFiles) != 1 {
+		t.Fatal(got)
+	}
+	pass.ID = 3
+	readyEval(t, root, p, []history.StageAttempt{restored, pass}, chat.Complete)
+	git := func(a ...string) string { return readyGit(t, root, a...) }
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "init")
+	p.BaseSHA = git("rev-parse", "HEAD")
+	readyWrite(t, root, "TestX", "B")
+	if v := readyEval(t, root, p, nil, chat.Incomplete); len(v.ChangedChecks) != 0 {
+		t.Fatal(v)
 	}
 }

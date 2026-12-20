@@ -24,6 +24,10 @@ export interface Check {
  * ProbeResult описывает активную модель локального стенда после опроса /v1/models.
  */
 export interface ProbeResult {
+    /**
+     * эвристика не подтверждает авторство
+     */
+    "family_inferred"?: boolean;
     "base_url": string;
     "model_id": string;
     "family": string;

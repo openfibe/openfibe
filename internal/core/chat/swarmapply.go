@@ -108,6 +108,7 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if err != nil {
 		return res, fmt.Errorf("snapshot before applying, nothing was applied: %w", err)
 	}
+	progress, progressErr := s.TaskReadiness(ctx, id)
 	head := userHead(ctx, x.Repo)
 	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "-"); err != nil || out.ExitCode != 0 {
 		// git apply сначала удаляет изменяемые файлы, потом пишет: сбой посередине
@@ -116,6 +117,8 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return res, errors.Join(failed, restoreFiles(context.WithoutCancel(ctx), repo, before.Tree, res.Files))
 	}
 	bg := context.WithoutCancel(ctx)
+	// Панель перечитывает состояние и при частичной ошибке после применения.
+	defer s.emit(d, Event{Kind: EventTask})
 	if err := s.opts.Store.AcceptRunAuthors(bg, id, runID); err != nil {
 		return res, errors.Join(err, restoreFiles(bg, repo, before.Tree, res.Files))
 	}
@@ -130,6 +133,16 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	a := history.Action{SessionID: id, Message: last, Tool: applyTool, Before: before.Tree, After: after.Tree, Head: head}
 	if _, err := s.opts.Store.AddAction(bg, a); err != nil {
 		return res, fmt.Errorf("applied, but it is not recorded for rollback: %w", err)
+	}
+	if progressErr == nil && progress.TaskID != 0 && progress.Status != Unassessed {
+		var current StageInputs
+		current, progressErr = CaptureStageInputs(bg, x.Repo)
+		if progressErr == nil {
+			progressErr = s.opts.Store.SaveTaskWork(bg, id, progress.TaskID, history.TaskWork{Head: head, Inputs: current.Hash, External: progress.ExternalChanges})
+		}
+	}
+	if progressErr != nil {
+		s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("refresh task after applying changes: %v", progressErr)})
 	}
 	s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the changes of %s are applied to the working copy: %s", res.Branch, strings.Join(res.Files, ", "))})
 	return res, nil

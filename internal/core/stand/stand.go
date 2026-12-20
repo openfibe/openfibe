@@ -16,12 +16,13 @@ import (
 
 // ProbeResult описывает активную модель локального стенда после опроса /v1/models.
 type ProbeResult struct {
-	BaseURL     string `json:"base_url"`
-	ModelID     string `json:"model_id"`
-	Family      string `json:"family"`
-	OptimalJobs int    `json:"optimal_jobs"`
-	Known       bool   `json:"known"`
-	Warning     string `json:"warning,omitempty"`
+	FamilyInferred bool   `json:"family_inferred,omitempty"` // эвристика не подтверждает авторство
+	BaseURL        string `json:"base_url"`
+	ModelID        string `json:"model_id"`
+	Family         string `json:"family"`
+	OptimalJobs    int    `json:"optimal_jobs"`
+	Known          bool   `json:"known"`
+	Warning        string `json:"warning,omitempty"`
 	// Images — принимает ли модель картинки по architecture.input_modalities;
 	// nil — сервер не сообщает (chat-images).
 	Images *bool `json:"images,omitempty"`
@@ -108,12 +109,14 @@ func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResul
 		res.OptimalJobs = profile.OptimalJobs
 		if res.Family == "" {
 			res.Family = inferFamily(modelID)
+			res.FamilyInferred = true
 		}
 		return res, nil
 	}
 
 	if res.Family == "" {
 		res.Family = inferFamily(modelID)
+		res.FamilyInferred = true
 	}
 	res.Warning = fmt.Sprintf("model %q is not described in profile %q; using the safe limit optimal_jobs=1 — run fibe doctor", modelID, profile.Name)
 	return res, nil

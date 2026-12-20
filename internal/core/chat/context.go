@@ -83,7 +83,7 @@ func (s *Service) active(ctx context.Context, p config.Profile) (config.Profile,
 		return p, fmt.Errorf("%w: %w", run.ErrStandUnavailable, err)
 	}
 	p.Model = res.ModelID
-	if res.Family != "" {
+	if !res.FamilyInferred && res.Family != "" {
 		p.Family = res.Family
 	}
 	s.mu.Lock()

@@ -38,65 +38,82 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 	if !p.AllowExternal {
 		blockers = append(blockers, "authorize external review for this target")
 	}
+	// Подтверждение относится к цели задачи, а не к составу пары или базе.
 	for _, a := range records {
-		if a.StageID != stage.ID {
+		var q StageRequest
+		if json.Unmarshal(a.Request, &q) != nil || q.Stage.Review == nil {
 			continue
 		}
-		var q StageRequest
-		matches := q.matches(a.Request, stage, hash)
-		if q.Reviewer != "" {
+		if q.Reviewer != "" && a.StageID == stage.ID {
 			out.Calls++
 		}
-		if !matches || q.RemoteURL != p.RemoteURL || q.Branch != p.Branch || q.TargetVersion != p.TargetVersion || q.Base != "" && q.Base != p.BaseSHA {
+		if q.RemoteURL != p.RemoteURL || q.Branch != p.Branch || q.TargetVersion != p.TargetVersion {
 			continue
 		}
-		if q.Reviewer == "" && !a.EndedAt.IsZero() && a.State != "interrupted" {
-			out.PushChecked = a.EndedAt.UTC().Format(time.RFC3339)
-		}
-		if q.SHA != head {
-			// Более поздний ответ про другую версию отменяет прежнее подтверждение.
-			if q.Reviewer == "" {
-				out.PushSHA = ""
-				pushReason = ""
-			}
-			continue
-		}
-		out.AttemptID = a.ID
-		var v StageResult
-		valid := json.Unmarshal(a.Result, &v) == nil
+		var result StageResult
+		valid := json.Unmarshal(a.Result, &result) == nil
 		if q.Reviewer == "" {
-			out.PushSHA = ""
-			pushReason = v.Reason
-			if valid && a.State != "running" && a.State != "interrupted" {
-				out.PushSHA = v.PushSHA
+			if q.Stage.ID != a.StageID || q.DefinitionHash != StageDefinitionHash(q.Stage) {
+				continue
 			}
-			if a.State == "blocked" || a.State == "denied" {
-				blockers = append(blockers, "resolve review restriction: "+v.Reason)
+			out.PushSHA, pushReason = "", ""
+			if a.State == "running" {
+				running = true
+				continue
 			}
-		} else if profiles != nil {
+			if !a.EndedAt.IsZero() && a.State != "interrupted" {
+				out.PushChecked = a.EndedAt.UTC().Format(time.RFC3339)
+			}
+			if valid && result.Outcome == "push" && len(result.Reviews) == 0 {
+				pushReason = result.Reason
+				if a.State == "passed" && q.SHA == head && result.PushSHA == head {
+					out.PushSHA = head
+				}
+			}
+			continue
+		}
+		if a.StageID != stage.ID || q.SHA != head || !slices.Contains(stage.Review.Reviewers, q.Reviewer) {
+			continue
+		}
+		// Повтор технической ошибки не отменяет уже вынесенного требования правок.
+		if valid && len(result.Reviews) == 1 {
+			rep := result.Reviews[0]
+			if rep.SHA == head && rep.Reviewer == q.Reviewer && requiresFix(rep) {
+				reports[q.Reviewer] = rep
+				out.needsFix = true
+				states[q.Reviewer] = TaskReviewer{Name: q.Reviewer, Model: q.Model, Family: q.Family, State: "failed", Reason: "fix the required findings in a new commit"}
+				approved[q.Reviewer] = false
+				continue
+			}
+		}
+		if requiresFix(reports[q.Reviewer]) || q.Base != p.BaseSHA || q.DefinitionHash != hash || StageDefinitionHash(q.Stage) != hash {
+			continue
+		}
+		if profiles != nil {
 			prof := profiles[q.Reviewer]
 			if q.Model != prof.Model || q.Family != prof.Family {
 				continue
 			}
 		}
-		if q.Reviewer != "" {
-			states[q.Reviewer] = TaskReviewer{Name: q.Reviewer, Model: q.Model, Family: q.Family, State: a.State, Reason: v.Reason}
-			approved[q.Reviewer] = false
-			delete(reports, q.Reviewer)
-		}
-		running = a.State == "running"
-		if !valid || a.State != "passed" && q.Reviewer == "" {
+		out.AttemptID = a.ID
+		states[q.Reviewer] = TaskReviewer{Name: q.Reviewer, Model: q.Model, Family: q.Family, State: a.State, Reason: result.Reason}
+		approved[q.Reviewer] = false
+		delete(reports, q.Reviewer)
+		if a.State == "running" {
+			running = true
 			continue
 		}
-		seen := map[string]bool{}
-		for _, v := range v.Reviews {
-			if q.Reviewer != "" && q.Reviewer != v.Reviewer {
-				continue
-			}
-			approved[v.Reviewer] = a.State == "passed" && !seen[v.Reviewer] && v.SHA == head && v.Verdict == "approve" && !slices.ContainsFunc(v.Severities, func(s string) bool { return s != "Minor" })
-			seen[v.Reviewer] = true
-			reports[v.Reviewer] = v
+		if !valid || len(result.Reviews) != 1 || q.Family == "" || q.Model == "" || result.ResponseModel != q.Model {
+			continue
 		}
+		rep := result.Reviews[0]
+		if rep.Reviewer != q.Reviewer || rep.SHA != head {
+			continue
+		}
+		reports[q.Reviewer] = rep
+		approved[q.Reviewer] = a.State == "passed" && result.Outcome == "passed" && result.PushSHA == head && rep.Verdict == "approve" &&
+			!slices.ContainsFunc(rep.Severities, func(s string) bool { return s != "Minor" }) &&
+			!slices.ContainsFunc(rep.Findings, func(f review.Finding) bool { return f.Severity != "Minor" })
 	}
 	for _, name := range stage.Review.Reviewers {
 		if !approved[name] {
@@ -123,6 +140,8 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 		out.Status, out.Reason = Blocked, strings.Join(blockers, ", ")
 	case running:
 		out.Reason = "review in progress"
+	case out.needsFix:
+		out.Reason = "fix the required findings and push a new commit"
 	case out.PushSHA != head:
 		out.Reason = firstNonEmpty(pushReason, "confirm push of the current commit")
 	case len(out.MissingReviewers) > 0:
@@ -183,4 +202,9 @@ func (s *Service) reviewers(ctx context.Context, cfg *config.Config, stage confi
 		profiles = append(profiles, prof)
 	}
 	return profiles, nil
+}
+
+func requiresFix(r StageReview) bool {
+	required := func(s string) bool { return s == "Important" || s == "Critical" }
+	return slices.ContainsFunc(r.Severities, required) || slices.ContainsFunc(r.Findings, func(f review.Finding) bool { return required(f.Severity) })
 }

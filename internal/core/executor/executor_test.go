@@ -118,3 +118,17 @@ func TestCLIExecutorTimeoutKillsGroup(t *testing.T) {
 		t.Fatalf("ожидали TimedOut=true, получили %+v", res)
 	}
 }
+
+func TestCLIResponseModel(t *testing.T) {
+	for _, tc := range []struct{ usage, want string }{{`{"served":{}}`, "served"}, {`{"served":{},"other":{}}`, ""}, {`{}`, ""}} {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "fake")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat >/dev/null\necho '{\"modelUsage\":"+tc.usage+",\"structured_output\":{\"model\":\"self-reported\"}}'\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		r, err := NewCLIExecutor(bin).Run(t.Context(), ExecRequest{Profile: config.Profile{Kind: config.KindClaudeSub, Model: "expected"}, Mode: ModeReadOnly, WorkDir: dir})
+		if err != nil || r.ResponseModel != tc.want {
+			t.Fatal(tc, r, err)
+		}
+	}
+}

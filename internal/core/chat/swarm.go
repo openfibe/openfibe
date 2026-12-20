@@ -486,8 +486,7 @@ func (s *Service) answerCard(d *dialog, card int64, toolUseID string, answer any
 	if err != nil {
 		return errors.Join(err, s.failCard(d, toolUseID, err))
 	}
-	s.proceed(d, toolUseID, claudeAnswer{content: text, isError: isError, msg: saved.ID}, model)
-	return nil
+	return s.proceed(d, toolUseID, claudeAnswer{content: text, isError: isError, msg: saved.ID}, model)
 }
 
 // short — начало sha для текста модели.

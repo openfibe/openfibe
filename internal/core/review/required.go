@@ -32,6 +32,7 @@ type RequiredReport struct {
 }
 
 type RequiredResult struct {
+	ResponseModel             string
 	Report                    RequiredReport
 	State, Reason             string
 	InputTokens, OutputTokens int
@@ -98,13 +99,15 @@ func RunRequired(ctx context.Context, exec AgentExecutor, in RequiredInput) (out
 	timeout := reviewTimeout(in.Profile, 0)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := exec.Run(runCtx, executor.ExecRequest{WorkDir: dir, Profile: in.Profile, Prompt: prompt, Mode: executor.ModeReadOnly, Timeout: timeout, IgnoreRepoSettings: true, JSONSchema: requiredSchema, UsageSink: in.Usage, UsageOwner: in.Owner, UsageRole: "task_reviewer"})
-	out = RequiredResult{InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, State: "failed"}
+	res, err := exec.Run(runCtx, executor.ExecRequest{RequireModel: true, WorkDir: dir, Profile: in.Profile, Prompt: prompt, Mode: executor.ModeReadOnly, Timeout: timeout, IgnoreRepoSettings: true, JSONSchema: requiredSchema, UsageSink: in.Usage, UsageOwner: in.Owner, UsageRole: "task_reviewer"})
+	out = RequiredResult{ResponseModel: res.ResponseModel, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, State: "failed"}
 	switch {
 	case res.TimedOut || errors.Is(err, context.DeadlineExceeded) || errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		out.State, out.Reason = "timeout", "review timed out"
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		out.State, out.Reason = "cancelled", "review cancelled"
+	case res.AccessDenied:
+		out.State, out.Reason = "blocked", "check reviewer sign-in, model and quota"
 	case err != nil || res.IsError || res.ExitCode != 0:
 		msg := strings.ToLower(fmt.Sprint(err) + " " + res.ResultText)
 		out.Reason = "review failed"
@@ -114,6 +117,8 @@ func RunRequired(ctx context.Context, exec AgentExecutor, in RequiredInput) (out
 				break
 			}
 		}
+	case res.ResponseModel == "" || res.ResponseModel != in.Profile.Model:
+		out.State, out.Reason = "blocked", "review provider did not confirm the requested model"
 	default:
 		v, e := parseRequired(res.StructuredOutput, in)
 		if e != nil {

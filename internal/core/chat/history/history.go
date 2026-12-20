@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 15 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи
+const SchemaVersion = 16 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -82,8 +82,12 @@ type Turn struct {
 	Paid      bool   // профиль платный
 }
 
+// InjectedSkill — источник тела, добавленного ядром, без самого текста.
+type InjectedSkill struct{ Name, Dir string }
+
 // Message — сообщение; Content — строка или массив блоков, как у модели.
 type Message struct {
+	Injected     []InjectedSkill `json:"-"`
 	ID           int64
 	SessionID    string
 	Turn         int
@@ -392,6 +396,11 @@ CREATE TABLE IF NOT EXISTS run_authors (
  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, run INTEGER NOT NULL,
  source TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY(session_id,run,source)
 );
+`, `
+CREATE TABLE IF NOT EXISTS message_skills (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ skills TEXT NOT NULL
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -592,6 +601,14 @@ func (s *Store) ForkSession(ctx context.Context, from string, before int64, in S
 			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
 			SELECT ?, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at `+kept+` ORDER BY id`,
 			in.ID, from, before); err != nil {
+			return err
+		}
+		// Номера сообщений меняются, порядок сохранённых сообщений — нет.
+		if _, err := tx.ExecContext(ctx, `WITH
+ src AS (SELECT id,row_number() OVER(ORDER BY id) AS pos `+kept+`),
+ dst AS (SELECT id,row_number() OVER(ORDER BY id) AS pos FROM messages WHERE session_id=?)
+ INSERT INTO message_skills SELECT dst.id,s.skills FROM src
+ JOIN dst USING(pos) JOIN message_skills s ON s.message_id=src.id`, from, before, in.ID); err != nil {
 			return err
 		}
 		// Картинки ссылками из сообщений: данные копируются, чтобы ответвление
@@ -932,6 +949,14 @@ func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
 			return err
 		}
 		m.ID, err = res.LastInsertId()
+		if err != nil || len(m.Injected) == 0 {
+			return err
+		}
+		data, err := json.Marshal(m.Injected)
+		if err != nil {
+			return fmt.Errorf("encode attached skills: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO message_skills(message_id,skills) VALUES(?,?)", m.ID, string(data))
 		return err
 	})
 	if err != nil {
@@ -947,17 +972,22 @@ func (s *Store) Messages(ctx context.Context, sessionID string) ([]Message, erro
 	}
 	return collect(ctx, s.db, "read chat messages", func(scan func(...any) error) (Message, error) {
 		var m Message
-		var content, created string
+		var content, created, injections string
 		err := scan(&m.ID, &m.SessionID, &m.Turn, &m.Role, &content, &m.Model,
-			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created, &m.RevertedBy)
+			&m.InputTokens, &m.CachedTokens, &m.OutputTokens, &created, &m.RevertedBy, &injections)
 		if err != nil {
 			return Message{}, err
+		}
+		if injections != "" {
+			if err := json.Unmarshal([]byte(injections), &m.Injected); err != nil {
+				return Message{}, fmt.Errorf("decode attached skills: %w", err)
+			}
 		}
 		m.Content = json.RawMessage(content)
 		m.CreatedAt, err = parseTime(created)
 		return m, err
-	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at, reverted_by
-		FROM messages WHERE session_id = ? ORDER BY id`, sessionID)
+	}, `SELECT id, session_id, turn, role, content, model, input_tokens, cached_tokens, output_tokens, created_at, reverted_by,COALESCE(s.skills,'')
+ FROM messages LEFT JOIN message_skills s ON s.message_id=messages.id WHERE session_id = ? ORDER BY id`, sessionID)
 }
 
 // AddPending записывает карточку, ждущую человека.

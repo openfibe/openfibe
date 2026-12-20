@@ -124,6 +124,9 @@ func buildPromptParts(m turnModel, withAdapter bool) (string, InstructionSnapsho
 	}
 	snap.Sources = append(snap.Sources, newSource("repo_rules", "AGENTS.md", info.state, m.rules, info.size, info.err))
 	switch info.state {
+	case ruleMissing:
+		snap.Incomplete = true
+		snap.Warnings = append(snap.Warnings, "AGENTS.md is missing")
 	case ruleTruncated:
 		snap.Incomplete = true
 		snap.Warnings = append(snap.Warnings, fmt.Sprintf("AGENTS.md is cut: %d bytes shown of %d", info.shown, info.size))

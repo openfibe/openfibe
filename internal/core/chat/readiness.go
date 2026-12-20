@@ -67,6 +67,7 @@ type StageRequest struct {
 }
 
 type StageResult struct {
+	ResponseModel             string
 	Outcome                   string
 	ExitCode                  *int
 	Sandbox                   bool
@@ -86,6 +87,7 @@ type StageReview struct {
 }
 
 type StageReadiness struct {
+	needsFix                      bool
 	Command                       []string
 	Dir                           string
 	TimeoutMin                    int
@@ -106,6 +108,7 @@ type StageReadiness struct {
 type TaskReviewer struct{ Name, Model, Family, State, Reason string }
 
 type TaskReadiness struct {
+	scopeChecked                                  bool
 	inputs                                        string
 	Authors                                       []history.TaskAuthor
 	ExternalChanges                               bool
@@ -270,15 +273,14 @@ func evaluateTask(ctx context.Context, root string, task history.Task, attempts 
 	}
 	r.inputs = inputs.Hash
 	// Попытки других задач и будущих версий не участвуют в оценке.
-	byStage := make(map[string][]history.StageAttempt)
+	var records []history.StageAttempt
 	for _, a := range attempts {
 		if a.SessionID == task.SessionID && a.TaskID == task.ID && a.Version >= 1 && a.Version <= task.Policy.Version {
-			byStage[a.StageID] = append(byStage[a.StageID], a)
+			records = append(records, a)
 		}
 	}
+	slices.SortStableFunc(records, func(a, b history.StageAttempt) int { return cmp.Compare(a.ID, b.ID) })
 	for _, stage := range policy.Profile.Stages {
-		records := byStage[stage.ID]
-		slices.SortStableFunc(records, func(a, b history.StageAttempt) int { return cmp.Compare(a.ID, b.ID) })
 		var status StageReadiness
 		if stage.Review == nil {
 			status = commandReadiness(stage, inputs.Hash, records)
@@ -314,7 +316,7 @@ func commandReadiness(stage config.Stage, current string, records []history.Stag
 	var running bool
 	for _, a := range records {
 		var req StageRequest
-		if !req.matches(a.Request, stage, hash) {
+		if a.StageID != stage.ID || !req.matches(a.Request, stage, hash) {
 			continue
 		}
 		var result StageResult
@@ -323,6 +325,10 @@ func commandReadiness(stage config.Stage, current string, records []history.Stag
 			if err == nil && result.AfterHash == current && len(result.ChangedFiles) > 0 {
 				running = false
 				out = commandChanged(stage.ID, a.ID, result)
+				if result.Outcome == "exit" || a.State == "timeout" {
+					changed := out
+					decisive = &changed
+				}
 			} else if out.AttemptID == 0 {
 				out.Reason = "inputs changed, run this stage again"
 			}

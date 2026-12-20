@@ -80,6 +80,12 @@ func (s *Service) runReview(ctx context.Context, d *dialog, root string, t histo
 		return out, s.confirmPush(ctx, t, q)
 	}
 	v := ready.Stages[idx]
+	if v.needsFix {
+		return tools.Result{IsError: true, Content: "fix required findings before retrying on a new commit"}, nil
+	}
+	if !ready.scopeChecked {
+		return out, errors.New("confirm the commit scope before external review")
+	}
 	if len(ready.ExtraPaths) > 0 {
 		return out, errors.New("resolve out-of-scope commits before external review")
 	}
@@ -131,7 +137,7 @@ func (s *Service) runReview(ctx context.Context, d *dialog, root string, t histo
 		}
 		s.reviewUpdated(d)
 		res := review.RunRequired(ctx, exec, review.RequiredInput{Profile: prof, AuthorFamilies: authorsOf(ready.Authors), Base: p.BaseSHA, SHA: q.SHA, Patch: string(patch), Owner: reviewOwner(a.ID), Usage: s.journal(d.id).ledger})
-		result := StageResult{Outcome: res.State, Reason: res.Reason, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, PushSHA: q.SHA}
+		result := StageResult{ResponseModel: res.ResponseModel, Outcome: res.State, Reason: res.Reason, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, PushSHA: q.SHA}
 		if res.Report.SHA != "" {
 			r := StageReview{Reviewer: prof.Name, SHA: res.Report.SHA, Verdict: res.Report.Verdict, Findings: res.Report.Findings}
 			for _, f := range r.Findings {

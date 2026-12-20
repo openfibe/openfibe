@@ -65,9 +65,12 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 		return executor.ExecResult{}, fmt.Errorf("agent codex interrupted: %w", ctxErr)
 	}
 	if err != nil {
-		return executor.ExecResult{ExitCode: -1, IsError: true, TimedOut: runCtx.Err() != nil, ResultText: err.Error(), Duration: time.Since(started)}, nil
+		return executor.ExecResult{ExitCode: -1, IsError: true, AccessDenied: !errors.Is(err, context.DeadlineExceeded), TimedOut: runCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded), ResultText: err.Error(), Duration: time.Since(started)}, nil
 	}
 
+	if req.RequireModel {
+		return requiredTurn(runCtx, req, started)
+	}
 	r := &roleRun{req: req, slot: make(chan struct{}, 1), allowed: map[string]bool{}}
 
 	r.ctx, r.stop = context.WithCancelCause(runCtx)
@@ -482,4 +485,50 @@ func (l *lines) Write(p []byte) (int, error) {
 		l.each(l.rest[:i])
 		l.rest = l.rest[i+1:]
 	}
+}
+
+// В отличие от codex exec, app-server сообщает выбранную модель до отправки.
+// Для обязательного ревью достаточно разницы из запроса. Сессия одноразовая.
+func requiredTurn(ctx context.Context, req executor.ExecRequest, start time.Time) (executor.ExecResult, error) {
+	schema, err := strictSchema(req.JSONSchema)
+	if err != nil {
+		return executor.ExecResult{}, fmt.Errorf("prepare review schema: %w", err)
+	}
+	r := roleRun{req: req}
+	var text string
+	o := TurnOptions{Dir: req.WorkDir, Program: req.Profile.Program, Model: req.Profile.Model,
+		System: "Review the supplied diff only. Do not call tools. Return only the requested JSON.", Text: req.Prompt, OutputSchema: json.RawMessage(schema),
+		OnSend: func() { r.att = r.planAttempt(); r.confirmSend() },
+		OnEvent: func(e Event) {
+			switch e.Kind {
+			case EventReply:
+				text = e.Text
+			case EventUsage:
+				r.in += e.InputTokens + e.CachedTokens
+				r.out += e.OutputTokens
+				if req.UsageSink != nil && r.att.ID != "" {
+					r.obsSeq++
+					req.UsageSink.Observe(r.att, executor.Observation{EventID: fmt.Sprintf("reply-%d", r.obsSeq), Version: 1, Semantics: executor.UsageSnapshot, Usage: e.UsageFields})
+				}
+			}
+		}}
+	turn, err := RunTurn(ctx, o)
+	r.completed = turn.Done
+	if turn.Fail != "" {
+		r.failed = &turn.Fail
+	}
+	r.recordUsage(ctx)
+	res := executor.ExecResult{ResponseModel: turn.Model, InputTokens: r.in, OutputTokens: r.out, Duration: time.Since(start), ResultText: text}
+	if err != nil {
+		res.IsError = true
+		res.AccessDenied = turn.Model != req.Profile.Model && ctx.Err() == nil
+		return res, fmt.Errorf("run codex review: %w", err)
+	}
+	if !turn.Done || turn.Fail != "" {
+		res.IsError = true
+		res.ResultText = firstNonEmpty(turn.Fail, "codex exited before the review finished")
+	} else if json.Valid([]byte(text)) {
+		res.StructuredOutput = json.RawMessage(text)
+	}
+	return res, nil
 }

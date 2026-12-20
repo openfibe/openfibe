@@ -66,7 +66,11 @@ func (r *turnRun) stageTool(ctx context.Context, raw json.RawMessage) tools.Resu
 		result, err = r.commandStage(ctx, t, st)
 	}
 	if err != nil {
-		result = fail(err)
+		result.IsError = true
+		if result.Content != "" {
+			result.Content += "\n"
+		}
+		result.Content += err.Error()
 	}
 	ready, err := r.s.TaskReadiness(context.WithoutCancel(ctx), t.SessionID)
 	if err != nil {

@@ -37,6 +37,7 @@ type SkillRef struct {
 
 // ExecRequest описывает единый запрос на запуск агента (общий контракт для CLI и Native).
 type ExecRequest struct {
+	RequireModel bool // обязательное ревью требует независимого подтверждения модели
 	WorkDir      string
 	Prompt       string
 	SystemAppend string
@@ -90,10 +91,12 @@ type AgentProgress struct {
 
 // ExecResult содержит нормализованный результат работы агента.
 type ExecResult struct {
-	ExitCode  int           `json:"exit_code"`
-	TimedOut  bool          `json:"timed_out"`
-	Duration  time.Duration `json:"duration"`
-	RawOutput []byte        `json:"-"`
+	ResponseModel string        `json:"-"` // только метаданные транспорта
+	AccessDenied  bool          `json:"-"`
+	ExitCode      int           `json:"exit_code"`
+	TimedOut      bool          `json:"timed_out"`
+	Duration      time.Duration `json:"duration"`
+	RawOutput     []byte        `json:"-"`
 	// FullOutput — полный транскрипт без сжатия истории; заполняется исполнителем
 	// native только при срабатывании порога сжатия, иначе пуст (add-full-transcript).
 	FullOutput       []byte          `json:"-"`
@@ -135,10 +138,11 @@ func NewCLIExecutor(binary string) *CLIExecutor {
 }
 
 type claudeEnvelope struct {
-	Result           string          `json:"result"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
-	NumTurns         int             `json:"num_turns"`
-	IsError          bool            `json:"is_error"`
+	ModelUsage       map[string]json.RawMessage `json:"modelUsage"`
+	Result           string                     `json:"result"`
+	StructuredOutput json.RawMessage            `json:"structured_output"`
+	NumTurns         int                        `json:"num_turns"`
+	IsError          bool                       `json:"is_error"`
 	Usage            struct {
 		InputTokens              int `json:"input_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
@@ -216,6 +220,11 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 	var envOut claudeEnvelope
 	parsed := len(pr.Stdout) > 0 && json.Unmarshal(pr.Stdout, &envOut) == nil
 	if parsed {
+		if len(envOut.ModelUsage) == 1 {
+			for model := range envOut.ModelUsage {
+				res.ResponseModel = model
+			}
+		}
 		res.ResultText = envOut.Result
 		res.StructuredOutput = envOut.StructuredOutput
 		res.Turns = envOut.NumTurns

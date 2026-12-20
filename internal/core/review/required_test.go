@@ -39,7 +39,7 @@ func TestRequiredReport(t *testing.T) {
 			if !strings.Contains(r.Prompt, "diff-data") || strings.Contains(r.Prompt, "no veto") || r.Mode != executor.ModeReadOnly || r.JSONSchema == "" {
 				t.Fatal(r)
 			}
-			return executor.ExecResult{StructuredOutput: []byte(raw), InputTokens: 5, OutputTokens: 2}, tc.err
+			return executor.ExecResult{ResponseModel: r.Profile.Model, StructuredOutput: []byte(raw), InputTokens: 5, OutputTokens: 2}, tc.err
 		})
 		got := review.RunRequired(t.Context(), stub, in)
 		if got.State != tc.state || got.InputTokens != 5 || got.OutputTokens != 2 {
@@ -49,5 +49,17 @@ func TestRequiredReport(t *testing.T) {
 	in.AuthorFamilies = append(in.AuthorFamilies, "a")
 	if got := review.RunRequired(t.Context(), nil, in); got.State != "blocked" {
 		t.Fatal(got)
+	}
+}
+
+func TestRequiredModelEvidence(t *testing.T) {
+	in := review.RequiredInput{Profile: config.Profile{Family: "one", Model: "m", Lane: config.LanePaid}, SHA: "sha"}
+	for _, model := range []string{"", "another"} {
+		stub := requiredStub(func(_ context.Context, r executor.ExecRequest) (executor.ExecResult, error) {
+			return executor.ExecResult{ResponseModel: model, StructuredOutput: []byte(`{"model":"m","sha":"sha","verdict":"approve","findings":[]}`)}, nil
+		})
+		if v := review.RunRequired(t.Context(), stub, in); v.State != "blocked" {
+			t.Fatal(v)
+		}
 	}
 }

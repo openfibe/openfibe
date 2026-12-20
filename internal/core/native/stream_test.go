@@ -492,3 +492,26 @@ func TestStreamUnknownAndFraming(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamResponseModel(t *testing.T) {
+	for _, tc := range []struct {
+		read       readFunc
+		data, want string
+	}{
+		{readStream, `data: {"type":"message_start","message":{"model":"served"}}
+data: {"type":"message_stop"}
+`, "served"},
+		{readOpenAIStream, `data: {"model":"served","choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}
+data: [DONE]
+`, "served"},
+		{readOpenAIStream, `data: {"model":"other","choices":[]}
+data: {"model":"served","choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}
+data: [DONE]
+`, ""},
+	} {
+		got, _, err := tc.read(strings.NewReader(tc.data), func(StreamEvent) {})
+		if err != nil || got.Model != tc.want {
+			t.Fatal(got, err)
+		}
+	}
+}

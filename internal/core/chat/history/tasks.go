@@ -450,3 +450,17 @@ func (s *Store) SaveTaskWork(ctx context.Context, id string, task int64, v TaskW
 	}
 	return nil
 }
+
+// RecordContinuation сохраняет автора возобновлённого цикла до первого запроса.
+// Карточки, не менявшие семейство, не создают повторных записей.
+func (s *Store) RecordContinuation(ctx context.Context, id string, turn int, family string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO task_authors
+ SELECT b.session_id,b.task_id,'turn '||b.turn||' continuation '||?,?
+ FROM task_turns b WHERE b.session_id=? AND b.turn=? AND NOT EXISTS (
+ SELECT 1 FROM task_authors a WHERE a.session_id=b.session_id AND a.task_id=b.task_id
+ AND a.source='turn '||b.turn AND a.family=?)`, family, family, id, turn, family)
+	if err != nil {
+		return fmt.Errorf("record resumed turn author: %w", err)
+	}
+	return nil
+}

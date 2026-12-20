@@ -204,7 +204,7 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 }
 
 // start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
-func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) error {
+func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) error {
 	ctx := context.Background()
 	note, err := s.revertNote(ctx, d.id)
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 	}
 	if note != "" {
 		msgs = slices.Clone(msgs)
-		msgs[0] = withText(msgs[0], note)
+		msgs[0].Content = withText(msgs[0].Content, note)
 	}
 	// Итоги прогонов, которых оркестратор ещё не видел, — к первому сообщению хода.
 	results, due, err := s.swarmNote(ctx, d)
@@ -221,7 +221,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 	}
 	if results != "" {
 		msgs = slices.Clone(msgs)
-		msgs[0] = withText(msgs[0], results)
+		msgs[0].Content = withText(msgs[0].Content, results)
 	}
 	turn, err := s.opts.Store.StartTurnWithFamily(ctx, d.id, model.name, model.profile.Lane == config.LanePaid, model.profile.Family)
 	if err != nil {
@@ -241,7 +241,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
 		msgs = slices.Clone(msgs)
-		msgs[0] = withText(msgs[0], taskNote(ready))
+		msgs[0].Content = withText(msgs[0].Content, taskNote(ready))
 	}
 	// После сообщения прежние откаты не отменить.
 	if err := s.opts.Store.SealReverts(ctx, d.id); err != nil {
@@ -253,15 +253,15 @@ func (s *Service) start(d *dialog, model turnModel, msgs []json.RawMessage) erro
 		d.queue = nil
 		s.emit(d, Event{Kind: EventQueue})
 	}
-	for _, content := range msgs {
-		if _, err := s.append(d, history.Message{Role: "user", Content: content}); err != nil {
+	for _, msg := range msgs {
+		if _, err := s.append(d, msg); err != nil {
 			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 		}
 	}
 	if err := s.markNoted(ctx, d, due); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
-	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1]), StartedAt: turn.StartedAt}
+	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1].Content), StartedAt: turn.StartedAt}
 	// Первое сообщение даёт диалогу название, а каждое — место в списке.
 	if err := s.emitSession(ctx, d); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))

@@ -371,12 +371,18 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 		r.State = history.RunFinished
 	}
 	if ready(rep) {
-		families := []string{rep.AuthorFamily}
+		authorFamily := func(f string) string {
+			if rep.Stand != nil && rep.Stand.FamilyInferred && strings.EqualFold(f, rep.Stand.Family) {
+				return ""
+			}
+			return f
+		}
+		families := []string{authorFamily(rep.AuthorFamily)}
 		if rep.TestAuthor != nil {
 			found := false
 			for _, a := range rep.TestAuthor.Attempts {
 				if a.Accepted {
-					families = append(families, a.Family)
+					families = append(families, authorFamily(a.Family))
 					found = true
 				}
 			}

@@ -240,8 +240,7 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 	if err != nil {
 		return errors.Join(err, s.failCard(d, c.ToolUseID, err))
 	}
-	s.proceed(d, c.ToolUseID, claudeAnswer{content: string(raw), msg: saved.ID}, model)
-	return nil
+	return s.proceed(d, c.ToolUseID, claudeAnswer{content: string(raw), msg: saved.ID}, model)
 }
 
 // Reject отклоняет вопросы и заканчивает ход.
@@ -257,8 +256,7 @@ func (s *Service) Reject(ctx context.Context, id string, card int64) error {
 	saved, err := s.append(d, history.Message{Role: "user", Content: resultContent(c.ToolUseID, declinedText, true)})
 	if err == nil && d.waitsFor(c.ToolUseID) {
 		// Ход кончит цикл claude, сняв процесс.
-		s.proceed(d, c.ToolUseID, claudeAnswer{content: declinedText, isError: true, msg: saved.ID, stop: true}, turnModel{})
-		return nil
+		return s.proceed(d, c.ToolUseID, claudeAnswer{content: declinedText, isError: true, msg: saved.ID, stop: true}, turnModel{})
 	}
 	if err != nil {
 		return errors.Join(err, s.failCard(d, c.ToolUseID, err))

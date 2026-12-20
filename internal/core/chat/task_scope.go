@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -40,7 +41,7 @@ pathsLoop:
 				continue
 			}
 			dir = path.Clean(dir)
-			if dir == "." || name == dir || strings.HasPrefix(name, dir+"/") {
+			if filepath.IsLocal(name) && (dir == "." || name == dir || strings.HasPrefix(name, dir+"/")) {
 				continue pathsLoop
 			}
 		}
@@ -50,18 +51,30 @@ pathsLoop:
 	return slices.Compact(out)
 }
 
-// Учитываем только то, что осталось в дереве относительно базы. Первая
-// родительская линия исключает влитую ветку, combined оставляет у слияния
-// пути, результат которых отличается от каждого из родителей.
+// Состав коммитов проверяем от корня Git, даже если открыт подкаталог.
+// Разницу слияния считаем от результата автоматического слияния (remerge).
 func taskCommitPaths(ctx context.Context, root, base, head string) ([]string, error) {
 	if base == head {
 		return nil, nil
 	}
-	net, err := taskDiff(ctx, root, base, head)
+	net, err := taskGitNames(ctx, root, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
 	if err != nil || len(net) == 0 {
 		return nil, err
 	}
-	touched, err := taskGitNames(ctx, root, "log", "--first-parent", "--diff-merges=combined", "--format=", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base+".."+head, "--", ".")
+	prefix, err := gitOut(ctx, root, nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, fmt.Errorf("resolve project path: %w", err)
+	}
+	dir := strings.TrimSuffix(string(prefix), "\n")
+	// Git пропускает слияние трёх и более родителей в режиме remerge.
+	multi, err := gitOut(ctx, root, nil, "rev-list", "--first-parent", "--min-parents=3", "-1", base+".."+head, "--")
+	if err != nil {
+		return nil, fmt.Errorf("inspect merge parents: %w", err)
+	}
+	if len(multi) > 0 {
+		return nil, fmt.Errorf("cannot verify a merge with more than two parents, choose a base after %s", strings.TrimSpace(string(multi)))
+	}
+	touched, err := taskGitNames(ctx, root, "log", "--first-parent", "--diff-merges=remerge", "--format=", "--no-relative", "--no-renames", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base+".."+head, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -69,13 +82,41 @@ func taskCommitPaths(ctx context.Context, root, base, head string) ([]string, er
 	for _, p := range touched {
 		changed[p] = true
 	}
-	return slices.DeleteFunc(net, func(p string) bool { return !changed[p] }), nil
+	var paths []string
+	for _, p := range net {
+		if !changed[p] {
+			continue
+		}
+		name, err := filepath.Rel(filepath.FromSlash(dir), filepath.FromSlash(p))
+		if err != nil {
+			return nil, fmt.Errorf("map commit path: %w", err)
+		}
+		paths = append(paths, filepath.ToSlash(name))
+	}
+	return paths, nil
 }
 
 func changedChecks(names []string, stages []config.Stage, isTest func(string) bool) []string {
 	named := map[string]bool{}
 	for _, stage := range stages {
-		for _, arg := range stage.Command {
+		goTest := len(stage.Command) > 1 && path.Base(stage.Command[0]) == "go" && stage.Command[1] == "test"
+		skip := false
+		for i, arg := range stage.Command {
+			if skip {
+				skip = false
+				continue
+			}
+			if goTest && i == 1 {
+				continue
+			}
+			if goTest && strings.HasPrefix(arg, "-") {
+				flag, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+				switch strings.TrimPrefix(flag, "test.") {
+				case "run", "skip", "bench", "benchtime", "count", "timeout", "cpu", "parallel", "shuffle", "fuzz", "fuzztime", "fuzzminimizetime", "list", "tags", "vet", "covermode", "coverpkg", "ldflags", "gcflags", "p":
+					skip = !inline
+					continue
+				}
+			}
 			if strings.HasPrefix(arg, "-") {
 				_, value, ok := strings.Cut(arg, "=")
 				if !ok {
@@ -138,6 +179,7 @@ func (r *TaskReadiness) inspectScope(ctx context.Context, root string, state git
 	if err != nil {
 		return err
 	}
+	r.scopeChecked = true
 	r.ExtraPaths = outsideTask(commits, paths)
 	if len(r.ExtraPaths) > 0 {
 		r.issue(Incomplete, "remove out-of-scope changes or extend task paths, or move the task base to HEAD after a fast-forward: "+strings.Join(r.ExtraPaths, ", "))

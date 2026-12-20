@@ -429,18 +429,24 @@ func (r *turnRun) claudeSynced(id int64) error {
 
 // proceed продолжает ход после ответа на карточку: вызову claude, который её
 // ждёт, отдаёт записанный результат, иначе запускает цикл; d.mu взят.
-func (s *Service) proceed(d *dialog, toolUseID string, a claudeAnswer, model turnModel) {
+func (s *Service) proceed(d *dialog, toolUseID string, a claudeAnswer, model turnModel) error {
 	if w := d.wait; w != nil && w.id == toolUseID {
 		d.wait = nil
 		d.main.State = AgentRunning
 		s.emitMain(d)
 		w.ch <- a
-		return
+		return nil
 	}
 	if a.stop {
-		return
+		return nil
+	}
+	if model.task.TaskID != 0 {
+		if err := s.opts.Store.RecordContinuation(context.Background(), d.id, d.turn, model.profile.Family); err != nil {
+			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
+		}
 	}
 	s.launch(d, model)
+	return nil
 }
 
 // failCard — ответ на карточку не записан: ход кончается сбоем; d.mu взят.

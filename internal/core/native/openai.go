@@ -283,6 +283,7 @@ func openAIBody(req StreamRequest) ([]byte, error) {
 
 // oaiStreamChunk — кусок потока Chat Completions.
 type oaiStreamChunk struct {
+	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -349,6 +350,7 @@ func readOpenAIStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool
 		if err := json.Unmarshal(payload, &ch); err != nil {
 			return reply, true, fmt.Errorf("parse model stream: %w", err)
 		}
+		reply.observeModel(ch.Model)
 		if ch.Usage != nil {
 			applyOpenAIUsage(&reply, ch)
 			publishUsage(r, reply)

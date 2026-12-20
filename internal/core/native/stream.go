@@ -119,9 +119,11 @@ type UsageSeen struct {
 
 // StreamReply — законченный ответ; Content возвращается модели как есть.
 type StreamReply struct {
-	Content    json.RawMessage
-	StopReason string
-	Usage      StreamUsage
+	Model         string // из метаданных ответа
+	modelConflict bool
+	Content       json.RawMessage
+	StopReason    string
+	Usage         StreamUsage
 	// Seen — какие поля usage прислал источник (Presence).
 	Seen UsageSeen
 	// Retried — расход прежних неудачных отправок этого запроса (повторы).
@@ -328,6 +330,7 @@ type streamData struct {
 	Type    string `json:"type"`
 	Index   int    `json:"index"`
 	Message struct {
+		Model string          `json:"model"`
 		Usage json.RawMessage `json:"usage"`
 	} `json:"message"`
 	ContentBlock map[string]json.RawMessage `json:"content_block"`
@@ -368,6 +371,7 @@ func readStream(r io.Reader, onEvent func(StreamEvent)) (StreamReply, bool, erro
 		}
 		switch d.Type {
 		case "message_start":
+			reply.observeModel(d.Message.Model)
 			if err := mergeUsage(&reply.Usage, &reply.Seen, d.Message.Usage); err != nil {
 				return reply, true, err
 			}
@@ -591,4 +595,18 @@ func sendObserved(client *http.Client, req *http.Request, note func(StreamAttemp
 		note(StreamAttempt{Sent: sent, Uncertain: !sent, Err: err})
 	}
 	return resp, err
+}
+
+// Несовместимые идентификаторы в одном потоке не подтверждают модель.
+func (r *StreamReply) observeModel(id string) {
+	if id == "" {
+		return
+	}
+	if r.Model != "" && r.Model != id {
+		r.Model = ""
+		r.modelConflict = true
+	}
+	if !r.modelConflict {
+		r.Model = id
+	}
 }

@@ -32,6 +32,7 @@ var ErrNoSession = errors.New("the codex session was not found")
 
 // TurnOptions — один ход диалога на codex app-server.
 type TurnOptions struct {
+	OutputSchema            json.RawMessage // обязательное ревью без инструментов
 	Sandbox, ApprovalPolicy string
 	Program                 string // поле program профиля
 	Dir                     string
@@ -76,6 +77,7 @@ type Event struct {
 
 // TurnResult — итог хода; Fail — сбой с причиной от codex.
 type TurnResult struct {
+	Model  string // подтверждённая модель сессии
 	Fail   string
 	Stderr string // конец вывода ошибок, если итога нет
 	Done   bool   // codex сообщил итог хода
@@ -135,6 +137,7 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 		params["ephemeral"] = true
 	}
 	var started struct {
+		Model          string
 		Thread         struct{ ID string }
 		Sandbox        struct{ Type string }
 		ApprovalPolicy string
@@ -155,6 +158,10 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	if started.Thread.ID == "" {
 		return res, errors.New("start codex session: codex returned no session id")
 	}
+	res.Model = started.Model
+	if len(o.OutputSchema) > 0 && (started.Model == "" || started.Model != o.Model) {
+		return res, errors.New("codex did not confirm the requested model")
+	}
 	if o.OnStart != nil {
 		o.OnStart(started.Thread.ID)
 	}
@@ -171,7 +178,11 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 	if o.OnSend != nil {
 		o.OnSend()
 	}
-	if err := c.call(startTimeout, "turn/start", map[string]any{"threadId": started.Thread.ID, "input": input}, nil); err != nil {
+	turnParams := map[string]any{"threadId": started.Thread.ID, "input": input}
+	if len(o.OutputSchema) > 0 {
+		turnParams["outputSchema"] = o.OutputSchema
+	}
+	if err := c.call(startTimeout, "turn/start", turnParams, nil); err != nil {
 		return res, fmt.Errorf("start codex turn: %w", err)
 	}
 	for !res.Done && c.stop == nil {
@@ -216,6 +227,8 @@ func (c *client) event(n message, emit func(Event), res *TurnResult) {
 	}
 	it := p.Item
 	switch n.Method {
+	case "model/rerouted":
+		res.Model = ""
 	case "item/agentMessage/delta":
 		emit(Event{Kind: EventText, Item: p.ItemID, Text: p.Delta})
 	case "item/reasoning/summaryTextDelta":

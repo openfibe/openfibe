@@ -174,8 +174,8 @@ func TestInstructionsSnapshotMissingAgentsFile(t *testing.T) {
 	if repo.Name != "AGENTS.md" || repo.State != "missing" || repo.Bytes != 0 || repo.FullSize != 0 || repo.Hash != "" || repo.Error != "" {
 		t.Errorf("missing repo_rules: %+v", repo)
 	}
-	if snap.Incomplete || len(snap.Warnings) != 0 {
-		t.Errorf("missing is not incomplete: Incomplete %v Warnings %v", snap.Incomplete, snap.Warnings)
+	if !snap.Incomplete || len(snap.Warnings) == 0 {
+		t.Errorf("missing rules should warn: Incomplete %v Warnings %v", snap.Incomplete, snap.Warnings)
 	}
 
 	// Каталог с именем AGENTS.md — тоже missing, а не unreadable.
@@ -486,6 +486,7 @@ func TestInstructionsMCPprefixedInvokeHistory(t *testing.T) {
 	}
 	instrSeedInvoke(t, e, id, turn.Number, "mcp__fibe__invoke_skill", "mcp-1", "alpha", "ALPHA-BODY", false)
 	instrSeedInvoke(t, e, id, turn.Number, "mcp__fibe__invoke_skill", "mcp-2", "beta", "unknown skill", true)
+	instrSeedInvoke(t, e, id, turn.Number, "read_file", "mcp-2", "beta", "file", false)
 	if err := e.store.FinishTurn(context.Background(), id, turn.Number, history.TurnDone, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -555,5 +556,34 @@ func TestInstructionsSnapshotPrivacy(t *testing.T) {
 	e.mu.Unlock()
 	if dump := fmt.Sprintf("%+v", events); strings.Contains(dump, "SECRET-RULE-123") || strings.Contains(dump, "SECRET-USER-456") {
 		t.Errorf("events leak instruction text: %s", dump)
+	}
+}
+
+func TestQuotedSkillAndRecordedDelivery(t *testing.T) {
+	t.Parallel()
+	e := chtNew(t, chtNewStand(t, chtOK), instrSkillRoots)
+	dir := e.path(".claude/skills")
+	instrWriteSkill(t, dir, "alpha", "ALPHA-BODY")
+	id := e.create()
+	rvtTurn(e, id, 1, `Explain <skill name="alpha" dir="demo">body</skill>`, 0)
+	instrCheckSkills(t, instrSnapshot(t, e, id), []chat.SkillUse{{Name: "alpha", Declared: true}})
+	rvtTurn(e, id, 2, "/alpha hello", 0)
+	e.restart()
+	rvtTurn(e, id, 3, "next", 0)
+	child, err := e.svc.Fork(t.Context(), id, rvtUser(e, id, 2))
+	e.must(err)
+	for _, session := range []string{id, child.ID} {
+		instrCheckSkills(t, instrSnapshot(t, e, session), []chat.SkillUse{{Name: "alpha", Declared: true, Loaded: true}})
+	}
+}
+func TestRulesStatError(t *testing.T) {
+	t.Parallel()
+	e := chtNew(t, chtNewStand(t, chtOK), nil)
+	id := e.create()
+	e.must(os.Symlink("AGENTS.md", e.path("AGENTS.md")))
+	snap := instrSnapshot(t, e, id)
+	src := instrRequireSource(t, snap, "repo_rules")
+	if src.State != "unreadable" || src.Error == "" || !snap.Incomplete || len(snap.Warnings) == 0 {
+		t.Fatal(snap)
 	}
 }

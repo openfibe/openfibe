@@ -19,11 +19,12 @@ type taskReviewStub struct {
 	calls   []string
 	sha     string
 	timeout int
+	concern bool
 }
 
 func (s *taskReviewStub) Run(ctx context.Context, q executor.ExecRequest) (executor.ExecResult, error) {
 	s.calls = append(s.calls, q.Profile.Name)
-	r := executor.ExecResult{InputTokens: 5, OutputTokens: 2}
+	r := executor.ExecResult{ResponseModel: q.Profile.Model, InputTokens: 5, OutputTokens: 2}
 	if s.timeout == len(s.calls) {
 		r.TimedOut = true
 		return r, context.DeadlineExceeded
@@ -31,14 +32,26 @@ func (s *taskReviewStub) Run(ctx context.Context, q executor.ExecRequest) (execu
 	if !strings.Contains(q.Prompt, "+change") || strings.Contains(q.Prompt, "uncommitted") {
 		return r, os.ErrInvalid
 	}
+	if s.concern && len(s.calls) == 1 {
+		r.StructuredOutput, _ = json.Marshal(review.RequiredReport{SHA: s.sha, Model: q.Profile.Model, Verdict: "concerns", Findings: []review.Finding{{Severity: "Important", File: "file", Line: 1, Text: "must fix"}}})
+		return r, nil
+	}
 	r.StructuredOutput, _ = json.Marshal(review.RequiredReport{SHA: s.sha, Model: q.Profile.Model, Verdict: "approve", Findings: []review.Finding{}})
 	return r, nil
 }
 
 func TestReviewTaskLifecycle(t *testing.T) {
-	t.Parallel()
+	for _, tc := range []string{"timeout", "concern", "scope"} {
+		t.Run(tc, func(t *testing.T) { t.Parallel(); testReviewLifecycle(t, tc) })
+	}
+}
+func testReviewLifecycle(t *testing.T, scenario string) {
+	concern := scenario == "concern"
 	ctx := t.Context()
 	stub := &taskReviewStub{timeout: 2}
+	if concern {
+		stub = &taskReviewStub{concern: true}
+	}
 	limit := config.ReviewLimit(0)
 	profiles := map[string]config.Profile{"a": {Family: "one", Model: "model-a", Lane: config.LanePaid}, "b": {Family: "two", Model: "model-b", Lane: config.LanePaid}}
 	e := chtNew(t, chtNewStand(t, chtSteps()), func(o *chat.Options) {
@@ -96,6 +109,21 @@ func TestReviewTaskLifecycle(t *testing.T) {
 	if run(false) == nil || len(stub.calls) > 0 {
 		t.Fatal("local ref accepted")
 	}
+	if scenario == "scope" {
+		// Слияние с тремя родителями не даёт доказательства состава.
+		tree := git("rev-parse", "HEAD^{tree}")
+		x := git("commit-tree", tree, "-p", settings.BaseSHA, "-m", "x")
+		y := git("commit-tree", tree, "-p", settings.BaseSHA, "-m", "y")
+		head := git("commit-tree", tree, "-p", "HEAD", "-p", x, "-p", y, "-m", "multi")
+		git("update-ref", "HEAD", head)
+		git("push", "-q", remote, "HEAD:refs/heads/test")
+		stub.sha = head
+		check(chat.Blocked)
+		if err := run(false); err == nil || !strings.Contains(err.Error(), "scope") || len(stub.calls) > 0 {
+			t.Fatal(err, stub.calls)
+		}
+		return
+	}
 	git("push", "-q", remote, "HEAD:refs/heads/test")
 	e.write("file", "uncommitted")
 	e.must(run(true))
@@ -103,6 +131,23 @@ func TestReviewTaskLifecycle(t *testing.T) {
 		t.Fatal("push check")
 	}
 	e.must(run(false))
+	if concern {
+		check(chat.Incomplete)
+		e.must(run(false))
+		if v := check(chat.Incomplete); v.Calls != 2 || len(stub.calls) != 2 || !strings.Contains(v.Reason, "new commit") {
+			t.Fatal(v)
+		}
+		e.write("file", "change after review")
+		git("commit", "-qam", "fix")
+		stub.sha = git("rev-parse", "HEAD")
+		git("push", "-q", remote, "HEAD:refs/heads/test")
+		e.must(run(false))
+		check(chat.Complete)
+		if !slices.Equal(stub.calls, []string{"a", "b", "a", "b"}) {
+			t.Fatal(stub.calls)
+		}
+		return
+	}
 	if v := check(chat.Incomplete); v.Calls != 2 || !slices.Equal(v.MissingReviewers, []string{"b"}) {
 		t.Fatal(v)
 	}
@@ -199,5 +244,67 @@ func TestTaskTurnIncludesCurrentAuthor(t *testing.T) {
 	rvtTurn(e, id, 1, "start", 0)
 	if !strings.Contains(e.transcript(id), "cross-family") {
 		t.Fatal(e.transcript(id))
+	}
+}
+
+func TestAuthorAfterQuestion(t *testing.T) {
+	ctx := t.Context()
+	stand := chtNewStand(t, chtSteps(chtCalls(chtCall("q", "ask_user", `{"questions":[{"question":"How?","kind":"text"}]}`)), chtCalls(chtCall("write", "write_file", `{"path":"foo","content":"v2"}`)), chtText("done")))
+	e := chtNew(t, stand, func(o *chat.Options) {
+		base := o.Config
+		o.Config = func(dir string) (*config.Config, error) {
+			cfg, err := base(dir)
+			for name, f := range map[string]string{"local": "familyA", "other": "familyB"} {
+				p := cfg.Profiles[name]
+				p.Family = f
+				cfg.Profiles[name] = p
+			}
+			return cfg, err
+		}
+	})
+	id := e.create()
+	task := stageTask(e, id, config.Stage{ID: "test", Command: []string{"go", "version"}})
+	e.send(id, "start")
+	p := e.card(id, 1)
+	e.must(e.svc.SetModel(ctx, id, "other"))
+	e.must(e.svc.Answer(ctx, id, p.ID, []chat.Answer{{Text: "ok"}}))
+	e.ended(id, 1)
+	authors, err := e.store.TaskAuthors(ctx, id, task.ID)
+	e.must(err)
+	if e.read("foo") != "v2" || len(authors) != 2 || stand.all()[1].Model != "other-test" {
+		t.Fatal(authors)
+	}
+	for _, a := range authors {
+		if a.Family == "familyB" {
+			return
+		}
+	}
+	t.Error("second author missing")
+}
+
+func TestUnconfiguredStandCannotReview(t *testing.T) {
+	ctx := t.Context()
+	stand := chtNewStand(t, chtSteps(chtText("done")))
+	stand.models = `{"data":[{"id":"new-xyz"}]}`
+	stub := &taskReviewStub{}
+	e := chtNew(t, stand, func(o *chat.Options) {
+		o.Reviewer = stub
+		base := o.Config
+		o.Config = func(dir string) (*config.Config, error) {
+			cfg, err := base(dir)
+			p := cfg.Profiles["local"]
+			p.Family = ""
+			p.Model = ""
+			cfg.Profiles["local"] = p
+			return cfg, err
+		}
+	})
+	id := e.create()
+	stageTask(e, id, config.Stage{ID: "mr", Review: &config.ReviewStage{Reviewers: []string{"a", "b"}}})
+	rvtTurn(e, id, 1, "go", 0)
+	v, err := e.svc.TaskReadiness(ctx, id)
+	e.must(err)
+	if len(v.Authors) != 1 || v.Authors[0].Family != "" || !strings.Contains(v.Stages[0].Reason, "unknown author family for turn 1") {
+		t.Fatal(v)
 	}
 }

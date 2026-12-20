@@ -117,9 +117,11 @@ type messagesRequest struct {
 
 // modelResponse — ответ модели; content хранится как есть (включая thinking).
 type modelResponse struct {
-	Content    json.RawMessage `json:"content"`
-	StopReason string          `json:"stop_reason"`
-	Usage      usageStats      `json:"usage"`
+	Model        string          `json:"model,omitempty"`
+	AccessDenied bool            `json:"-"`
+	Content      json.RawMessage `json:"content"`
+	StopReason   string          `json:"stop_reason"`
+	Usage        usageStats      `json:"usage"`
 	// Retried — расход неудачных отправок: входит только в итог исполнителя,
 	// не в контекст и не в порог сжатия. На сбое стенда сюда попадает и
 	// последняя отправка (Usage пуст), у потока она остаётся в Usage.
@@ -362,6 +364,8 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	// (advisory-reviewers §4). Ключ — печатный ASCII без экранирования, замена по подстроке точна.
 	redact := func(s string) string { return redactKey(s, apiKey) }
 
+	var responseModel string
+	var accessDenied bool
 	// buildResult собирает итог с транскриптом (дизайн §8).
 	buildResult := func(text string, isError, timedOut bool) executor.ExecResult {
 		exitCode := 0
@@ -391,6 +395,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			}
 		}
 		return executor.ExecResult{
+			ResponseModel: responseModel, AccessDenied: accessDenied,
 			ExitCode:         exitCode,
 			TimedOut:         timedOut,
 			Duration:         time.Since(start),
@@ -501,6 +506,13 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				Messages:  messages,
 				Tools:     toolSpecs,
 			}, tracker.onAttempt)
+		}
+		responseModel = resp.Model
+		accessDenied = resp.AccessDenied
+		if ok && req.RequireModel && resp.Model != req.Profile.Model {
+			spend(resp)
+			accessDenied = true
+			return buildResult("service did not confirm the requested model", true, false), nil
 		}
 		if !ok {
 			// Исход запроса: отмена, срок или ошибка API. Отправка и usage
@@ -951,6 +963,7 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResponse, string, bool) {
 	reply, err := e.stream.Send(ctx, req, nil)
 	mr := modelResponse{
+		Model:      reply.Model,
 		Content:    reply.Content,
 		StopReason: reply.StopReason,
 		Usage: usageStats{
@@ -964,6 +977,10 @@ func (e *Executor) apiRequest(ctx context.Context, req StreamRequest) (modelResp
 	mr.Retried = usageStats{InputTokens: reply.Retried.InputTokens, CacheReadInputTokens: reply.Retried.CacheReadInputTokens,
 		CacheCreationInputTokens: reply.Retried.CacheCreationInputTokens, OutputTokens: reply.Retried.OutputTokens}
 	if err != nil {
+		var modelErr *ModelError
+		if errors.As(err, &modelErr) {
+			mr.AccessDenied = modelErr.Status == 401 || modelErr.Status == 403 || modelErr.Status == 429
+		}
 		return mr, err.Error(), false
 	}
 	return mr, "", true

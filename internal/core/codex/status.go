@@ -45,7 +45,7 @@ func status(ctx context.Context, where location) error {
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || res.TimedOut:
-		return fmt.Errorf("codex login status did not answer in time, run %s", where.login)
+		return fmt.Errorf("codex login status did not answer in time, run %s: %w", where.login, context.DeadlineExceeded)
 	case has("API key configured"):
 		return fmt.Errorf("codex is signed in with an API key, not a ChatGPT subscription, run %s", where.login)
 	case has("Not logged in"):

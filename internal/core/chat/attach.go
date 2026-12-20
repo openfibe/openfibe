@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/skills"
@@ -47,8 +48,11 @@ func repoRules(repo string) (string, rulesInfo, error) {
 	}
 	defer root.Close()
 	fi, err := root.Stat("AGENTS.md")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", rulesInfo{state: ruleUnreadable, err: err.Error()}, nil
+	}
 	if err != nil || !fi.Mode().IsRegular() {
-		return "", rulesInfo{state: ruleMissing}, nil // нет файла или это ссылка наружу — инструкций нет
+		return "", rulesInfo{state: ruleMissing}, nil
 	}
 	info := rulesInfo{state: ruleUnreadable, size: fi.Size()}
 	f, err := root.Open("AGENTS.md")
@@ -145,7 +149,7 @@ func attachments(ctx context.Context, repo, text string) (attached, error) {
 }
 
 // compose собирает содержимое сообщений: слова пользователя, файлы и скиллы — отдельными блоками.
-func (s *Service) compose(ctx context.Context, id string, model turnModel, items []Queued) (msgs []json.RawMessage, notices []string, err error) {
+func (s *Service) compose(ctx context.Context, id string, model turnModel, items []Queued) (msgs []history.Message, notices []string, err error) {
 	used, err := s.injectedSkills(ctx, id, model)
 	if err != nil {
 		return nil, nil, err
@@ -171,6 +175,7 @@ func (s *Service) compose(ctx context.Context, id string, model turnModel, items
 			}
 			out = append(out, imageBlock(ref))
 		}
+		msg := history.Message{Role: "user"}
 		blocks := att.files
 		if model.catalog != nil {
 			explicit := explicitSkill(model.catalog, text)
@@ -187,13 +192,15 @@ func (s *Service) compose(ctx context.Context, id string, model turnModel, items
 			}
 			for _, a := range res.Applied {
 				used[a.Name] = true
+				msg.Injected = append(msg.Injected, history.InjectedSkill{Name: a.Name, Dir: a.Dir})
 			}
 			notices = append(notices, res.Warnings...)
 		}
 		for _, b := range blocks {
 			out = append(out, textContentBlock(b))
 		}
-		msgs = append(msgs, mustJSON(out))
+		msg.Content = mustJSON(out)
+		msgs = append(msgs, msg)
 	}
 	return msgs, notices, nil
 }
@@ -222,11 +229,9 @@ func (s *Service) injectedSkills(ctx context.Context, id string, model turnModel
 		if m.Role != "user" {
 			continue
 		}
-		for _, text := range textsOf(m.Content) {
-			for _, x := range model.catalog.Skills {
-				if strings.Contains(text, fmt.Sprintf("<skill name=%q dir=%q>", x.Name, x.Dir)) {
-					used[x.Name] = true
-				}
+		for _, sk := range m.Injected {
+			if slices.ContainsFunc(model.catalog.Skills, func(x skills.Skill) bool { return x.Name == sk.Name && x.Dir == sk.Dir }) {
+				used[sk.Name] = true
 			}
 		}
 	}

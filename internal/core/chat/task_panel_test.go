@@ -109,3 +109,33 @@ func TestTaskClosedPlanRetry(t *testing.T) {
 		t.Fatal(v, e.transcript(id))
 	}
 }
+
+func TestApplyRefreshesTask(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e, id, run, git := swmApplyEnv(t, swmWinner)
+	st := config.Stage{ID: "check", Command: []string{"go", "test"}}
+	p := readyPolicy(st, git("rev-parse", "HEAD"))
+	p.InitialInputs = readyCapture(t, e.root).Hash
+	task, err := e.store.CreateTask(ctx, id, "job", history.TaskPolicy{Profile: "local", Policy: readyJSON(t, p)})
+	e.must(err)
+	pass := readyPass(t, st, p.InitialInputs)
+	pass.SessionID = id
+	pass.TaskID = task.ID
+	a, err := e.store.StartStageAttempt(ctx, pass)
+	e.must(err)
+	e.must(e.store.FinishStageAttempt(ctx, id, a.ID, pass.State, pass.Result))
+	before, err := e.svc.TaskReadiness(ctx, id)
+	e.must(err)
+	if before.Status != chat.Complete {
+		t.Fatal(before)
+	}
+	_, err = e.svc.ApplySwarm(ctx, id, run.ID)
+	e.must(err)
+	e.wait(id, 1, "task refresh", func(ev chat.Event) bool { return ev.Kind == chat.EventTask })
+	after, err := e.svc.TaskReadiness(ctx, id)
+	e.must(err)
+	if after.Status != chat.Incomplete || after.ExternalChanges || len(after.Authors) == 0 {
+		t.Fatal(after)
+	}
+}

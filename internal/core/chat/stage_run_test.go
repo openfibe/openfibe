@@ -125,3 +125,21 @@ func TestStageDeniedOncePerTurn(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestStagePreservesOutputOnSnapshotError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e, id := rvtEnv(t, chtCalls(chtCall("s", "run_stage", `{"id":"full"}`)), chtText("done"))
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermAllow))
+	readyGit(t, e.root, "init", "-q")
+	e.write("special", "initial")
+	readyGit(t, e.root, "add", "special")
+	readyGit(t, e.root, "commit", "-qm", "base")
+	e.write("script", "echo marker-from-command\nmv special original && mkfifo special\n")
+	stageTask(e, id, config.Stage{ID: "full", Command: []string{"sh", "script"}})
+	rvtTurn(e, id, 1, "check", 0)
+	transcript := e.transcript(id)
+	if !strings.Contains(transcript, "marker-from-command") || !strings.Contains(transcript, "unsupported file type") {
+		t.Fatal(transcript)
+	}
+}

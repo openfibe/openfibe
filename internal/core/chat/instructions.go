@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+
 	"slices"
 	"strings"
 
@@ -85,11 +85,19 @@ func (s *Service) Instructions(ctx context.Context, id string) (InstructionSnaps
 	return snap, nil
 }
 
-// loadedSkills — скиллы, чьё тело доставлено: успешный invoke_skill или блок <skill name=...> в сообщении пользователя.
+// loadedSkills учитывает только метаданные ядра и успешные вызовы скилла.
 func loadedSkills(msgs []history.Message) map[string]bool {
 	out := map[string]bool{}
 	calls := map[string]string{} // id вызова invoke_skill → имя скилла
+	var turn int
 	for _, m := range msgs {
+		if turn != m.Turn {
+			clear(calls)
+			turn = m.Turn
+		}
+		for _, sk := range m.Injected {
+			out[sk.Name] = true
+		}
 		raw, err := blocksOf(m.Content)
 		if err != nil {
 			continue
@@ -102,13 +110,16 @@ func loadedSkills(msgs []history.Message) map[string]bool {
 				Input     json.RawMessage `json:"input"`
 				ToolUseID string          `json:"tool_use_id"`
 				IsError   bool            `json:"is_error"`
-				Text      string          `json:"text"`
 			}
 			if json.Unmarshal(b, &x) != nil {
 				continue
 			}
 			switch x.Type {
 			case "tool_use":
+				delete(calls, x.ID)
+				if x.ID == "" || m.Role != "assistant" {
+					continue
+				}
 				// Имя может нести приставку MCP: берём последний сегмент.
 				if !isInvokeSkill(x.Name) {
 					continue
@@ -123,12 +134,7 @@ func loadedSkills(msgs []history.Message) map[string]bool {
 				if name, ok := calls[x.ToolUseID]; ok && !x.IsError {
 					out[name] = true
 				}
-			case "text":
-				if m.Role == "user" {
-					for _, n := range injectedNames(x.Text) {
-						out[n] = true
-					}
-				}
+				delete(calls, x.ToolUseID)
 			}
 		}
 	}
@@ -139,31 +145,4 @@ func loadedSkills(msgs []history.Message) map[string]bool {
 func isInvokeSkill(name string) bool {
 	last := name[strings.LastIndexAny(name, "/:")+1:]
 	return last == "invoke_skill" || strings.HasSuffix(last, "__invoke_skill")
-}
-
-// injectedNames —имена скиллов из блоков <skill name="..." dir="..."> текста.
-func injectedNames(text string) []string {
-	var names []string
-	for {
-		_, rest, ok := strings.Cut(text, `<skill name="`)
-		if !ok {
-			return names
-		}
-		// Имя записано через %q: читаем строку Go до закрывающей кавычки.
-		quoted := `"` + rest
-		end := 1
-		for end < len(quoted) && quoted[end] != '"' {
-			if quoted[end] == '\\' {
-				end++
-			}
-			end++
-		}
-		if end < len(quoted) {
-			var name string
-			if _, err := fmt.Sscanf(quoted[:end+1], "%q", &name); err == nil && name != "" && strings.HasPrefix(quoted[end+1:], " dir=") {
-				names = append(names, name)
-			}
-		}
-		text = rest
-	}
 }
