@@ -10,6 +10,8 @@ import (
 
 // Tree живёт дольше переписки. Version защищает от запоздалой записи.
 type Tree struct {
+	PendingTransfer                                                      *Transfer
+	SourceGitDir                                                         string
 	ID, Project, Source, Path, Root, Common, GitDir, Branch, Base, State string
 	Baseline, Pending                                                    string
 	Version, OldMessage, OldRun                                          int64
@@ -37,23 +39,37 @@ func (s *Store) ReserveTree(ctx context.Context, t Tree) (Tree, error) {
 }
 
 func (s *Store) SaveTree(ctx context.Context, t Tree) (Tree, error) {
+	return s.SaveTransfer(ctx, t, nil)
+}
+func (s *Store) SaveTransfer(ctx context.Context, t Tree, transfer *Transfer) (Tree, error) {
 	t.Version++
 	data, err := json.Marshal(t)
 	if err != nil {
 		return t, fmt.Errorf("encode chat worktree: %w", err)
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE session_trees SET version=?, data=? WHERE session=? AND version=? AND path=?", t.Version, data, t.ID, t.Version-1, t.Path)
-	if err != nil {
-		return t, fmt.Errorf("save chat worktree: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return t, fmt.Errorf("check worktree update: %w", err)
-	}
-	if n != 1 {
-		return t, errors.New("chat worktree changed, refresh and retry")
-	}
-	return t, nil
+	err = s.tx(ctx, "save chat worktree", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE session_trees SET version=?, data=? WHERE session=? AND version=? AND path=?", t.Version, data, t.ID, t.Version-1, t.Path)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("chat worktree changed, refresh and retry")
+		}
+		if transfer != nil {
+			raw, err := json.Marshal(transfer)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO transfers(session_id,data) VALUES(?,?)", t.ID, raw)
+			return err
+		}
+		return nil
+	})
+	return t, err
 }
 
 func (s *Store) ProjectForRoot(ctx context.Context, root string) (string, error) {

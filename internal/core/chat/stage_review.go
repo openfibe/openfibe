@@ -194,6 +194,9 @@ func (s *Service) ReviewTask(ctx context.Context, id string, ref history.TaskRef
 		close(d.done)
 		next := !d.hold && len(d.queue) > 0 && s.base.Err() == nil
 		s.emit(d, Event{Kind: EventTask})
+		if !next {
+			s.wakeFollow(d)
+		}
 		d.mu.Unlock()
 		if next {
 			s.sendQueue(d)

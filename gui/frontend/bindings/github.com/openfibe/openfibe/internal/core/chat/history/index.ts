@@ -10,9 +10,13 @@ export {
 } from "./models.js";
 
 export type {
+    Cleanup,
+    CleanupBranch,
     Compaction,
+    Follow,
     Message,
     Pending,
+    Recovery,
     Revert,
     RevertPath,
     Run,

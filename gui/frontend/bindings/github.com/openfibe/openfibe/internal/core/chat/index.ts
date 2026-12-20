@@ -17,6 +17,7 @@ export type {
     Decision,
     FailedPath,
     FileDiff,
+    FollowOptions,
     Helper,
     Helpers,
     ImageData,

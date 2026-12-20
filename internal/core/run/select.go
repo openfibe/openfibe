@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -20,8 +22,32 @@ import (
 // в report.json: он от другого прогона или повреждён; fibe select не вызывает судью.
 var ErrArtifactMismatch = errors.New("run directory file does not match report.json")
 
+// SelectLimit задаёт предел и неизменные входы повтора из истории чата.
+// Не доверяем повторно прочитанным условиям запуска из report.json.
+type SelectLimit struct {
+	Base, Frozen            string
+	Slider                  Slider
+	Paid, Reserved, Planner int
+	Gate                    RecoveryGate
+	Sums                    map[string]string
+}
+
+func (l SelectLimit) check(id string, rep *RunReport) error {
+	if rep.TaskID != id || rep.BaseSHA != l.Base || rep.FrozenSHA != l.Frozen || rep.Slider != l.Slider ||
+		rep.GateCmd != l.Gate.Command || time.Duration(rep.GateTimeoutSec*float64(time.Second)) != l.Gate.Timeout ||
+		!reflect.DeepEqual(rep.Sandbox, l.Gate.Sandbox) || !maps.Equal(rep.ArtifactSHA256, l.Sums) {
+		return fmt.Errorf("check saved run %s: inputs changed since the original run", id)
+	}
+	if l.Planner < 0 || l.Paid < l.Planner || rep.PlanPaidCalls != l.Planner || rep.PaidCalls != l.Paid-l.Planner ||
+		l.Reserved <= 0 || rep.MaxPaidCalls <= rep.PaidCalls || rep.MaxPaidCalls-rep.PaidCalls != l.Reserved {
+		return fmt.Errorf("check saved run %s: paid call budget does not match the reservation", id)
+	}
+	return nil
+}
+
 // SelectSpec описывает входные параметры повторного выбора fibe select.
 type SelectSpec struct {
+	Limit        *SelectLimit
 	RepoRoot     string
 	TaskID       string
 	TaskPrompt   string // переопределение (--spec); пусто — task.md из RunDir
@@ -68,6 +94,12 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	// Каталог записи — тот, из которого прочитан отчёт: иначе после переноса
 	// репозитория отчёт уходил бы по старому пути и потолок MaxPaidCalls обходился.
 	report.RunDir = runDir
+	if spec.Limit != nil {
+		if err := spec.Limit.check(spec.TaskID, report); err != nil {
+			return nil, err
+		}
+		report.RecoveryGate = spec.Limit.Gate
+	}
 
 	// 1. fibe select не перевешивает вынесенный all_incomplete и не пересобирает готовую ветку.
 	if report.Status != StatusJudgeUnavailable {
@@ -278,6 +310,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		}
 		em.start(StageBranch)
 		branch, commits, bErr := repo.CreateResultBranch(ctx, gitx.ResultBranchOptions{
+			Published:   func(branch, sha string) { report.BranchSHA = sha },
 			TaskID:      spec.TaskID,
 			BaseCommit:  report.BaseSHA,
 			FrozenBase:  report.FrozenSHA,

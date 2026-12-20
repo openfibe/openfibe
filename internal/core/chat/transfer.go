@@ -86,6 +86,7 @@ func (s *Service) transfer(ctx context.Context, t history.Tree, action, token st
 	if token != v.Token {
 		return v, errors.New("transfer preview expired, refresh and retry")
 	}
+	t.PendingTransfer = &history.Transfer{GitDir: t.GitDir, Destination: src.GitDir, Branch: src.Branch, Before: src.Head, Tree: delta.Tree, Head: dst.Head, Paths: changed.Paths}
 	t.Pending = delta.Tree
 	if _, err = gitOut(ctx, t.Root, nil, "update-ref", "refs/fibe/pending/"+t.ID, t.Pending); err != nil {
 		return v, err
@@ -161,8 +162,13 @@ func (s *Service) synced(ctx context.Context, t history.Tree) (TreeView, error) 
 	if _, err := gitOut(ctx, t.Root, nil, "update-ref", "refs/fibe/chat/"+t.ID, t.Baseline); err != nil {
 		return viewOf(t), err
 	}
+	var proof *history.Transfer
+	if t.Pending == t.Baseline {
+		proof = t.PendingTransfer
+	}
+	t.PendingTransfer = nil
 	t.Pending = ""
-	t, err := s.opts.Store.SaveTree(ctx, t)
+	t, err := s.opts.Store.SaveTransfer(ctx, t, proof)
 	if err == nil {
 		_, err = gitOut(ctx, t.Root, nil, "update-ref", "-d", "refs/fibe/pending/"+t.ID)
 	}

@@ -148,7 +148,9 @@ type RunSpec struct {
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
 type RunReport struct {
-	TaskID string `json:"task_id"`
+	RecoveryGate RecoveryGate `json:"-"`
+	BranchSHA    string       `json:"branch_sha,omitempty"`
+	TaskID       string       `json:"task_id"`
 	// RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
 	// последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
 	RunID string `json:"run_id,omitempty"`
@@ -558,6 +560,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	report := &RunReport{
+		RecoveryGate:    RecoveryGate{Dir: tc.Dir, Setup: tc.Setup, Deps: tc.Deps, Tests: tc.Tests, Isolated: spec.IsolatedSnapshot},
 		TaskID:          spec.TaskID,
 		RunID:           newRunID(),
 		EntryMode:       spec.EntryMode,
@@ -1010,6 +1013,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 
 			em.start(StageBranch)
 			branch, commits, bErr := repo.CreateResultBranch(ctx, gitx.ResultBranchOptions{
+				Published:   func(branch, sha string) { report.BranchSHA = sha },
 				TaskID:      spec.TaskID,
 				BaseCommit:  baseSHA,
 				FrozenBase:  frozenSHA,

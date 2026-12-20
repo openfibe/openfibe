@@ -52,52 +52,16 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if r.State != history.RunFinished || r.Status != string(run.StatusReadyForReview) && r.Status != string(run.StatusReadyForReviewUnjudged) {
 		return ApplyResult{}, fmt.Errorf("swarm run %d has no winner to apply (state %s, status %q)", runID, r.State, r.Status)
 	}
-	res := ApplyResult{Branch: "fibe/" + r.TaskID}
-	// Пути ветки — от корня репозитория, снимки — только проекта.
-	if prefix, err := gitOut(ctx, x.Repo, nil, "rev-parse", "--show-prefix"); err != nil || strings.TrimSpace(string(prefix)) != "" {
-		return res, errors.Join(err, fmt.Errorf("apply swarm run %d: the project is a subdirectory of its repository; apply branch %s from the repository root with git", runID, res.Branch))
-	}
-	if _, err := gitOut(ctx, x.Repo, nil, "rev-parse", "--verify", "-q", "refs/heads/"+res.Branch+"^{commit}"); err != nil {
-		return res, fmt.Errorf("apply swarm run %d: branch %s is gone", runID, res.Branch)
-	}
-	diff, err := gitOut(ctx, x.Repo, nil, "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", r.Base, "refs/heads/"+res.Branch, "--")
-	if err != nil {
-		return res, fmt.Errorf("apply swarm run %d: %w", runID, err)
-	}
-	if len(diff) == 0 {
-		return res, fmt.Errorf("apply swarm run %d: branch %s has no changes", runID, res.Branch)
-	}
-	names, err := gitOut(ctx, x.Repo, nil, "diff", "--name-only", "-z", "--no-renames", r.Base, "refs/heads/"+res.Branch, "--")
-	if err != nil {
-		return res, fmt.Errorf("apply swarm run %d: %w", runID, err)
-	}
-	res.Files = slices.DeleteFunc(strings.Split(string(names), "\x00"), func(p string) bool { return p == "" })
-	// Кандидат пишет без запрета .fibe: конфиг в другом написании имени увёл бы
-	// следующий ход диалога на чужой сервер (решение 29).
-	var fibe []string
-	for _, p := range res.Files {
-		if first, _, _ := strings.Cut(p, "/"); tools.IsFibeName(first) {
-			fibe = append(fibe, p)
-		}
-	}
-	if len(fibe) > 0 {
-		return res, fmt.Errorf("apply swarm run %d: branch %s writes to .fibe, which a chat never changes: %s", runID, res.Branch, strings.Join(fibe, ", "))
-	}
-
 	release, err := s.copyLock(ctx, x.Repo)
 	if err != nil {
-		return res, err
+		return ApplyResult{}, err
 	}
 	defer release()
-	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "--check", "-"); err != nil || out.ExitCode != 0 {
-		res.Conflicts = applyConflicts(string(out.Stderr))
-		return res, fmt.Errorf("%w: branch %s, files: %s", ErrApplyConflict, res.Branch, strings.Join(res.Conflicts, ", "))
-	}
-	// --check не видит файла на месте каталога ветки, а git apply удалил бы
-	// изменяемые файлы раньше, чем споткнулся о него.
-	if blocked := blockedParents(x.Repo, res.Files); len(blocked) > 0 {
-		res.Conflicts = blocked
-		return res, fmt.Errorf("%w: branch %s needs directories where the working copy has files: %s", ErrApplyConflict, res.Branch, strings.Join(blocked, ", "))
+	// Кнопка по-прежнему применяет текущую вершину ветки.
+	r.ResultSHA = ""
+	res, diff, err := prepareWinner(ctx, x, r)
+	if err != nil {
+		return res, err
 	}
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {
@@ -110,18 +74,11 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	}
 	progress, progressErr := s.TaskReadiness(ctx, id)
 	head := userHead(ctx, x.Repo)
-	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "-"); err != nil || out.ExitCode != 0 {
-		// git apply сначала удаляет изменяемые файлы, потом пишет: сбой посередине
-		// (нет места, нет прав) оставляет копию наполовину. Файлы ветки — как до него.
-		failed := errors.Join(err, fmt.Errorf("apply swarm run %d: %s", runID, strings.TrimSpace(string(out.Stderr))))
-		return res, errors.Join(failed, restoreFiles(context.WithoutCancel(ctx), repo, before.Tree, res.Files))
+	defer s.emit(d, Event{Kind: EventTask})
+	if err = s.applyWinner(ctx, x.Repo, r, res, diff, repo, before.Tree); err != nil {
+		return res, err
 	}
 	bg := context.WithoutCancel(ctx)
-	// Панель перечитывает состояние и при частичной ошибке после применения.
-	defer s.emit(d, Event{Kind: EventTask})
-	if err := s.opts.Store.AcceptRunAuthors(bg, id, runID); err != nil {
-		return res, errors.Join(err, restoreFiles(bg, repo, before.Tree, res.Files))
-	}
 	after, err := repo.TakeAfter(bg, keep, res.Files, before)
 	if err != nil {
 		return res, fmt.Errorf("applied, but the snapshot after failed, so it cannot be reverted: %w", err)
@@ -216,4 +173,69 @@ func applyConflicts(stderr string) []string {
 	}
 	slices.Sort(files)
 	return slices.Compact(files)
+}
+
+func prepareWinner(ctx context.Context, x history.Session, r history.Run) (ApplyResult, []byte, error) {
+	runID := r.ID
+	res := ApplyResult{Branch: "fibe/" + r.TaskID}
+	// Пути ветки — от корня репозитория, снимки — только проекта.
+	if prefix, err := gitOut(ctx, x.Repo, nil, "rev-parse", "--show-prefix"); err != nil || strings.TrimSpace(string(prefix)) != "" {
+		return res, nil, errors.Join(err, fmt.Errorf("apply swarm run %d: the project is a subdirectory of its repository; apply branch %s from the repository root with git", runID, res.Branch))
+	}
+	tip, err := gitOut(ctx, x.Repo, nil, "rev-parse", "--verify", "-q", "refs/heads/"+res.Branch+"^{commit}")
+	if err != nil {
+		return res, nil, fmt.Errorf("apply swarm run %d: branch %s is gone", runID, res.Branch)
+	}
+	sha := strings.TrimSpace(string(tip))
+	if r.ResultSHA != "" && sha != r.ResultSHA {
+		return res, nil, errors.New("swarm branch changed since the run")
+	}
+	diff, err := gitOut(ctx, x.Repo, nil, "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", r.Base, sha, "--")
+	if err != nil {
+		return res, nil, fmt.Errorf("apply swarm run %d: %w", runID, err)
+	}
+	if len(diff) == 0 {
+		return res, nil, fmt.Errorf("apply swarm run %d: branch %s has no changes", runID, res.Branch)
+	}
+	names, err := gitOut(ctx, x.Repo, nil, "diff", "--name-only", "-z", "--no-renames", r.Base, sha, "--")
+	if err != nil {
+		return res, nil, fmt.Errorf("apply swarm run %d: %w", runID, err)
+	}
+	res.Files = slices.DeleteFunc(strings.Split(string(names), "\x00"), func(p string) bool { return p == "" })
+	// Кандидат пишет без запрета .fibe: конфиг в другом написании имени увёл бы
+	// следующий ход диалога на чужой сервер (решение 29).
+	var fibe []string
+	for _, p := range res.Files {
+		if first, _, _ := strings.Cut(p, "/"); tools.IsFibeName(first) {
+			fibe = append(fibe, p)
+		}
+	}
+	if len(fibe) > 0 {
+		return res, nil, fmt.Errorf("apply swarm run %d: branch %s writes to .fibe, which a chat never changes: %s", runID, res.Branch, strings.Join(fibe, ", "))
+	}
+
+	if out, err := gitx.Run(ctx, x.Repo, gitx.WorktreeEnv(), diff, "apply", "--check", "-"); err != nil || out.ExitCode != 0 {
+		res.Conflicts = applyConflicts(string(out.Stderr))
+		return res, nil, fmt.Errorf("%w: branch %s, files: %s", ErrApplyConflict, res.Branch, strings.Join(res.Conflicts, ", "))
+	}
+	// --check не видит файла на месте каталога ветки, а git apply удалил бы
+	// изменяемые файлы раньше, чем споткнулся о него.
+	if blocked := blockedParents(x.Repo, res.Files); len(blocked) > 0 {
+		res.Conflicts = blocked
+		return res, nil, fmt.Errorf("%w: branch %s needs directories where the working copy has files: %s", ErrApplyConflict, res.Branch, strings.Join(blocked, ", "))
+	}
+	return res, diff, nil
+}
+func (s *Service) applyWinner(ctx context.Context, root string, r history.Run, res ApplyResult, diff []byte, repo *snapshot.Repo, tree string) error {
+	if out, err := gitx.Run(ctx, root, gitx.WorktreeEnv(), diff, "apply", "-"); err != nil || out.ExitCode != 0 {
+		// git apply сначала удаляет изменяемые файлы, потом пишет: сбой посередине
+		// (нет места, нет прав) оставляет копию наполовину. Файлы ветки — как до него.
+		failed := errors.Join(err, fmt.Errorf("apply swarm run %d: %s", r.ID, strings.TrimSpace(string(out.Stderr))))
+		return errors.Join(failed, restoreFiles(context.WithoutCancel(ctx), repo, tree, res.Files))
+	}
+	bg := context.WithoutCancel(ctx)
+	if err := s.opts.Store.AcceptRunAuthors(bg, r.SessionID, r.ID); err != nil {
+		return errors.Join(err, restoreFiles(bg, repo, tree, res.Files))
+	}
+	return nil
 }

@@ -215,7 +215,7 @@ func (s *Service) swarmState(ctx context.Context, x history.Session) (SwarmState
 
 // newRun ставит прогон оркестратора с известным набором в очередь.
 // Запуск кнопкой и предложение нового набора ждут подтверждения.
-func (s *Service) newRun(ctx context.Context, x history.Session, fromModel bool, task, reason string, tc *SwarmToolchain) (history.Run, error) {
+func (s *Service) newRun(ctx context.Context, d *dialog, x history.Session, fromModel bool, task, reason string, tc *SwarmToolchain) (history.Run, error) {
 	if strings.TrimSpace(task) == "" {
 		return history.Run{}, errors.New("the swarm task is empty")
 	}
@@ -241,6 +241,18 @@ func (s *Service) newRun(ctx context.Context, x history.Session, fromModel bool,
 			return history.Run{}, err
 		}
 	}
+	if fromModel && d.follow.Enabled() {
+		f, e := s.bindRun(ctx, d, x, run)
+		if e != nil {
+			return history.Run{}, e
+		}
+		run.ReserveModel = x.Model
+		run, e = s.opts.Store.AddFollowRun(ctx, run, tc == nil, &f)
+		if e == nil {
+			s.publishFollow(d, f)
+		}
+		return run, e
+	}
 	if fromModel && tc == nil {
 		run.ReserveModel = x.Model
 		return s.opts.Store.AddQueuedRun(ctx, run)
@@ -250,6 +262,9 @@ func (s *Service) newRun(ctx context.Context, x history.Session, fromModel bool,
 
 // startSwarm — вызов start_swarm: с известным набором сразу в очередь, с новым — на подтверждение.
 func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
+	if r.model.recovering {
+		return history.Run{}, errors.New("cannot start a swarm while recovering a task")
+	}
 	if r.model.swarm != "" {
 		return history.Run{}, errors.New(r.model.swarm)
 	}
@@ -275,7 +290,7 @@ func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
 	}
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
-	run, err := r.s.newRun(ctx, x, true, in.Task, in.Reason, tc)
+	run, err := r.s.newRun(ctx, r.d, x, true, in.Task, in.Reason, tc)
 	if err != nil {
 		return history.Run{}, err
 	}
@@ -303,7 +318,7 @@ func (s *Service) ProposeSwarm(ctx context.Context, id, task string) (history.Ru
 	if err != nil {
 		return history.Run{}, err
 	}
-	run, err := s.newRun(ctx, x, false, task, "", nil)
+	run, err := s.newRun(ctx, d, x, false, task, "", nil)
 	if err != nil {
 		return history.Run{}, fmt.Errorf("propose swarm run: %w", err)
 	}
@@ -346,15 +361,26 @@ func (s *Service) EditSwarm(ctx context.Context, id string, runID int64, task, s
 
 // saveRun записывает прогон и рассылает его; d.mu взят.
 func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error {
-	if err := s.opts.Store.UpdateRun(ctx, run); err != nil {
+	f, err := s.followTransition(ctx, d, run)
+	if err != nil {
 		return err
 	}
+	if err = s.opts.Store.SaveRunFollow(ctx, run, nil, f); err != nil {
+		return err
+	}
+	if f != nil {
+		s.publishFollow(d, *f)
+	}
+	s.emitRun(ctx, d, run)
+	return nil
+}
+
+func (s *Service) emitRun(ctx context.Context, d *dialog, run history.Run) {
 	ev := Event{Kind: EventRun, Run: &run}
 	if p, ok := s.proposalFor(ctx, run); ok {
 		ev.Proposal = &p
 	}
 	s.emit(d, ev)
-	return nil
 }
 
 // lockRun берёт диалог и прогон, ждущий подтверждения; open — у прогона открыта
@@ -438,6 +464,20 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 	}
 	if run.TaskID == "" {
 		run.ReserveModel = x.Model
+		if d.follow.Enabled() && run.ID == d.follow.RunID {
+			_, dirty, e := projectBase(ctx, x.Repo)
+			if e != nil {
+				return e
+			}
+			run.Dirty = dirty
+			f, e := s.bindRun(ctx, d, x, run)
+			if e != nil {
+				return e
+			}
+			if e = s.saveFollow(d, f); e != nil {
+				return e
+			}
+		}
 	}
 	run.State, run.QueuedAt, run.Error = history.RunQueued, time.Now().UTC(), ""
 	if err := s.saveRun(ctx, d, run); err != nil {
@@ -458,11 +498,12 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 
 // rejectRunLocked отклоняет прогон, ждущий подтверждения; d.mu взят,
 // блокировку брать не нужно. Прогон, уже не ждущий подтверждения, не меняется.
-func (s *Service) rejectRunLocked(ctx context.Context, d *dialog, runID int64, comment string) error {
+func (s *Service) rejectRunLocked(ctx context.Context, d *dialog, runID int64, comment string, reported bool) error {
 	run, err := s.proposed(ctx, d, runID)
 	if err != nil {
 		return err
 	}
+	run.Noted = reported
 	run.State, run.Error = history.RunRejected, strings.TrimSpace(comment)
 	return s.saveRun(ctx, d, run)
 }
@@ -475,11 +516,12 @@ func (s *Service) RejectSwarm(ctx context.Context, id string, runID int64, comme
 		return err
 	}
 	defer d.mu.Unlock()
-	if err := s.rejectRunLocked(ctx, d, runID, comment); err != nil {
+	if err := s.rejectRunLocked(ctx, d, runID, comment, open); err != nil {
 		return err
 	}
 	run.Error = strings.TrimSpace(comment)
 	if !open {
+		s.wakeFollow(d)
 		return nil
 	}
 	text := "The user declined the swarm run"

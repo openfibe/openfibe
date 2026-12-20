@@ -7,6 +7,7 @@ import { ChatActionsContext, MessageActionsContext, type ChatActions, type Messa
 import { lastTurn } from "../chat/tabs";
 import { feedItems } from "../feed/items";
 import { TaskBar, type PanelState } from "./TaskPanel";
+import { Carry } from "./Carry";
 import { Composer } from "./Composer";
 import { Feed } from "./Feed";
 import { RevertBar, RevertDialog } from "./RevertDialog";
@@ -89,7 +90,12 @@ export function ChatView({
       <WorktreeBar key={`worktree:${id}`} view={view} />
       <RevertBar key={`revert-bar:${id}`} view={view} locked={locked} />
       {taskPanel && <TaskBar key={"task:" + id} panel={taskPanel} view={view} />}
-      <Composer key={`composer:${id}`} view={view} onOpenSettings={onOpenSettings} />
+      <Carry key={"carry:" + id} view={view} />
+      {view.cleanup?.Removed ? (
+        <div className="worktree-bar">Copy removed. Start a new chat to continue.
+          {view.session.Draft && <details><summary>Saved draft</summary><pre>{view.session.Draft}</pre></details>}
+        </div>
+      ) : <Composer key={`composer:${id}`} view={view} onOpenSettings={onOpenSettings} />}
     </section>
   );
 }

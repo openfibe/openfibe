@@ -122,6 +122,28 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 	if path != "" {
 		force = []string{path}
 	}
+	return r.changePaths(ctx, force, func(*snapshot.Repo, string) tools.Result {
+		if g := r.model.recoveryGuard; g != nil {
+			if err := r.s.verifyRecovery(ctx, r.d.id, g); err != nil {
+				return r.blockRecovery(err)
+			}
+		}
+		res := do()
+		if !res.IsError && r.model.recoveryGuard != nil {
+			if err := r.recordRecoveryEdit(context.WithoutCancel(ctx), path); err != nil {
+				return r.blockRecovery(err)
+			}
+		}
+		return res
+	})
+}
+
+func (r *turnRun) blockRecovery(err error) tools.Result {
+	r.d.mu.Lock()
+	defer r.d.mu.Unlock()
+	return followError(errors.Join(err, r.s.pauseFollow(r.d, "recovery_blocked", err.Error())))
+}
+func (r *turnRun) changePaths(ctx context.Context, force []string, do func(*snapshot.Repo, string) tools.Result) tools.Result {
 	keep := keepRef(r.d.id)
 	repo, err := r.s.snapshots(ctx, r.model.repo)
 	var before snapshot.Snapshot
@@ -135,7 +157,7 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 	}
 	head := userHead(ctx, r.model.repo)
 	endAction := tooldiag.Begin(ctx, r.diagSink(), tooldiag.PhaseAction)
-	res := do()
+	res := do(repo, before.Tree)
 	endAction(tooldiag.Status(ctx, res.IsError))
 	// Снимок после — и при остановке: команда могла успеть что-то изменить.
 	bg := context.WithoutCancel(ctx)
@@ -454,6 +476,10 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 	if err != nil {
 		return RevertResult{}, err
 	}
+	beforeRevert := func() error {
+		d.cancelGate()
+		return s.pauseFollow(d, "reverted", "chat reverted, review the copy before resuming")
+	}
 	// Откат диалога возвращает текст сообщения в поле ввода.
 	draftBack := func() error {
 		return s.setDraft(ctx, d, func(string) string { return firstText(m.Content) })
@@ -466,6 +492,9 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 	switch kind {
 	case history.RevertAll, history.RevertFiles:
 	case history.RevertDialog:
+		if err = beforeRevert(); err != nil {
+			return RevertResult{}, err
+		}
 		rev, err := s.opts.Store.AddRevert(ctx, history.Revert{SessionID: id, Message: message, Kind: kind})
 		if err == nil {
 			err = s.opts.Store.FinishRevert(ctx, rev.ID, "")
@@ -517,6 +546,9 @@ func (s *Service) Revert(ctx context.Context, id string, message int64, kind his
 		}
 		writes = append(writes, snapshot.Write{Path: f.Path, Entry: f.Target})
 		targets = append(targets, history.RevertPath{Path: f.Path, Mode: f.Target.Mode, Blob: f.Target.Blob})
+	}
+	if err = beforeRevert(); err != nil {
+		return RevertResult{}, err
 	}
 	rev, err := s.opts.Store.AddRevert(ctx, history.Revert{SessionID: id, Message: message, Kind: kind, Before: p.cur.Tree, Paths: targets})
 	if err != nil {

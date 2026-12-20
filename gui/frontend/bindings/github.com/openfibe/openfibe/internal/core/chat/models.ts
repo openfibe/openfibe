@@ -189,6 +189,14 @@ export interface FileDiff {
     "Large": boolean;
 }
 
+export interface FollowOptions {
+    "Changes": string[] | null;
+    "Profiles": string[] | null;
+    "Minimum": number;
+    "Default": string;
+    "Ready": number[] | null;
+}
+
 /**
  * Helper — готовность одного помощника. Detail — текст ошибки ядра.
  */
@@ -422,6 +430,7 @@ export interface ProjectData {
  * Queued — сообщение, ждущее окончания хода.
  */
 export interface Queued {
+    "source"?: string;
     "id": number;
     "text": string;
 
@@ -542,6 +551,8 @@ export interface StageReview {
  * State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
  */
 export interface State {
+    "Cleanup": history$0.Cleanup;
+    "Follow": history$0.Follow;
     "Session": history$0.Session;
     "Turns": history$0.Turn[] | null;
 

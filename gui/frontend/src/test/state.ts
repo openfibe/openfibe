@@ -10,7 +10,7 @@ export function tstSession(id: string, title = "chat " + id, repo = "/src/proj")
 
 export function tstState(id: string, over: Partial<chat.State> = {}): chat.State {
   return {
-    Session: tstSession(id),
+    Follow: {} as history.Follow, Cleanup: {} as history.Cleanup, Session: tstSession(id),
     Turns: [],
     Messages: [],
     Pending: [],

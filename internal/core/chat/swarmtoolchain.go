@@ -295,6 +295,19 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 	if err != nil {
 		return err
 	}
+	if d.follow.Enabled() && d.follow.RunID == r.ID {
+		_, r.Dirty, err = projectBase(ctx, x.Repo)
+		if err != nil {
+			return err
+		}
+		f, e := s.bindRun(ctx, d, x, r)
+		if e != nil {
+			return e
+		}
+		if e = s.saveFollow(d, f); e != nil {
+			return e
+		}
+	}
 	if err := s.opts.SaveToolchain(x.Repo, tc.custom(), tc.GateTimeoutMin); err != nil {
 		return fmt.Errorf("save the toolchain: %w", err)
 	}
@@ -321,6 +334,7 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		}
 	}
 	if err != nil || xErr != nil || r.State != history.RunQueued || len(r.Toolchain) == 0 {
+		s.wakeFollow(d)
 		d.mu.Unlock()
 		return false
 	}

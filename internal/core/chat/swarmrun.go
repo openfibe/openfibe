@@ -116,6 +116,7 @@ func (s *Service) execRun(queued history.Run) {
 	}
 	r, spec, sel, err := s.prepareRun(ctx, d, queued.ID)
 	if err != nil || r.State != history.RunRunning {
+		s.wakeFollow(d)
 		d.mu.Unlock()
 		if tried {
 			s.clearJob()
@@ -195,6 +196,15 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		}
 	}
 	if !reselect {
+		if f := d.follow; f.Enabled() && f.RunID == id {
+			mode, e := cfg.Mode(r.Slider)
+			if e != nil {
+				return fail(e)
+			}
+			if mode.MaxPaidCalls > f.Reservations[id] {
+				return fail(errors.New("swarm cost ceiling changed, review the paid limit"))
+			}
+		}
 		head, dirty, err := projectBase(ctx, x.Repo)
 		if err != nil {
 			return fail(err)
@@ -204,8 +214,23 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 			r.Error = ErrBaseMoved.Error()
 			return r, run.DoSpec{}, nil, s.saveRun(ctx, d, r)
 		}
+		tree, e := s.opts.Store.Tree(ctx, d.id)
+		if e != nil {
+			return fail(e)
+		}
+		r.GitDir = tree.GitDir
 		r.TaskID = fmt.Sprintf("t-%s-r%d", time.Now().Format("20060102-150405"), r.ID)
 		r.RunDir = filepath.Join(x.Repo, ".fibe", "runs", r.TaskID)
+	}
+	var limit *run.SelectLimit
+	if reselect && r.RecoveryGate != "" {
+		limit, err = judgeLimit(r)
+		if err != nil {
+			return fail(err)
+		}
+		if reserve, ok := d.follow.Reservations[id]; ok && limit.Reserved != reserve {
+			return fail(errors.New("judge reservation changed"))
+		}
 	}
 	r.State, r.StartedAt, r.EndedAt, r.Error = history.RunRunning, time.Now().UTC(), time.Time{}, ""
 	if !reselect {
@@ -218,7 +243,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 	}
 	agentTimeout := time.Duration(cfg.AgentTimeoutMin) * time.Minute
 	if reselect {
-		return r, run.DoSpec{}, &run.SelectSpec{AgentTimeout: agentTimeout, RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
+		return r, run.DoSpec{}, &run.SelectSpec{Limit: limit, AgentTimeout: agentTimeout, RepoRoot: x.Repo, TaskID: r.TaskID, Config: cfg}, nil
 	}
 	spec := run.DoSpec{ReserveModel: &r.ReserveModel, PlanSpec: run.PlanSpec{AgentTimeout: agentTimeout, TaskID: r.TaskID, RepoRoot: x.Repo, Request: r.Task, BaseRef: r.Base,
 		Slider: run.Slider(r.Slider), Config: cfg}, Sandbox: sbx}
@@ -333,6 +358,7 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 	if err != nil {
 		return r, err
 	}
+	reselected := r.Status == string(run.StatusJudgeUnavailable)
 	r.EndedAt, r.Error = time.Now().UTC(), ""
 	if rep == nil {
 		// Повтор выбора судьи, сорвавшийся до вызовов, прежних вызовов не стирает.
@@ -353,6 +379,26 @@ func (s *Service) endRun(ctx context.Context, d *dialog, id int64, rep *run.RunR
 		}
 		if r.Error == "" {
 			r.Error = rep.Error
+		}
+	}
+	r.ExecutionError = runErr != nil
+	if rep != nil && ready(rep) && rep.Branch == "fibe/"+r.TaskID && rep.BranchSHA != "" {
+		r.ResultBranch = "refs/heads/" + rep.Branch
+		r.ResultSHA = rep.BranchSHA
+	}
+	if rep != nil && !reselected && (rep.Status == run.StatusNeedsHuman || rep.Status == run.StatusJudgeUnavailable) && d.follow.Enabled() && d.follow.RunID == r.ID {
+		ceiling := d.follow.Reservations[id]
+		if rep.MaxPaidCalls > 0 && rep.PlanPaidCalls >= 0 && rep.MaxPaidCalls <= ceiling-rep.PlanPaidCalls {
+			ceiling = rep.PlanPaidCalls + rep.MaxPaidCalls
+		}
+		r.RecoveryGate = encodeGate(rep, ceiling)
+	}
+	if rep != nil && rep.Status == run.StatusNeedsHuman && d.follow.Enabled() && d.follow.RunID == r.ID {
+		if rep.TaskID != r.TaskID || rep.BaseSHA != r.Base {
+			r.ExecutionError = true
+			if runErr == nil {
+				r.Error = "run report does not match the task or base commit"
+			}
 		}
 	}
 	if runErr != nil {
@@ -422,6 +468,16 @@ func goodOrInterrupted(st run.Status) bool {
 
 // Платную модель будит только итог прогона с карточкой оркестратора.
 func (s *Service) deliver(ctx context.Context, r history.Run) {
+	if d, e := s.lock(ctx, r.SessionID); e == nil {
+		enabled := d.follow.Enabled()
+		if enabled {
+			s.wakeFollow(d)
+		}
+		d.mu.Unlock()
+		if enabled {
+			return
+		}
+	}
 	x, err := s.opts.Store.Session(ctx, r.SessionID)
 	if err != nil {
 		return
@@ -442,7 +498,7 @@ func (s *Service) deliver(ctx context.Context, r history.Run) {
 	if !ok {
 		return
 	}
-	if err := s.begin(ctx, r.SessionID, &Queued{Text: resultText(r)}); err != nil {
+	if err := s.begin(ctx, r.SessionID, &Queued{Source: "swarm", Text: resultText(r)}); err != nil {
 		if d, lErr := s.lock(ctx, r.SessionID); lErr == nil {
 			if _, ok := s.setNoted(ctx, d, r.ID, false); ok { // не ушло — уйдёт со следующим ходом
 				s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("the result of swarm run %d will go to the model with the next message: %v", r.ID, err)})
@@ -479,20 +535,17 @@ func (s *Service) swarmNote(ctx context.Context, d *dialog) (string, []history.R
 		if r.Noted || !(ended(r.State) || trialFailedRun(r)) {
 			continue
 		}
-		parts = append(parts, resultText(r))
+		if d.follow.Recovery != nil && r.ID == d.follow.Recovery.RunID {
+			continue
+		}
+		text := resultText(r)
+		if f := d.follow; f.Enabled() && r.ID == f.RunID && winner(r) {
+			text = fmt.Sprintf("Swarm run %d finished with status %s. Task: %q. Paid calls: %d. Use apply_swarm for this task when active.", r.ID, r.Status, r.Task, r.PaidCalls)
+		}
+		parts = append(parts, text)
 		due = append(due, r)
 	}
 	return strings.Join(parts, "\n\n"), due, nil
-}
-
-// markNoted отмечает итоги переданными; d.mu взят.
-func (s *Service) markNoted(ctx context.Context, d *dialog, due []history.Run) error {
-	var errs []error
-	for _, r := range due {
-		r.Noted = true
-		errs = append(errs, s.saveRun(ctx, d, r))
-	}
-	return errors.Join(errs...)
 }
 
 func ended(st history.RunState) bool {
@@ -546,6 +599,11 @@ func (s *Service) stopRunLocked(ctx context.Context, d *dialog, runID int64) err
 	r, err := s.opts.Store.GetRun(ctx, d.id, runID)
 	if err != nil {
 		return err
+	}
+	if d.follow.RunID == runID && (r.State == history.RunQueued || r.State == history.RunTrying || r.State == history.RunRunning) {
+		if err = s.pauseFollow(d, "stopped", "swarm stopped by the user"); err != nil {
+			return err
+		}
 	}
 	switch r.State {
 	case history.RunQueued:

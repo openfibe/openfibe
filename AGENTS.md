@@ -16,7 +16,7 @@ This file is binding for every agent: the planner, the local swarm (`Qwen 4 35B-
 3. **Never pick the winner by `min(diff_lines)`** (11 wrong picks out of 11 in the experiment).
 4. **The `Cross-Family` rule:** no checking role (`critic`, `judge`, `probe_author`, `reviewer`) may belong to the same `family` as the author of the code it checks.
 5. **A single local critic has no hard `veto`**, and neither do the advisory reviewers (`modes.<mode>.reviewers`): they read the winning patch after the branch is built and never change the status, the winner or the branch. Mandatory task reviewers assess task readiness separately and have no effect on the swarm.
-6. **At most 1 paid escalation per swarm task**. Paid test author attempts count toward `max_paid_calls` and do not count as escalations. Mandatory task reviews have their own `max_calls` limit. Automatic merging into `dev`/`main` is forbidden.
+6. **At most 1 paid escalation per swarm run**. Paid test author attempts count toward `max_paid_calls` and do not count as escalations. Mandatory task reviews have their own `max_calls` limit. Paid recovery in chat requires user consent and counts toward the Carry to end limit. Committing to the chat branch is separate from merging. Automatic merging into `dev`/`main` is forbidden.
 
 ## 3. Working with specs and decisions
 - **Specs are the source of truth.** Before a task is implemented, a change must exist in `openspec/changes/<name>/` (or an up-to-date spec in `openspec/specs/`).

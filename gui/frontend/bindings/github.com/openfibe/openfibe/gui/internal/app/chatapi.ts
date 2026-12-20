@@ -50,6 +50,10 @@ export function ApplySwarm(id: string, runID: number): $CancellablePromise<chat$
     return $Call.ByID(2416624957, id, runID);
 }
 
+export function CleanupCopy(id: string, token: string): $CancellablePromise<history$0.Cleanup> {
+    return $Call.ByID(2773145802, id, token);
+}
+
 export function CloseTask(id: string, ref: history$0.TaskRef): $CancellablePromise<void> {
     return $Call.ByID(1623628050, id, ref);
 }
@@ -60,6 +64,10 @@ export function Compact(id: string): $CancellablePromise<void> {
 
 export function ConfirmSwarm(id: string, runID: number): $CancellablePromise<void> {
     return $Call.ByID(1664518441, id, runID);
+}
+
+export function ControlFollow(id: string, action: string, limit: number): $CancellablePromise<void> {
+    return $Call.ByID(4221620539, id, action, limit);
 }
 
 export function Create(repo: string): $CancellablePromise<history$0.Session> {
@@ -90,11 +98,19 @@ export function EditSwarmToolchain(id: string, runID: number, tc: chat$0.SwarmTo
     return $Call.ByID(1870835886, id, runID, tc);
 }
 
+export function EnableFollow(id: string, change: string, limit: number, profile: string, selected: number): $CancellablePromise<void> {
+    return $Call.ByID(2176622123, id, change, limit, profile, selected);
+}
+
 /**
  * Files — файлы рабочей копии для подсказки после «@».
  */
 export function Files(repo: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(4189300736, repo);
+}
+
+export function FollowOptions(id: string): $CancellablePromise<chat$0.FollowOptions> {
+    return $Call.ByID(285134846, id);
 }
 
 export function Fork(id: string, message: number): $CancellablePromise<history$0.Session> {

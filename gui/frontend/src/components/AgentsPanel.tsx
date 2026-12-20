@@ -36,6 +36,8 @@ export function workingAgents(view: SessionView): number {
 
 export function AgentsPanel({ view, onOpenRun, task }: { view: SessionView; task?: chat.TaskPanel; onOpenRun?: OpenRun }) {
   // Дерево строится один раз на вид: панель перерисовывается на каждый чанк ответа и раз в секунду.
+  const backend = useBackend();
+  const recovery = view.follow?.Recovery;
   const nodes = useMemo(() => runNodes(view, view.recent), [view]);
   const tree = useMemo(() => panelTree(view, nodes), [view, nodes]);
   const [selected, setSelected] = useState("");
@@ -51,12 +53,19 @@ export function AgentsPanel({ view, onOpenRun, task }: { view: SessionView; task
   const toggle = (key: string) => setSelected((s) => (s === key ? "" : key));
   const sel = (key: string) => selected === key;
   const reviews = task?.Ready.Stages?.filter((s) => s.Reviewers?.some((r) => r.State === "running")) ?? [];
-  const empty = !reviews.length && !tree.active.request && tree.active.subs.length === 0 && tree.active.runs.length === 0;
+  const empty = !recovery && !reviews.length && !tree.active.request && tree.active.subs.length === 0 && tree.active.runs.length === 0;
 
   return (
     <aside className="agents" aria-label="Agents">
       <div className="agents-top">
         <ul className="agent-list" aria-label="Active agents">
+          {recovery && <li className="agent">
+            <strong>Direct recovery · #{recovery.RunID}</strong>
+            <p>{recovery.Item}</p>
+            <p>{recovery.Profile} · {paidCalls(recovery.Calls)}</p>
+            <p>{view.follow?.Waiting || view.follow?.Reason || "Working in the chat copy"}</p>
+            <button onClick={() => void backend.chat.Stop(view.session.ID)}>Stop recovery</button>
+          </li>}
           {reviews.map((s) => (
             <li className="agent" key={s.ID}>
               <strong>Required review · {s.ID}</strong>

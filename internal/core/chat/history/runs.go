@@ -46,6 +46,10 @@ type RunUsage struct {
 
 // Run — прогон роя, предложенный в диалоге.
 type Run struct {
+	Applied, ExecutionError         bool
+	ResultBranch, ResultSHA, GitDir string
+	RecoveryGate                    string `json:"-"`
+
 	ID           int64
 	SessionID    string
 	Card         int64 // номер карточки подтверждения, если она была
@@ -86,15 +90,22 @@ func validRunState(s RunState) bool {
 
 // AddRun записывает предложение, ожидающее подтверждения.
 func (s *Store) AddRun(ctx context.Context, r Run) (Run, error) {
-	return s.addRun(ctx, r, RunProposed)
+	return s.insertRun(ctx, r, RunProposed, nil)
 }
 
 // AddQueuedRun записывает прогон сразу в очередь.
 func (s *Store) AddQueuedRun(ctx context.Context, r Run) (Run, error) {
-	return s.addRun(ctx, r, RunQueued)
+	return s.insertRun(ctx, r, RunQueued, nil)
 }
 
-func (s *Store) addRun(ctx context.Context, r Run, state RunState) (Run, error) {
+func (s *Store) AddFollowRun(ctx context.Context, r Run, queued bool, f *Follow) (Run, error) {
+	state := RunProposed
+	if queued {
+		state = RunQueued
+	}
+	return s.insertRun(ctx, r, state, f)
+}
+func (s *Store) insertRun(ctx context.Context, r Run, state RunState, f *Follow) (Run, error) {
 	r.State, r.QueuedAt = state, time.Time{}
 	r.CreatedAt = s.stamp()
 	if state == RunQueued {
@@ -121,6 +132,13 @@ func (s *Store) addRun(ctx context.Context, r Run, state RunState) (Run, error) 
 			return err
 		}
 		r.ID, err = res.LastInsertId()
+		if err == nil && f != nil {
+			amount := f.Reservations[0]
+			f.SetReservation(0, 0)
+			f.SetReservation(r.ID, amount)
+			f.RunID = r.ID
+			err = saveFollow(ctx, tx, r.SessionID, *f)
+		}
 		return err
 	})
 	if err != nil {
@@ -137,7 +155,7 @@ func nonNil(v []string) []string {
 }
 
 const runColumns = `id, session_id, card, from_model, task, reason, slider, base, dirty, state, task_id, status, run_dir,
-	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage,reserve_model`
+	error, paid_calls, noted, created_at, queued_at, started_at, ended_at, toolchain, trial, usage,reserve_model,applied,execution_error,result_branch,result_sha,git_dir,recovery_gate`
 
 // jsonRunUsage — строка столбца usage: пустая — счёта нет.
 func jsonRunUsage(u *RunUsage) (string, error) {
@@ -155,7 +173,7 @@ func scanRun(scan func(...any) error) (Run, error) {
 	var r Run
 	var dirty, created, queued, started, ended, toolchain, trial, usage string
 	err := scan(&r.ID, &r.SessionID, &r.Card, &r.FromModel, &r.Task, &r.Reason, &r.Slider, &r.Base, &dirty, &r.State,
-		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage, &r.ReserveModel)
+		&r.TaskID, &r.Status, &r.RunDir, &r.Error, &r.PaidCalls, &r.Noted, &created, &queued, &started, &ended, &toolchain, &trial, &usage, &r.ReserveModel, &r.Applied, &r.ExecutionError, &r.ResultBranch, &r.ResultSHA, &r.GitDir, &r.RecoveryGate)
 	if err != nil {
 		return Run{}, err
 	}
@@ -250,6 +268,9 @@ func (s *Store) UpdateRun(ctx context.Context, r Run) error { return s.UpdateRun
 
 // UpdateRunUsage сохраняет снимок прогона вместе с попытками одной транзакцией.
 func (s *Store) UpdateRunUsage(ctx context.Context, r Run, records []AttemptRecord) error {
+	return s.SaveRunFollow(ctx, r, records, nil)
+}
+func (s *Store) SaveRunFollow(ctx context.Context, r Run, records []AttemptRecord, f *Follow) error {
 	if !validRunState(r.State) {
 		return fmt.Errorf("update swarm run %d: unknown state %q", r.ID, r.State)
 	}
@@ -267,16 +288,21 @@ func (s *Store) UpdateRunUsage(ctx context.Context, r Run, records []AttemptReco
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE runs SET card = CASE WHEN card = 0 THEN ? ELSE card END, task = ?, slider = ?, base = ?, dirty = ?, state = ?,
 			task_id = ?, status = ?, run_dir = ?, error = ?, paid_calls = ?, noted = ?, queued_at = ?, started_at = ?, ended_at = ?,
-			toolchain = ?, trial = ?, usage = ?,reserve_model=?
+			toolchain = ?, trial = ?, usage = ?,reserve_model=?,applied=max(applied,?),execution_error=?,result_branch=?,result_sha=?,git_dir=?,recovery_gate=?
 			WHERE id = ? AND session_id = ?`,
 			r.Card, r.Task, r.Slider, r.Base, string(dirty), r.State, r.TaskID, r.Status, r.RunDir, r.Error, r.PaidCalls, r.Noted,
 			formatOptionalTime(r.QueuedAt), formatOptionalTime(r.StartedAt), formatOptionalTime(r.EndedAt),
-			string(r.Toolchain), string(r.Trial), usage, r.ReserveModel, r.ID, r.SessionID)
+			string(r.Toolchain), string(r.Trial), usage, r.ReserveModel, r.Applied, r.ExecutionError, r.ResultBranch, r.ResultSHA, r.GitDir, r.RecoveryGate, r.ID, r.SessionID)
 		if err != nil {
 			return err
 		}
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return errors.Join(err, fmt.Errorf("swarm run %d: %w", r.ID, ErrNotFound))
+		}
+		if f != nil {
+			if err := saveFollow(ctx, tx, r.SessionID, *f); err != nil {
+				return err
+			}
 		}
 		return touch(ctx, tx, r.SessionID, s.stamp())
 	})

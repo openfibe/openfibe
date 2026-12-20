@@ -515,6 +515,12 @@ func (s *Service) Compact(ctx context.Context, id string) error {
 	d.cancel, d.compacting = nil, false
 	next := len(d.queue) > 0
 	close(done)
+	if d.follow.State == "active" {
+		d.hold = false
+		if !next {
+			s.wakeFollow(d)
+		}
+	}
 	d.mu.Unlock()
 	if next {
 		s.sendQueue(d)
@@ -536,6 +542,17 @@ func (r *turnRun) compactAll() error {
 	request, _, err := r.assemble(msgs)
 	if err != nil {
 		return err
+	}
+	if r.model.profile.Lane == config.LanePaid {
+		r.d.mu.Lock()
+		if f := r.d.follow; f.Enabled() {
+			f.Spent++
+			err = r.s.saveFollow(r.d, f)
+		}
+		r.d.mu.Unlock()
+		if err != nil {
+			return err
+		}
 	}
 	_, err = r.compact(msgs, request, true)
 	return err

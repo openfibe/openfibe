@@ -235,3 +235,16 @@ func (a *ChatAPI) CloseTask(ctx context.Context, id string, ref history.TaskRef)
 func (a *ChatAPI) ReviewTask(ctx context.Context, id string, ref history.TaskRef, stage string, checkOnly bool) error {
 	return a.svc.ReviewTask(ctx, id, ref, stage, checkOnly)
 }
+
+func (a *ChatAPI) FollowOptions(ctx context.Context, id string) (chat.FollowOptions, error) {
+	return a.svc.FollowOptions(ctx, id)
+}
+func (a *ChatAPI) EnableFollow(ctx context.Context, id, change string, limit int, profile string, selected int64) error {
+	return a.svc.EnableFollow(ctx, id, change, limit, profile, selected)
+}
+func (a *ChatAPI) ControlFollow(ctx context.Context, id, action string, limit int) error {
+	return a.svc.ControlFollow(ctx, id, action, limit)
+}
+func (a *ChatAPI) CleanupCopy(ctx context.Context, id, token string) (history.Cleanup, error) {
+	return a.svc.CleanupCopy(ctx, id, token)
+}

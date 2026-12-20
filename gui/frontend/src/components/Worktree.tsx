@@ -23,7 +23,7 @@ export function togglePath(selected: Set<string>, path: string, pairs: chat.Tree
 // Плашка и список публикуют результат операции сразу, не дожидаясь хода.
 const TREE_CHANGED = "fibe:worktree-changed";
 
-function treeChanged(tree: chat.TreeView) {
+export function treeChanged(tree: chat.TreeView) {
   window.dispatchEvent(new CustomEvent(TREE_CHANGED, { detail: tree }));
 }
 

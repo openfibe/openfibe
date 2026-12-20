@@ -1510,6 +1510,7 @@ func (w *Workspace) Cleanup(ctx context.Context) error {
 
 // ResultBranchOptions задаёт параметры сборки результирующей ветки fibe/<task-id>.
 type ResultBranchOptions struct {
+	Published       func(branch, sha string)
 	TaskID          string
 	BaseCommit      string
 	FrozenBase      string
@@ -1623,6 +1624,9 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 	finalSHA := strings.TrimSpace(string(headRes.Stdout))
 	if res, err := r.git(ctx, r.Root, "branch", branchName, finalSHA); err != nil {
 		return "", 0, fmt.Errorf("create branch %s: %w (%s)", branchName, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	if opts.Published != nil {
+		opts.Published(branchName, finalSHA)
 	}
 	return branchName, commits, nil
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 17 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов
+const SchemaVersion = 18 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -403,6 +403,13 @@ CREATE TABLE IF NOT EXISTS message_skills (
 );
 `, `
 ALTER TABLE runs ADD COLUMN reserve_model TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE IF NOT EXISTS transfers (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, data BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cleanup (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, data BLOB NOT NULL
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -492,6 +499,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 		for ; v < SchemaVersion; v++ {
+			if v == 17 {
+				if err := migrateFollow(ctx, tx); err != nil {
+					return fmt.Errorf("step 18: %w", err)
+				}
+			}
 			if _, err := tx.ExecContext(ctx, migrations[v]); err != nil {
 				return fmt.Errorf("step %d: %w", v+1, err)
 			}
@@ -750,6 +762,9 @@ func (s *Store) StartTurn(ctx context.Context, sessionID, model string, paid boo
 
 // StartTurnWithFamily сохраняет семейство до возможной смены профиля.
 func (s *Store) StartTurnWithFamily(ctx context.Context, sessionID, model string, paid bool, family string) (Turn, error) {
+	return s.StartTurnFollow(ctx, sessionID, model, paid, family, nil)
+}
+func (s *Store) StartTurnFollow(ctx context.Context, sessionID, model string, paid bool, family string, f *Follow) (Turn, error) {
 	t := Turn{SessionID: sessionID, State: TurnRunning, StartedAt: s.stamp(), Model: model, Paid: paid}
 	err := s.tx(ctx, "start chat turn", func(tx *sql.Tx) error {
 		if err := touch(ctx, tx, sessionID, t.StartedAt); err != nil {
@@ -767,6 +782,12 @@ func (s *Store) StartTurnWithFamily(ctx context.Context, sessionID, model string
 			VALUES (?,?,?,'',?,'',?,?)`, sessionID, t.Number, t.State, formatTime(t.StartedAt), model, paid)
 		if err != nil {
 			return err
+		}
+		if f != nil {
+			if err = saveFollow(ctx, tx, sessionID, *f); err != nil {
+				return err
+			}
+
 		}
 		// Версию фиксируем в той же транзакции. Без активной задачи строк нет.
 		_, err = tx.ExecContext(ctx, `INSERT INTO task_turns (session_id, turn, task_id, version)
@@ -814,6 +835,9 @@ func finish(ctx context.Context, tx *sql.Tx, sessionID string, number int, state
 func (s *Store) Recover(ctx context.Context) (int, error) {
 	count := 0
 	err := s.tx(ctx, "recover chat turns", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET follow=json_set(follow,'$.State','paused','$.Code','restarted','$.Reason','application restarted, review changes before resuming','$.Waiting','') WHERE follow<>'' AND json_extract(NULLIF(follow,''),'$.State')='active'`); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, number FROM turns t WHERE state = 'running'
 			AND NOT EXISTS (SELECT 1 FROM pending p WHERE p.session_id = t.session_id AND p.turn = t.number
 				AND p.open = 1 AND p.kind IN ('question', 'swarm'))`)
@@ -921,50 +945,86 @@ func titleFrom(texts []string) string {
 // AppendMessage дописывает сообщение хода; первое сообщение пользователя с текстом
 // даёт название диалогу без названия.
 func (s *Store) AppendMessage(ctx context.Context, m Message) (Message, error) {
-	if m.Role != "user" && m.Role != "assistant" {
-		return Message{}, fmt.Errorf("append chat message: unexpected role %q", m.Role)
-	}
-	texts, err := messageTexts(m.Content)
-	if err != nil {
-		return Message{}, fmt.Errorf("append chat message: %w", err)
-	}
-	m.CreatedAt = s.stamp()
-	err = s.tx(ctx, "append chat message", func(tx *sql.Tx) error {
-		if err := exists(ctx, tx, turnExists, m.SessionID, m.Turn); err != nil {
-			return err
-		}
-		if err := touch(ctx, tx, m.SessionID, m.CreatedAt); err != nil {
-			return err
-		}
-		if title := titleFrom(texts); m.Role == "user" && title != "" {
-			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET title = ?, title_search = ? WHERE id = ? AND title = ''",
-				title, strings.ToLower(title), m.SessionID); err != nil {
-				return err
-			}
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO messages
-			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			m.SessionID, m.Turn, m.Role, string(m.Content), strings.ToLower(strings.Join(texts, "\n")), m.Model,
-			m.InputTokens, m.CachedTokens, m.OutputTokens, formatTime(m.CreatedAt))
-		if err != nil {
-			return err
-		}
-		m.ID, err = res.LastInsertId()
-		if err != nil || len(m.Injected) == 0 {
-			return err
-		}
-		data, err := json.Marshal(m.Injected)
-		if err != nil {
-			return fmt.Errorf("encode attached skills: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO message_skills(message_id,skills) VALUES(?,?)", m.ID, string(data))
-		return err
-	})
+	err := s.tx(ctx, "append chat message", func(tx *sql.Tx) error { return s.insertMessage(ctx, tx, &m) })
 	if err != nil {
 		return Message{}, err
 	}
 	return m, nil
+}
+
+// AppendTurnInput фиксирует вход хода вместе с доставкой итогов. Сбой любой
+// вставки оставляет очередь и поручение доступными для повторной отправки.
+func (s *Store) AppendTurnInput(ctx context.Context, id string, turn int, input []Message, noted []int64, f *Follow) ([]Message, error) {
+	if len(input) == 0 {
+		return nil, errors.New("missing turn input")
+	}
+	saved := append([]Message(nil), input...)
+	err := s.tx(ctx, "save turn input", func(tx *sql.Tx) error {
+		for i := range saved {
+			saved[i].SessionID, saved[i].Turn = id, turn
+			if err := s.insertMessage(ctx, tx, &saved[i]); err != nil {
+				return err
+			}
+		}
+		for _, runID := range noted {
+			res, err := tx.ExecContext(ctx, "UPDATE runs SET noted=1 WHERE session_id=? AND id=?", id, runID)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				return errors.Join(err, ErrNotFound)
+			}
+		}
+		if f != nil {
+			return saveFollow(ctx, tx, id, *f)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+func (s *Store) insertMessage(ctx context.Context, tx *sql.Tx, m *Message) error {
+	if m.Role != "user" && m.Role != "assistant" {
+		return fmt.Errorf("unexpected role %q", m.Role)
+	}
+	texts, err := messageTexts(m.Content)
+	if err != nil {
+		return err
+	}
+	m.CreatedAt = s.stamp()
+	if err := exists(ctx, tx, turnExists, m.SessionID, m.Turn); err != nil {
+		return err
+	}
+	if err := touch(ctx, tx, m.SessionID, m.CreatedAt); err != nil {
+		return err
+	}
+	if title := titleFrom(texts); m.Role == "user" && title != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET title = ?, title_search = ? WHERE id = ? AND title = ''",
+			title, strings.ToLower(title), m.SessionID); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO messages
+			(session_id, turn, role, content, search, model, input_tokens, cached_tokens, output_tokens, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		m.SessionID, m.Turn, m.Role, string(m.Content), strings.ToLower(strings.Join(texts, "\n")), m.Model,
+		m.InputTokens, m.CachedTokens, m.OutputTokens, formatTime(m.CreatedAt))
+	if err != nil {
+		return err
+	}
+	m.ID, err = res.LastInsertId()
+	if err != nil || len(m.Injected) == 0 {
+		return err
+	}
+	data, err := json.Marshal(m.Injected)
+	if err != nil {
+		return fmt.Errorf("encode attached skills: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO message_skills(message_id,skills) VALUES(?,?)", m.ID, string(data))
+	return err
 }
 
 // Messages возвращает сообщения диалога по порядку.

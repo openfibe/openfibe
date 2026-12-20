@@ -91,6 +91,7 @@ type Options struct {
 
 // Queued — сообщение, ждущее окончания хода.
 type Queued struct {
+	Source string     `json:"source,omitempty"`
 	ID     int64      `json:"id"`
 	Text   string     `json:"text"`
 	Images []ImageRef `json:"images,omitempty"` // ссылки на сохранённые картинки
@@ -103,6 +104,8 @@ func sameQueue(a, b []Queued) bool {
 
 // State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
 type State struct {
+	Cleanup history.Cleanup
+	Follow  history.Follow
 	Session history.Session
 	Turns   []history.Turn
 	// Messages — все сообщения; с RevertedBy ≠ 0 убраны откатом: лента их прячет,
@@ -130,6 +133,8 @@ type State struct {
 // EventKind — вид события диалога.
 type EventKind string
 
+const EventCleanup EventKind = "cleanup"
+const EventFollow EventKind = "follow"
 const EventTask EventKind = "task"
 
 const (
@@ -159,6 +164,8 @@ const (
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
 type Event struct {
+	Cleanup   *history.Cleanup
+	Follow    *history.Follow
 	SessionID string
 	Seq       uint64
 	Kind      EventKind
@@ -207,6 +214,15 @@ type Service struct {
 
 // dialog — состояние диалога в памяти; поля защищает mu.
 type dialog struct {
+	cleanupPreview  *history.Cleanup
+	preparingFollow bool
+	autoRun         int64
+	follow          history.Follow
+	gateCancel      context.CancelFunc
+	gateGeneration  int
+	notes           []string
+	autoTurn        int
+
 	thinkingThrough int64
 	id              string
 
@@ -355,6 +371,12 @@ func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
 	if n := len(turns); n > 0 && turns[n-1].State == history.TurnRunning {
 		d.turn = turns[n-1].Number
 	}
+	if d.follow, err = s.opts.Store.Follow(ctx, id); err != nil {
+		return nil, err
+	}
+	if rec := d.follow.Recovery; rec != nil && rec.Turn > 0 && rec.Turn == d.turn {
+		d.autoTurn, d.autoRun = rec.Turn, rec.RunID
+	}
 	d.main = orchestrator(turns)
 	s.dialogs[id] = d
 	return d, nil
@@ -433,7 +455,11 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 		return State{}, err
 	}
 	defer d.mu.Unlock()
-	st := State{Queue: slices.Clone(d.queue), Partial: slices.Clone(d.partial), Seq: d.seq}
+	st := State{Follow: d.follow, Queue: slices.Clone(d.queue), Partial: slices.Clone(d.partial), Seq: d.seq}
+	if st.Cleanup, err = s.opts.Store.Cleanup(ctx, id); err != nil {
+		return State{}, err
+	}
+	st.Cleanup = s.recoverCleanup(ctx, st.Cleanup)
 	if st.Session, err = s.opts.Store.Session(ctx, id); err != nil {
 		return State{}, err
 	}
@@ -563,7 +589,12 @@ func (s *Service) update(ctx context.Context, id string, change func(*history.Se
 	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
 		return err
 	}
-	return s.emitSession(ctx, d)
+	if x.Mode == ModePlan {
+		err = s.pauseFollow(d, "plan_mode", "switch back to Build to resume")
+	} else if sliderOf(x) == config.ModeCheap {
+		err = s.pauseFollow(d, "cheap_mode", "switch from Cheap to a mode with a judge")
+	}
+	return errors.Join(err, s.emitSession(ctx, d))
 }
 
 // emitSession рассылает текущую запись диалога; d.mu взят.
@@ -605,7 +636,7 @@ func (s *Service) Send(ctx context.Context, id, text string, images ...ImageInpu
 			return fmt.Errorf("send message: %w", err)
 		}
 	}
-	item := Queued{Text: text}
+	item := Queued{Source: "user", Text: text}
 	for i, im := range images {
 		ref := ImageRef{Name: im.Name, MediaType: types[i]}
 		if ref.ID, err = s.opts.Store.PutImage(ctx, id, types[i], im.Data); err != nil {
@@ -623,6 +654,11 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		d, err := s.lock(ctx, id)
 		if err != nil {
 			return err
+		}
+		if text != nil && text.Source == "swarm" && d.follow.Enabled() {
+			d.notes = append(d.notes, text.Text)
+			d.mu.Unlock()
+			return nil
 		}
 		if d.busy() {
 			defer d.mu.Unlock()
@@ -662,7 +698,7 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		if d, err = s.lock(ctx, id); err != nil {
 			return err
 		}
-		if d.busy() || !sameQueue(queue, d.queue) || text == nil && d.hold {
+		if d.busy() || model.follow != d.follow.Enabled() || !sameQueue(queue, d.queue) || text == nil && d.hold {
 			d.mu.Unlock()
 			continue
 		}
@@ -687,6 +723,9 @@ func (s *Service) Unqueue(ctx context.Context, id string, queued int64) error {
 	}
 	d.queue = slices.Delete(slices.Clone(d.queue), i, i+1)
 	s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+	if len(d.queue) == 0 {
+		s.wakeFollow(d)
+	}
 	return nil
 }
 
@@ -697,6 +736,10 @@ func (s *Service) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	defer d.mu.Unlock()
+	d.cancelGate()
+	if err = s.pauseFollow(d, "stopped", "stopped by the user"); err != nil {
+		return err
+	}
 	d.hold = true
 	turn := d.turn
 	if !d.busy() {

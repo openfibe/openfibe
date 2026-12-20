@@ -149,6 +149,9 @@ func RemovePersistent(ctx context.Context, root string, want Checkout) error {
 	if err != nil {
 		return err
 	}
+	if err = checkIndexVisibility(ctx, got.Top); err != nil {
+		return err
+	}
 	dirty, err := treeGit(ctx, root, "status", "--porcelain=v1", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
 	if err != nil {
 		return err

@@ -35,7 +35,7 @@ class FakeCore {
 
   state(id: string): chat.State {
     return {
-      Session: session(id),
+      Follow: {} as history.Follow, Cleanup: {} as history.Cleanup, Session: session(id),
       Turns: [],
       Messages: this.messages.slice(),
       Pending: [],

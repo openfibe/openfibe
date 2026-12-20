@@ -39,9 +39,10 @@ type Question struct {
 
 // QuestionCard — содержимое карточки history.PendingQuestion.
 type QuestionCard struct {
-	StopRun   int64      `json:"stop_run,omitempty"`
-	ToolUseID string     `json:"tool_use_id"`
-	Questions []Question `json:"questions"`
+	Recovery  *recoveryGuard `json:"recovery,omitempty"`
+	StopRun   int64          `json:"stop_run,omitempty"`
+	ToolUseID string         `json:"tool_use_id"`
+	Questions []Question     `json:"questions"`
 }
 
 // Answer — ответ на один вопрос: номера вариантов и свой текст.
@@ -196,15 +197,49 @@ func (s *Service) lockQuestion(ctx context.Context, id string, card int64) (*dia
 
 // Answer отвечает на карточку вопроса и продолжает ход.
 func (s *Service) Answer(ctx context.Context, id string, card int64, answers []Answer) error {
-	model, mErr := s.model(ctx, id)
 	d, c, err := s.lockQuestion(ctx, id, card)
 	if err != nil {
 		return err
 	}
+	var model turnModel
+	// Загрузка профиля может ждать сеть. После неё повторно проверяем,
+	// что пользователь не остановил ход и карточка всё ещё открыта.
+	guard := c.Recovery
+	if !d.waitsFor(c.ToolUseID) {
+		turn := d.turn
+		d.mu.Unlock()
+		if guard != nil && guard.Profile != "" {
+			model, err = s.recoveryModel(ctx, id, history.Follow{Profile: guard.Profile, ProfileKey: guard.ProfileKey})
+			model.automatic, model.recovering, model.recoveryGuard = true, true, guard
+		} else {
+			model, err = s.model(ctx, id)
+			model.recoveryGuard = guard
+		}
+		current, cardNow, lockErr := s.lockQuestion(ctx, id, card)
+		if lockErr != nil {
+			return lockErr
+		}
+		if current != d || turn != current.turn || cardNow.ToolUseID != c.ToolUseID {
+			current.mu.Unlock()
+			return errors.New("question changed while preparing the answer")
+		}
+		c = cardNow
+	}
 	defer d.mu.Unlock()
-	if mErr != nil && !d.waitsFor(c.ToolUseID) {
-		// Ход после ответа продолжить нечем; вызов claude, ждущий ответа, — может.
-		return fmt.Errorf("answer question: %w", mErr)
+	code := "turn_failed"
+	if guard != nil {
+		if guard.Profile != "" || err == nil {
+			code = "recovery_blocked"
+		}
+		if err == nil {
+			err = s.verifyRecovery(ctx, id, guard)
+		}
+	} else if rec := d.follow.Recovery; rec != nil && rec.Delivered && (rec.Turn == d.turn || rec.Turn == 0) {
+		code = "recovery_blocked"
+		err = errors.Join(err, errors.New("stop the recovery turn without a saved checkpoint before resuming"))
+	}
+	if err != nil {
+		return fmt.Errorf("answer question: %w", errors.Join(err, s.pauseFollow(d, code, err.Error())))
 	}
 	out, err := checkAnswers(c.Questions, answers)
 	if err != nil {
@@ -227,7 +262,7 @@ func (s *Service) Answer(ctx context.Context, id string, card int64, answers []A
 			}
 		} else if len(out) == 1 && len(out[0].Selected) == 1 && out[0].Selected[0] == fmt.Sprintf("Decline run %d", c.StopRun) {
 			// Отказ от предложенного прогона: блокировка диалога уже взята.
-			if err := s.rejectRunLocked(ctx, d, c.StopRun, ""); err != nil {
+			if err := s.rejectRunLocked(ctx, d, c.StopRun, "", true); err != nil {
 				raw = []byte(err.Error())
 			} else {
 				raw = []byte("declined")

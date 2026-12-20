@@ -2718,3 +2718,12 @@ td.probe.compile_error {
 }
 .task-content summary { cursor: pointer; color: var(--link); }
 .task-content .task-save { color: var(--on-accent); background: var(--accent); }
+
+.carry { flex-wrap: wrap; overflow-wrap: anywhere; max-height: 42vh; overflow-y: auto; }
+.carry label { display: inline-flex; gap: 6px; align-items: center; margin: 4px 8px 4px 0; }
+.carry input { width: 6em; }
+.carry select { max-width: 22em; }
+.carry code { user-select: text; }
+.carry .worktree-dialog { width: 100%; }
+.carry > span { white-space: normal; flex: 0 1 auto; overflow: visible; }
+.carry > .error { flex-basis: 100%; }

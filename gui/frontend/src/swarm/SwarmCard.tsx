@@ -83,6 +83,14 @@ export function SwarmCard({ run, view, onOpenRun }: { run: history.Run; view: Se
       {run.State === "queued" && <Queued run={run} view={view} />}
       {run.State === "trying" && <Trying run={run} view={view} />}
       {run.State === "running" && <Running run={run} view={view} />}
+      {view.follow?.Results?.filter((r) => r.RunID === run.ID).map((r) => (
+        <details key={r.Commit}>
+          <summary>Direct recovery · {r.Profile} · {paidCalls(r.Calls)} · {r.Commit.slice(0, 12)}</summary>
+          <p>{r.Item}</p><code>{r.Commit}</code>
+          <p>Core gate {r.Passed ? "passed" : "failed"}</p><pre>{r.Output}</pre>
+          {!!r.Tests?.length && <p>Changed tests: {r.Tests.join(", ")}</p>}
+        </details>
+      ))}
       {ended && <Ended run={run} view={view} onOpenRun={onOpenRun} />}
     </section>
   );
@@ -461,7 +469,7 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
             Open run
           </button>
         )}
-        {ready && (
+        {ready && !view.cleanup?.Removed && (
           <button type="button" disabled={busy} onClick={() => void apply()}>
             Apply to working copy
           </button>

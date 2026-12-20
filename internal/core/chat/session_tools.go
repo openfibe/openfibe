@@ -346,7 +346,10 @@ func (s *Service) progressNote(job *swarmJob, text string) {
 			return
 		}
 	}
-	if err := s.begin(ctx, x.SessionID, &Queued{Text: fmt.Sprintf("Swarm run %d: %s", x.ID, text)}); err != nil && ctx.Err() == nil {
+	if s.queueNote(ctx, x.SessionID, fmt.Sprintf("Swarm run %d: %s", x.ID, text)) {
+		return
+	}
+	if err := s.begin(ctx, x.SessionID, &Queued{Source: "swarm", Text: fmt.Sprintf("Swarm run %d: %s", x.ID, text)}); err != nil && ctx.Err() == nil {
 		if d, e := s.lock(ctx, x.SessionID); e == nil {
 			s.emit(d, Event{Kind: EventNotice, Notice: err.Error()})
 			d.mu.Unlock()

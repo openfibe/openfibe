@@ -39,15 +39,17 @@ type CommandCard struct {
 
 // turnModel — модель и режим, взятые в начале хода.
 type turnModel struct {
-	name    string // имя профиля
-	profile config.Profile
-	mode    string
-	repo    string
-	project string
-	window  int // окно контекста; 0 — неизвестно
-	catalog *skills.Catalog
-	skills  []executor.SkillRef
-	rules   string // AGENTS.md
+	recoveryGuard                 *recoveryGuard
+	follow, automatic, recovering bool
+	name                          string // имя профиля
+	profile                       config.Profile
+	mode                          string
+	repo                          string
+	project                       string
+	window                        int // окно контекста; 0 — неизвестно
+	catalog                       *skills.Catalog
+	skills                        []executor.SkillRef
+	rules                         string // AGENTS.md
 	// rulesInfo — состояние AGENTS.md; instructions — инструкции пользователя из настроек (без пробелов по краям).
 	rulesInfo    rulesInfo
 	instructions string
@@ -122,6 +124,11 @@ func (m *turnModel) toolSkills() []executor.SkillRef {
 
 // model читает диалог и его профиль модели.
 func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
+	return s.modelFor(ctx, id, "", "")
+}
+
+// Сверяем фактического получателя до доступа к ключу и загрузки контекста.
+func (s *Service) modelFor(ctx context.Context, id, override, expectedKey string) (turnModel, error) {
 	x, err := s.opts.Store.Session(ctx, id)
 	if err != nil {
 		return turnModel{}, err
@@ -134,12 +141,18 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
 		return turnModel{}, err
 	}
+	if override != "" {
+		x.Model = override
+	}
 	if x.Model == "" {
 		return turnModel{}, errors.New("no model is selected")
 	}
 	p, ok := cfg.Profiles[x.Model]
 	if !ok {
 		return turnModel{}, fmt.Errorf("model profile %q is not configured", x.Model)
+	}
+	if expectedKey != "" && !(p.Kind == config.KindLocalStand && p.Model == "") && profileKey(p) != expectedKey {
+		return turnModel{}, fmt.Errorf("recovery profile %q changed, restore the approved provider and model or enable carry to end again", override)
 	}
 	var key string
 	switch {
@@ -164,12 +177,20 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 			return turnModel{}, err
 		}
 	}
+	if expectedKey != "" && profileKey(p) != expectedKey {
+		return turnModel{}, fmt.Errorf("recovery model changed for profile %q", override)
+	}
+	name := x.Model
 	project := x.Repo
 	x, err = s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return turnModel{}, err
 	}
-	m := turnModel{name: x.Model, profile: p, mode: x.Mode, repo: x.Repo, project: project, key: key, session: x.ID}
+	f, err := s.opts.Store.Follow(ctx, id)
+	if err != nil {
+		return turnModel{}, err
+	}
+	m := turnModel{follow: f.Enabled(), name: name, profile: p, mode: x.Mode, repo: x.Repo, project: project, key: key, session: x.ID}
 	if m.rules, m.rulesInfo, err = repoRules(x.Repo); err != nil {
 		return turnModel{}, err
 	}
@@ -206,6 +227,21 @@ func (s *Service) model(ctx context.Context, id string) (turnModel, error) {
 // start начинает ход сообщениями msgs и опустошает очередь; d.mu взят, хода нет.
 func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) error {
 	ctx := context.Background()
+	// Сообщение пользователя во время гейта продолжает обычная модель.
+	// Для правок на этом ходе всё равно требуется та же контрольная точка.
+	if f := d.follow; f.State == "active" && f.Recovery != nil && f.Recovery.Delivered && !model.recovering {
+		t, err := s.opts.Store.Tree(ctx, d.id)
+		if err != nil {
+			return err
+		}
+		g := newRecoveryGuard(t, f)
+		g.Profile, g.ProfileKey = "", ""
+		model.recoveryGuard = g
+	}
+	onlyNotes := len(msgs) == 0
+	if onlyNotes {
+		msgs = []history.Message{{Role: "user", Content: textContent(strings.Join(d.notes, "\n"))}}
+	}
 	note, err := s.revertNote(ctx, d.id)
 	if err != nil {
 		return err
@@ -223,7 +259,11 @@ func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) erro
 		msgs = slices.Clone(msgs)
 		msgs[0].Content = withText(msgs[0].Content, results)
 	}
-	turn, err := s.opts.Store.StartTurnWithFamily(ctx, d.id, model.name, model.profile.Lane == config.LanePaid, model.profile.Family)
+	if !onlyNotes && len(d.notes) > 0 {
+		msgs = slices.Clone(msgs)
+		msgs[0].Content = withText(msgs[0].Content, strings.Join(d.notes, "\n"))
+	}
+	turn, err := s.startFollowTurn(d, model)
 	if err != nil {
 		return err
 	}
@@ -249,16 +289,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) erro
 	}
 	s.emit(d, Event{Kind: EventTurn, Turn: &turn})
 	s.emitUsage(d)
-	if len(d.queue) > 0 {
-		d.queue = nil
-		s.emit(d, Event{Kind: EventQueue})
-	}
-	for _, msg := range msgs {
-		if _, err := s.append(d, msg); err != nil {
-			return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
-		}
-	}
-	if err := s.markNoted(ctx, d, due); err != nil {
+	if err = s.saveTurnInput(ctx, d, model, msgs, due); err != nil {
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	d.main = AgentState{Role: RoleOrchestrator, Turn: d.turn, Title: firstText(msgs[len(msgs)-1].Content), StartedAt: turn.StartedAt}
@@ -267,6 +298,51 @@ func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) erro
 		return errors.Join(err, s.finish(d, history.TurnFailed, err.Error()))
 	}
 	s.launch(d, model)
+	return nil
+}
+
+// Отметки о доставке меняем после записи всего входа, пока d.mu взят.
+func (s *Service) saveTurnInput(ctx context.Context, d *dialog, m turnModel, msgs []history.Message, due []history.Run) error {
+	ids := make([]int64, 0, len(due)+1)
+	for _, r := range due {
+		ids = append(ids, r.ID)
+	}
+	var update *history.Follow
+	f := d.follow
+	// Итог мог уйти с сообщением пользователя раньше автоматического хода.
+	deliveredFailure := f.Code == "run_failed" && slices.Contains(ids, f.RunID)
+	if (m.automatic || deliveredFailure) && f.Notice != "" {
+		f.Notice = ""
+		update = &f
+	}
+	if m.recovering {
+		rec := *f.Recovery
+		if !rec.Delivered {
+			ids = append(ids, rec.RunID)
+		}
+		rec.Turn, rec.Delivered = d.turn, true
+		f.Recovery = &rec
+		update = &f
+	}
+	saved, err := s.opts.Store.AppendTurnInput(ctx, d.id, d.turn, msgs, ids, update)
+	if err != nil {
+		return err
+	}
+	d.notes = nil
+	if len(d.queue) > 0 {
+		d.queue = nil
+		s.emit(d, Event{Kind: EventQueue})
+	}
+	for _, msg := range saved {
+		s.emit(d, Event{Kind: EventMessage, Message: &msg})
+	}
+	if update != nil {
+		s.publishFollow(d, *update)
+	}
+	for _, r := range due {
+		r.Noted = true
+		s.emitRun(ctx, d, r)
+	}
 	return nil
 }
 
@@ -315,6 +391,9 @@ func (s *Service) launch(d *dialog, model turnModel) {
 		}
 		next := !closing && len(d.queue) > 0 && (state == history.TurnDone || state == history.TurnLimit)
 		close(done)
+		if !next && !closing && state != "" {
+			s.wakeFollow(d)
+		}
 		d.mu.Unlock()
 		if next {
 			s.sendQueue(d)
@@ -327,6 +406,7 @@ func (s *Service) sendQueue(d *dialog) {
 	if err := s.begin(s.base, d.id, nil); err != nil {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		err = errors.Join(err, s.pauseFollow(d, "turn_failed", err.Error()))
 		s.emit(d, Event{Kind: EventNotice, Notice: err.Error()})
 	}
 }
@@ -352,6 +432,9 @@ func (s *Service) finish(d *dialog, state history.TurnState, reason string) erro
 		}
 	}
 	d.turn = 0
+	if e := s.afterFollowTurn(d, t); e != nil {
+		s.emit(d, Event{Kind: EventNotice, Notice: e.Error()})
+	}
 	clear(d.decisions)
 	for _, p := range open {
 		s.emit(d, Event{Kind: EventResolved, Resolved: p.ID})
@@ -619,6 +702,11 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 	if r.s.opts.WorktreeRoot != "" {
 		current, e := r.s.execution(ctx, r.d.id, 0, 0)
 		if e != nil {
+			if r.model.follow && c.Name == "commit_step" {
+				r.d.mu.Lock()
+				e = errors.Join(e, r.s.pauseFollow(r.d, "wrong_branch", e.Error()))
+				r.d.mu.Unlock()
+			}
 			return tools.Result{Content: e.Error(), IsError: true}, false
 		}
 		if current.Repo != r.model.repo {
@@ -629,6 +717,8 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 	r.call, r.tool = c.ID, c.Name
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
+	case applyTool, "commit_step":
+		return r.followTool(ctx, c), false
 	case "run_stage":
 		return r.stageTool(ctx, c.Input), false
 	case "list_sessions", "read_session", "swarm_status", "stop_swarm":
@@ -650,8 +740,14 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		if run.State == history.RunProposed {
 			return tools.Result{}, true
 		}
+		r.d.mu.Lock()
+		detail := ""
+		if f := r.d.follow; f.Enabled() && f.RunID == run.ID {
+			detail = fmt.Sprintf(" Task: %s. Skipped files: %v.", f.Item, run.Dirty)
+		}
+		r.d.mu.Unlock()
 		return tools.Result{Content: fmt.Sprintf("Swarm run %d (slider %s, base commit %s) is queued and runs in the background. "+
-			"Its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base))}, false
+			"Its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base)) + detail}, false
 	case "invoke_skill":
 		if len(r.model.skills) == 0 {
 			break
@@ -668,6 +764,14 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":
+		if r.model.recovering {
+			r.d.mu.Lock()
+			blocked := r.d.follow.Code == "recovery_blocked"
+			r.d.mu.Unlock()
+			if blocked {
+				return followError(errors.New("recovery is blocked, wait for the user")), false
+			}
+		}
 		if err := r.lockCopy(ctx); err != nil {
 			return tools.Result{Content: "interrupted: " + err.Error(), IsError: true}, false
 		}
@@ -682,6 +786,14 @@ func (r *turnRun) lockCopy(ctx context.Context) error {
 	case r.copy <- struct{}{}:
 		end(tooldiag.OutcomeOK)
 		r.held = true
+		if guard := r.model.recoveryGuard; guard != nil {
+			if err := r.s.verifyRecovery(ctx, r.d.id, guard); err != nil {
+				r.unlockCopy()
+				r.d.mu.Lock()
+				defer r.d.mu.Unlock()
+				return errors.Join(err, r.s.pauseFollow(r.d, "recovery_blocked", err.Error()))
+			}
+		}
 		return nil
 	case <-ctx.Done():
 		end(tooldiag.OutcomeCancelled)
@@ -697,7 +809,16 @@ func (r *turnRun) unlockCopy() {
 }
 
 // approve показывает карточку команды и ждёт решения, не держа рабочую копию.
-func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (tools.Decision, error) {
+func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (decision tools.Decision, err error) {
+	if r.model.recovering {
+		defer func() {
+			if !decision.Allow && err == nil {
+				r.d.mu.Lock()
+				defer r.d.mu.Unlock()
+				err = r.s.pauseFollow(r.d, "recovery_blocked", strings.TrimSpace("grant permission for the recovery command: "+decision.Refusal+" "+decision.Comment))
+			}
+		}()
+	}
 	d := r.d
 	d.mu.Lock()
 	if d.always[req.Command] || r.s.allowed(req.Command) {
@@ -750,6 +871,10 @@ func (s *Service) allowed(cmd string) bool {
 
 // card записывает и показывает карточку; d.mu взят.
 func (r *turnRun) card(kind history.PendingKind, payload any) (history.Pending, error) {
+	if c, ok := payload.(QuestionCard); ok && r.model.recoveryGuard != nil {
+		c.Recovery = r.model.recoveryGuard
+		payload = c
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return history.Pending{}, fmt.Errorf("build card: %w", err)

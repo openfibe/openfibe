@@ -29,6 +29,15 @@ func expected(t history.Tree) gitx.Checkout {
 
 func (s *Service) execution(ctx context.Context, id string, runID, message int64) (history.Session, error) {
 	x, err := s.opts.Store.Session(ctx, id)
+	if err == nil && s.opts.WorktreeRoot == "" {
+		journal, e := s.opts.Store.Cleanup(ctx, id)
+		if e != nil {
+			return x, e
+		}
+		if journal.ID != "" {
+			return x, errors.New("the chat copy is unavailable, start a new chat")
+		}
+	}
 	if err != nil || s.opts.WorktreeRoot == "" {
 		return x, err
 	}
@@ -213,7 +222,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 	if !filepath.IsLocal(x.ID) || strings.ContainsAny(x.ID, "/\\.") {
 		return v, errors.New("invalid chat identifier")
 	}
-	t, err := s.opts.Store.ReserveTree(ctx, history.Tree{ID: x.ID, Path: path, Source: src, Root: filepath.Join(path, info.Prefix), Common: info.Common, Branch: "fibe/session-" + x.ID, Base: info.Head, Baseline: selected.Tree})
+	t, err := s.opts.Store.ReserveTree(ctx, history.Tree{SourceGitDir: info.GitDir, ID: x.ID, Path: path, Source: src, Root: filepath.Join(path, info.Prefix), Common: info.Common, Branch: "fibe/session-" + x.ID, Base: info.Head, Baseline: selected.Tree})
 	if err != nil {
 		return v, err
 	}
@@ -316,7 +325,7 @@ func errorIf(why string) error {
 // treeBusy — почему с копией диалога d сейчас нельзя работать; d.mu взят.
 // Ход, сжатие, очередь, ждущая ответа карточка и активный прогон роя.
 func (s *Service) treeBusy(ctx context.Context, d *dialog) (string, error) {
-	if d.busy() || d.cancel != nil || len(d.queue) > 0 {
+	if d.gateCancel != nil || d.busy() || d.cancel != nil || len(d.queue) > 0 {
 		return "the chat is busy: wait for the turn and its queue to end", nil
 	}
 	pending, err := s.opts.Store.OpenPending(ctx, d.id)

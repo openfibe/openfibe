@@ -87,6 +87,12 @@ func CaptureStageInputs(ctx context.Context, root string) (StageInputs, error) {
 }
 
 func captureStageInputs(ctx context.Context, root string, state gitx.State) (StageInputs, error) {
+	return captureFiles(ctx, root, state, false)
+}
+
+// Для защиты файлов доработки учитываем и списки задач. На актуальность
+// гейта и обычных этапов отметки задач по-прежнему не влияют.
+func captureFiles(ctx context.Context, root string, state gitx.State, includeTasks bool) (StageInputs, error) {
 	names, err := inputPaths(ctx, root, state)
 	if err != nil {
 		return StageInputs{}, err
@@ -104,7 +110,7 @@ func captureStageInputs(ctx context.Context, root string, state gitx.State) (Sta
 		if err := ctx.Err(); err != nil {
 			return StageInputs{}, err
 		}
-		if name == "" || (strings.HasPrefix(name, "openspec/changes/") && path.Base(name) == "tasks.md") {
+		if name == "" || (!includeTasks && strings.HasPrefix(name, "openspec/changes/") && path.Base(name) == "tasks.md") {
 			continue
 		}
 		if !fs.ValidPath(name) {

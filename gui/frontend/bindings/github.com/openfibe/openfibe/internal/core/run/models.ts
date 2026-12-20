@@ -231,6 +231,7 @@ export enum PaidPick {
  * RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
  */
 export interface RunReport {
+    "branch_sha"?: string;
     "task_id": string;
 
     /**

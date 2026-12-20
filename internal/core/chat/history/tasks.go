@@ -410,14 +410,19 @@ func (s *Store) SaveRunAuthors(ctx context.Context, id string, run int64, famili
 }
 
 func (s *Store) AcceptRunAuthors(ctx context.Context, id string, run int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO task_authors
+	return s.tx(ctx, "record swarm application", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE runs SET applied=1 WHERE session_id=? AND id=?", id, run); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO task_authors
  SELECT t.session_id,t.id,COALESCE(a.source,'run '||?),COALESCE(a.family,'')
  FROM chat_tasks t LEFT JOIN run_authors a ON a.session_id=t.session_id AND a.run=?
  WHERE t.session_id=? AND t.active=1`, run, run, id)
-	if err != nil {
-		return fmt.Errorf("record accepted authors: %w", err)
-	}
-	return nil
+		if err != nil {
+			return fmt.Errorf("record accepted authors: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) ReviewCalls(ctx context.Context, id string) ([]StageAttempt, error) {

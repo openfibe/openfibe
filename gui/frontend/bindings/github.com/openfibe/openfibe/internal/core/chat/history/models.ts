@@ -5,6 +5,36 @@
 // @ts-ignore: Unused imports
 import * as json$0 from "../../../../../../../encoding/json/models.js";
 
+export interface Cleanup {
+    "ID": string;
+    "Token": string;
+    "Source": string;
+    "Path": string;
+    "Branch": string;
+    "Head": string;
+    "Target": string;
+    "TargetSHA": string;
+    "Method": string;
+    "Archive": string;
+    "Manifest": string;
+    "Runs": string;
+    "GitDir": string;
+    "Destination": string;
+    "Version": number;
+    "Delete": CleanupBranch[] | null;
+    "Keep": CleanupBranch[] | null;
+    "Deleted": CleanupBranch[] | null;
+    "Removed": boolean;
+    "Complete": boolean;
+    "Error": string;
+}
+
+export interface CleanupBranch {
+    "Name": string;
+    "SHA": string;
+    "Reason": string;
+}
+
 /**
  * Compaction — сжатие: Content заменяет для модели сообщения до UpTo включительно.
  */
@@ -36,6 +66,38 @@ export interface Compaction {
      */
     "InputTokens": number;
     "OutputTokens": number;
+}
+
+/**
+ * Follow — согласие пользователя и контрольная точка продолжения одного списка.
+ */
+export interface Follow {
+    "ProfileKey"?: string;
+    "Change": string;
+    "State": string;
+    "Code": string;
+    "Reason": string;
+    "Profile": string;
+    "Limit": number;
+    "Spent": number;
+    "Reserved": number;
+    "Closed": number;
+    "Total": number;
+    "Idle": number;
+    "RunID": number;
+    "Selected": number;
+    "Retry": number;
+    "Item": string;
+    "Head": string;
+    "GitDir": string;
+    "Waiting": string;
+    "Notice": string;
+    "Task": TaskRef;
+    "Ignored": string[] | null;
+    "Recovery": Recovery | null;
+    "Results": Recovery[] | null;
+    "Charges": { [_ in `${number}`]?: number } | null;
+    "Reservations"?: { [_ in `${number}`]?: number } | null;
 }
 
 /**
@@ -89,6 +151,25 @@ export enum PendingKind {
      */
     PendingFetch = "fetch",
 };
+
+export interface Recovery {
+    "Checkpoint"?: string;
+    "Turn"?: number;
+    "Stages": string;
+    "RunID": number;
+    "Item": string;
+    "Profile": string;
+    "Base": string;
+    "Head": string;
+    "Inputs": string;
+    "GateHash": string;
+    "Output": string;
+    "Commit": string;
+    "Delivered": boolean;
+    "Passed": boolean;
+    "Tests": string[] | null;
+    "Calls": number;
+}
 
 /**
  * Revert — откат к сообщению: снимки до и после, цели путей, состояние.
@@ -173,6 +254,11 @@ export enum RevertState {
  * Run — прогон роя, предложенный в диалоге.
  */
 export interface Run {
+    "Applied": boolean;
+    "ExecutionError": boolean;
+    "ResultBranch": string;
+    "ResultSHA": string;
+    "GitDir": string;
     "ID": number;
     "SessionID": string;
 

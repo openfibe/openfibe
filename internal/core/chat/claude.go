@@ -412,6 +412,9 @@ func (r *turnRun) specs() []tools.Spec {
 	if r.model.swarm == "" {
 		specs = append(specs, r.model.swarmSpec())
 	}
+	if r.model.follow {
+		specs = append(specs, followSpecs()...)
+	}
 	return specs
 }
 

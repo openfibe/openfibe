@@ -3,6 +3,8 @@
 import type { ChatEvent, chat, history, native, run } from "../api/models";
 
 export interface SessionView {
+  follow?: history.Follow;
+  cleanup?: history.Cleanup;
   taskVersion?: number;
   session: history.Session;
   turns: history.Turn[];
@@ -42,6 +44,8 @@ function usageOf(u: chat.Usage | null | undefined): chat.Usage {
 
 export function fromState(st: chat.State): SessionView {
   return {
+    follow: st.Follow,
+    cleanup: st.Cleanup,
     session: st.Session,
     turns: st.Turns ?? [],
     messages: st.Messages ?? [],
@@ -131,6 +135,12 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
   if (ev.Seq !== v.seq + 1) return { view: v, reload: true };
   const next: SessionView = { ...v, seq: ev.Seq };
   switch (ev.Kind) {
+    case "follow":
+      next.follow = ev.Follow;
+      break;
+    case "cleanup":
+      next.cleanup = ev.Cleanup;
+      break;
     case "task":
       next.taskVersion = ev.Seq;
       break;
