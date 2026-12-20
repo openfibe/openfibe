@@ -39,14 +39,14 @@ type Paths struct {
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
 type Core struct {
-	Chat    *chat.Service
-	Store   *history.Store
+	Chat  *chat.Service
+	Store *history.Store
 	// Workspace — ветки и ворктри проектов; реестр блокировок ворктри общий с роем.
 	Workspace *workspace.Service
-	Keys    secrets.Store // ключи моделей по API
-	Journal string        // путь журнала прогонов
-	Paths   Paths         // пути данных, все заполнены (кроме журнала без дома)
-	diag    *tooldiag.Logger
+	Keys      secrets.Store // ключи моделей по API
+	Journal   string        // путь журнала прогонов
+	Paths     Paths         // пути данных, все заполнены (кроме журнала без дома)
+	diag      *tooldiag.Logger
 
 	// configMu — записи конфига по очереди: общий замок экрана настроек и сохранения набора роя.
 	configMu sync.Mutex

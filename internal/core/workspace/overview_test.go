@@ -266,7 +266,7 @@ func TestOverviewSessionsAndActivity(t *testing.T) {
 	g.reg = func(dir string) (time.Time, bool, error) { return old, true, nil }
 	sessions := &fakeSessions{list: []Session{
 		{ID: "s1", Repo: "/repo-wt", UpdatedAt: t1},
-		{ID: "s2", Repo: "/repo-wt/", UpdatedAt: t2}, // завершающий слэш: тот же путь
+		{ID: "s2", Repo: "/repo-wt/", UpdatedAt: t2},    // завершающий слэш: тот же путь
 		{ID: "s3", Repo: "/repo-wt/sub", UpdatedAt: t3}, // подкаталог: не принадлежит
 	}}
 	svc := New(g, sessions, &fakeRuns{}, fakeTurns{}, time.Now)
