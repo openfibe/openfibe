@@ -46,4 +46,4 @@
 
 #### Scenario: Сломанный тест не исправлен
 - **WHEN** в `--balanced` с неисчерпанным `MaxPaidCalls` исправление сломанного теста `test_author` отклонено
-- **THEN** система MUST NOT делать платный вызов и MUST вернуть `Status = NEEDS_HUMAN`, `Escalated = false`
+- **THEN** система MUST NOT делать новый платный вызов после отказа, MUST сохранить расход уже вызванных авторов и вернуть `Status = NEEDS_HUMAN`, `Escalated = false`
