@@ -43,11 +43,13 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Session — диалог.
 type Session struct {
-	ID    string
-	Repo  string
-	Title string
-	Model string
-	Mode  string
+	// CopyRemoved вычисляется при чтении. Отсутствие копии не означает её удаление.
+	CopyRemoved bool `json:",omitempty"`
+	ID          string
+	Repo        string
+	Title       string
+	Model       string
+	Mode        string
 	// Permissions — режим разрешений: ask, allow, deny, sandbox (chat-permissions);
 	// пусто при создании — ask.
 	Permissions string
@@ -653,6 +655,7 @@ func (s *Store) newSession(in Session) (Session, error) {
 		return Session{}, err
 	}
 	in.ID = hex.EncodeToString(raw)
+	in.CopyRemoved = false
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Permissions == "" {
 		in.Permissions = "ask"
@@ -674,12 +677,14 @@ func insertSession(ctx context.Context, db interface {
 }
 
 // selectSessions — запрос диалогов; к нему дописываются условие и порядок.
-const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at FROM sessions s `
+const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at,
+ EXISTS (SELECT 1 FROM session_trees t WHERE t.session=s.id AND json_extract(CAST(t.data AS TEXT),'$.State')='removed')
+ FROM sessions s `
 
 func scanSession(scan func(...any) error) (Session, error) {
 	var x Session
 	var created, updated string
-	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated)
+	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated, &x.CopyRemoved)
 	if err != nil {
 		return Session{}, err
 	}

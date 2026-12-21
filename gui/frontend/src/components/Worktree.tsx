@@ -27,7 +27,7 @@ export function treeChanged(tree: chat.TreeView) {
   window.dispatchEvent(new CustomEvent(TREE_CHANGED, { detail: tree }));
 }
 
-function useTreeChange(onChange: (tree: chat.TreeView) => void) {
+export function useTreeChange(onChange: (tree: chat.TreeView) => void) {
   useEffect(() => {
     const listener = (event: Event) => onChange((event as CustomEvent<chat.TreeView>).detail);
     window.addEventListener(TREE_CHANGED, listener);

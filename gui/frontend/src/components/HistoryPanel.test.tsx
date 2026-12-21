@@ -1,7 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
+import type { chat } from "../api/models";
+import { treeChanged } from "./Worktree";
 import { HistoryPanel } from "./HistoryPanel";
 import { fakeBackend } from "../test/fakeBackend";
 import { tstSession } from "../test/state";
@@ -58,4 +60,34 @@ test("a chat opens in a tab, is renamed and deleted after confirmation", async (
   await userEvent.click(dialog.querySelector("button")!);
   expect(del).toHaveBeenCalledWith("x");
   expect(onDeleted).toHaveBeenCalledWith("x");
+});
+
+test("removed copies are muted, described and still open by ID in search", async () => {
+  const title = "Reproduce a very long chat title that should be shown in full on hover";
+  const saved = { ...tstSession("a", title), CopyRemoved: true };
+  const list = vi.fn(async (_repo: string, query: string) => query ? [saved] : [saved, tstSession("b", title)]);
+  const { onOpen, backend } = setup(list);
+  const [removed, active] = await screen.findAllByRole("button", { name: title });
+  expect(removed.classList.contains("copy-removed")).toBe(true);
+  expect(removed.title).toBe(title + " — Worktree removed");
+  expect(active.title).toBe(title);
+  expect(active.classList.contains("copy-removed")).toBe(false);
+  await userEvent.type(screen.getByRole("searchbox"), "repro");
+  await waitFor(() => expect(screen.getAllByRole("button", { name: title })).toHaveLength(1));
+  await userEvent.click(screen.getByRole("button", { name: title, description: "Worktree removed" }));
+  expect(onOpen).toHaveBeenCalledWith("a");
+  expect(backend.chat.Worktree).not.toHaveBeenCalled();
+});
+
+test("removal refreshes history and a slow earlier response cannot undo it", async () => {
+  const session = tstSession("a", "Project notes");
+  let complete!: (rows: typeof session[]) => void;
+  const list = vi.fn().mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }))
+    .mockResolvedValue([{ ...session, CopyRemoved: true }]);
+  setup(list);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  act(() => treeChanged({ ID: "a", State: "removed" } as chat.TreeView));
+  const button = await screen.findByRole("button", { name: "Project notes", description: "Worktree removed" });
+  await act(async () => complete([session]));
+  expect(screen.getByRole("button", { name: "Project notes", description: "Worktree removed" })).toBe(button);
 });

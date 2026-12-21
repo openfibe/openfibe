@@ -443,6 +443,10 @@ export interface RunUsage {
  * Session — диалог.
  */
 export interface Session {
+    /**
+     * CopyRemoved вычисляется при чтении. Отсутствие копии не означает её удаление.
+     */
+    "CopyRemoved"?: boolean;
     "ID": string;
     "Repo": string;
     "Title": string;
