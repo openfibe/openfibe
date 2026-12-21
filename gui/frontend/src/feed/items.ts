@@ -177,6 +177,18 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     else if (p.Kind === "tool_start" && p.ToolName === "web_search") out.push({ kind: "search", key, query: "", results: [], streaming: true });
     else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
   }
+  // Идентификатор сообщения появляется только при записи. Нумеруем тексты
+  // от реплики пользователя, чтобы запись и вызовы инструментов не меняли ключ.
+  let user = 0;
+  let ordinal = 0;
+  for (const item of out) {
+    if (item.kind === "user") {
+      user = item.message;
+      ordinal = 0;
+    } else if (item.kind === "text") {
+      item.key = `reply-${v.session.ID}-${user}-${ordinal++}`;
+    }
+  }
   // Карточка без своего вызова в ленте (например, карточка прогона с кнопки).
   // Карточка запуска роя — сама карточка прогона.
   for (const p of v.pending) if (!placed.has(p.ID) && p.Kind !== "swarm") out.push({ kind: "card", key: `card-${p.ID}`, card: p });

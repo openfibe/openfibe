@@ -204,7 +204,7 @@ func (cx *codexRun) call(ev codex.Event) error {
 	if strings.HasPrefix(ev.Item, codexCodeCall) && cx.last.id != "" {
 		part := cx.last
 		part.blocks = []json.RawMessage{b}
-		return cx.r.claudeRecord(&part)
+		return cx.r.claudeRecord(&part, true)
 	}
 	cx.calls = true
 	cx.add(b)

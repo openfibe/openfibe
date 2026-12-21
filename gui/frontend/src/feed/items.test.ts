@@ -74,7 +74,7 @@ test("swarm runs sit in the feed by their creation time; the swarm card waits on
     }),
   );
   const items = feedItems(v);
-  expect(items.map((i) => i.key)).toEqual(["1-0", "2-0", "run-1", "3-0", "run-2", "4-0", "run-3"]);
+  expect(items.map((i) => i.key)).toEqual(["1-0", "2-0", "run-1", "reply-s-1-0", "run-2", "4-0", "run-3"]);
   const r = items.find((i) => i.key === "run-2");
   expect(r?.kind === "run" && r.run.ID).toBe(2);
 });

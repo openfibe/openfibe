@@ -347,11 +347,11 @@ func (r *turnRun) claudeFlush() error {
 	p := cl.pending
 	cl.pending = nil
 	cl.mu.Unlock()
-	return r.claudeRecord(p)
+	return r.claudeRecord(p, false)
 }
 
 // claudeRecord записывает ответ модели p или его часть.
-func (r *turnRun) claudeRecord(p *claudeMessage) error {
+func (r *turnRun) claudeRecord(p *claudeMessage, keepText bool) error {
 	cl := r.cl
 	// Снятый процесс ещё может допечатать ответ: после остановки он не в счёт.
 	if p == nil || len(p.blocks) == 0 || r.ctx.Err() != nil {
@@ -371,7 +371,9 @@ func (r *turnRun) claudeRecord(p *claudeMessage) error {
 		cl.flushed = claudeFlushed{id: p.id, out: m.OutputTokens}
 	}
 	cl.mu.Unlock()
-	m, err := r.append(m)
+	r.d.mu.Lock()
+	m, err := r.s.recordMessage(r.d, m, keepText)
+	r.d.mu.Unlock()
 	if err != nil {
 		return err
 	}

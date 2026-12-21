@@ -466,15 +466,26 @@ func (s *Service) finish(d *dialog, state history.TurnState, reason string) erro
 
 // append записывает сообщение идущего хода; d.mu взят.
 func (s *Service) append(d *dialog, m history.Message) (history.Message, error) {
+	return s.recordMessage(d, m, false)
+}
+
+// Отдельный вызов из прошлого ответа Codex не завершает уже начатый текст.
+func (s *Service) recordMessage(d *dialog, m history.Message, keepText bool) (history.Message, error) {
 	m.SessionID, m.Turn = d.id, d.turn
 	m, err := s.opts.Store.AppendMessage(context.Background(), m)
 	if err != nil {
 		return history.Message{}, err
 	}
+	ev := Event{Kind: EventMessage, Message: &m}
 	if m.Role == "assistant" {
-		d.partial = nil
+		if keepText {
+			d.partial = slices.DeleteFunc(d.partial, func(p native.StreamEvent) bool { return p.Kind != native.StreamText })
+			ev.Partial = slices.Clone(d.partial)
+		} else {
+			d.partial = nil
+		}
 	}
-	s.emit(d, Event{Kind: EventMessage, Message: &m})
+	s.emit(d, ev)
 	if m.Role == "assistant" {
 		s.emitUsage(d)
 	}

@@ -50,6 +50,7 @@ export interface ChatEvent {
   Turn?: history.Turn | null;
   Message?: history.Message | null;
   Delta?: native.StreamEvent | null;
+  Partial?: native.StreamEvent[];
   Pending?: history.Pending | null;
   Resolved?: number;
   Queue?: chat.Queued[] | null;

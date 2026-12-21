@@ -165,7 +165,7 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Message) {
         const m = ev.Message;
         next.messages = upsert(v.messages, m, (x) => x.ID === m.ID);
-        if (m.Role === "assistant") next.partial = [];
+        if (m.Role === "assistant") next.partial = ev.Partial ?? [];
       }
       break;
     case "delta":

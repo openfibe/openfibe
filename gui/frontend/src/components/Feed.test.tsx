@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "../api/backend";
 import { Feed } from "./Feed";
-import type { FeedItem } from "../feed/items";
+import { feedItems, type FeedItem } from "../feed/items";
+import { applyEvent, fromState } from "../chat/session";
+import { tstMessage, tstState } from "../test/state";
+import type { native } from "../api/models";
 import { fakeBackend } from "../test/fakeBackend";
 
 const patch = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n-a0\n+a1\n+added\n";
@@ -47,6 +50,32 @@ test("file links open the viewer and external links go through Go", async () => 
   expect(link.getAttribute("title")).toBe("https://go.dev");
   await userEvent.click(link);
   expect(backend.dialogs.OpenURL).toHaveBeenCalledWith("https://go.dev");
+});
+
+test("saving a streamed reply keeps the visible text in place", () => {
+  const view = fromState(tstState("s", {
+    Messages: [tstMessage(7, "user", "start"), tstMessage(8, "assistant", "First.")],
+    Partial: [{ Kind: "text", Index: 3, Text: "Checking." } as native.StreamEvent],
+  }));
+  const backend = fakeBackend();
+  const feed = (v: typeof view) => <BackendContext.Provider value={backend}><Feed items={feedItems(v)} /></BackendContext.Provider>;
+  const { rerender } = render(feed(view));
+  const text = screen.getByText("Checking.");
+  expect(text.closest(".streaming")).toBeTruthy();
+
+  const call = applyEvent(view, {
+    SessionID: "s", Seq: 1, Kind: "message", Partial: view.partial,
+    Message: tstMessage(9, "assistant", "", {
+      Content: [{ type: "tool_use", id: "exec-late", name: "read_file", input: { path: "a.go" } }] as never,
+    }),
+  });
+  rerender(feed(call.view));
+  expect(screen.getByText("Checking.")).toBe(text);
+
+  const saved = applyEvent(call.view, { SessionID: "s", Seq: 2, Kind: "message", Message: tstMessage(11, "assistant", "Checking.") });
+  rerender(feed(saved.view));
+  expect(screen.getByText("Checking.")).toBe(text);
+  expect(text.closest(".streaming")).toBeNull();
 });
 
 // Чтение истории во время ответа: лента не прокручивается сама и предлагает

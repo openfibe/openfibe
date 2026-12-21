@@ -177,6 +177,7 @@ type Event struct {
 	Turn      *history.Turn
 	Message   *history.Message
 	Delta     *native.StreamEvent
+	Partial   []native.StreamEvent `json:",omitempty"` // остаток потока после сообщения ассистента
 	Pending   *history.Pending
 	Resolved  int64 // id закрытой карточки
 	Queue     []Queued

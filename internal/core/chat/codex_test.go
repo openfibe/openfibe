@@ -297,6 +297,36 @@ func TestCodexProjectGit(t *testing.T) {
 	}
 }
 
+// Поздний вызов исполнителя кода приходит между текстом и учётом следующего ответа.
+func TestCodexTextDuringLateCall(t *testing.T) {
+	t.Parallel()
+	c := cxNew(t, codextest.App{Turns: []codextest.Turn{
+		cxTurn(codextest.Reply{Text: "First."}, codextest.Reply{
+			Text: "Checking.", Direct: true, Parallel: true,
+			Calls: []codextest.AppCall{cxCall("exec-late", "ask_user", clQuestion)},
+		}),
+	}}, fakeScript{}, nil)
+	c.send(c.id, "pick")
+	card := c.card(c.id, 1)
+	ev := c.wait(c.id, 1, "вызов", func(ev chat.Event) bool {
+		return ev.Kind == chat.EventMessage && strings.Contains(string(ev.Message.Content), "exec-late")
+	})
+	st := c.open(c.id)
+	if !reflect.DeepEqual(ev.Partial, st.Partial) {
+		t.Errorf("поток в событии и снимке различается: %+v, %+v", ev.Partial, st.Partial)
+	}
+	if len(st.Partial) != 1 || st.Partial[0].Text != "Checking." {
+		t.Errorf("потерян текст при вызове: %+v", st.Partial)
+	}
+	c.must(c.svc.Answer(context.Background(), c.id, card.ID, []chat.Answer{{Text: "blue"}}))
+	if got := c.ended(c.id, 1); got.State != history.TurnDone {
+		t.Fatalf("ход: %+v", got)
+	}
+	if st := c.open(c.id); len(st.Partial) != 0 || strings.Count(c.transcript(c.id), "Checking.") != 1 {
+		t.Fatal("после записи должен остаться один ответ")
+	}
+}
+
 // Сценарий «Вопрос пользователю».
 func TestCodexQuestion(t *testing.T) {
 	t.Parallel()
