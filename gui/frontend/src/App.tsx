@@ -594,7 +594,7 @@ export function App() {
         <div className="workspace">
         <div className="center">
           {showSettings ? (
-            <SettingsScreen repo={project?.Root ?? ""} onEnvironment={() => setScreen("env")} />
+            <SettingsScreen session={activeTab?.view?.session} repo={project?.Root ?? ""} onEnvironment={() => setScreen("env")} />
           ) : showEnv || !project ? (
             <EnvScreen repo={project?.Root ?? ""} />
           ) : activeTab?.view ? (

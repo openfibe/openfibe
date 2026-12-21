@@ -585,9 +585,13 @@ func (s *Service) update(ctx context.Context, id string, change func(*history.Se
 	if err != nil {
 		return err
 	}
+	previous := x
 	change(&x)
 	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
 		return err
+	}
+	if d.cancel != nil && d.run != nil && d.run.remote && (previous.Mode != x.Mode || previous.Model != x.Model || previous.Permissions != x.Permissions) {
+		d.cancel(errRemote)
 	}
 	if x.Mode == ModePlan {
 		err = s.pauseFollow(d, "plan_mode", "switch back to Build to resume")

@@ -36,6 +36,7 @@ var xlTranslated = []string{
 	"internal/core/mcpserve",
 	"internal/core/native",
 	"internal/core/native/tools",
+	"internal/core/persistent",
 	"internal/core/planner",
 	"internal/core/proc",
 	"internal/core/review",

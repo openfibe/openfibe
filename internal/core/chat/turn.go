@@ -70,6 +70,7 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
+	remote          bool // вызов stdio, который не должен продолжаться без клиента
 	diagID          string
 	reads           atomic.Uint64
 	s               *Service
@@ -878,6 +879,15 @@ func (r *turnRun) card(kind history.PendingKind, payload any) (history.Pending, 
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return history.Pending{}, fmt.Errorf("build card: %w", err)
+	}
+	if r.remote {
+		// После сбоя процесса клиента у этой карточки уже не будет.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+			return history.Pending{}, errRemote
+		}
+		fields["openfibe_remote"] = json.RawMessage("true")
+		raw = mustJSON(fields)
 	}
 	p, err := r.s.opts.Store.AddPending(context.Background(),
 		history.Pending{SessionID: r.d.id, Turn: r.turn, Kind: kind, Payload: raw})

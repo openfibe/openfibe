@@ -111,6 +111,13 @@ export function ModelFamily(model: string): $CancellablePromise<string> {
 }
 
 /**
+ * RemoteMCP меняет только явно выбранное подключение пользователя.
+ */
+export function RemoteMCP(action: string, session: string, value: string): $CancellablePromise<void> {
+    return $Call.ByID(610355164, action, session, value);
+}
+
+/**
  * SandboxOptions подбирает песочницу для проекта repo ("" — без проекта). Отдельно
  * от Load: программа контейнеров может отвечать долго.
  */

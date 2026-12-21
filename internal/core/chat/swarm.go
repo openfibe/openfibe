@@ -281,6 +281,9 @@ func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
 		return history.Run{}, err
 	}
 	ctx := context.Background()
+	if r.remote {
+		ctx = r.ctx
+	}
 	x, err := r.s.execution(ctx, r.d.id, 0, 0)
 	if err != nil {
 		return history.Run{}, err
@@ -290,6 +293,9 @@ func (r *turnRun) startSwarm(c toolCall) (history.Run, error) {
 	}
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return history.Run{}, err
+	}
 	run, err := r.s.newRun(ctx, r.d, x, true, in.Task, in.Reason, tc)
 	if err != nil {
 		return history.Run{}, err

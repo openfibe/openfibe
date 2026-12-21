@@ -778,3 +778,22 @@ func TestHistoryConcurrentWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentRecoveryClosesRemoteCards(t *testing.T) {
+	ctx := context.Background()
+	st := hstOpen(t, filepath.Join(t.TempDir(), "sessions.db"))
+	for _, kind := range []history.PendingKind{history.PendingQuestion, history.PendingSwarm} {
+		x := hstSession(t, st, history.Session{})
+		turn := hstTurn(t, st, x.ID)
+		_, e := st.AddPending(ctx, history.Pending{SessionID: x.ID, Turn: turn, Kind: kind, Payload: json.RawMessage(`{"openfibe_remote":true}`)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if count, e := st.Recover(ctx); e != nil || count != 1 {
+			t.Fatal(count, e)
+		}
+		if open, e := st.OpenPending(ctx, x.ID); e != nil || len(open) > 0 {
+			t.Fatal(open, e)
+		}
+	}
+}

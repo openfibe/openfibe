@@ -14,6 +14,7 @@ directory with it.
 | `github.com/google/uuid` | v1.6.0 | BSD-3-Clause | [LICENSE](third_party/licenses/github.com/google/uuid/) |
 | `github.com/mattn/go-isatty` | v0.0.24 | MIT | [LICENSE](third_party/licenses/github.com/mattn/go-isatty/) |
 | `github.com/ncruces/go-strftime` | v1.1.0 | MIT | [LICENSE](third_party/licenses/github.com/ncruces/go-strftime/) |
+| `github.com/pelletier/go-toml/v2` | v2.2.4 | MIT | [LICENSE](third_party/licenses/github.com/pelletier/go-toml/v2/) |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | [LICENSE](third_party/licenses/github.com/remyoudompheng/bigfft/) |
 | `golang.org/x/net` | v0.65.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/net/) |
 | `golang.org/x/sys` | v0.51.0 | BSD-3-Clause | [LICENSE, PATENTS](third_party/licenses/golang.org/x/sys/) |

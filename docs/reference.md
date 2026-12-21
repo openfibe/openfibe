@@ -1027,3 +1027,12 @@ with it. After changing dependencies, regenerate them with
 The desktop app has its own list, [gui/THIRD_PARTY_NOTICES.md](../gui/THIRD_PARTY_NOTICES.md), with
 the license texts in [gui/third_party/licenses/](../gui/third_party/licenses/); every app archive
 carries both.
+
+### Codex Remote on the same computer
+
+1. Finish a Codex chat turn in OpenFibe. In **Settings → Codex Remote** review the command and select **Enable local MCP**. This adds `openfibe_remote` to the user Codex config. The configuration must be a regular file. OpenFibe leaves symlinks untouched. Keep OpenFibe running. Restart the Codex client if it has already loaded its servers.
+2. In that same Codex thread ask the client to call the `openfibe` tool with `{"action":"pair"}`. Select the original chat in OpenFibe, open Settings and enter the code within five minutes. Only enter a code you requested. A new stdio process requires fresh pairing. A replacement client supersedes the previous one.
+3. Use `{"action":"list"}` for the current tools. For example, send `{"action":"call","tool":"read_file","operation":"read-001","input":{"path":"README.md"}}`. Choose a unique ID before each operation. If the response is lost, use `{"action":"status","operation":"read-001"}` and inspect chat history. Never resubmit an uncertain write or swarm launch under another ID. An explicit rejection before execution reserves the old ID. Resolve the cause and use a new ID in that case. Use `swarm_status` for actual run progress.
+4. Approve requests in the OpenFibe chat. Busy chats, active Carry to end, other sessions and invalidated worktrees are unavailable. Use **Disconnect and revoke all access** to cancel calls and remove the original command. Manually edited entries are preserved. Already queued swarm runs have their own stop control.
+
+Tested identity metadata with Codex CLI 0.178.0 on macOS, including resume. Mobile Remote support is experimental and requires matching thread metadata on the same host. The local account and its private application directory are trusted. Enabling this integration does not restrict Codex's other tools.

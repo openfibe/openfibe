@@ -840,7 +840,8 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, number FROM turns t WHERE state = 'running'
 			AND NOT EXISTS (SELECT 1 FROM pending p WHERE p.session_id = t.session_id AND p.turn = t.number
-				AND p.open = 1 AND p.kind IN ('question', 'swarm'))`)
+				AND p.open = 1 AND p.kind IN ('question', 'swarm')
+				AND COALESCE(json_extract(p.payload, '$.openfibe_remote'),0) = 0)`)
 		if err != nil {
 			return err
 		}

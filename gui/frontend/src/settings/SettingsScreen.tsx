@@ -37,7 +37,7 @@ export function names(profiles: Profiles, lane: "" | "free" | "paid" = ""): stri
 export const label = (profiles: Profiles, name: string) => (profiles[name]?.lane === "paid" ? `${name} (paid)` : name);
 
 // onEnvironment открывает экран проверки окружения: в заголовке окна входа в него нет.
-export function SettingsScreen({ repo, onEnvironment }: { repo: string; onEnvironment?: () => void }) {
+export function SettingsScreen({ repo, session, onEnvironment }: { repo: string; session?: {ID: string; Title: string; Repo: string}; onEnvironment?: () => void }) {
   const backend = useBackend();
   const [s, setS] = useState<app.Settings | null>(null);
   const [error, setError] = useState("");
@@ -135,6 +135,7 @@ export function SettingsScreen({ repo, onEnvironment }: { repo: string; onEnviro
           <p>Fix the file and press Reload.</p>
         )}
         <BehaviorSection key={`app-${s.AppFile.Version}`} s={s} saveApp={saveApp} />
+        {s.Remote && <RemoteSection key={session?.ID} status={s.Remote} session={session?.Repo === repo ? session : undefined} run={run} />}
         <DataSection repo={repo} />
       </div>
     </section>
@@ -274,6 +275,53 @@ function Defaults({
         </label>
         <p className="muted">Written to {s.AppFile.Path}</p>
       </div>
+    </section>
+  );
+}
+
+export function RemoteSection({ status, session, run }: {
+  status: NonNullable<app.Settings["Remote"]>;
+  session?: { ID: string; Title: string };
+  run: Run;
+}) {
+  const { settings } = useBackend();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [paired, setPaired] = useState(false);
+  async function submit(action: string, value = "") {
+    setBusy(true);
+    setPaired(false);
+    try {
+      if (await run(() => settings.RemoteMCP(action, action === "pair" ? session?.ID ?? "" : "", value))) {
+        setCode("");
+        setPaired(action === "pair");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section aria-label="Codex Remote">
+      <h3>Codex Remote</h3>
+      <p>{status.Listening ? `Listening locally · ${status.Paired} saved pairings` : status.Enabled ? "Disconnected" : "Off"}</p>
+      <p>{status.Registered ? "Codex entry present" : "No confirmed Codex entry"}</p>
+      {status.Problem && <p role="alert">{status.Problem}</p>}
+      {status.Repair && <button disabled={busy} onClick={() => submit("disable")}>Reset local access and keep Codex settings</button>}
+      <p>Register this command in your Codex config.toml to use chat tools while OpenFibe is running.</p>
+      <pre>{status.Preview}</pre>
+      {status.Enabled ? (
+        <button disabled={busy} onClick={() => submit("disable")}>Disconnect and revoke all access</button>
+      ) : (
+        <button disabled={busy || !!status.Problem} onClick={() => submit("enable", status.Version)}>Enable local MCP</button>
+      )}
+      {status.Listening && (session ? (
+        <>
+          <p>In the original Codex thread, ask OpenFibe to pair. Only enter a code you requested. Pairing replaces the previous client for this chat.</p>
+          <label>Pairing code <input value={code} autoComplete="off" onChange={(e) => setCode(e.target.value.trim().toUpperCase())} /></label>
+          <button disabled={busy || !code} onClick={() => submit("pair", code)}>Pair with {session.Title || session.ID}</button>
+          {paired && <p role="status">Client paired</p>}
+        </>
+      ) : <p>Open the original chat to pair a client.</p>)}
     </section>
   );
 }

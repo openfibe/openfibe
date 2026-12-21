@@ -18,6 +18,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/codex"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/persistent"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/secrets"
@@ -41,6 +42,7 @@ type SettingsAPI struct {
 
 // Settings — всё, что показывает экран настроек.
 type Settings struct {
+	Remote   *persistent.Status
 	Config   config.Description
 	App      config.AppSettings
 	AppFile  config.File
@@ -89,6 +91,10 @@ func (a *SettingsAPI) writeMu() *sync.Mutex {
 // экран открывается и с битым файлом.
 func (a *SettingsAPI) Load(repo string) Settings {
 	s := Settings{Config: config.Describe(a.globalDir, repo), Uses: map[string][]string{}, GateTimeoutMin: int(run.DefaultGateTimeout / time.Minute)}
+	if a.core != nil && a.core.remote != nil {
+		v := a.core.remote.Status()
+		s.Remote = &v
+	}
 	var err error
 	if s.App, s.AppFile, err = config.LoadApp(a.globalDir); err != nil {
 		s.AppError = err.Error()
@@ -446,4 +452,21 @@ func measure(path string) DataPath {
 		})
 	}
 	return d
+}
+
+// RemoteMCP меняет только явно выбранное подключение пользователя.
+func (a *SettingsAPI) RemoteMCP(ctx context.Context, action, session, value string) error {
+	if a.core == nil || a.core.remote == nil {
+		return fmt.Errorf("open the application to connect MCP")
+	}
+	switch action {
+	case "enable":
+		return a.core.remote.Enable(value)
+	case "disable":
+		return a.core.remote.Disable()
+	case "pair":
+		return a.core.remote.Pair(ctx, session, value)
+	default:
+		return fmt.Errorf("check MCP action")
+	}
 }

@@ -440,3 +440,39 @@ test("without a project the section nav has no project section", async () => {
   expect(within(nav).queryByRole("button", { name: "Project" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Project" })).toBeNull();
 });
+
+test("Codex Remote previews registration, pairs the original chat and revokes access", async () => {
+  const remote = { Enabled: false, Listening: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "", Registered: false, Repair: false } satisfies NonNullable<app.Settings["Remote"]>;
+  const load = vi.fn().mockImplementation(async () => ({ ...settings(), Remote: { ...remote } }));
+  const action = vi.fn().mockImplementation(async (op: string) => {
+    Object.assign(remote, { Enabled: op !== "disable", Listening: op !== "disable", Registered: op !== "disable" });
+  });
+  const backend = fakeBackend({ settings: { Load: load, RemoteMCP: action } });
+  render(
+    <BackendContext.Provider value={backend}>
+      <SettingsScreen repo="/r" session={{ Repo: "/r", Title: "Demo", ID: "A" }} />
+    </BackendContext.Provider>,
+  );
+  await screen.findByText(remote.Preview);
+  expect(action).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText("Enable local MCP"));
+  expect(action).toHaveBeenCalledWith("enable", "", "v1");
+  await userEvent.type(await screen.findByLabelText("Pairing code"), "abc123");
+  await userEvent.click(screen.getByText("Pair with Demo"));
+  expect(action).toHaveBeenLastCalledWith("pair", "A", "ABC123");
+  await screen.findByText("Client paired");
+  await userEvent.click(screen.getByText("Disconnect and revoke all access"));
+  expect(action).toHaveBeenLastCalledWith("disable", "", "");
+  await screen.findByText("Enable local MCP");
+});
+
+test("Codex Remote shows conflicts and offers recovery only for damaged local state", async () => {
+  const Remote = { Enabled: false, Listening: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "check the saved entry", Repair: true, Registered: true };
+  const action = vi.fn().mockRejectedValue(new Error("state changed"));
+  show(vi.fn().mockResolvedValue({ ...settings(), Remote }), { RemoteMCP: action });
+  await screen.findByText(Remote.Problem);
+  expect((screen.getByText("Enable local MCP") as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.click(screen.getByText("Reset local access and keep Codex settings"));
+  expect(action).toHaveBeenCalledWith("disable", "", "");
+  await screen.findByText("state changed");
+});

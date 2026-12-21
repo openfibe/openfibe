@@ -20,6 +20,7 @@ license_of() {
 	github.com/google/uuid) echo "BSD-3-Clause" ;;
 	github.com/mattn/go-isatty) echo "MIT" ;;
 	github.com/ncruces/go-strftime) echo "MIT" ;;
+	github.com/pelletier/go-toml/v2) echo "MIT" ;;
 	github.com/remyoudompheng/bigfft) echo "BSD-3-Clause" ;;
 	golang.org/x/net) echo "BSD-3-Clause" ;;
 	golang.org/x/sys) echo "BSD-3-Clause" ;;

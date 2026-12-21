@@ -160,7 +160,7 @@ func TestTurnPermissions(t *testing.T) {
 // Сценарии «MCP-сервер пользователя в диалоге», «Настройка способа входа», «Ключ в окружении».
 func TestTurnSettings(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-one")
-	r := runApp(t, codextest.App{Servers: []string{"jira", "node_repl"}, Turns: oneReply("ок")}, nil)
+	r := runApp(t, codextest.App{Servers: []string{"jira", "openfibe_remote", "node_repl"}, Turns: oneReply("ок")}, nil)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
@@ -177,7 +177,7 @@ func TestTurnSettings(t *testing.T) {
 		t.Errorf("%s", raw)
 	}
 	for key, want := range map[string]any{
-		"mcp_servers.jira.enabled": false, "mcp_servers.node_repl.enabled": false, "mcp_servers.fibe.required": true,
+		"mcp_servers.openfibe_remote.enabled": false, "mcp_servers.jira.enabled": false, "mcp_servers.node_repl.enabled": false, "mcp_servers.fibe.required": true,
 		"features.shell_tool": false, "features.hooks": false, "web_search": "disabled", "project_doc_max_bytes": 0.0,
 	} {
 		if p.Config[key] != want {

@@ -9,6 +9,9 @@ import * as chat$0 from "../../../internal/core/chat/models.js";
 import * as config$0 from "../../../internal/core/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as persistent$0 from "../../../internal/core/persistent/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as store$0 from "../../../internal/core/store/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -202,6 +205,7 @@ export interface SandboxOptions {
  * Settings — всё, что показывает экран настроек.
  */
 export interface Settings {
+    "Remote": persistent$0.Status | null;
     "Config": config$0.Description;
     "App": config$0.AppSettings;
     "AppFile": config$0.File;

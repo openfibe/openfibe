@@ -17,6 +17,7 @@ import (
 
 	"github.com/openfibe/openfibe/gui/internal/app"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/persistent"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -25,6 +26,17 @@ import (
 var assets embed.FS
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--openfibe-mcp" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			err = persistent.Bridge(home, os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "openfibe: check MCP transport and home directory")
+			os.Exit(1)
+		}
+		return
+	}
 	if appVersion(os.Args[1:], version, os.Stdout) {
 		return
 	}

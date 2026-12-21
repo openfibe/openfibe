@@ -32,6 +32,7 @@ available from their authors at the versions listed.
 | `github.com/mattn/go-isatty` | v0.0.24 | MIT | [LICENSE](third_party/licenses/go/github.com/mattn/go-isatty/) |
 | `github.com/mazznoer/csscolorparser` | v0.2.0 | MIT | [LICENSE](third_party/licenses/go/github.com/mazznoer/csscolorparser/) |
 | `github.com/ncruces/go-strftime` | v1.1.0 | MIT | [LICENSE](third_party/licenses/go/github.com/ncruces/go-strftime/) |
+| `github.com/pelletier/go-toml/v2` | v2.2.4 | MIT | [LICENSE](third_party/licenses/go/github.com/pelletier/go-toml/v2/) |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | [LICENSE](third_party/licenses/go/github.com/remyoudompheng/bigfft/) |
 | `github.com/rivo/uniseg` | v0.4.7 | MIT | [LICENSE.txt](third_party/licenses/go/github.com/rivo/uniseg/) |
 | `github.com/wailsapp/wails/v3` | v3.1.0 | MIT | [LICENSE](third_party/licenses/go/github.com/wailsapp/wails/v3/) |

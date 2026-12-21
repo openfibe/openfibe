@@ -14,6 +14,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/native"
+	"github.com/openfibe/openfibe/internal/core/persistent"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/secrets"
@@ -39,8 +40,9 @@ type Paths struct {
 
 // Core — ядро приложения: хранилище диалогов и сервис диалогов.
 type Core struct {
-	Chat  *chat.Service
-	Store *history.Store
+	Chat   *chat.Service
+	remote *persistent.Service
+	Store  *history.Store
 	// Workspace — ветки и ворктри проектов; реестр блокировок ворктри общий с роем.
 	Workspace *workspace.Service
 	Keys      secrets.Store // ключи моделей по API
@@ -144,6 +146,11 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 		return nil, errors.Join(fmt.Errorf("start chat service: %w", err), st.Close(), c.closeDiag())
 	}
 	c.Chat = svc
+	exe, exeErr := os.Executable()
+	if exeErr != nil {
+		return nil, errors.Join(fmt.Errorf("locate MCP helper: %w", exeErr), svc.Close(), st.Close(), c.closeDiag())
+	}
+	c.remote = persistent.New(p.Home, os.Getenv("CODEX_HOME"), exe, svc)
 	c.Workspace = newWorkspace(engine.WorktreeLocks(), st, svc)
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())
@@ -172,7 +179,7 @@ func (c *Core) closeDiag() error {
 func (c *Core) Close() error {
 	c.stopCleanup()
 	<-c.cleanupDone
-	return errors.Join(c.Chat.Close(), c.Store.Close(), c.closeDiag())
+	return errors.Join(c.remote.Close(), c.Chat.Close(), c.Store.Close(), c.closeDiag())
 }
 
 // DefaultKeys — хранилище ключей API системы goos; переехало в secrets.Default
