@@ -53,3 +53,18 @@ func (s *Store) DropClaudeLink(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// SessionForThread возвращает только однозначную связь. Никакого выбора
+// по времени создания, открытой вкладке или каталогу проекта.
+func (s *Store) SessionForThread(ctx context.Context, thread string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT min(session_id) FROM claude_links
+ WHERE claude_id=? AND claude_id<>'' HAVING count(*)=1`, thread).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("resolve Codex thread: %w", err)
+	}
+	return id, nil
+}

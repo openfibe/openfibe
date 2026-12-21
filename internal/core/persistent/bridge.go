@@ -22,11 +22,17 @@ type request struct {
 	Action, Operation, Tool string
 	Input                   json.RawMessage
 }
+type wireRequest struct {
+	request
+	Epoch string
+}
+
 type arguments struct {
 	Action, Operation, Tool string
 	Input                   json.RawMessage
 }
 type rpc struct {
+	epoch  string // поколение берём только из локального файла при старте помощника
 	ID     json.RawMessage
 	Method string
 	Params struct {
@@ -54,7 +60,7 @@ func (s *Service) serve(parent context.Context, c net.Conn) {
 	if c.SetReadDeadline(time.Now().Add(10*time.Second)) != nil {
 		return
 	}
-	var q request
+	var q wireRequest
 	if json.NewDecoder(io.LimitReader(c, 2*mcpserve.MaxBody)).Decode(&q) != nil {
 		return
 	}
@@ -67,7 +73,7 @@ func (s *Service) serve(parent context.Context, c net.Conn) {
 		_, _ = io.Copy(io.Discard, c)
 		cancel()
 	}()
-	res := s.handle(ctx, q)
+	res := s.dispatch(ctx, q, q.Epoch != "" && s.trustedPeer(c))
 	if c.SetWriteDeadline(time.Now().Add(15*time.Second)) != nil {
 		return
 	}
@@ -80,19 +86,47 @@ type record struct{ Hash, State string }
 
 // Не сохраняем аргументы, вывод команды или пути в журнале транспорта.
 func (s *Service) handle(ctx context.Context, q request) mcpserve.Result {
+	return s.dispatch(ctx, wireRequest{request: q}, false)
+}
+
+func (s *Service) dispatch(ctx context.Context, wire wireRequest, verified bool) mcpserve.Result {
+	q := wire.request
+	if wire.Epoch != "" {
+		s.mu.Lock()
+		stale := wire.Epoch != s.saved.Epoch
+		s.mu.Unlock()
+		if stale {
+			return failure(restartCodex.Error())
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	a := &clientCall{cancel: cancel}
 	defer func() { cancel(); s.mu.Lock(); delete(s.active, a); s.mu.Unlock() }()
-	b, msg := s.authorize(q, a)
+	var b Binding
+	var msg string
+	if verified && q.Action != "pair" {
+		var err error
+		b, err = s.automatic(ctx, q, wire.Epoch, a)
+		if err != nil {
+			if errors.Is(err, denied) {
+				return failure("open the original OpenFibe Codex chat or use manual pairing if the worktree changed")
+			}
+			return failure(err.Error())
+		}
+	} else {
+		b, msg = s.authorize(q, a, wire.Epoch)
+	}
 	if msg != "" {
-		if q.Action == "pair" && msg != denied.Error() {
+		if q.Action == "pair" && msg != denied.Error() && msg != restartCodex.Error() {
 			return mcpserve.Result{Content: msg}
 		}
 		return failure(msg)
 	}
-	current, e := s.backend.Identify(ctx, b.Session, b.Thread)
-	if e != nil || current != b {
-		return failure(denied.Error())
+	if !verified {
+		current, e := s.backend.Identify(ctx, b.Session, b.Thread)
+		if e != nil || current != b {
+			return failure(denied.Error())
+		}
 	}
 	switch q.Action {
 	case "list":
@@ -179,7 +213,7 @@ func forward(ctx context.Context, home, key string, q rpc) mcpserve.Result {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 	a := p.Arguments
-	req := request{key, p.Meta.Thread, a.Action, a.Operation, a.Tool, a.Input}
+	req := wireRequest{request: request{Key: key, Thread: p.Meta.Thread, Action: a.Action, Operation: a.Operation, Tool: a.Tool, Input: a.Input}, Epoch: q.epoch}
 	var res mcpserve.Result
 	if json.NewEncoder(c).Encode(req) != nil || json.NewDecoder(c).Decode(&res) != nil {
 		return failure("connection lost: check operation status before retrying")
@@ -188,7 +222,7 @@ func forward(ctx context.Context, home, key string, q rpc) mcpserve.Result {
 }
 
 func tool() mcpserve.Tool {
-	return mcpserve.Tool{Name: "openfibe", Description: "Use pair to link this Codex thread in OpenFibe. Show the code to the user. Then list available tools. For call, pass tool, input and a new unique operation ID. After a lost response use status with that same operation ID. Only retry with a new ID after an explicit rejection before execution. Never repeat an uncertain operation.", InputSchema: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["pair","list","call","status"]},"operation":{"type":"string"},"tool":{"type":"string"},"input":{"type":"object"}},"required":["action"],"additionalProperties":false}`)}
+	return mcpserve.Tool{Name: "openfibe", Description: "Use list to discover tools in this OpenFibe chat. Codex connects automatically. Only use pair for manual setup when requested by the user. Show the code to the user. For call, pass tool, input and a new unique operation ID. After a lost response use status with that same operation ID. Only retry with a new ID after an explicit rejection before execution. Never repeat an uncertain operation.", InputSchema: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["pair","list","call","status"]},"operation":{"type":"string"},"tool":{"type":"string"},"input":{"type":"object"}},"required":["action"],"additionalProperties":false}`)}
 }
 
 func result(r mcpserve.Result) any {
@@ -205,6 +239,12 @@ func result(r mcpserve.Result) any {
 // Bridge обслуживает stdio без обращения к БД и без запуска окна.
 func Bridge(home string, in io.Reader, out io.Writer) error {
 	key := fmt.Sprintf("%x", randBytes(32))
+	var registration struct{ Epoch string }
+	if data, e := os.ReadFile(filepath.Join(directory(home), "state.json")); e == nil {
+		if json.Unmarshal(data, &registration) != nil {
+			registration.Epoch = ""
+		}
+	}
 	reader := bufio.NewReaderSize(in, 64<<10)
 	enc := json.NewEncoder(out)
 	var mu sync.Mutex
@@ -275,6 +315,7 @@ func Bridge(home string, in io.Reader, out io.Writer) error {
 			go func() {
 				defer wg.Done()
 				defer cancel()
+				q.epoch = registration.Epoch
 				r := forward(call, home, key, q)
 				mu.Lock()
 				defer mu.Unlock()

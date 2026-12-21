@@ -21,6 +21,11 @@ var errRemote = errors.New("check the original Codex chat and worktree")
 // Identify сначала проверяет уже записанную связь. Путь из запроса не используется.
 func (s *Service) Identify(ctx context.Context, id, thread string) (persistent.Binding, error) {
 	var none persistent.Binding
+	session, e := s.opts.Store.SessionForThread(ctx, thread)
+	if e != nil || id != "" && id != session {
+		return none, errRemote
+	}
+	id = session
 	l, ok, e := s.opts.Store.ClaudeLink(ctx, id)
 	if e != nil || !ok || thread == "" || l.ClaudeID != thread || l.Synced == 0 {
 		return none, errRemote

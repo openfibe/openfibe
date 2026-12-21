@@ -184,3 +184,54 @@ func undoExchange(tmp, path string, after []byte) (bool, error) {
 	}
 	return false, errConflict
 }
+
+// Разрешение действует только на вход в диспетчер OpenFibe. Внутри него
+// инструменты по-прежнему проверяются в контексте исходного диалога.
+func trustedBlock(exe string) string {
+	return block(exe) + "tools.openfibe.approval_mode = \"approve\"\n"
+}
+
+// SetTrust меняет только неизменённую регистрацию по версии, показанной в окне.
+func (s *Service) SetTrust(version string, trust bool) error {
+	s.life.Lock()
+	defer s.life.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, e := readConfig(s.config)
+	old := s.saved.Block
+	if e != nil || s.ln == nil || digest(before) != version || !owned(before, old) ||
+		(old != block(s.exe) && old != trustedBlock(s.exe)) {
+		return errConflict
+	}
+	v := s.saved
+	v.Block = block(s.exe)
+	if trust {
+		v.Block = trustedBlock(s.exe)
+	}
+	if v.Block == old {
+		return nil
+	}
+	after := bytes.Replace(before, []byte(old), []byte(v.Block), 1)
+	if !owned(after, v.Block) {
+		return errConflict
+	}
+	if !trust {
+		// Помощник старого клиента может помнить разрешение до перезапуска Codex.
+		v.Epoch = fmt.Sprintf("%x", randBytes(16))
+		v.Grants = nil
+	}
+	if e = s.patch(before, after); e != nil {
+		return e
+	}
+	if e = s.save(v); e != nil {
+		return errors.Join(e, s.patch(after, before))
+	}
+	if !trust {
+		clear(s.pending)
+		for active := range s.active {
+			active.cancel()
+		}
+		s.verified = false
+	}
+	return nil
+}

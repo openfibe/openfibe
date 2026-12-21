@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,14 +27,17 @@ type Backend interface {
 }
 
 type Status struct {
-	Enabled, Listening, Registered, Repair bool
-	Preview, Version, Problem              string
-	Paired                                 int
+	Trusted, Verified                                 bool
+	Enabled, Listening, Registered, Repair, Automatic bool
+	Preview, Version, Problem                         string
+	Paired                                            int
 }
 
 type state struct {
-	Block  string
-	Grants map[string]Binding
+	Epoch     string
+	Automatic map[string]Binding
+	Block     string
+	Grants    map[string]Binding
 }
 
 type pending struct {
@@ -42,11 +46,15 @@ type pending struct {
 }
 
 type clientCall struct {
-	key    string
-	cancel context.CancelFunc
+	session string
+	key     string
+	cancel  context.CancelFunc
 }
 
 type Service struct {
+	verified         bool
+	startupError     string
+	clients          []string
 	life, mu         sync.Mutex
 	journal          [32]sync.Mutex
 	dir, config, exe string
@@ -67,6 +75,19 @@ func (s *Service) file() string    { return filepath.Join(s.dir, "state.json") }
 
 // New не меняет конфиг и не создаёт каталог до явного включения.
 func New(home, codexHome, exe string, b Backend) *Service {
+	return newService(home, codexHome, exe, b, nil)
+}
+
+// OpenDesktop включает регистрацию только при первом запуске с установленным
+// Codex. Пустое сохранённое состояние означает явное отключение.
+func OpenDesktop(home, codexHome, exe string, b Backend) *Service {
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	return newService(home, codexHome, exe, b, installedCodex(home, codexHome))
+}
+
+func newService(home, codexHome, exe string, b Backend, clients []string) *Service {
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
 	}
@@ -75,8 +96,24 @@ func New(home, codexHome, exe string, b Backend) *Service {
 		s.problem = "check the application and home directories"
 		return s
 	}
+	if len(clients) > 0 {
+		helper, err := os.Stat(exe)
+		if err != nil || !helper.Mode().IsRegular() {
+			s.problem = "check the OpenFibe executable"
+			return s
+		}
+		s.clients = clients
+	}
 	raw, err := os.ReadFile(s.file())
 	if errors.Is(err, os.ErrNotExist) {
+		if len(s.clients) > 0 {
+			status := s.Status()
+			if status.Problem == "" {
+				if err := s.enable(status.Version, true); err != nil {
+					s.startupError = err.Error()
+				}
+			}
+		}
 		return s
 	}
 	if err != nil || json.Unmarshal(raw, &s.saved) != nil {
@@ -87,7 +124,7 @@ func New(home, codexHome, exe string, b Backend) *Service {
 	}
 	if s.saved.Block != "" {
 		cfg, e := readConfig(s.config)
-		if e != nil || !owned(cfg, s.saved.Block) || s.saved.Block != block(exe) {
+		if e != nil || !owned(cfg, s.saved.Block) || (s.saved.Block != block(exe) && s.saved.Block != trustedBlock(exe)) {
 			s.problem = "check the registered command and reconnect"
 		} else if e = s.listen(); e != nil {
 			s.problem = e.Error()
@@ -105,6 +142,12 @@ func (s *Service) Status() Status {
 		v.Preview = s.saved.Block
 	}
 	v.Preview = "# " + s.config + "\n" + v.Preview
+	v.Automatic = v.Listening && len(s.clients) > 0
+	v.Trusted = v.Listening && s.saved.Block == trustedBlock(s.exe) && owned(raw, s.saved.Block)
+	v.Verified = v.Automatic && s.verified
+	if s.startupError != "" {
+		v.Problem = s.startupError
+	}
 	v.Repair = s.broken
 	item, parseErr := entry(raw)
 	v.Registered = item != nil
@@ -155,11 +198,13 @@ func (s *Service) acquire() error {
 	return nil
 }
 
-func (s *Service) Enable(version string) error {
+func (s *Service) Enable(version string) error { return s.enable(version, false) }
+func (s *Service) enable(version string, first bool) error {
 	s.life.Lock()
 	defer s.life.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.startupError = ""
 	if s.problem != "" {
 		return errors.New(s.problem)
 	}
@@ -175,6 +220,11 @@ func (s *Service) Enable(version string) error {
 			s.lock = nil
 		}
 	}()
+	if first {
+		if _, e := os.Lstat(s.file()); !errors.Is(e, os.ErrNotExist) {
+			return errConflict
+		}
+	}
 	raw, e := readConfig(s.config)
 	if e != nil || digest(raw) != version {
 		return errConflict
@@ -210,6 +260,12 @@ func (s *Service) listen() error {
 	if err != nil || json.Unmarshal(raw, &current) != nil || current.Block != s.saved.Block {
 		return errConflict
 	}
+	if current.Epoch == "" {
+		current.Epoch = fmt.Sprintf("%x", randBytes(16))
+		if err := s.save(current); err != nil {
+			return err
+		}
+	}
 	s.saved = current
 	path := filepath.Join(s.dir, "mcp.sock")
 	if st, e := os.Lstat(path); e == nil && st.Mode()&os.ModeSocket != 0 {
@@ -223,6 +279,7 @@ func (s *Service) listen() error {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	s.ln, s.stop, s.pending = ln, stop, map[string]pending{}
+	s.verified = false
 	s.active = map[*clientCall]struct{}{}
 	s.wg.Add(1)
 	go func() {
@@ -267,9 +324,11 @@ func (s *Service) shutdown(revoke bool) error {
 		if err == nil {
 			err = s.save(state{})
 			if err != nil && !s.broken {
-				// Если нет места для новой записи, убираем старые полномочия.
-				if e := os.Remove(s.file()); e == nil || errors.Is(e, os.ErrNotExist) {
+				// Отсутствие файла означает первый запуск. При нехватке места
+				// оставляем пустой файл без полномочий для явного восстановления.
+				if e := os.Truncate(s.file(), 0); e == nil {
 					s.saved = state{}
+					s.broken = true
 				} else {
 					err = errors.Join(err, fmt.Errorf("revoke stored MCP access: %w", safeError(e)))
 				}
@@ -292,6 +351,9 @@ func (s *Service) shutdown(revoke bool) error {
 	defer s.mu.Unlock()
 	if revoke && part != "" && s.saved.Block == "" {
 		s.problem = ""
+		if s.broken {
+			s.problem = "reset local MCP state before reconnecting"
+		}
 		raw, e := readConfig(s.config)
 		rest, conflict := withoutBlock(raw, part)
 		if e != nil || conflict != nil {
@@ -313,13 +375,14 @@ var ErrRejected = errors.New("operation rejected before execution")
 // ErrBusy — отказ до исполнения, пока диалог занят.
 var ErrBusy = errors.New("wait for the chat to become idle")
 
-var denied = errors.New("confirm the original Codex chat in OpenFibe")
+var restartCodex = errors.New("restart Codex to reload the OpenFibe connection")
+var denied = errors.New("automatic connection unavailable: use manual pairing in OpenFibe settings")
 
 func (s *Service) Pair(ctx context.Context, session, code string) error {
 	s.mu.Lock()
 	p, ok := s.pending[code]
 	s.mu.Unlock()
-	if !ok || time.Now().After(p.until) {
+	if !ok || session == "" || time.Now().After(p.until) {
 		return denied
 	}
 	b, e := s.backend.Identify(ctx, session, p.thread)
@@ -328,17 +391,30 @@ func (s *Service) Pair(ctx context.Context, session, code string) error {
 	if e != nil || ctx.Err() != nil || s.ln == nil || s.pending[code] != p || time.Now().After(p.until) {
 		return denied
 	}
-	v := state{Block: s.saved.Block, Grants: map[string]Binding{}}
+	v := s.saved
+	v.Grants = map[string]Binding{}
 	for k, g := range s.saved.Grants {
 		if g.Session != session && g.Thread != p.thread {
 			v.Grants[k] = g
 		}
 	}
 	v.Grants[p.key] = b
+	// Подтверждение владельца обновляет закреплённую копию, но не создаёт
+	// автоматическую привязку для непроверенного процесса.
+	if old, ok := v.Automatic[b.Thread]; ok {
+		if old.Session != session {
+			return denied
+		}
+		v.Automatic = maps.Clone(v.Automatic)
+		v.Automatic[b.Thread] = b
+	}
 	if e = s.save(v); e != nil {
 		return e
 	}
 	for a := range s.active {
+		if a.session != "" && a.session != session {
+			continue
+		}
 		if _, ok := v.Grants[a.key]; !ok || a.key == p.key {
 			a.cancel()
 		}
@@ -351,9 +427,12 @@ func (s *Service) Pair(ctx context.Context, session, code string) error {
 	return nil
 }
 
-func (s *Service) authorize(q request, a *clientCall) (Binding, string) {
+func (s *Service) authorize(q request, a *clientCall, epoch string) (Binding, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if epoch != "" && epoch != s.saved.Epoch {
+		return Binding{}, restartCodex.Error()
+	}
 	if s.ln == nil || q.Thread == "" || len(q.Thread) > 128 || len(q.Key) != 64 {
 		return Binding{}, denied.Error()
 	}
@@ -379,3 +458,47 @@ func (s *Service) authorize(q request, a *clientCall) (Binding, string) {
 	return Binding{}, "enter this code in the original OpenFibe chat settings within five minutes: " + code
 }
 func randBytes(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
+
+// automatic вызывается только после проверки обоих процессов на Unix-сокете.
+// Сеанс находим заново, поколение копии закрепляем при первом подключении.
+func (s *Service) automatic(ctx context.Context, q request, epoch string, a *clientCall) (Binding, error) {
+	s.mu.Lock()
+	allowed := s.ln != nil && epoch != "" && epoch == s.saved.Epoch && q.Thread != "" && len(q.Thread) <= 128 && len(q.Key) == 64
+	s.mu.Unlock()
+	if !allowed {
+		return Binding{}, denied
+	}
+	b, e := s.backend.Identify(ctx, "", q.Thread)
+	if e != nil || b.Thread != q.Thread || b.Session == "" || b.Generation == "" {
+		return Binding{}, denied
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ln == nil || epoch != s.saved.Epoch || ctx.Err() != nil {
+		return Binding{}, denied
+	}
+	old, exists := s.saved.Automatic[b.Thread]
+	if exists && old != b {
+		return Binding{}, denied
+	}
+	if !exists {
+		v := s.saved
+		v.Automatic = maps.Clone(v.Automatic)
+		if v.Automatic == nil {
+			v.Automatic = make(map[string]Binding)
+		}
+		for k, g := range v.Automatic {
+			if g.Session == b.Session {
+				delete(v.Automatic, k)
+			}
+		}
+		v.Automatic[b.Thread] = b
+		if e = s.save(v); e != nil {
+			return Binding{}, e
+		}
+	}
+	s.verified = true
+	a.session = b.Session
+	s.active[a] = struct{}{}
+	return b, nil
+}

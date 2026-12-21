@@ -288,6 +288,7 @@ export function RemoteSection({ status, session, run }: {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [paired, setPaired] = useState(false);
+  const [restart, setRestart] = useState(false);
   async function submit(action: string, value = "") {
     setBusy(true);
     setPaired(false);
@@ -295,6 +296,7 @@ export function RemoteSection({ status, session, run }: {
       if (await run(() => settings.RemoteMCP(action, action === "pair" ? session?.ID ?? "" : "", value))) {
         setCode("");
         setPaired(action === "pair");
+        setRestart(action === "trust" || action === "untrust" || action === "enable");
       }
     } finally {
       setBusy(false);
@@ -303,25 +305,56 @@ export function RemoteSection({ status, session, run }: {
   return (
     <section aria-label="Codex Remote">
       <h3>Codex Remote</h3>
-      <p>{status.Listening ? `Listening locally · ${status.Paired} saved pairings` : status.Enabled ? "Disconnected" : "Off"}</p>
-      <p>{status.Registered ? "Codex entry present" : "No confirmed Codex entry"}</p>
+      {status.Listening ? (
+        <p>{status.Verified
+          ? "On · Automatic connection verified"
+          : status.Automatic
+            ? "On · Waiting for a recognized Codex client. Continue an OpenFibe chat in Codex to connect automatically."
+            : "Listening locally · use manual pairing for this Codex installation."}</p>
+      ) : <p>{status.Enabled ? "Disconnected" : "Off"}</p>}
       {status.Problem && <p role="alert">{status.Problem}</p>}
       {status.Repair && <button disabled={busy} onClick={() => submit("disable")}>Reset local access and keep Codex settings</button>}
-      <p>Register this command in your Codex config.toml to use chat tools while OpenFibe is running.</p>
-      <pre>{status.Preview}</pre>
       {status.Enabled ? (
-        <button disabled={busy} onClick={() => submit("disable")}>Disconnect and revoke all access</button>
-      ) : (
-        <button disabled={busy || !!status.Problem} onClick={() => submit("enable", status.Version)}>Enable local MCP</button>
-      )}
-      {status.Listening && (session ? (
         <>
-          <p>In the original Codex thread, ask OpenFibe to pair. Only enter a code you requested. Pairing replaces the previous client for this chat.</p>
-          <label>Pairing code <input value={code} autoComplete="off" onChange={(e) => setCode(e.target.value.trim().toUpperCase())} /></label>
-          <button disabled={busy || !code} onClick={() => submit("pair", code)}>Pair with {session.Title || session.ID}</button>
-          {paired && <p role="status">Client paired</p>}
+          <p className="muted">Keep OpenFibe running. Each chat uses its own workspace and permissions.</p>
+          {status.Listening && !status.Problem && (
+            <div>
+              <h4>Codex approval</h4>
+              <p>{status.Trusted
+                ? "Codex trusts the OpenFibe tool. OpenFibe still checks permissions and asks for approval when needed."
+                : "Codex can ask before each call. Trust only the OpenFibe tool to skip that extra prompt for all connected chats. OpenFibe permissions still apply."}</p>
+              <button disabled={busy} onClick={() => submit(status.Trusted ? "untrust" : "trust", status.Version)}>
+                {status.Trusted ? "Revoke Codex trust" : "Trust OpenFibe in Codex"}
+              </button>
+              {restart && <p role="status">Restart the Codex client to load the new settings.</p>}
+            </div>
+          )}
+          <button disabled={busy} onClick={() => submit("disable")}>Disconnect and revoke all access</button>
         </>
-      ) : <p>Open the original chat to pair a client.</p>)}
+      ) : (
+        <>
+          <p>Enable access for OpenFibe chats by registering a local MCP server in Codex.</p>
+          <button disabled={busy || status.Registered || status.Repair} onClick={() => submit("enable", status.Version)}>Enable local MCP</button>
+        </>
+      )}
+      {status.Listening && (
+        <details>
+          <summary>Manual pairing</summary>
+          {session ? (
+            <>
+              <p>Only if automatic connection is unavailable, ask the original Codex chat to call OpenFibe with action pair. Enter the code here within five minutes.</p>
+              <label>Pairing code <input value={code} autoComplete="off" onChange={(e) => setCode(e.target.value.trim().toUpperCase())} /></label>
+              <button disabled={busy || !code} onClick={() => submit("pair", code)}>Pair with {session.Title || session.ID}</button>
+              {paired && <p role="status">Client paired</p>}
+            </>
+          ) : <p>Open the original chat to pair a client.</p>}
+        </details>
+      )}
+      <details>
+        <summary>Connection details</summary>
+        <p>{status.Registered ? "Codex entry present" : "No confirmed Codex entry"} · {status.Paired} manual pairings</p>
+        <pre>{status.Preview}</pre>
+      </details>
     </section>
   );
 }

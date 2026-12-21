@@ -145,3 +145,31 @@ func TestPersistentWorktreesAndSwarm(t *testing.T) {
 		t.Fatal("stale generation accepted")
 	}
 }
+
+func TestAutomaticThreadLookup(t *testing.T) {
+	ctx := context.Background()
+	c := cxNew(t, codextest.App{Turns: []codextest.Turn{cxText("ready")}}, fakeScript{}, nil)
+	c.send(c.id, "test")
+	if turn := c.ended(c.id, 1); turn.State != history.TurnDone {
+		t.Fatal(turn)
+	}
+	l, _, err := c.store.ClaudeLink(ctx, c.id)
+	c.must(err)
+	other := c.create()
+	if b, e := c.svc.Identify(ctx, "", l.ClaudeID); e != nil || b.Session != c.id {
+		t.Fatal("wrong chat", b, e)
+	}
+	if _, e := c.svc.Identify(ctx, "", "unknown"); e == nil {
+		t.Fatal("unknown thread")
+	}
+	l.SessionID = other
+	c.must(c.store.SetClaudeLink(ctx, l))
+	if _, e := c.svc.Identify(ctx, "", l.ClaudeID); e == nil {
+		t.Fatal("ambiguous thread")
+	}
+	c.must(c.store.DropClaudeLink(ctx, other))
+	c.must(c.store.DropClaudeLink(ctx, c.id))
+	if _, e := c.svc.Identify(ctx, "", l.ClaudeID); e == nil {
+		t.Fatal("link removed")
+	}
+}

@@ -27,11 +27,12 @@ import (
 
 // Paths — где приложение берёт данные; пустое поле — как у fibe.
 type Paths struct {
-	Sessions  string // "" — history.DefaultPath (FIBE_SESSIONS)
-	Journal   string // "" — store.DefaultPath (FIBE_JOURNAL)
-	GlobalDir string // "" — config.GlobalDir
-	Home      string // "" — os.UserHomeDir; корень глобальных скиллов
-	Snapshots string // "" — snapshot.DefaultRoot (FIBE_SNAPSHOTS)
+	AutomaticMCP bool   // запуск настольного приложения
+	Sessions     string // "" — history.DefaultPath (FIBE_SESSIONS)
+	Journal      string // "" — store.DefaultPath (FIBE_JOURNAL)
+	GlobalDir    string // "" — config.GlobalDir
+	Home         string // "" — os.UserHomeDir; корень глобальных скиллов
+	Snapshots    string // "" — snapshot.DefaultRoot (FIBE_SNAPSHOTS)
 	// Keys — ключи моделей по API; nil — DefaultKeys для этой системы.
 	Keys secrets.Store
 	// Version — версия приложения для имени клиента у OpenCode (opencode-go, design §3).
@@ -150,7 +151,11 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	if exeErr != nil {
 		return nil, errors.Join(fmt.Errorf("locate MCP helper: %w", exeErr), svc.Close(), st.Close(), c.closeDiag())
 	}
-	c.remote = persistent.New(p.Home, os.Getenv("CODEX_HOME"), exe, svc)
+	if p.AutomaticMCP {
+		c.remote = persistent.OpenDesktop(p.Home, os.Getenv("CODEX_HOME"), exe, svc)
+	} else {
+		c.remote = persistent.New(p.Home, os.Getenv("CODEX_HOME"), exe, svc)
+	}
 	c.Workspace = newWorkspace(engine.WorktreeLocks(), st, svc)
 	// Уборка снимков старше срока хранения — в фоне, окно её не ждёт (design §7.2).
 	cctx, cancel := context.WithCancel(context.Background())

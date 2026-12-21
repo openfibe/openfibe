@@ -464,6 +464,8 @@ func (a *SettingsAPI) RemoteMCP(ctx context.Context, action, session, value stri
 		return a.core.remote.Enable(value)
 	case "disable":
 		return a.core.remote.Disable()
+	case "trust", "untrust":
+		return a.core.remote.SetTrust(value, action == "trust")
 	case "pair":
 		return a.core.remote.Pair(ctx, session, value)
 	default:

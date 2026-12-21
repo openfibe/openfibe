@@ -442,10 +442,10 @@ test("without a project the section nav has no project section", async () => {
 });
 
 test("Codex Remote previews registration, pairs the original chat and revokes access", async () => {
-  const remote = { Enabled: false, Listening: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "", Registered: false, Repair: false } satisfies NonNullable<app.Settings["Remote"]>;
+  const remote = { Enabled: false, Listening: false, Automatic: false, Verified: false, Trusted: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "", Registered: false, Repair: false } satisfies NonNullable<app.Settings["Remote"]>;
   const load = vi.fn().mockImplementation(async () => ({ ...settings(), Remote: { ...remote } }));
   const action = vi.fn().mockImplementation(async (op: string) => {
-    Object.assign(remote, { Enabled: op !== "disable", Listening: op !== "disable", Registered: op !== "disable" });
+    Object.assign(remote, { Trusted: op === "trust", Verified: op === "trust", Automatic: op !== "disable", Enabled: op !== "disable", Listening: op !== "disable", Registered: op !== "disable" });
   });
   const backend = fakeBackend({ settings: { Load: load, RemoteMCP: action } });
   render(
@@ -457,6 +457,18 @@ test("Codex Remote previews registration, pairs the original chat and revokes ac
   expect(action).not.toHaveBeenCalled();
   await userEvent.click(screen.getByText("Enable local MCP"));
   expect(action).toHaveBeenCalledWith("enable", "", "v1");
+  await screen.findByText(/Waiting for a recognized Codex client/);
+  expect(action).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByText("Trust OpenFibe in Codex"));
+  expect(action).toHaveBeenLastCalledWith("trust", "", "v1");
+  await screen.findByText(/Automatic connection verified/);
+  await userEvent.click(screen.getByText("Revoke Codex trust"));
+  expect(action).toHaveBeenLastCalledWith("untrust", "", "v1");
+  await screen.findByText("Trust OpenFibe in Codex");
+  const manual = screen.getByText("Manual pairing");
+  expect(manual.closest("details")?.open).toBe(false);
+  expect(screen.getByText(/Codex entry present/)).toBeTruthy();
+  await userEvent.click(manual);
   await userEvent.type(await screen.findByLabelText("Pairing code"), "abc123");
   await userEvent.click(screen.getByText("Pair with Demo"));
   expect(action).toHaveBeenLastCalledWith("pair", "A", "ABC123");
@@ -464,10 +476,11 @@ test("Codex Remote previews registration, pairs the original chat and revokes ac
   await userEvent.click(screen.getByText("Disconnect and revoke all access"));
   expect(action).toHaveBeenLastCalledWith("disable", "", "");
   await screen.findByText("Enable local MCP");
+  expect(screen.queryByText(/Codex entry present/)).toBeNull();
 });
 
 test("Codex Remote shows conflicts and offers recovery only for damaged local state", async () => {
-  const Remote = { Enabled: false, Listening: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "check the saved entry", Repair: true, Registered: true };
+  const Remote = { Enabled: false, Listening: false, Automatic: false, Verified: false, Trusted: false, Paired: 0, Preview: "command = test", Version: "v1", Problem: "check the saved entry", Repair: true, Registered: true };
   const action = vi.fn().mockRejectedValue(new Error("state changed"));
   show(vi.fn().mockResolvedValue({ ...settings(), Remote }), { RemoteMCP: action });
   await screen.findByText(Remote.Problem);
