@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/review"
@@ -131,6 +132,7 @@ func (d *UsageDetail) empty() bool {
 // Event — типизированное событие прогресса прогона задачи.
 // Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
 type Event struct {
+	Timing                  *timing.Summary `json:",omitempty"`
 	Fix, Fallback, Accepted bool
 	Time                    time.Time
 	TaskID                  string
@@ -170,6 +172,7 @@ type Event struct {
 // мьютексом живёт счёт прогона: изменение счёта и отправка run_usage — один захват,
 // иначе параллельные кандидаты прислали бы итоги не по порядку.
 type emitter struct {
+	timing      *timing.Recorder
 	mu          sync.Mutex
 	fn          func(Event)
 	taskID      string

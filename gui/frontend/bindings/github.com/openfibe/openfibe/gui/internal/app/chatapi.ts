@@ -46,6 +46,10 @@ export function Answer(id: string, card: number, answers: chat$0.Answer[] | null
     return $Call.ByID(687924079, id, card, answers);
 }
 
+export function ApplyLocal(id: string, turn: number, checksum: string): $CancellablePromise<chat$0.ApplyResult> {
+    return $Call.ByID(95708666, id, turn, checksum);
+}
+
 export function ApplySwarm(id: string, runID: number): $CancellablePromise<chat$0.ApplyResult> {
     return $Call.ByID(2416624957, id, runID);
 }
@@ -205,6 +209,13 @@ export function SelectTask(id: string, taskID: number): $CancellablePromise<void
  */
 export function Send(id: string, text: string, images: chat$0.ImageInput[] | null): $CancellablePromise<void> {
     return $Call.ByID(3373837951, id, text, images);
+}
+
+/**
+ * SendRouted — явный выбор способа работы до обращения к оркестратору.
+ */
+export function SendRouted(id: string, route: string, text: string, images: chat$0.ImageInput[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3192735872, id, route, text, images);
 }
 
 /**

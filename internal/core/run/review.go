@@ -51,7 +51,12 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 	for _, name := range in.names {
 		profiles = append(profiles, in.config.Profiles[name])
 	}
-	if err := saveStamped(em, in.save, report, nil); err != nil {
+	// Промежуточное сохранение перед ревью не завершает измерения.
+	if em.timing != nil {
+		report.Timing = em.timing.Snapshot()
+	}
+	em.stamp(report)
+	if err := saveJoin(in.save, report, nil); err != nil {
 		return err
 	}
 	em.start(StageReview)

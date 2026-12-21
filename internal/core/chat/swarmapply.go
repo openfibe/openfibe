@@ -63,6 +63,11 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if err != nil {
 		return res, err
 	}
+	return s.applyChatPatch(ctx, d, x, msgs, r, res, diff, nil)
+}
+
+func (s *Service) applyChatPatch(ctx context.Context, d *dialog, x history.Session, msgs []history.Message, r history.Run, res ApplyResult, diff []byte, local *history.LocalAttempt) (ApplyResult, error) {
+	id := d.id
 	repo, err := s.snapshots(ctx, x.Repo)
 	if err != nil {
 		return res, err
@@ -72,10 +77,58 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if err != nil {
 		return res, fmt.Errorf("snapshot before applying, nothing was applied: %w", err)
 	}
+	var last int64
+	if len(msgs) > 0 {
+		last = msgs[len(msgs)-1].ID
+	}
+	if local != nil {
+		if len(before.Missed) > 0 {
+			return res, errors.New("cannot snapshot local files")
+		}
+		local.Error = ""
+		local.Permissions = map[string]uint32{}
+		for _, f := range local.Files {
+			fi, e := os.Lstat(filepath.Join(x.Repo, f))
+			if e != nil {
+				return res, fmt.Errorf("read local file permissions: %w", e)
+			}
+			local.Permissions[f] = uint32(fi.Mode().Perm())
+		}
+		if len(blockedParents(x.Repo, []string{".fibe/temp"})) > 0 {
+			return res, errors.New("invalid local exchange root")
+		}
+		dir, e := os.MkdirTemp(filepath.Join(x.Repo, ".fibe"), "local-apply-")
+		if e != nil {
+			return res, fmt.Errorf("prepare local exchange: %w", e)
+		}
+		local.ExchangeDir = filepath.Base(dir)
+		local.IndexPending = true
+		local.BeforeTree, local.ApplyMessage, local.State = before.Tree, last, "applying"
+		if err = s.publishLocal(d, *local); err != nil {
+			return res, err
+		}
+	}
 	progress, progressErr := s.TaskReadiness(ctx, id)
 	head := userHead(ctx, x.Repo)
 	defer s.emit(d, Event{Kind: EventTask})
-	if err = s.applyWinner(ctx, x.Repo, r, res, diff, repo, before.Tree); err != nil {
+	if local != nil {
+		guard, e := guardLocalIndex(ctx, x.Repo, local.ExchangeDir, local.Base)
+		if e != nil {
+			local.IndexPending = guard.pending
+			return res, e
+		}
+		defer func() {
+			if e := guard.release(); e != nil {
+				s.emit(d, Event{Kind: EventNotice, Notice: e.Error()})
+			} else {
+				local.IndexPending = false
+			}
+		}()
+		err = installLocal(ctx, x.Repo, *local)
+	} else {
+		err = s.applyWinner(ctx, x.Repo, r, res, diff, repo, before.Tree)
+	}
+	if err != nil {
 		return res, err
 	}
 	bg := context.WithoutCancel(ctx)
@@ -83,12 +136,16 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 	if err != nil {
 		return res, fmt.Errorf("applied, but the snapshot after failed, so it cannot be reverted: %w", err)
 	}
-	var last int64
-	if len(msgs) > 0 {
-		last = msgs[len(msgs)-1].ID
-	}
 	a := history.Action{SessionID: id, Message: last, Tool: applyTool, Before: before.Tree, After: after.Tree, Head: head}
-	if _, err := s.opts.Store.AddAction(bg, a); err != nil {
+	if local != nil {
+		if err = verifyInstalled(x.Repo, *local); err != nil {
+			return res, err
+		}
+		_, err = s.opts.Store.AddLocalAction(bg, a, local.Turn)
+	} else {
+		_, err = s.opts.Store.AddAction(bg, a)
+	}
+	if err != nil {
 		return res, fmt.Errorf("applied, but it is not recorded for rollback: %w", err)
 	}
 	if progressErr == nil && progress.TaskID != 0 && progress.Status != Unassessed {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 )
 
@@ -225,7 +226,12 @@ func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequ
 			req.OnAttempt(StreamAttempt{Err: ctx.Err()})
 			return StreamReply{}, fmt.Errorf("model request interrupted: %w", ctx.Err())
 		}
-		reply, retryable, err := c.attempt(ctx, endpoint, req, body, read, onEvent)
+		requestCtx, end := timing.Begin(ctx, "request")
+		_, first := timing.Begin(requestCtx, "first_data")
+		noteFirst := sync.OnceFunc(func() { first("ok") })
+		reply, retryable, err := c.attempt(requestCtx, endpoint, req, body, read, func(ev StreamEvent) { noteFirst(); onEvent(ev) })
+		first(timing.Result(ctx, err))
+		end(timing.Result(ctx, err))
 		err = hideKey(err, req.APIKey)
 		if err == nil {
 			return reply, nil
@@ -237,14 +243,17 @@ func (c *StreamClient) send(ctx context.Context, endpoint string, req StreamRequ
 		if !retryable || attempt >= len(c.retryDelays) {
 			return reply, err
 		}
+		_, backoff := timing.Begin(ctx, "retry")
 		timer := time.NewTimer(c.retryDelays[attempt])
 		select {
 		case <-timer.C:
+			backoff("ok")
 			// Расход неудачной отправки уходит в Retried только при повторе:
 			// на отмене в паузе он уже вернётся в Usage ответа.
 			addStreamUsage(&retried, reply.Usage)
 		case <-ctx.Done():
 			timer.Stop()
+			backoff("cancelled")
 			return reply, fmt.Errorf("model request interrupted: %w", ctx.Err())
 		}
 		onEvent(StreamEvent{Kind: StreamRetry, Text: err.Error()})

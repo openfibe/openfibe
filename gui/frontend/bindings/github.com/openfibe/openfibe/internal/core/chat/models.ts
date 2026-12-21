@@ -21,6 +21,9 @@ import * as run$0 from "../run/models.js";
 import * as snapshot$0 from "../snapshot/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as timing$0 from "../timing/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as toolchain$0 from "../toolchain/models.js";
 
 /**
@@ -485,6 +488,7 @@ export interface RevertResult {
  * RunProgress — ход идущего прогона; живёт в памяти, пока прогон идёт.
  */
 export interface RunProgress {
+    "Timing"?: timing$0.Summary | null;
     "Run": number;
 
     /**
@@ -551,6 +555,7 @@ export interface StageReview {
  * State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
  */
 export interface State {
+    "Local"?: history$0.LocalAttempt[] | null;
     "Cleanup": history$0.Cleanup;
     "Follow": history$0.Follow;
     "Session": history$0.Session;

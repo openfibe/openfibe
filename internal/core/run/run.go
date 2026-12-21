@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,7 +137,8 @@ type RunSpec struct {
 	// опроса стенда и уходит в каждый запрос исполнителю.
 	Sandbox sandbox.Env
 	// OnEvent — колбэк прогресса; вызывается последовательно, nil — no-op.
-	OnEvent func(Event)
+	OnEvent  func(Event)
+	OnTiming func(*timing.Summary)
 	// appliedSkills и skillWarnings — результат подготовки скиллов до прогона;
 	// копируются в отчёт при его создании (заполняет RunTask, не CLI).
 	appliedSkills []skills.Applied
@@ -148,9 +150,10 @@ type RunSpec struct {
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
 type RunReport struct {
-	RecoveryGate RecoveryGate `json:"-"`
-	BranchSHA    string       `json:"branch_sha,omitempty"`
-	TaskID       string       `json:"task_id"`
+	Timing       *timing.Summary `json:"timing,omitempty"`
+	RecoveryGate RecoveryGate    `json:"-"`
+	BranchSHA    string          `json:"branch_sha,omitempty"`
+	TaskID       string          `json:"task_id"`
 	// RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
 	// последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
 	RunID string `json:"run_id,omitempty"`
@@ -395,6 +398,12 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	} else {
 		em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
 	}
+	em.timing = timing.From(ctx)
+	if em.timing == nil {
+		ctx, em.timing = timing.New(ctx, nil, spec.OnTiming)
+		em.timing.EnableLog(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
+	}
+	defer em.timing.Close()
 	report, err := e.runTask(ctx, spec, em)
 	if report != nil {
 		// Строка журнала пишется при любом непустом отчёте, до task_done;
@@ -494,12 +503,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	// 3. Предполётная проверка гейта (RED для red_green, GREEN для regression) и SHA-256 манифест.
-	preWS, err := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+	preCtx, finishPrepare := timing.Begin(ctx, "workspace")
+	preWS, err := repo.CreateWorkspace(preCtx, gitx.WorkspaceOptions{
 		TaskID:           spec.TaskID,
 		Name:             "preflight",
 		BaseCommit:       frozenSHA,
 		IsolatedSnapshot: spec.IsolatedSnapshot,
 	})
+	finishPrepare(timing.Result(ctx, err))
 	if err != nil {
 		return nil, fmt.Errorf("create preflight worktree: %w", err)
 	}
@@ -518,7 +529,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 	var setupDur time.Duration
 	if tc.Setup != "" {
-		d, sErr := runSetup(ctx, spec.Sandbox, preWS.Path, tc.Setup, spec.GateTimeout)
+		setupCtx, finishSetup := timing.Begin(ctx, "setup")
+		d, sErr := runSetup(setupCtx, spec.Sandbox, preWS.Path, tc.Setup, spec.GateTimeout)
+		finishSetup(timing.Result(ctx, sErr))
 		setupDur = d
 		if sErr != nil {
 			_ = preWS.Cleanup(context.Background())
@@ -539,7 +552,9 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
 	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
 	needTestAuthor := false
-	baseRes, pErr := gate.PreflightIn(ctx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout)
+	baseCtx, finishBase := timing.Begin(ctx, "base_gate")
+	baseRes, pErr := gate.PreflightIn(baseCtx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout)
+	finishBase(timing.Completed(ctx, pErr, baseRes.TimedOut, false))
 	if pErr != nil {
 		if !keepBase {
 			_ = preWS.Cleanup(context.Background())
@@ -651,6 +666,11 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 
 	// 4. Прогон роя best_of_n.
+	source := "stand"
+	if probeRes != nil {
+		source = probeRes.JobsSource
+	}
+	em.timing.Pool(localProf.Name, localProf.Model, source, optimalJobs, spec.N)
 	swarmOpts := swarm.BestOfNOptions{
 		TaskID:           spec.TaskID,
 		TaskPrompt:       spec.TaskPrompt,
@@ -1226,6 +1246,9 @@ func (e *Engine) DoctorWith(ctx context.Context, opts DoctorOptions) *DoctorRepo
 			} else {
 				rep.Stand = pRes
 				detail := fmt.Sprintf("model=%s family=%s optimal_jobs=%d", pRes.ModelID, pRes.Family, pRes.OptimalJobs)
+				if pRes.JobsSource != "" {
+					detail += " source=" + pRes.JobsSource
+				}
 				if pRes.Warning != "" {
 					detail += " (" + pRes.Warning + ")"
 				}
@@ -1708,6 +1731,10 @@ func (r *RunReport) setArtifactSum(name string, data []byte) {
 // saveStamped пишет в отчёт снимок счёта (design §2) и сохраняет артефакты
 // через saveJoin.
 func saveStamped(em *emitter, save func(*RunReport) error, report *RunReport, err error) error {
+	if em.timing != nil {
+		em.timing.Close()
+		report.Timing = em.timing.Snapshot()
+	}
 	em.stamp(report)
 	return saveJoin(save, report, err)
 }

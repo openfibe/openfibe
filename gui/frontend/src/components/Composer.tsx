@@ -403,6 +403,8 @@ function Input({
   };
 
   const [sending, setSending] = useState(false);
+  const [route, setRoute] = useState("auto");
+  const selectable = view.session.Mode === "build" && !["active", "paused"].includes(view.follow?.State ?? "");
   // Рою не хватает репозитория или коммита: кнопка объясняет и предлагает создать.
   const creatable = swarm.Needs === "repository" || swarm.Needs === "commit";
   const [creating, setCreating] = useState(false);
@@ -414,7 +416,12 @@ function Input({
     setSending(true);
     try {
       if (toSwarm) await backend.chat.ProposeSwarm(id, value);
-      else await backend.chat.Send(id, value, images.map((im) => ({ Name: im.name, Data: im.data })));
+      else {
+        const input = images.map((im) => ({ Name: im.name, Data: im.data }));
+        if (selectable && route !== "auto") await backend.chat.SendRouted(id, route, value, input);
+        else await backend.chat.Send(id, value, input);
+        setRoute("auto");
+      }
       setText("");
       setCaret(0);
       save("");
@@ -532,6 +539,13 @@ function Input({
             onSwarmReady(r);
           }}
         />
+      )}
+      {selectable && (
+        <select className="execution-route" aria-label="Execution" value={route} onChange={e => setRoute(e.target.value)} disabled={sending}>
+          <option value="auto">Auto · may use paid</option>
+          <option value="local">Local · 0 paid</option>
+          <option value="chat">Chat · selected model</option>
+        </select>
       )}
       <div className="input-actions">
         <button type="button" disabled={needsCopy || (!text.trim() && images.length === 0) || sending} onClick={() => void send()}>

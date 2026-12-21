@@ -91,10 +91,12 @@ type Options struct {
 
 // Queued — сообщение, ждущее окончания хода.
 type Queued struct {
-	Source string     `json:"source,omitempty"`
-	ID     int64      `json:"id"`
-	Text   string     `json:"text"`
-	Images []ImageRef `json:"images,omitempty"` // ссылки на сохранённые картинки
+	local     *localJob
+	selection *history.LocalAttempt
+	Source    string     `json:"source,omitempty"`
+	ID        int64      `json:"id"`
+	Text      string     `json:"text"`
+	Images    []ImageRef `json:"images,omitempty"` // ссылки на сохранённые картинки
 }
 
 // sameQueue — очереди из тех же сообщений: номера в очереди не повторяются.
@@ -104,6 +106,7 @@ func sameQueue(a, b []Queued) bool {
 
 // State — снимок диалога; события с Seq не больше State.Seq в нём уже учтены.
 type State struct {
+	Local   []history.LocalAttempt `json:",omitempty"`
 	Cleanup history.Cleanup
 	Follow  history.Follow
 	Session history.Session
@@ -164,6 +167,7 @@ const (
 
 // Event — изменение диалога; заполнено поле, соответствующее Kind.
 type Event struct {
+	Local     *history.LocalAttempt
 	Cleanup   *history.Cleanup
 	Follow    *history.Follow
 	SessionID string
@@ -295,6 +299,28 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
 	s.base, s.stop = base, stop
+	pending, err := opts.Store.PendingLocals(ctx)
+	if err != nil {
+		stop(err)
+		return nil, err
+	}
+	for _, row := range pending {
+		if e := s.releasePending(ctx, row.SessionID, &row.Attempt); e != nil {
+			row.Attempt.Error = fmt.Sprintf("recover local index: %v", e)
+			if saveErr := opts.Store.SaveLocal(ctx, row.SessionID, row.Attempt); saveErr != nil {
+				stop(saveErr)
+				return nil, errors.Join(e, saveErr)
+			}
+			continue
+		}
+		if row.Attempt.State == "applying" {
+			s.reconcileLocal(ctx, row.SessionID, &row.Attempt)
+		}
+		if err := opts.Store.SaveLocal(ctx, row.SessionID, row.Attempt); err != nil {
+			stop(err)
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -463,6 +489,9 @@ func (s *Service) Open(ctx context.Context, id string) (State, error) {
 	if st.Session, err = s.opts.Store.Session(ctx, id); err != nil {
 		return State{}, err
 	}
+	if st.Local, err = s.opts.Store.LocalAttempts(ctx, id); err != nil {
+		return State{}, err
+	}
 	if st.Turns, err = s.opts.Store.Turns(ctx, id); err != nil {
 		return State{}, err
 	}
@@ -614,6 +643,10 @@ func (s *Service) emitSession(ctx context.Context, d *dialog) error {
 // Send начинает ход сообщением text с картинками images, а при идущем ходе
 // ставит его в очередь. Всё проверяется до записи: негодное сообщение не уходит.
 func (s *Service) Send(ctx context.Context, id, text string, images ...ImageInput) error {
+	return s.sendWithSelection(ctx, id, text, nil, images...)
+}
+
+func (s *Service) sendWithSelection(ctx context.Context, id, text string, selection *history.LocalAttempt, images ...ImageInput) error {
 	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("send message: text is empty")
 	}
@@ -640,7 +673,7 @@ func (s *Service) Send(ctx context.Context, id, text string, images ...ImageInpu
 			return fmt.Errorf("send message: %w", err)
 		}
 	}
-	item := Queued{Source: "user", Text: text}
+	item := Queued{Source: "user", Text: text, selection: selection}
 	for i, im := range images {
 		ref := ImageRef{Name: im.Name, MediaType: types[i]}
 		if ref.ID, err = s.opts.Store.PutImage(ctx, id, types[i], im.Data); err != nil {
@@ -664,8 +697,8 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 			d.mu.Unlock()
 			return nil
 		}
-		if d.busy() {
-			defer d.mu.Unlock()
+		busy := d.busy()
+		if busy || text != nil && len(d.queue) > 0 && (text.local != nil || slices.ContainsFunc(d.queue, func(q Queued) bool { return q.local != nil })) {
 			if text != nil {
 				d.hold = false
 				d.lastQueued++
@@ -673,6 +706,11 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 				q.ID = d.lastQueued
 				d.queue = append(d.queue, q)
 				s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+			}
+			d.mu.Unlock()
+			if !busy {
+				text = nil
+				continue
 			}
 			return nil
 		}
@@ -690,11 +728,54 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		if len(texts) == 0 {
 			return nil
 		}
-		model, err := s.model(ctx, id)
+		// Локальное задание нельзя смешивать с соседним сообщением.
+		if texts[0].local != nil {
+			texts = texts[:1]
+		} else if i := slices.IndexFunc(texts, func(q Queued) bool { return q.local != nil }); i >= 0 {
+			texts = texts[:i]
+		}
+		var model turnModel
+		if job := texts[0].local; job != nil {
+			model, err = s.modelFor(ctx, id, job.attempt.Profile, job.profileKey)
+			if err == nil && (model.mode != ModeBuild || model.follow || model.stages || model.repo != job.root || model.profile.Lane != config.LaneFree || !canScout(model.profile)) {
+				err = errors.New("local task settings changed")
+			}
+			if err == nil && model.catalog != nil && model.catalog.Applies(explicitSkill(model.catalog, texts[0].Text), texts[0].Text) {
+				err = errors.New("project skills require regular chat")
+			}
+			if err != nil && len(queue) > 0 && ctx.Err() == nil {
+				cause := err
+				d, e := s.lock(ctx, id)
+				if e != nil {
+					return e
+				}
+				if d.busy() || d.hold || !sameQueue(queue, d.queue) {
+					d.mu.Unlock()
+					continue
+				}
+				if e = s.cancelQueuedLocal(d, 0, "failed", cause.Error()); e != nil {
+					d.mu.Unlock()
+					return e
+				}
+				s.emit(d, Event{Kind: EventNotice, Notice: cause.Error()})
+				d.mu.Unlock()
+				continue
+			}
+			model.local = job
+		} else {
+			model, err = s.model(ctx, id)
+		}
+		model.consumed = min(len(queue), len(texts))
 		if err != nil {
 			return fmt.Errorf("send message: %w", err)
 		}
-		msgs, notices, err := s.compose(ctx, id, model, texts)
+		var msgs []history.Message
+		var notices []string
+		if model.local != nil {
+			msgs = []history.Message{{Role: "user", Content: textContent(texts[0].Text)}}
+		} else {
+			msgs, notices, err = s.compose(ctx, id, model, texts)
+		}
 		if err != nil {
 			return fmt.Errorf("send message: %w", err)
 		}
@@ -714,6 +795,24 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 	}
 }
 
+// При отказе убираем только одно задание, не меняя путь соседних сообщений.
+func (s *Service) cancelQueuedLocal(d *dialog, i int, state, reason string) error {
+	choice := d.queue[i].selection
+	if job := d.queue[i].local; job != nil {
+		choice = &job.attempt
+	}
+	if choice != nil {
+		a := *choice
+		a.State, a.Error = state, reason
+		if err := s.publishLocal(d, a); err != nil {
+			return err
+		}
+	}
+	d.queue = slices.Delete(slices.Clone(d.queue), i, i+1)
+	s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+	return nil
+}
+
 // Unqueue убирает сообщение из очереди.
 func (s *Service) Unqueue(ctx context.Context, id string, queued int64) error {
 	d, err := s.lock(ctx, id)
@@ -725,8 +824,9 @@ func (s *Service) Unqueue(ctx context.Context, id string, queued int64) error {
 	if i < 0 {
 		return fmt.Errorf("remove queued message %d: %w", queued, history.ErrNotFound)
 	}
-	d.queue = slices.Delete(slices.Clone(d.queue), i, i+1)
-	s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
+	if err := s.cancelQueuedLocal(d, i, "cancelled", "removed from queue"); err != nil {
+		return err
+	}
 	if len(d.queue) == 0 {
 		s.wakeFollow(d)
 	}

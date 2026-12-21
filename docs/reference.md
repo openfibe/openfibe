@@ -414,11 +414,77 @@ next model of the same service the list opens at once.
 
 A local model needs only the server address: `Add local model`, the address, `Show models`,
 the model. The name, the family and the context window come from the server's answer. Raise
-`Parallel jobs` under `Advanced` if the server handles several requests at once: without it
-the swarm runs candidates one by one. For Claude, `Add Claude model` asks only which model to
+`Parallel jobs` under `Advanced` if the server can handle concurrent work.
+The value applies to all models on this stand, including new ones after a model switch.
+An explicit per-model value wins. With neither value, OpenFibe uses one slot and warns.
+Existing profile limits now also apply when the model ID changes.
+
+```yaml
+profiles:
+  basalt:
+    kind: local_stand
+    lane: free
+    base_url: http://127.0.0.1:8004
+    optimal_jobs: 3
+    models:
+      qwen/qwen3.8-flash-next:
+        optimal_jobs: 1
+```
+
+The run card and Agents panel show occupied slots and waits. A candidate holds its
+slot through its gate. A separate project command queue can delay the gate.
+The `timing` section of `report.json` records milliseconds from run start and
+per-attempt durations. Nested and concurrent durations overlap. For example, a
+`command` lasting 240000 ms between requests explains a four-minute gap.
+Missing measurements for external executors are unknown.
+
+Set `OPENFIBE_SWARM_DIAGNOSTICS=1` before starting OpenFibe to create a private
+`timing.jsonl` in each new run directory. Match start and end by run and id,
+then use phase, role, index, attempt, parent and offset_ms to reconstruct the
+timeline. The file excludes prompts, arguments, paths and output. Recording
+stops at 16 MiB. A partial log leaves the run and its checks intact.
+
+For Claude, `Add Claude model` asks only which model to
 use. `Add ChatGPT model` takes the list from `codex`; if `codex` is missing or not signed in, the
 form says what to do. The first local model and the first Claude or ChatGPT model become the
 defaults.
+
+### Choosing how to run a task
+
+In Build, use the execution selector for the next Send. The price slider still
+controls full swarm runs.
+
+| Choice | Behavior | Paid calls |
+| --- | --- | --- |
+| Auto | A free local profile assesses eligible text requests. A small styling, label or documentation edit can run locally. Other requests use regular chat. | Regular chat may use paid models |
+| Local | One free local profile, one attempt, up to 15 editing replies. An unavailable profile or unsupported task stops here. | 0 |
+| Chat | Use the selected chat model directly. | Depends on the selected profile |
+| Hand to swarm | Review the task and confirm a full run. | Cheap, Balanced or Power ceiling |
+
+Local work requires an isolated clean chat copy, known checks and a bounded
+set of tracked files. Attachments, active task policies and Carry to end use
+the regular workflow, as do requests that trigger project skills.
+The local worker edits a temporary copy. It runs the subproject setup and
+checks, including any mandatory root gate. The card reports the routing
+request separately from editing replies. The command
+approval settings still apply. The Local card shows the profile, file list,
+time, token usage and command results. Expand Review changes and choose
+Apply to chat copy. The source project requires a separate transfer.
+Passing existing checks does not establish RED → GREEN or independent review.
+After failure, Propose full swarm opens a confirmation card. No paid
+continuation starts on its own. If the base changes, Run local task again
+starts a fresh local attempt. After a restart, an unfinished application
+rolls back known patch changes. Conflicting edits require manual inspection. Local application requires
+hard links and atomic file exchange (Linux or macOS on a compatible file
+system). The previous files stay in the chat copy under
+`.fibe/local-apply-*/` until the copy is removed. This preserves late
+writes from editors that still have the previous files open.
+On Linux, Local declines a sticky-directory edit if a restricted user
+namespace makes ownership ambiguous. Auto records the reason and can
+continue in regular chat.
+
+This version upgrades the chat history schema to 19. Older clients cannot
+open an upgraded history database.
 
 The family is the base name of the model line (`glm`, `kimi`, `qwen`), without the variant. The
 swarm compares these names to keep a model from checking the code of its own family.

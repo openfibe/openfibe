@@ -1,6 +1,7 @@
 // Панель агентов активного диалога (gui-agents-panel-history, design §5): верх — что
 // работает или ждёт, история — законченное, новое сверху. Разбиение — в agents/tree.
 import { useEffect, useMemo, useState } from "react";
+import { Timing } from "../swarm/Timing";
 import { useBackend } from "../api/backend";
 import { calls, compact, duration, known, panelTree, runNodes, runTone, unrecorded, working, type AgentRow, type RequestRow, type RunRow } from "../agents/tree";
 import { formatTokens } from "../chat/contextUse";
@@ -58,6 +59,9 @@ export function AgentsPanel({ view, onOpenRun, task }: { view: SessionView; task
   return (
     <aside className="agents" aria-label="Agents">
       <div className="agents-top">
+        <Timing value={view.swarm.Progress?.Timing} now={now} />
+        {view.local?.filter(a => ["working","checking","applying"].includes(a.State)).map(a =>
+          <div key={a.Turn} className="agent">Local · {a.Profile} · {a.State} · {a.Responses} replies · {a.PaidCalls} paid</div> )}
         <ul className="agent-list" aria-label="Active agents">
           {recovery && <li className="agent">
             <strong>Direct recovery · #{recovery.RunID}</strong>

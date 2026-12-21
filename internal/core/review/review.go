@@ -20,6 +20,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/stand"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 // State — состояние записи ревьюера в отчёте.
@@ -279,7 +280,9 @@ func runReviewer(ctx context.Context, exec AgentExecutor, prof config.Profile, w
 		req.OnProgress = func(p executor.AgentProgress) { opts.OnProgress(index, p) }
 	}
 
-	res, err := exec.Run(ctx, req)
+	agentCtx, done := timing.Begin(timing.Agent(ctx, "reviewer", index), "executor")
+	res, err := exec.Run(agentCtx, req)
+	done(timing.Completed(ctx, err, res.TimedOut, res.IsError || res.ExitCode != 0))
 	rec.InputTokens = res.InputTokens
 	rec.OutputTokens = res.OutputTokens
 	rec.DurationSec = res.Duration.Seconds()

@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 18 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change
+const SchemaVersion = 19 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change, 19 — локальные попытки
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -87,6 +87,7 @@ type InjectedSkill struct{ Name, Dir string }
 
 // Message — сообщение; Content — строка или массив блоков, как у модели.
 type Message struct {
+	Selection    *LocalAttempt   `json:"-"` // только при записи исходного сообщения
 	Injected     []InjectedSkill `json:"-"`
 	ID           int64
 	SessionID    string
@@ -409,6 +410,11 @@ CREATE TABLE IF NOT EXISTS transfers (
 );
 CREATE TABLE IF NOT EXISTS cleanup (
  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, data BLOB NOT NULL
+);
+`, `
+CREATE TABLE IF NOT EXISTS local_attempts (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ turn INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id,turn)
 );
 `}
 
@@ -835,6 +841,11 @@ func finish(ctx context.Context, tx *sql.Tx, sessionID string, number int, state
 func (s *Store) Recover(ctx context.Context) (int, error) {
 	count := 0
 	err := s.tx(ctx, "recover chat turns", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE local_attempts SET data=json_set(data,'$.State','interrupted','$.Error',
+ CASE WHEN json_extract(data,'$.ChatFallback')=1 OR json_extract(data,'$.State')='chat'
+ THEN 'application restarted before chat delivery' ELSE 'application restarted during local work' END) WHERE json_extract(data,'$.State') IN ('selecting','queued','working','checking') OR (json_extract(data,'$.State')='chat' AND coalesce(json_extract(data,'$.MessageID'),0)=0)`); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET follow=json_set(follow,'$.State','paused','$.Code','restarted','$.Reason','application restarted, review changes before resuming','$.Waiting','') WHERE follow<>'' AND json_extract(NULLIF(follow,''),'$.State')='active'`); err != nil {
 			return err
 		}
@@ -965,6 +976,12 @@ func (s *Store) AppendTurnInput(ctx context.Context, id string, turn int, input 
 			saved[i].SessionID, saved[i].Turn = id, turn
 			if err := s.insertMessage(ctx, tx, &saved[i]); err != nil {
 				return err
+			}
+			if choice := saved[i].Selection; choice != nil {
+				res, err := tx.ExecContext(ctx, "UPDATE local_attempts SET data=json_set(data,'$.MessageID',?,'$.State','chat') WHERE session_id=? AND turn=?", saved[i].ID, id, choice.SelectionID)
+				if err := affected(res, err, ErrNotFound); err != nil {
+					return err
+				}
 			}
 		}
 		for _, runID := range noted {

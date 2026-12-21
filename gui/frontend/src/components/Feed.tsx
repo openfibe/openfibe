@@ -5,6 +5,7 @@ import { MessageActionsContext } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import type { SessionView } from "../chat/session";
 import { SwarmCard, type OpenRun } from "../swarm/SwarmCard";
+import { LocalCard } from "./LocalCard";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ImageStrip } from "./ChatImage";
 import { ToolCall } from "./ToolCall";
@@ -94,6 +95,8 @@ function MessageTools({ message }: { message: number }) {
 // Item — отдельный компонент, чтобы ошибку в разборе элемента ловила его граница.
 function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: SessionView; onOpenFile?: OpenFile; onOpenRun?: OpenRun }) {
   switch (it.kind) {
+    case "local":
+      return view ? <LocalCard attempt={it.attempt} id={view.session.ID} /> : null;
     case "failure":
       return <p className="notice error" role="alert" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{it.text}</p>;
     case "user":

@@ -175,7 +175,7 @@ func (s *Service) compose(ctx context.Context, id string, model turnModel, items
 			}
 			out = append(out, imageBlock(ref))
 		}
-		msg := history.Message{Role: "user"}
+		msg := history.Message{Role: "user", Selection: item.selection}
 		blocks := att.files
 		if model.catalog != nil {
 			explicit := explicitSkill(model.catalog, text)

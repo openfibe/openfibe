@@ -78,3 +78,26 @@ test("swarm runs sit in the feed by their creation time; the swarm card waits on
   const r = items.find((i) => i.key === "run-2");
   expect(r?.kind === "run" && r.run.ID).toBe(2);
 });
+
+test("routing decisions stay beside their own message after reload", () => {
+  for (const ids of [[1,2,3],[3,2,1]]) {
+    const state = tstState("s", {
+      Messages: [1,2,3].map(i => tstMessage(i,"user","question")),
+      Local: ids.map(i => ({ Turn: -i, State: "chat", MessageID: i } as history.LocalAttempt)),
+    });
+    const items = feedItems(fromState(state));
+    expect(items.map(it => it.kind === "local" ? it.attempt.Turn : it.kind))
+      .toEqual(["user",-1,"user",-2,"user",-3]);
+  }
+});
+
+test("refused choices precede later messages in either storage order", () => {
+  for (const ids of [[1,2],[2,1]]) {
+    const state = tstState("s", {
+      Messages: [tstMessage(1,"user","question", { CreatedAt:"2026-12-21T10:03:00Z" })],
+      Local: ids.map(i => ({ Turn:-i, SelectionID:-i, State:"refused", CreatedAt:"2026-12-21T10:01:00Z" } as history.LocalAttempt)),
+    });
+    expect(feedItems(fromState(state)).map(it => it.kind === "local" ? it.attempt.Turn : it.kind))
+      .toEqual([-1,-2,"user"]);
+  }
+});

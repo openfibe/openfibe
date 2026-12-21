@@ -18,6 +18,7 @@ export interface SessionView {
   usage: chat.Usage;
   accounting?: chat.Accounting | null;
   revert: history.Revert | null;
+  local?: history.LocalAttempt[];
   swarm: chat.SwarmState;
   // sandboxReady — режим разрешений Sandbox доступен (chat-permissions).
   sandboxReady: boolean;
@@ -58,6 +59,7 @@ export function fromState(st: chat.State): SessionView {
     usage: usageOf(st.Usage),
     accounting: st.Accounting,
     revert: st.Revert,
+    local: st.Local ?? [],
     swarm: st.Swarm,
     sandboxReady: !!st.SandboxReady,
     notices: [],
@@ -95,7 +97,9 @@ function upsertRun(swarm: chat.SwarmState, r: history.Run, p?: chat.SwarmProposa
   const proposals = { ...swarm.Proposals };
   delete proposals[key];
   if (p) proposals[key] = p;
-  return { ...swarm, Runs: upsert(swarm.Runs ?? [], r, (x) => x.ID === r.ID), Proposals: proposals };
+  const Progress = swarm.Progress?.Run === r.ID && r.EndedAt && !r.EndedAt.startsWith("0001-")
+    ? null : swarm.Progress;
+  return { ...swarm, Progress, Runs: upsert(swarm.Runs ?? [], r, (x) => x.ID === r.ID), Proposals: proposals };
 }
 
 function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat.SwarmState {
@@ -108,6 +112,7 @@ function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat
   }
   const cur: chat.RunProgress =
     swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
+  if (ev.Timing) return { ...swarm, Progress: { ...cur, Timing: ev.Timing } };
   if (ev.Kind === "agent_progress") {
     const agents = upsert(cur.Agents ?? [], ev, (a) => a.Role === ev.Role && a.Index === ev.Index);
     return { ...swarm, Progress: { ...cur, Agents: agents } };
@@ -185,6 +190,13 @@ export function applyEvent(v: SessionView, ev: ChatEvent): Applied {
       if (ev.Accounting && v.accounting && ev.Accounting.Version <= v.accounting.Version) break;
       if (ev.Accounting) next.accounting = ev.Accounting;
       if (ev.Usage) next.usage = usageOf(ev.Usage);
+      break;
+    case "local":
+      if (ev.Local) {
+        const row = ev.Local;
+        next.local = upsert(v.local ?? [], row, (a) =>
+          a.Turn === row.Turn || (row.SelectionID < 0 && a.SelectionID === row.SelectionID));
+      }
       break;
     case "agent":
       if (ev.Agent) {

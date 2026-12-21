@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"io"
 	"net/http"
 	"strings"
@@ -342,7 +343,9 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 	var current executor.AgentProgress
 	waitTurn = func(ctx context.Context) (func(), error) {
 		waited := false
+		var endWait func(string)
 		release, err := req.Queue.Acquire(ctx, func() {
+			_, endWait = timing.Begin(ctx, "waiting_command")
 			waited = true
 			limit.pause()
 			p := current
@@ -350,6 +353,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 			progress(p)
 		})
 		if waited {
+			endWait(timing.Result(ctx, err))
 			limit.resume()
 			if err == nil {
 				progress(current)
@@ -591,7 +595,17 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 					results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: content, IsError: isErr})
 					continue
 				}
-				tr := set.Exec(runCtx, tu.Name, tu.Input)
+				phase := "tool"
+				if tu.Name == "terminal" {
+					phase = "command"
+				}
+				toolCtx, endTool := timing.Begin(runCtx, phase)
+				tr := set.Exec(toolCtx, tu.Name, tu.Input)
+				if tr.IsError {
+					endTool("error")
+				} else {
+					endTool("ok")
+				}
 				results = append(results, toolResultBlock{Type: "tool_result", ToolUseID: tu.ID, Content: tr.Content, IsError: tr.IsError})
 				// Заражение рабочей копии завершает запуск (design add-sandbox §13):
 				// следующий запрос к модели не делается, git в этой копии не запускается.
@@ -885,10 +899,21 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 		httpReq.Header.Set("x-api-key", "local")
 
 		retryable := false
-		resp, err := sendObserved(e.httpClient, httpReq, onAttempt)
+		netCtx, endRequest := timing.Begin(ctx, "request")
+		_, first := timing.Begin(netCtx, "first_data")
+		resp, err := sendObserved(e.httpClient, httpReq.WithContext(netCtx), onAttempt)
+		first(timing.Result(ctx, err))
+		if err != nil {
+			endRequest(timing.Result(ctx, err))
+		}
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 			resp.Body.Close()
+			if readErr != nil || resp.StatusCode != http.StatusOK {
+				endRequest("error")
+			} else {
+				endRequest("ok")
+			}
 			if onAttempt != nil {
 				noteBody(data, onAttempt)
 			}
@@ -947,10 +972,13 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 			return failed, failText, false
 		}
 		// Пауза повтора прерывается контекстом.
+		_, backoff := timing.Begin(ctx, "retry")
 		timer := time.NewTimer(e.retryDelays[attempt])
 		select {
 		case <-timer.C:
+			backoff("ok")
 		case <-ctx.Done():
+			backoff("cancelled")
 			timer.Stop()
 			return failed, failText, false
 		}

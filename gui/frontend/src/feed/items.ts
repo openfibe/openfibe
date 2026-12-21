@@ -30,6 +30,7 @@ export interface Source {
 }
 
 export type FeedItem =
+  | { kind: "local"; key: string; attempt: history.LocalAttempt }
   | { kind: "failure"; key: string; text: string }
   | { kind: "user"; key: string; message: number; text: string; images?: FeedImage[] }
   | { kind: "text"; key: string; text: string; streaming?: boolean; sources?: Source[] }
@@ -140,19 +141,28 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
   const out: FeedItem[] = [];
   // Прогоны роя — по времени создания между сообщениями: карточка встаёт после
   // сообщения, предложившего прогон, и до ответа на него. Без времени — в конце.
-  const runs = (v.swarm.Runs ?? [])
-    .map((run) => ({ run, at: when(run.CreatedAt) }))
-    .sort((a, b) => a.at - b.at || a.run.ID - b.run.ID);
+  const events: { at: number; item: FeedItem; order: number }[] = (v.swarm.Runs ?? [])
+    .map(run => ({ item: runItem(run), at: when(run.CreatedAt), order: run.ID }));
+  for (const attempt of v.local ?? []) {
+    if (attempt.Turn < 0 && !attempt.MessageID) {
+      events.push({ at: when(attempt.CreatedAt), order: -attempt.SelectionID,
+        item: { kind: "local", key: "choice-" + attempt.SelectionID, attempt } });
+    }
+  }
+  events.sort((a, b) => a.at - b.at || a.order - b.order);
   let next = 0;
   const failures = new Map(v.turns.filter(t => t.State === "failed" && t.Reason).map(t => [t.Number, t.Reason]));
   for (const [index, m] of shown.entries()) {
     const at = when(m.CreatedAt);
-    for (; next < runs.length && runs[next].at < at; next++) out.push(runItem(runs[next].run));
+    for (; next < events.length && events[next].at < at; next++) out.push(events[next].item);
     out.push(...messageItems(m, results, diffs, found));
+    const attempt = m.Role === "user" && v.local?.find((a) =>
+      a.Turn < 0 ? a.MessageID === m.ID : a.Turn === m.Turn);
+    if (attempt) out.push({ kind: "local", key: "local-" + attempt.Turn, attempt });
     const reason = failures.get(m.Turn);
     if (reason && shown[index + 1]?.Turn !== m.Turn) out.push({ kind: "failure", key: `failure-${m.Turn}`, text: reason });
   }
-  for (; next < runs.length; next++) out.push(runItem(runs[next].run));
+  for (; next < events.length; next++) out.push(events[next].item);
   const placed = new Set<number>();
   for (const it of out) {
     if (it.kind === "tool" && cards.has(it.id)) {
