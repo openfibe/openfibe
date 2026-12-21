@@ -207,6 +207,7 @@ export function LocalProfileForm({
               <label>
                 Parallel jobs <input inputMode="numeric" value={d.optimal_jobs} onChange={put("optimal_jobs")} placeholder="1" />
               </label>
+              <small>Parallel jobs applies to every model on this server unless a model has its own limit.</small>
               <label>
                 Executor{" "}
                 <select value={d.executor} onChange={put("executor")}>

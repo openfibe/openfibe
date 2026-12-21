@@ -31,6 +31,7 @@ export interface ProbeResult {
     "base_url": string;
     "model_id": string;
     "family": string;
+    "jobs_source"?: string;
     "optimal_jobs": number;
     "known": boolean;
     "warning"?: string;

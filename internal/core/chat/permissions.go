@@ -88,7 +88,7 @@ func (s *Service) permissions(id string) string {
 
 // commandSandbox — песочница команд диалога: контейнер из раздела sandbox,
 // рабочая копия только на чтение, секреты закрыты. Причина — почему её нет.
-func (r *turnRun) commandSandbox() (sandbox.Env, string) {
+func (r *turnRun) commandSandbox(dir string) (sandbox.Env, string) {
 	const prefix = "the permission mode Sandbox cannot run the command: "
 	if r.s.opts.Sandbox == nil {
 		return nil, prefix + "the sandbox is not available in this app"
@@ -108,7 +108,7 @@ func (r *turnRun) commandSandbox() (sandbox.Env, string) {
 	if !ok {
 		return nil, prefix + "the sandbox has no read-only variant"
 	}
-	root, hide, err := secretPaths(r.model.repo, maxSecretScan)
+	root, hide, err := secretPaths(dir, maxSecretScan)
 	if err != nil {
 		return nil, prefix + err.Error()
 	}

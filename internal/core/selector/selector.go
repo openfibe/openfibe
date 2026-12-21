@@ -25,6 +25,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/swarm"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 // AgentExecutor — узкий интерфейс исполнителя на стороне selector.
@@ -274,7 +275,8 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 
 	prompt := probeAuthorPrompt(opts.TaskPrompt)
 
-	execRes, err := exec.Run(ctx, executor.ExecRequest{
+	agentCtx, done := timing.Begin(timing.Agent(ctx, "probe_author", 0), "executor")
+	execRes, err := exec.Run(agentCtx, executor.ExecRequest{
 		WorkDir: probeWS.Path,
 		Prompt:  prompt,
 		Profile: opts.ProbeProfile,
@@ -286,6 +288,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 		UsageOwner: opts.TaskID,
 		UsageRole:  "probe_author",
 	})
+	done(timing.Completed(ctx, err, execRes.TimedOut, execRes.IsError || execRes.ExitCode != 0))
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(execRes)
 	}
@@ -725,7 +728,8 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		labelToIndex[g.Label] = g.Representative.Index
 	}
 
-	execRes, err := exec.Run(ctx, executor.ExecRequest{
+	agentCtx, done := timing.Begin(timing.Agent(ctx, "judge", 0), "executor")
+	execRes, err := exec.Run(agentCtx, executor.ExecRequest{
 		WorkDir:            ws.Path,
 		Prompt:             buildJudgePrompt(opts, ws.Path),
 		Profile:            opts.JudgeProfile,
@@ -739,6 +743,7 @@ func Judge(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts JudgeO
 		UsageOwner: opts.TaskID,
 		UsageRole:  "judge",
 	})
+	done(timing.Completed(ctx, err, execRes.TimedOut, execRes.IsError || execRes.ExitCode != 0))
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(execRes)
 	}

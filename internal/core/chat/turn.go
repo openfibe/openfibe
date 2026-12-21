@@ -39,6 +39,8 @@ type CommandCard struct {
 
 // turnModel — модель и режим, взятые в начале хода.
 type turnModel struct {
+	local                         *localJob
+	consumed                      int
 	recoveryGuard                 *recoveryGuard
 	follow, automatic, recovering bool
 	name                          string // имя профиля
@@ -251,7 +253,11 @@ func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) erro
 		msgs[0].Content = withText(msgs[0].Content, note)
 	}
 	// Итоги прогонов, которых оркестратор ещё не видел, — к первому сообщению хода.
-	results, due, err := s.swarmNote(ctx, d)
+	var results string
+	var due []history.Run
+	if model.local == nil {
+		results, due, err = s.swarmNote(ctx, d)
+	}
 	if err != nil {
 		return err
 	}
@@ -259,7 +265,7 @@ func (s *Service) start(d *dialog, model turnModel, msgs []history.Message) erro
 		msgs = slices.Clone(msgs)
 		msgs[0].Content = withText(msgs[0].Content, results)
 	}
-	if !onlyNotes && len(d.notes) > 0 {
+	if model.local == nil && !onlyNotes && len(d.notes) > 0 {
 		msgs = slices.Clone(msgs)
 		msgs[0].Content = withText(msgs[0].Content, strings.Join(d.notes, "\n"))
 	}
@@ -328,12 +334,24 @@ func (s *Service) saveTurnInput(ctx context.Context, d *dialog, m turnModel, msg
 	if err != nil {
 		return err
 	}
-	d.notes = nil
+	if m.local == nil {
+		d.notes = nil
+	}
 	if len(d.queue) > 0 {
-		d.queue = nil
-		s.emit(d, Event{Kind: EventQueue})
+		if m.consumed > 0 && m.consumed < len(d.queue) {
+			d.queue = slices.Clone(d.queue[m.consumed:])
+		} else {
+			d.queue = nil
+		}
+		s.emit(d, Event{Kind: EventQueue, Queue: slices.Clone(d.queue)})
 	}
 	for _, msg := range saved {
+		if msg.Selection != nil {
+			choice := *msg.Selection
+			choice.MessageID, choice.State = msg.ID, "chat"
+			s.emit(d, Event{Kind: "local", Local: &choice})
+			msg.Selection = nil
+		}
 		s.emit(d, Event{Kind: EventMessage, Message: &msg})
 	}
 	if update != nil {
@@ -496,6 +514,9 @@ func (r *turnRun) startReading(c toolCall) string {
 // ждёт ответа человека. Всё состояние — в истории, поэтому продолжение после
 // ответа или перезапуска ничем не отличается от начала.
 func (r *turnRun) loop() (history.TurnState, string) {
+	if r.model.local != nil {
+		return r.localLoop()
+	}
 	fail := func(err error) (history.TurnState, string) { return history.TurnFailed, err.Error() }
 	if err := r.prepareTools(); err != nil {
 		return fail(err)
@@ -810,6 +831,10 @@ func (r *turnRun) unlockCopy() {
 
 // approve показывает карточку команды и ждёт решения, не держа рабочую копию.
 func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (decision tools.Decision, err error) {
+	return r.approveIn(ctx, req, r.model.repo)
+}
+
+func (r *turnRun) approveIn(ctx context.Context, req tools.ApprovalRequest, root string) (decision tools.Decision, err error) {
 	if r.model.recovering {
 		defer func() {
 			if !decision.Allow && err == nil {
@@ -835,7 +860,7 @@ func (r *turnRun) approve(ctx context.Context, req tools.ApprovalRequest) (decis
 		return tools.Decision{Refusal: denyCommand}, nil
 	case PermSandbox:
 		d.mu.Unlock()
-		env, why := r.commandSandbox()
+		env, why := r.commandSandbox(root)
 		if why != "" {
 			return tools.Decision{Refusal: why}, nil
 		}

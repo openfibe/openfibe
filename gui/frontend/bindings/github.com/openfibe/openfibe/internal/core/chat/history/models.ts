@@ -101,6 +101,55 @@ export interface Follow {
 }
 
 /**
+ * LocalAttempt — отдельное задание без статуса победителя роя.
+ */
+export interface LocalAttempt {
+    "ChatFallback": boolean;
+    "IndexPending": boolean;
+    "CreatedAt": string;
+    "ExchangeDir": string;
+    "SelectionID": number;
+    "MessageID": number;
+    "Permissions": { [_ in string]?: number } | null;
+    "SelectionResponses": number;
+    "SelectionInput": number;
+    "SelectionOutput": number;
+    "PaidCalls": number;
+    "BeforeTree": string;
+    "ApplyMessage": number;
+    "BeforeFiles": { [_ in string]?: string } | null;
+    "AfterFiles": { [_ in string]?: string } | null;
+    "Turn": number;
+    "Route": string;
+    "Profile": string;
+    "Model": string;
+    "State": string;
+    "Task": string;
+    "Reason": string;
+    "Error": string;
+    "Base": string;
+    "Files": string[] | null;
+    "Checks": LocalCheck[] | null;
+    "Patch": string;
+    "Checksum": string;
+    "SelectionMS": number;
+    "WorkMS": number;
+    "CheckMS": number;
+    "Responses": number;
+    "Input": number;
+    "Output": number;
+    "Incomplete": boolean;
+}
+
+export interface LocalCheck {
+    "Dir": string;
+    "Command": string;
+    "Outcome": string;
+    "Output": string;
+    "DurationMS": number;
+}
+
+/**
  * Message — сообщение; Content — строка или массив блоков, как у модели.
  */
 export interface Message {

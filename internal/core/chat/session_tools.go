@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
@@ -201,6 +202,7 @@ func candidateAgent(role string, v swarm.CandidateResult) progressAgent {
 }
 
 func (r *turnRun) runStatus(x history.Run) map[string]any {
+	var timings *timing.Summary
 	agents := []progressAgent{}
 	stage := run.Stage("")
 	paid, cap := x.PaidCalls, 0
@@ -210,6 +212,11 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 		}
 	}
 	if p := r.s.progress(x.SessionID); p != nil && p.Run == x.ID {
+		if p.Timing != nil {
+			live := *p.Timing
+			live.ElapsedMS = max(live.ElapsedMS, time.Since(live.StartedAt).Milliseconds())
+			timings = &live
+		}
 		paid = max(paid, p.paid())
 		for _, ev := range p.Steps {
 			switch ev.Kind {
@@ -248,6 +255,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 		// Отчёт — там, где прогон шёл: в копии диалога или, у прогона прежнего
 		// поколения, в папке проекта. Чтение не меняет файлов, поколение не проверяется.
 		if d, e := runs.Load(r.ctx, runRoot(x, r.model.project), x.TaskID); e == nil {
+			timings = d.Report.Timing
 			if d.Report.Mode != nil {
 				cap = d.Report.Mode.MaxPaidCalls
 			}
@@ -275,7 +283,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 	return map[string]any{
 		"id": x.ID, "session_id": x.SessionID, "task": x.Task, "state": x.State,
 		"status": x.Status, "reason": x.Error, "stage": stage,
-		"started_at": x.StartedAt, "duration_sec": duration,
+		"started_at": x.StartedAt, "duration_sec": duration, "timing": timings,
 		"paid_calls": paid, "max_paid_calls": cap, "usage": x.Usage, "agents": agents,
 	}
 }

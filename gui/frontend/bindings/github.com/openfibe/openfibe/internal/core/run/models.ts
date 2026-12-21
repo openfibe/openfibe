@@ -31,6 +31,9 @@ import * as swarm$0 from "../swarm/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as testauthor$0 from "../testauthor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as timing$0 from "../timing/models.js";
 
 /**
  * AgentRole — роль агента прогона в событии agent_progress.
@@ -57,6 +60,7 @@ export enum AgentRole {
  * Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
  */
 export interface Event {
+    "Timing"?: timing$0.Summary | null;
     "Fix": boolean;
     "Fallback": boolean;
     "Accepted": boolean;
@@ -231,6 +235,7 @@ export enum PaidPick {
  * RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
  */
 export interface RunReport {
+    "timing"?: timing$0.Summary | null;
     "branch_sha"?: string;
     "task_id": string;
 

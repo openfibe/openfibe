@@ -84,7 +84,7 @@ func TestProbeUnavailableStand(t *testing.T) {
 	}
 }
 
-// stand-profile-jobs: optimal_jobs профиля — для модели из его model.
+// Лимит стенда действует и после смены модели.
 func TestProbeProfileModelJobs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"qwen/q"}]}`))
@@ -108,8 +108,21 @@ func TestProbeProfileModelJobs(t *testing.T) {
 		t.Fatalf("table wins: %+v", res)
 	}
 	// «Неизвестная модель активна на стенде»: profile.model — другая модель.
-	if res := probe(config.Profile{Model: "qwen/other", OptimalJobs: 3}); res.OptimalJobs != 1 || res.Known || !strings.Contains(res.Warning, "fibe doctor") {
+	if res := probe(config.Profile{Model: "qwen/other", OptimalJobs: 3}); res.OptimalJobs != 3 || res.Known || res.Warning != "" || res.JobsSource != "stand" {
 		t.Fatalf("other model: %+v", res)
+	}
+	for _, tc := range []struct {
+		jobs   int
+		source string
+		want   int
+	}{{0, "stand", 3}, {1, "model", 1}} {
+		res := probe(config.Profile{OptimalJobs: 3, Models: map[string]config.StandModel{"qwen/q": {Family: "custom", OptimalJobs: tc.jobs}}})
+		if res.Family != "custom" || res.OptimalJobs != tc.want || res.JobsSource != tc.source || res.Warning != "" {
+			t.Fatal(res)
+		}
+	}
+	if res := probe(config.Profile{OptimalJobs: 3}); res.Known || res.OptimalJobs != 3 {
+		t.Fatal(res)
 	}
 	// Модель профиля без optimal_jobs — прежний безопасный лимит.
 	if res := probe(config.Profile{Model: "qwen/q"}); res.OptimalJobs != 1 || res.Warning == "" {

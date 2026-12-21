@@ -50,6 +50,7 @@ var xlTranslated = []string{
 	"internal/core/store",
 	"internal/core/swarm",
 	"internal/core/testauthor",
+	"internal/core/timing",
 	"internal/core/toolchain",
 	"internal/core/tooldiag",
 	"internal/core/webfetch",

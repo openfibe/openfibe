@@ -57,6 +57,18 @@ function show(v: SessionView, b = backend()) {
 
 const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 
+test("local route is explicit, independent of price and applies once", async () => {
+  const SendRouted = vi.fn().mockResolvedValue(undefined);
+  show(view(), backend({SendRouted}));
+  const route = screen.getByLabelText("Execution") as HTMLSelectElement;
+  expect(route.value).toBe("auto");
+  await userEvent.selectOptions(route, "local");
+  fireEvent.change(box(), { target: { value: "fix title" } });
+  await userEvent.click(screen.getByRole("button", {name: "Send"}));
+  await waitFor(() => expect(SendRouted).toHaveBeenCalledWith("s","local","fix title",[]));
+  expect(route.value).toBe("auto");
+});
+
 // desktop-app «Переключение в один щелчок» и chat-swarm «Потолки».
 test("the price switch moves at once and shows the ceilings", async () => {
   let done!: () => void;

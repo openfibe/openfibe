@@ -26,6 +26,18 @@ type Action struct {
 
 // AddAction записывает действие.
 func (s *Store) AddAction(ctx context.Context, a Action) (Action, error) {
+	return s.addAction(ctx, a, 0)
+}
+
+// AddLocalAction одной транзакцией сохраняет откат и подтверждает применение.
+func (s *Store) AddLocalAction(ctx context.Context, a Action, turn int) (Action, error) {
+	if turn <= 0 {
+		return Action{}, errors.New("apply local patch: invalid turn")
+	}
+	return s.addAction(ctx, a, turn)
+}
+
+func (s *Store) addAction(ctx context.Context, a Action, localTurn int) (Action, error) {
 	if a.Tool == "" {
 		return Action{}, errors.New("add chat action: tool is not set")
 	}
@@ -40,7 +52,11 @@ func (s *Store) AddAction(ctx context.Context, a Action) (Action, error) {
 			return err
 		}
 		a.ID, err = res.LastInsertId()
-		return err
+		if err != nil || localTurn == 0 {
+			return err
+		}
+		updated, err := tx.ExecContext(ctx, "UPDATE local_attempts SET data=json_set(data,'$.State','applied') WHERE session_id=? AND turn=? AND json_extract(data,'$.State')='applying'", a.SessionID, localTurn)
+		return affected(updated, err, ErrNotFound)
 	})
 	if err != nil {
 		return Action{}, err

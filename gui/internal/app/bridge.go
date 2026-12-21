@@ -48,7 +48,15 @@ func (a *ChatAPI) List(ctx context.Context, repo, query string) ([]history.Sessi
 
 // Send — сообщение с картинками; данные картинок приходят строкой base64.
 func (a *ChatAPI) Send(ctx context.Context, id, text string, images []chat.ImageInput) error {
-	return a.svc.Send(ctx, id, text, images...)
+	return a.svc.SendRouted(ctx, id, "auto", text, images)
+}
+
+// SendRouted — явный выбор способа работы до обращения к оркестратору.
+func (a *ChatAPI) SendRouted(ctx context.Context, id, route, text string, images []chat.ImageInput) error {
+	return a.svc.SendRouted(ctx, id, route, text, images)
+}
+func (a *ChatAPI) ApplyLocal(ctx context.Context, id string, turn int, checksum string) (chat.ApplyResult, error) {
+	return a.svc.ApplyLocal(ctx, id, turn, checksum)
 }
 
 // Image — картинка диалога по ссылке из истории.

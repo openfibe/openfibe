@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/run"
@@ -30,7 +31,8 @@ var errSwarmStopped = errors.New("the swarm run was stopped by the user")
 
 // RunProgress — ход идущего прогона; живёт в памяти, пока прогон идёт.
 type RunProgress struct {
-	Run int64
+	Timing *timing.Summary `json:",omitempty"`
+	Run    int64
 	// Steps — события шагов по порядку: stage_start, candidate_*, task_done.
 	Steps []run.Event
 	// Agents — последний agent_progress каждого агента (роль и номер).
@@ -134,6 +136,9 @@ func (s *Service) execRun(queued history.Run) {
 		rep, err = s.opts.Swarm.SelectTask(runCtx, *sel)
 	} else {
 		spec.OnEvent = s.onRunEvent(d, job)
+		spec.OnTiming = func(snapshot *timing.Summary) {
+			spec.OnEvent(run.Event{Kind: "timing", Timing: snapshot, Time: time.Now(), TaskID: spec.TaskID})
+		}
 		rep, err = s.opts.Swarm.DoTask(runCtx, spec)
 	}
 
@@ -278,7 +283,9 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 		}
 		s.mu.Lock()
 		p := &job.progress
-		if ev.Kind == run.EventAgentProgress {
+		if ev.Timing != nil {
+			p.Timing = ev.Timing
+		} else if ev.Kind == run.EventAgentProgress {
 			i := slices.IndexFunc(p.Agents, func(a run.Event) bool { return a.Role == ev.Role && a.Index == ev.Index })
 			if i < 0 {
 				p.Agents = append(p.Agents, ev)

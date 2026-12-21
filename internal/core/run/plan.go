@@ -19,6 +19,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/sandbox"
 	"github.com/openfibe/openfibe/internal/core/skills"
 	"github.com/openfibe/openfibe/internal/core/store"
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
@@ -35,6 +36,7 @@ type PlanSpec struct {
 	Config       *config.Config
 	History      []store.Cell
 	OnEvent      func(Event)
+	OnTiming     func(*timing.Summary)
 	// IgnoreRepoSettings — не читать настройки репозитория (design sandbox-repo-trust §4).
 	IgnoreRepoSettings bool
 	// Toolchain — набор инструментов проекта; nil — buildPlan определяет его сам
@@ -138,11 +140,13 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 		return nil, nil, fmt.Errorf("resolve planning base commit: %w", rErr)
 	}
 	// Планировщик видит ровно то, на чём пойдёт рой: рабочее дерево от базового коммита (решение 4).
-	ws, wErr := repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+	workCtx, doneWS := timing.Begin(ctx, "workspace")
+	ws, wErr := repo.CreateWorkspace(workCtx, gitx.WorkspaceOptions{
 		TaskID:     spec.TaskID,
 		Name:       "plan",
 		BaseCommit: baseSHA,
 	})
+	doneWS(timing.Result(ctx, wErr))
 	if wErr != nil {
 		return nil, nil, fmt.Errorf("create planner worktree: %w", wErr)
 	}
@@ -161,7 +165,8 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	used, inTokens, outTokens := 0, 0, 0
 	var lastErrs []string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		res, runErr := e.exec.Run(ctx, executor.ExecRequest{
+		agentCtx, donePlan := timing.Begin(timing.Agent(ctx, "planner", 0), "executor")
+		res, runErr := e.exec.Run(agentCtx, executor.ExecRequest{
 			WorkDir: ws.Path,
 			Prompt: planner.BuildPrompt(planner.PromptInput{
 				Request:       spec.Request,
@@ -187,6 +192,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			UsageRole:  "planner",
 		})
 		// Начатый платный вызов учитывается всегда: таймаут мог стоить денег (D-011 c).
+		donePlan(timing.Completed(ctx, runErr, res.TimedOut, res.IsError || res.ExitCode != 0))
 		em.spend(&used)
 		inTokens, outTokens = inTokens+res.InputTokens, outTokens+res.OutputTokens
 		// stage_usage несёт сумму попыток, а в счёт токены входят по одному разу.
@@ -413,6 +419,9 @@ func (e *Engine) DoTask(ctx context.Context, spec DoSpec) (*RunReport, error) {
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
 	em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
+	ctx, rec := timing.New(ctx, nil, spec.OnTiming)
+	rec.EnableLog(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
+	defer rec.Close()
 	if saved == nil {
 		// Проверка текста задачи — на пути построения плана (buildPlan); у сохранённого
 		// плана текст роя берётся из plan.Task, пустой Request допустим.

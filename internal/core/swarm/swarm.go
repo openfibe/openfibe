@@ -16,6 +16,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/toolchain"
 )
 
@@ -280,16 +281,28 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 		wg.Add(1)
 		go func(pos int, s jobSpec) {
 			defer wg.Done()
+			ctx := timing.Agent(ctx, "candidate", s.index)
 			// Локальные слоты ограничиваем по optimal_jobs; платный кандидат идёт вне
 			// локального GPU-слота.
 			if s.profile.Lane != config.LanePaid {
-				sem <- struct{}{}
+				_, wait := timing.Begin(ctx, "waiting_slot")
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					wait("cancelled")
+					fail(ctx.Err())
+					return
+				}
+				wait("ok")
 				defer func() { <-sem }()
 				// Кандидат, дождавшийся слота уже после отмены, не стартует: следов не оставляет.
 				if ctx.Err() != nil {
 					fail(ctx.Err())
 					return
 				}
+				var release func(string)
+				ctx, release = timing.Begin(ctx, "slot")
+				defer release("ok")
 			}
 			opts := opts
 			if queue != nil {
@@ -299,7 +312,12 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 				// Команды cli системе не видны: он держит очередь всю работу. У codex
 				// команды исполняет сама система, и в очередь встаёт каждая.
 				if s.profile.ExecutorName() == config.ExecutorCLI && s.profile.Kind != config.KindCodexSub {
-					if err := opts.turn.take(ctx, nil); err != nil {
+					var done func(string)
+					err := opts.turn.take(ctx, func() { _, done = timing.Begin(ctx, "waiting_command") })
+					if done != nil {
+						done(timing.Result(ctx, err))
+					}
+					if err != nil {
 						fail(err)
 						return
 					}
@@ -349,7 +367,7 @@ func (r *Runner) RunRepair(ctx context.Context, opts RepairOptions) (CandidateRe
 		idx = opts.Base.N + 10
 	}
 	opts.Base.OnCandidateGate = nil
-	return r.runOne(ctx, opts.Base, idx, "repair1", LensContract, opts.Base.LocalProfile, opts.SeedPatch, opts.Feedback)
+	return r.runOne(timing.Agent(ctx, "repair", idx), opts.Base, idx, "repair1", LensContract, opts.Base.LocalProfile, opts.SeedPatch, opts.Feedback)
 }
 
 // EscalateOptions задаёт параметры ровно одной платной эскалации escalate(1).
@@ -369,7 +387,7 @@ func (r *Runner) RunEscalate(ctx context.Context, opts EscalateOptions) (Candida
 		idx = opts.Base.N + 20
 	}
 	opts.Base.OnCandidateGate = nil
-	return r.runOne(ctx, opts.Base, idx, "escalate", LensContract, opts.PaidProfile, "", opts.Feedback)
+	return r.runOne(timing.Agent(ctx, "escalate", idx), opts.Base, idx, "escalate", LensContract, opts.PaidProfile, "", opts.Feedback)
 }
 
 // repairFeedbackHeader — заголовок блока замечаний предыдущей проверки в промпте
@@ -394,13 +412,15 @@ func attemptRoleOf(name string) string {
 }
 
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
-	ws, err := r.repo.CreateWorkspace(ctx, gitx.WorkspaceOptions{
+	workspaceCtx, finishWorkspace := timing.Begin(ctx, "workspace")
+	ws, err := r.repo.CreateWorkspace(workspaceCtx, gitx.WorkspaceOptions{
 		TaskID:           opts.TaskID,
 		Name:             name,
 		BaseCommit:       opts.FrozenBase,
 		IsolatedSnapshot: opts.IsolatedSnapshot,
 		WithDeps:         true,
 	})
+	finishWorkspace(timing.Result(ctx, err))
 	if err != nil {
 		return CandidateResult{}, fmt.Errorf("create working copy %s: %w", name, err)
 	}
@@ -430,7 +450,8 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		usageSink = opts.UsageSink
 		usageOwner = fmt.Sprintf("%s-%d", attemptRoleOf(name), index)
 	}
-	execRes, err := r.exec.Run(ctx, executor.ExecRequest{
+	execCtx, finishExec := timing.Begin(ctx, "executor")
+	execRes, err := r.exec.Run(execCtx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,
 		SystemAppend: LensInstruction(lens) + "\n\n" + FrozenTestsRuleFor(opts.Toolchain),
@@ -448,6 +469,7 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 
 		CheckDuration: opts.CheckDuration,
 	})
+	finishExec(timing.Completed(ctx, err, execRes.TimedOut, execRes.IsError || execRes.ExitCode != 0))
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(profile, execRes)
 	}
@@ -551,10 +573,22 @@ func checkPatch(ctx context.Context, opts BestOfNOptions, ws *gitx.Workspace, na
 		}
 	}
 	var gRes gate.Result
-	err = opts.turn.take(ctx, func() { onGate(true) })
+	var waited func(string)
+	err = opts.turn.take(ctx, func() { _, waited = timing.Begin(ctx, "waiting_command"); onGate(true) })
+	if waited != nil {
+		waited(timing.Result(ctx, err))
+	}
 	if err == nil {
 		onGate(false)
-		gRes, err = gate.RunIn(ctx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
+		gateCtx, done := timing.Begin(ctx, "gate")
+		gRes, err = gate.RunIn(gateCtx, opts.Sandbox, ws.Path, opts.GateCmd, opts.GateTimeout)
+		if gRes.TimedOut {
+			done("timeout")
+		} else if err != nil || !gRes.Passed {
+			done("error")
+		} else {
+			done("ok")
+		}
 	}
 	if err != nil {
 		// Заражение копии гейтом — так же дисквалификация кандидата, а не ошибка роя

@@ -15,6 +15,7 @@ import type * as stand from "../../bindings/github.com/openfibe/openfibe/interna
 export type { app, chat, codex, config, files, gitx, history, native, run, runs, stand };
 
 export type ChatEventKind =
+  | "local"
   | "follow"
   | "cleanup"
   | "task"
@@ -42,6 +43,7 @@ export interface ChatEvent {
   SessionID: string;
   Seq: number;
   Kind: ChatEventKind;
+  Local?: history.LocalAttempt;
   Follow?: history.Follow;
   Cleanup?: history.Cleanup;
   Session?: history.Session | null;

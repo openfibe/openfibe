@@ -20,6 +20,7 @@ type ProbeResult struct {
 	BaseURL        string `json:"base_url"`
 	ModelID        string `json:"model_id"`
 	Family         string `json:"family"`
+	JobsSource     string `json:"jobs_source,omitempty"`
 	OptimalJobs    int    `json:"optimal_jobs"`
 	Known          bool   `json:"known"`
 	Warning        string `json:"warning,omitempty"`
@@ -92,33 +93,29 @@ func (c *Client) Probe(ctx context.Context, profile config.Profile) (*ProbeResul
 		res.Images = &images
 	}
 
-	if known, ok := profile.Models[modelID]; ok {
-		res.Known = true
-		if known.Family != "" {
-			res.Family = known.Family
-		}
-		if known.OptimalJobs > 0 {
-			res.OptimalJobs = known.OptimalJobs
-		}
-		return res, nil
+	// Знание семейства и источник числа мест независимы.
+	entry, listed := profile.Models[modelID]
+	res.Known = listed || modelID == profile.Model
+	if entry.Family != "" {
+		res.Family = entry.Family
 	}
-	// Модель из model профиля без записи в таблице: optimal_jobs профиля
-	// (его пишет поле «Parallel jobs» приложения). Другая модель — лимит 1.
-	if modelID == profile.Model && profile.OptimalJobs > 0 {
-		res.Known = true
-		res.OptimalJobs = profile.OptimalJobs
-		if res.Family == "" {
-			res.Family = inferFamily(modelID)
-			res.FamilyInferred = true
-		}
-		return res, nil
-	}
-
 	if res.Family == "" {
 		res.Family = inferFamily(modelID)
 		res.FamilyInferred = true
 	}
-	res.Warning = fmt.Sprintf("model %q is not described in profile %q; using the safe limit optimal_jobs=1 — run fibe doctor", modelID, profile.Name)
+	switch {
+	case entry.OptimalJobs > 0:
+		res.OptimalJobs, res.JobsSource = entry.OptimalJobs, "model"
+	case profile.OptimalJobs > 0:
+		res.OptimalJobs, res.JobsSource = profile.OptimalJobs, "stand"
+	default:
+		res.JobsSource = "fallback"
+		if !res.Known {
+			res.Warning = fmt.Sprintf("model %q is not described in profile %q; using the safe limit optimal_jobs=1 — run fibe doctor", modelID, profile.Name)
+			break
+		}
+		res.Warning = fmt.Sprintf("no parallel limit for model %q in profile %q; using the safe limit optimal_jobs=1 — run fibe doctor", modelID, profile.Name)
+	}
 	return res, nil
 }
 

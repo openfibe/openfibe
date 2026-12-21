@@ -1,6 +1,7 @@
 // Карточка прогона роя в ленте (спека chat-swarm): подтверждение с правкой задачи
 // и цены, ход прогона, итог из отчёта и применение результата.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Timing } from "./Timing";
 import { useBackend } from "../api/backend";
 import type { chat, history, run, runs } from "../api/models";
 import { duration, gateText, known, runNodes } from "../agents/tree";
@@ -341,6 +342,7 @@ function Running({ run, view }: { run: history.Run; view: SessionView }) {
         <dt>Time</dt>
         <dd>{duration(run.StartedAt, "", now)}</dd>
       </dl>
+      <Timing value={p?.Timing} now={now} />
       {cands.length > 0 && (
         <ul className="agent-list" aria-label={`Candidates of swarm run ${run.ID}`}>
           {cands.map((a) => (
@@ -405,6 +407,7 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
   };
   return (
     <>
+      <Timing value={d?.Report?.timing} />
       <dl className="run-facts">
         <dt>Cost</dt>
         <dd>{paidLine(run.PaidCalls, view.swarm.Ceilings?.[run.Slider])}</dd>

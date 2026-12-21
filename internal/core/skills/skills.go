@@ -413,6 +413,11 @@ func findSkill(c *Catalog, name string) *Skill {
 	return nil
 }
 
+// Applies проверяет выбор без чтения тела навыка и запуска команд.
+func (c *Catalog) Applies(explicit []string, task string) bool {
+	return len(selectSkills(c, explicit, task)) > 0
+}
+
 // selectSkills выбирает скиллы: сначала явные имена в порядке флагов без повторов,
 // затем остальные по возрастанию имени — у которых сработал триггер.
 func selectSkills(c *Catalog, explicit []string, task string) []selection {

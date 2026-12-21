@@ -14,6 +14,8 @@ export type {
     CleanupBranch,
     Compaction,
     Follow,
+    LocalAttempt,
+    LocalCheck,
     Message,
     Pending,
     Recovery,

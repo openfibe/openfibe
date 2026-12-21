@@ -1606,6 +1606,25 @@ code.wrap {
 .composer-bar > * {
   order: 2;
 }
+.execution-route {
+  order: 3;
+  max-width: 100%;
+}
+.local-card {
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.local-card pre {
+  max-height: 22rem;
+  overflow: auto;
+  background: var(--code-bg);
+  padding: 8px;
+}
+.local-card summary { cursor: pointer; }
+.local-card > * + * { margin-top: 6px; }
 .input-actions {
   order: 3;
   margin-left: auto;
