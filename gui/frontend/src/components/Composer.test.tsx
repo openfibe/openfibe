@@ -377,7 +377,8 @@ test("an untouched draft is not written again", () => {
 // add-gui 5.6, chat-swarm «Запуск роя с подтверждением»: кнопка пользователя.
 test("the swarm button proposes the typed task and clears the field; without a swarm it says why", async () => {
   const { b, rerender } = show(view());
-  const swarm = () => screen.getByRole("button", { name: "Hand to swarm" }) as HTMLButtonElement;
+  await userEvent.click(screen.getByLabelText("More actions"));
+  const swarm = () => screen.getByRole("button", { name: "Propose swarm run" }) as HTMLButtonElement;
   expect(swarm().disabled).toBe(true);
   await userEvent.type(box(), "fix the parser");
   await act(async () => fireEvent.click(swarm()));
@@ -393,7 +394,7 @@ test("the swarm button proposes the typed task and clears the field; without a s
 test("a refused swarm proposal keeps the text with the reason", async () => {
   show(view(), backend({ ProposeSwarm: vi.fn().mockRejectedValue(new Error("propose swarm run: the project HEAD is unborn")) }));
   await userEvent.type(box(), "fix it");
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Hand to swarm" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Propose swarm run" })));
   expect((await screen.findByRole("alert")).textContent).toContain("unborn");
   expect(box().value).toBe("fix it");
 });

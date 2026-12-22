@@ -10,6 +10,7 @@ export {
 } from "./models.js";
 
 export type {
+    CarryProgress,
     Cleanup,
     CleanupBranch,
     Compaction,

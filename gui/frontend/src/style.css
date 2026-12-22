@@ -624,6 +624,29 @@ button.link:hover:not(:disabled) {
 .tab [role="tab"][aria-selected="true"] {
   color: var(--fg);
 }
+.tab:has(.carry-badge) { max-width: 320px; }
+.tab:has(.carry-badge) .tab-project {
+  min-width: 6ch;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-item:has(.carry-badge) { flex-direction: column; align-items: flex-start; gap: 3px; }
+.carry-badge {
+  flex: none;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.carry-paused { color: light-dark(#865000, #ffc062); }
+.carry-attention { color: light-dark(#b62436, #ff878c); }
+.carry-done { color: light-dark(#137449, #62d6a0); }
 .tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1704,15 +1727,55 @@ code.wrap {
   background: transparent;
   resize: none;
 }
+.composer-bar > .model, .execution-route { min-width: 0; flex: 1 1 98px; }
+.composer-bar .branch-label { min-width: 0; flex: 0 1 110px; }
+.composer-bar .branch-label > button { max-width: 100%; min-width: 0; }
+.composer-bar .composer-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-basis: 100%;
+  order: 4;
+}
+.composer-policy .segmented { flex-wrap: wrap; }
+.composer-bar .model select { min-width: 0; width: 100%; }
+.action-menu { position: relative; }
+.action-menu summary, .copy-actions summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 5px;
+  border-radius: 6px;
+}
+.action-menu summary { list-style: none; font-size: 20px; line-height: 20px; padding: 4px 8px; }
+.action-menu summary::-webkit-details-marker { display: none; }
+.action-menu summary:hover, .copy-actions summary:hover {
+  background: var(--track);
+  color: var(--fg);
+}
+.action-menu > button {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 10;
+  background: var(--bar);
+  border: 1px solid var(--control-strong);
+  border-radius: 10px;
+  box-shadow: 0 5px 20px #0002;
+  white-space: nowrap;
+}
 .input-actions {
   display: flex;
+  align-items: center;
   flex: none;
   gap: 6px;
 }
 .input-actions button:not(:first-child) {
   color: var(--muted);
 }
-.input-actions button:first-child {
+.input-actions > button:first-child {
+  order: 1;
   border: 0;
   background: var(--accent);
   color: var(--on-accent);

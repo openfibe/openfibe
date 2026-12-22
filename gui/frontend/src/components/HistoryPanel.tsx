@@ -1,5 +1,6 @@
 // Панель истории (спека «Панель истории»): диалоги проекта, поиск по названию и
 // тексту сообщений, открытие во вкладке, переименование, удаление.
+import { CarryBadge } from "./CarryBadge";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { history } from "../api/models";
@@ -7,6 +8,7 @@ import { useTreeChange } from "./Worktree";
 
 export interface HistoryPanelProps {
   repo: string;
+  tabs?: import("../chat/tabs").Tab[];
   // version — меняется, когда список мог измениться (новый диалог, закрытая вкладка,
   // новое название открытого диалога).
   version?: number | string;
@@ -14,7 +16,7 @@ export interface HistoryPanelProps {
   onDeleted(id: string): void;
 }
 
-export function HistoryPanel({ repo, version, onOpen, onDeleted }: HistoryPanelProps) {
+export function HistoryPanel({ repo, tabs, version, onOpen, onDeleted }: HistoryPanelProps) {
   const backend = useBackend();
   const removedHint = useId();
   const [query, setQuery] = useState("");
@@ -37,6 +39,10 @@ export function HistoryPanel({ repo, version, onOpen, onDeleted }: HistoryPanelP
       if (n === requested.current) setError(String(err));
     }
   }, [backend, repo, query]);
+
+  useEffect(() => backend.subscribe(ev => {
+    if (ev.Kind === "follow" || ev.Kind === "pending" || ev.Kind === "resolved" || ev.Kind === "run") void load();
+  }), [backend, load]);
 
   useTreeChange((tree) => {
     if (tree.State === "removed") void load();
@@ -77,7 +83,9 @@ export function HistoryPanel({ repo, version, onOpen, onDeleted }: HistoryPanelP
       <input type="search" aria-label="Search chats" placeholder="Search chats" value={query} onChange={(e) => setQuery(e.target.value)} />
       <span hidden id={removedHint}>Worktree removed</span>
       <ul>
-        {items.map((x) => (
+        {items.map((x) => {
+          const live = tabs?.find(t => t.id === x.ID);
+          return (
           <li key={x.ID}>
             {renaming === x.ID ? (
               <form
@@ -109,6 +117,7 @@ export function HistoryPanel({ repo, version, onOpen, onDeleted }: HistoryPanelP
                   </svg>
                 )}
                 <span>{x.Title || "New chat"}</span>
+                <CarryBadge progress={live?.view ? live.view.follow : x.Carry} waiting={live?.status === "waiting" || live?.view?.swarm.Runs?.some(run => run.State === "proposed")} />
               </button>
             )}
             {renaming !== x.ID && (
@@ -145,7 +154,8 @@ export function HistoryPanel({ repo, version, onOpen, onDeleted }: HistoryPanelP
               </span>
             )}
           </li>
-        ))}
+          );
+        })}
       </ul>
       {items.length === 0 && <p>{query ? "No chats match." : "No chats yet."}</p>}
       {error && <p role="alert">{error}</p>}

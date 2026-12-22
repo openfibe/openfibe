@@ -1,4 +1,5 @@
 // Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
+import { CarryBadge } from "./CarryBadge";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
 
@@ -59,6 +60,7 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
                 onClick={() => onActivate(t.id)}
               >
                 <span className="tab-title">{title}</span>
+                <CarryBadge progress={t.view?.follow} waiting={t.status === "waiting" || t.view?.swarm.Runs?.some(run => run.State === "proposed")} />
                 {project && <span className="tab-project">{project}</span>}
                 {t.status !== "idle" && <span className="tab-status">{STATUS_TEXT[t.status]}</span>}
               </button>

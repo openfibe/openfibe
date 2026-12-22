@@ -102,7 +102,7 @@ test("the swarm button is off while images are attached", async () => {
   await userEvent.type(box(), "do it");
   fireEvent.paste(box(), { clipboardData: { files: [png("d.png")] } });
   await screen.findByRole("img", { name: "d.png" });
-  const swarm = screen.getByRole("button", { name: "Hand to swarm" }) as HTMLButtonElement;
+  const swarm = screen.getByRole("button", { name: "Propose swarm run" }) as HTMLButtonElement;
   expect(swarm.disabled).toBe(true);
   expect(swarm.title).toMatch(/swarm takes text only/);
 });
