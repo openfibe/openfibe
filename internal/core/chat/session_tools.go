@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/runs"
 	"github.com/openfibe/openfibe/internal/core/swarm"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 var sessionTools = []tools.Spec{
@@ -202,6 +202,8 @@ func candidateAgent(role string, v swarm.CandidateResult) progressAgent {
 }
 
 func (r *turnRun) runStatus(x history.Run) map[string]any {
+	var reportError string
+	var generation any
 	var timings *timing.Summary
 	agents := []progressAgent{}
 	stage := run.Stage("")
@@ -212,6 +214,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 		}
 	}
 	if p := r.s.progress(x.SessionID); p != nil && p.Run == x.ID {
+		generation = p.Generation
 		if p.Timing != nil {
 			live := *p.Timing
 			live.ElapsedMS = max(live.ElapsedMS, time.Since(live.StartedAt).Milliseconds())
@@ -251,10 +254,11 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 				}
 			}
 		}
-	} else if ended(x.State) && x.TaskID != "" {
+	} else if ended(x.State) && x.TaskID != "" && (x.State != history.RunFailed || x.Status != "") {
 		// Отчёт — там, где прогон шёл: в копии диалога или, у прогона прежнего
 		// поколения, в папке проекта. Чтение не меняет файлов, поколение не проверяется.
 		if d, e := runs.Load(r.ctx, runRoot(x, r.model.project), x.TaskID); e == nil {
+			generation = d.Report.Generation
 			timings = d.Report.Timing
 			if d.Report.Mode != nil {
 				cap = d.Report.Mode.MaxPaidCalls
@@ -270,6 +274,8 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 			if v := d.Report.Escalation; v != nil {
 				agents = append(agents, candidateAgent("escalate", *v))
 			}
+		} else {
+			reportError = e.Error()
 		}
 	}
 	end := x.EndedAt
@@ -283,7 +289,7 @@ func (r *turnRun) runStatus(x history.Run) map[string]any {
 	return map[string]any{
 		"id": x.ID, "session_id": x.SessionID, "task": x.Task, "state": x.State,
 		"status": x.Status, "reason": x.Error, "stage": stage,
-		"started_at": x.StartedAt, "duration_sec": duration, "timing": timings,
+		"started_at": x.StartedAt, "duration_sec": duration, "timing": timings, "generation": generation, "report_error": reportError,
 		"paid_calls": paid, "max_paid_calls": cap, "usage": x.Usage, "agents": agents,
 	}
 }

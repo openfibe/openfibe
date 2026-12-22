@@ -21,9 +21,10 @@ type stand struct {
 }
 
 type request struct {
-	ctx     context.Context
-	ready   chan struct{}
-	granted bool
+	ctx      context.Context
+	ready    chan struct{}
+	granted  bool
+	admitted func()
 }
 
 func New() *Scheduler {
@@ -53,11 +54,7 @@ func (s *Scheduler) Acquire(ctx context.Context, key, runID string, onWait func(
 	s.mu.Lock()
 	st := s.lookup(key)
 	r := &request{ctx: ctx, ready: make(chan struct{})}
-	if len(st.queues[runID]) == 0 {
-		st.order = append(st.order, runID)
-	}
-	st.queues[runID] = append(st.queues[runID], r)
-	st.dispatch()
+	st.enqueue(runID, r)
 	if !r.granted {
 		s.mu.Unlock()
 		if onWait != nil && ctx.Err() == nil {
@@ -75,12 +72,14 @@ func (s *Scheduler) Acquire(ctx context.Context, key, runID string, onWait func(
 		}
 	}
 	s.mu.Unlock()
-	return sync.OnceFunc(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		st.active--
-		st.dispatch()
-	}), nil
+	return sync.OnceFunc(func() { s.mu.Lock(); defer s.mu.Unlock(); st.active--; st.dispatch() }), nil
+}
+func (st *stand) enqueue(runID string, r *request) {
+	if len(st.queues[runID]) == 0 {
+		st.order = append(st.order, runID)
+	}
+	st.queues[runID] = append(st.queues[runID], r)
+	st.dispatch()
 }
 
 func (st *stand) remove(id string, r *request) {
@@ -119,6 +118,9 @@ func (st *stand) dispatch() {
 		st.last, st.hasLast = id, true
 		st.active++
 		r.granted = true
+		if r.admitted != nil {
+			r.admitted()
+		}
 		close(r.ready)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"os"
 	"strings"
 	"sync"
@@ -213,6 +214,7 @@ func admit(ctx context.Context, repo *gitx.Repo, prober Prober, prof *config.Pro
 	family := strings.TrimSpace(prof.Family)
 	model := prof.Model
 	if prof.Kind == config.KindLocalStand && prober != nil {
+		observe := scheduler.From(ctx).Probe(*prof)
 		pr, err := prober.Probe(ctx, *prof)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -223,6 +225,7 @@ func admit(ctx context.Context, repo *gitx.Repo, prober Prober, prof *config.Pro
 		if pr != nil {
 			if m := strings.TrimSpace(pr.ModelID); m != "" {
 				model = m
+				observe(m)
 			}
 			if f := strings.TrimSpace(pr.Family); f != "" {
 				family = f

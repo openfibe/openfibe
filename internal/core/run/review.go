@@ -55,6 +55,9 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 	if em.timing != nil {
 		report.Timing = em.timing.Snapshot()
 	}
+	if em.session != nil {
+		report.Generation = append(em.previousGeneration, em.session.History()...)
+	}
 	em.stamp(report)
 	if err := saveJoin(in.save, report, nil); err != nil {
 		return err

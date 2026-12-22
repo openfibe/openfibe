@@ -35,6 +35,10 @@ func newWorkLimit(parent context.Context, d time.Duration) *workLimit {
 func (l *workLimit) Done() <-chan struct{} { return l.done }
 
 func (l *workLimit) Err() error {
+	// Отмена родителя может опередить обработчик AfterFunc.
+	if err := l.Context.Err(); err != nil {
+		l.finish(err)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.err
@@ -44,15 +48,18 @@ func (l *workLimit) Err() error {
 func (l *workLimit) expire() {
 	l.mu.Lock()
 	due := !l.started.IsZero() && time.Since(l.started) >= l.left
-	l.mu.Unlock()
 	if due {
-		l.finish(context.DeadlineExceeded)
+		l.finishLocked(context.DeadlineExceeded)
 	}
+	l.mu.Unlock()
 }
 
 func (l *workLimit) finish(err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.finishLocked(err)
+}
+func (l *workLimit) finishLocked(err error) {
 	if l.err == nil {
 		l.err = err
 		close(l.done)
@@ -71,6 +78,9 @@ func (l *workLimit) pause() {
 	}
 	l.timer.Stop()
 	l.left -= time.Since(l.started)
+	if l.left <= 0 {
+		l.finishLocked(context.DeadlineExceeded)
+	}
 	l.started = time.Time{}
 }
 

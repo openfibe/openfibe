@@ -311,12 +311,12 @@ func (m *multiFlag) Set(v string) error {
 // для команд с флагом --sandbox (design add-sandbox §11) через sandbox.ForUser.
 // Пустой sandbox.image и любая другая ошибка — сообщение в stderr и ok == false
 // (вызывающий завершается кодом 1 до любых действий прогона).
-func sandboxEnvFor(cmd string, cfg *config.Config, stderr io.Writer) (sandbox.Env, bool) {
+func sandboxEnvFor(ctx context.Context, cmd string, cfg *config.Config, stderr io.Writer) (sandbox.Env, bool) {
 	if cfg == nil || strings.TrimSpace(cfg.Sandbox.Image) == "" {
 		fmt.Fprintf(stderr, "fibe %s: --sandbox: sandbox.image is not set in the shared config\n", cmd)
 		return nil, false
 	}
-	env, err := sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
+	env, err := sandbox.ForUserContext(ctx, cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "fibe %s: --sandbox: %v\n", cmd, err)
 		return nil, false
@@ -409,11 +409,16 @@ func cmdRun(args []string) int {
 	}
 
 	// Песочница собирается до любых действий прогона: отказ не создаёт .fibe.
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
 	var sbx sandbox.Env
 	if *sandboxFlag {
 		ok := false
-		sbx, ok = sandboxEnvFor("run", cfg, os.Stderr)
+		sbx, ok = sandboxEnvFor(ctx, "run", cfg, os.Stderr)
 		if !ok {
+			if ctx.Err() != nil {
+				return 130
+			}
 			return 1
 		}
 	}
@@ -426,8 +431,6 @@ func cmdRun(args []string) int {
 
 	// Контекст с сигналами: stop вызываем на выходе команды, повторный Ctrl-C во
 	// время остановки дочерних процессов поглощается.
-	ctx, stop := signalContext(context.Background(), onSignalNotice)
-	defer stop()
 
 	eng := newEngine()
 	rep, err := eng.RunTask(ctx, run.RunSpec{
@@ -727,8 +730,11 @@ func cmdDoctor(args []string) int {
 	}
 	if *sandboxFlag {
 		// С песочницей гейт на машине не запускается.
-		sbxE, ok := sandboxEnvFor("doctor", cfg, os.Stderr)
+		sbxE, ok := sandboxEnvFor(ctx, "doctor", cfg, os.Stderr)
 		if !ok {
+			if ctx.Err() != nil {
+				return 130
+			}
 			return 1
 		}
 		opts.Sandbox = sbxE

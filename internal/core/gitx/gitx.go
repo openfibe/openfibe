@@ -216,7 +216,6 @@ type Repo struct {
 	// WithDeps; nil — зависимостей нет.
 	PrepareDeps func(ctx context.Context, dir string) error
 	wtMu        sync.Mutex     // сериализует команды git worktree этого репозитория без общего реестра
-	exMu        sync.Mutex     // сериализует проверку и дозапись info/exclude (не wtMu: его берёт addWorktree)
 	locks       *WorktreeLocks // общий реестр мьютексов git worktree по общему каталогу; nil — как раньше
 }
 
@@ -1639,8 +1638,12 @@ func (r *Repo) CreateResultBranch(ctx context.Context, opts ResultBranchOptions)
 // может быть подкаталогом рабочего дерева), файл не открывается на запись и не меняется.
 // Прежнее содержимое сохраняется байт в байт; дозапись одним Write атомарна в рамках O_APPEND.
 func (r *Repo) excludeFibeDir(ctx context.Context) error {
-	r.exMu.Lock()
-	defer r.exMu.Unlock()
+	// info/exclude общий для всех связанных рабочих копий.
+	unlock, err := r.LockWorktrees(ctx)
+	if err != nil {
+		return fmt.Errorf("lock shared git excludes: %w", err)
+	}
+	defer unlock()
 
 	// Закоммиченная ссылка или подмодуль под .fibe — отказ до RemoveAll и любой
 	// записи (design untrusted-repo-edges §1).

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"slices"
 	"strings"
 	"sync"
@@ -65,7 +66,7 @@ type Options struct {
 	App func() (config.AppSettings, error)
 	// Sandbox — песочница прогона роя из раздела sandbox конфига, когда она включена
 	// в настройках приложения; nil — песочница недоступна.
-	Sandbox func(cfg *config.Config) (sandbox.Env, error)
+	Sandbox func(ctx context.Context, cfg *config.Config) (sandbox.Env, error)
 	// SaveToolchain записывает принятый набор в конфиг проекта (ключ toolchain, при
 	// gateTimeoutMin > 0 ещё gate_timeout_min); nil — набор сохранить нечем, рой в
 	// проекте без набора недоступен (swarm-unknown-toolchain).
@@ -213,8 +214,9 @@ type Service struct {
 	snaps   map[string]*snapshot.Repo // теневые репозитории по проектам
 	subs    map[int]func(Event)
 	nextSub int
-	working bool      // идёт разбор очереди прогонов
-	job     *swarmJob // идущий прогон приложения
+	working bool // идёт разбор очереди прогонов
+	swarms  map[string]*swarmJob
+	pool    *scheduler.Pool
 }
 
 // dialog — состояние диалога в памяти; поля защищает mu.
@@ -298,7 +300,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			}
 		}
 	}
-	s := &Service{opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
+	s := &Service{swarms: make(map[string]*swarmJob), pool: scheduler.NewPool(), opts: opts, dialogs: map[string]*dialog{}, copies: map[string]chan struct{}{}, windows: map[string]int{}, served: map[string]string{}, jobs: map[string]chan struct{}{}, snaps: map[string]*snapshot.Repo{}, subs: map[int]func(Event){}}
 	s.base, s.stop = base, stop
 	pending, err := opts.Store.PendingLocals(ctx)
 	if err != nil {

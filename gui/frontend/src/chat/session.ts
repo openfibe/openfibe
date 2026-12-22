@@ -112,6 +112,10 @@ function addProgress(swarm: chat.SwarmState, runID: number, ev: run.Event): chat
   }
   const cur: chat.RunProgress =
     swarm.Progress && swarm.Progress.Run === runID ? swarm.Progress : { Run: runID, Steps: [], Agents: [] };
+  if (ev.Generation) {
+    const Generation = upsert(cur.Generation ?? [], ev.Generation, (a) => a.Stand === ev.Generation?.Stand);
+    return { ...swarm, Progress: { ...cur, Generation } };
+  }
   if (ev.Timing) return { ...swarm, Progress: { ...cur, Timing: ev.Timing } };
   if (ev.Kind === "agent_progress") {
     const agents = upsert(cur.Agents ?? [], ev, (a) => a.Role === ev.Role && a.Index === ev.Index);

@@ -2,6 +2,8 @@ package executor
 
 import (
 	"context"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/timing"
 	"slices"
 	"sync"
 )
@@ -71,4 +73,54 @@ func (q *Queue) leave(turn chan struct{}) {
 	if i < 0 {
 		q.next()
 	}
+}
+
+type projectQueueKey struct{}
+
+// WithProjectQueue связывает параллельные прогоны одного проекта.
+func WithProjectQueue(ctx context.Context, q *Queue) context.Context {
+	return context.WithValue(ctx, projectQueueKey{}, q)
+}
+func ProjectQueue(ctx context.Context) *Queue {
+	q, _ := ctx.Value(projectQueueKey{}).(*Queue)
+	return q
+}
+
+// ProjectCommand ставит отдельную проверку или подготовку в общую очередь.
+func ProjectCommand[T any](ctx context.Context, serial bool, run func() (T, error)) (T, error) {
+	if q := ProjectQueue(ctx); serial && q != nil {
+		var finish func(string)
+		release, err := q.Acquire(ctx, func() { _, finish = timing.Begin(ctx, "waiting_command") })
+		if finish != nil {
+			finish(timing.Result(ctx, err))
+		}
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		defer release()
+	}
+	return run()
+}
+
+// RunTestWriter разделяет очередь команд с кандидатами. Внешний CLI
+// выполняет команды сам, поэтому занимает место до завершения процесса.
+func RunTestWriter(ctx context.Context, exec Executor, start func(), req ExecRequest) (ExecResult, error) {
+	serial := req.Toolchain != nil && req.Toolchain.Serial
+	cli := req.Profile.ExecutorName() == config.ExecutorCLI && req.Profile.Kind != config.KindCodexSub
+	if serial && !cli {
+		req.Queue = ProjectQueue(ctx)
+	}
+	return ProjectCommand(ctx, serial && cli, func() (ExecResult, error) {
+		if err := ctx.Err(); err != nil {
+			return ExecResult{}, err
+		}
+		if start != nil {
+			start()
+		}
+		execCtx, finish := timing.Begin(ctx, "executor")
+		res, err := exec.Run(execCtx, req)
+		finish(timing.Completed(ctx, err, res.TimedOut, res.IsError || res.ExitCode != 0))
+		return res, err
+	})
 }

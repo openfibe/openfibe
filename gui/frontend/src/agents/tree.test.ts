@@ -491,3 +491,14 @@ test("a paid fallback corrects tests without changing candidate time or calls", 
   expect(rows[1]).toMatchObject({ ended: at(4), gate: "gate passed" });
   expect(rows[2]).toMatchObject({ label: "Test author · fallback fix", paid: true, model: "astra", gate: "accepted", tokens: { input: 120, output: 50 } });
 });
+
+test("recheck shows queue and gate progress without losing the original finish", () => {
+  const steps = [stage("swarm", 0), candStart(1, "contract", 1), candDone(1, 2, { gate_passed: false }), stage("recheck", 3)];
+  const row = () => runNodes(runView("running", steps, []))[0].rows[0];
+  steps.push(candGate(1, 4, true));
+  expect(row()).toMatchObject({ state: "running", ended: at(2), gate: "gate failed", queue: "waiting to run the check" });
+  steps.push(candGate(1, 5));
+  expect(row().action).toBe("running the check");
+  steps.push(candDone(1, 6, {}));
+  expect(row()).toMatchObject({ state: "done", ended: at(2), gate: "gate passed", queue: "", action: "" });
+});

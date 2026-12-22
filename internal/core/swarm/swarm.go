@@ -175,7 +175,8 @@ type BestOfNOptions struct {
 	// CheckDuration — сколько проверка шла на базе до кандидатов; 0 — неизвестно.
 	CheckDuration time.Duration
 	// turn — место кандидата в очереди команд проекта; nil — очереди нет.
-	turn *turn
+	turn            *turn
+	OnExecutorStart func()
 }
 
 // turn — место одного кандидата в очереди команд проекта (serial-commands): занятое
@@ -231,7 +232,10 @@ func (r *Runner) RunBestOfN(ctx context.Context, opts BestOfNOptions) ([]Candida
 	// serial ограничивает команды проекта, а не кандидатов (serial-commands).
 	var queue *executor.Queue
 	if opts.Toolchain != nil && opts.Toolchain.Serial {
-		queue = &executor.Queue{}
+		queue = executor.ProjectQueue(ctx)
+		if queue == nil {
+			queue = &executor.Queue{}
+		}
 	}
 	maxJobs := opts.OptimalJobs
 	if maxJobs <= 0 {
@@ -412,6 +416,21 @@ func attemptRoleOf(name string) string {
 }
 
 func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, name string, lens Lens, profile config.Profile, seedPatch string, feedback ...string) (CandidateResult, error) {
+	// Дожим и эскалация приходят сюда без очереди основного отбора.
+	if q := executor.ProjectQueue(ctx); q != nil && opts.turn == nil && opts.Toolchain != nil && opts.Toolchain.Serial {
+		opts.turn = &turn{queue: q}
+		defer opts.turn.leave()
+		if profile.ExecutorName() == config.ExecutorCLI && profile.Kind != config.KindCodexSub {
+			var done func(string)
+			err := opts.turn.take(ctx, func() { _, done = timing.Begin(ctx, "waiting_command") })
+			if done != nil {
+				done(timing.Result(ctx, err))
+			}
+			if err != nil {
+				return CandidateResult{}, fmt.Errorf("wait for project command: %w", err)
+			}
+		}
+	}
 	workspaceCtx, finishWorkspace := timing.Begin(ctx, "workspace")
 	ws, err := r.repo.CreateWorkspace(workspaceCtx, gitx.WorkspaceOptions{
 		TaskID:           opts.TaskID,
@@ -451,6 +470,9 @@ func (r *Runner) runOne(ctx context.Context, opts BestOfNOptions, index int, nam
 		usageOwner = fmt.Sprintf("%s-%d", attemptRoleOf(name), index)
 	}
 	execCtx, finishExec := timing.Begin(ctx, "executor")
+	if opts.OnExecutorStart != nil {
+		opts.OnExecutorStart()
+	}
 	execRes, err := r.exec.Run(execCtx, executor.ExecRequest{
 		WorkDir:      ws.Path,
 		Prompt:       prompt,

@@ -3,18 +3,19 @@ package run
 import (
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/review"
 	"github.com/openfibe/openfibe/internal/core/selector"
 	"github.com/openfibe/openfibe/internal/core/swarm"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 // EventKind — вид события прогресса прогона.
@@ -132,7 +133,8 @@ func (d *UsageDetail) empty() bool {
 // Event — типизированное событие прогресса прогона задачи.
 // Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
 type Event struct {
-	Timing                  *timing.Summary `json:",omitempty"`
+	Generation              *scheduler.Sample `json:",omitempty"`
+	Timing                  *timing.Summary   `json:",omitempty"`
 	Fix, Fallback, Accepted bool
 	Time                    time.Time
 	TaskID                  string
@@ -172,17 +174,19 @@ type Event struct {
 // мьютексом живёт счёт прогона: изменение счёта и отправка run_usage — один захват,
 // иначе параллельные кандидаты прислали бы итоги не по порядку.
 type emitter struct {
-	timing      *timing.Recorder
-	mu          sync.Mutex
-	fn          func(Event)
-	taskID      string
-	paid        int                     // платные вызовы задачи, вместе с потраченными до этого эмиттера
-	usageByLane Usage                   // счёт вызовов и токенов по полосам
-	track       bool                    // счёт ведётся; выключается для отчёта без счёта (fibe select)
-	ledger      *executor.AttemptLedger // журнал попыток прогона (complete-token-accounting)
-	durable     *executor.DurableLedger // устойчивый журнал попыток; nil — только память
-	usageErrors []string                // явные ошибки записи журнала попыток
-	version     uint64
+	previousGeneration []scheduler.Sample
+	session            *scheduler.Session
+	timing             *timing.Recorder
+	mu                 sync.Mutex
+	fn                 func(Event)
+	taskID             string
+	paid               int                     // платные вызовы задачи, вместе с потраченными до этого эмиттера
+	usageByLane        Usage                   // счёт вызовов и токенов по полосам
+	track              bool                    // счёт ведётся; выключается для отчёта без счёта (fibe select)
+	ledger             *executor.AttemptLedger // журнал попыток прогона (complete-token-accounting)
+	durable            *executor.DurableLedger // устойчивый журнал попыток; nil — только память
+	usageErrors        []string                // явные ошибки записи журнала попыток
+	version            uint64
 }
 
 func newEmitter(fn func(Event), taskID string) *emitter {
@@ -525,7 +529,7 @@ func modelOf(prof config.Profile) string {
 
 func (em *emitter) candStart(index int, lens swarm.Lens, prof config.Profile) {
 	em.emit(Event{Kind: EventCandidateStart, Index: index, Lens: lens, Model: modelOf(prof), Paid: prof.Lane == config.LanePaid})
-	// Платный кандидат роя (--quality) учтён spend'ом при постановке ExtraPaidProfile;
+	// Платный кандидат роя (--quality) учтён spend'ом при запуске ExtraPaidProfile;
 	// бесплатный — здесь, ровно один раз на запуск.
 	if prof.Lane != config.LanePaid {
 		em.startFreeCall()

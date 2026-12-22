@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
@@ -107,7 +108,7 @@ func (e *Engine) TryToolchain(ctx context.Context, spec TrySpec) (TryResult, err
 		}
 	}
 	if tc.Setup != "" {
-		res, err := runSetupResult(ctx, spec.Sandbox, ws.Path, tc.Setup, timeout)
+		res, err := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) { return runSetupResult(ctx, spec.Sandbox, ws.Path, tc.Setup, timeout) })
 		if err != nil {
 			return TryResult{}, aborted(err)
 		}
@@ -118,7 +119,7 @@ func (e *Engine) TryToolchain(ctx context.Context, spec TrySpec) (TryResult, err
 			return red(TryStepSetup, tc.Setup, res), nil
 		}
 	}
-	res, err := gate.RunIn(ctx, spec.Sandbox, ws.Path, rs.GateCmd, timeout)
+	res, err := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) { return gate.RunIn(ctx, spec.Sandbox, ws.Path, rs.GateCmd, timeout) })
 	if err != nil {
 		return TryResult{}, aborted(fmt.Errorf("toolchain check: %w", err))
 	}

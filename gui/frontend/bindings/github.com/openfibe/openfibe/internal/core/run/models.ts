@@ -18,6 +18,9 @@ import * as review$0 from "../review/models.js";
 import * as sandbox$0 from "../sandbox/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as scheduler$0 from "../scheduler/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as selector$0 from "../selector/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -60,6 +63,7 @@ export enum AgentRole {
  * Time и TaskID проставляет внутренний эмиттер; остальные поля заполняются по виду события.
  */
 export interface Event {
+    "Generation"?: scheduler$0.Sample | null;
     "Timing"?: timing$0.Summary | null;
     "Fix": boolean;
     "Fallback": boolean;
@@ -235,6 +239,7 @@ export enum PaidPick {
  * RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
  */
 export interface RunReport {
+    "generation"?: scheduler$0.Sample[] | null;
     "timing"?: timing$0.Summary | null;
     "branch_sha"?: string;
     "task_id": string;

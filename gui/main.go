@@ -19,6 +19,7 @@ import (
 	"github.com/openfibe/openfibe/internal/core/config"
 	"github.com/openfibe/openfibe/internal/core/persistent"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -139,7 +140,9 @@ func run() (err error) {
 	notes := &Notes{svc: notifications.New()}
 	// Окно — раньше ядра: второй запуск завершается здесь, показав первое окно,
 	// и sessions.db не открывает.
+	var guard quitGuard
 	wapp := application.New(application.Options{
+		ShouldQuit:  guard.allow,
 		Name:        "OpenFibe",
 		Description: "OpenFibe desktop app",
 		Services: []application.Service{
@@ -233,8 +236,57 @@ func run() (err error) {
 			TitleBar: application.MacTitleBarHiddenInset,
 		},
 	})
+	guard.running = core.Chat.SwarmRunning
+	guard.ask = func(answer func(bool)) {
+		dialog := wapp.Dialog.Question().SetTitle("Quit OpenFibe?").SetMessage("Quitting will interrupt all running swarms.")
+		dialog.AddButton("Keep running").SetAsDefault().SetAsCancel().OnClick(func() { answer(false) })
+		dialog.AddButton("Stop all and quit").OnClick(func() { answer(true) })
+		dialog.Show()
+	}
+	guard.shutdown = func() {
+		if err := core.Chat.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	guard.quit = wapp.Quit
+	window.RegisterHook(events.Common.WindowClosing, func(ev *application.WindowEvent) {
+		if !guard.allow() {
+			ev.Cancel()
+		}
+	})
 	if err := wapp.Run(); err != nil {
 		return fmt.Errorf("run window: %w", err)
 	}
 	return nil
+}
+
+// Окно и меню приложения используют одно подтверждение выхода.
+type quitGuard struct {
+	running            func() bool
+	ask                func(func(bool))
+	shutdown           func()
+	quit               func()
+	pending, confirmed atomic.Bool
+}
+
+func (g *quitGuard) allow() bool {
+	if g.confirmed.Load() {
+		return true
+	}
+	if g.pending.Load() {
+		return false
+	}
+	if g.running == nil || !g.running() {
+		return true
+	}
+	if g.pending.CompareAndSwap(false, true) {
+		g.ask(func(ok bool) {
+			if ok {
+				go func() { g.shutdown(); g.confirmed.Store(true); g.quit() }()
+				return
+			}
+			g.pending.Store(false)
+		})
+	}
+	return false
 }

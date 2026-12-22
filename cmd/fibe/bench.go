@@ -168,17 +168,19 @@ func cmdBench(args []string, stdout, stderr io.Writer, deps benchDeps) int {
 	}
 
 	// Песочница собирается до прогона задач: отказ завершает бенч с кодом 1.
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
 	var sbx sandbox.Env
 	if *sandboxFlag {
 		ok := false
-		sbx, ok = sandboxEnvFor("bench", cfg, stderr)
+		sbx, ok = sandboxEnvFor(ctx, "bench", cfg, stderr)
 		if !ok {
+			if ctx.Err() != nil {
+				return 130
+			}
 			return 1
 		}
 	}
-
-	ctx, stop := signalContext(context.Background(), onSignalNotice)
-	defer stop()
 
 	opts := bench.Options{
 		TasksPath:    *tasksPath,

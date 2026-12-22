@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -115,6 +116,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 	standModel := localProf.Model
 	optimalJobs := localProf.OptimalJobs
 	if localProf.Kind == config.KindLocalStand {
+		observe := scheduler.From(ctx).Probe(localProf)
 		probeRes, pErr := e.prober.Probe(ctx, localProf)
 		if pErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -123,6 +125,7 @@ func (e *Engine) buildPlan(ctx context.Context, spec PlanSpec, em *emitter) (*pl
 			// Текст ошибки прежний: ErrStandUnavailable уже содержит префикс.
 			return nil, nil, fmt.Errorf("%w: %w", ErrStandUnavailable, pErr)
 		}
+		observe(probeRes.ModelID)
 		if probeRes.ModelID != "" {
 			standModel = probeRes.ModelID
 		}

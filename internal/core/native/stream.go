@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/native/tools"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 // Потоковый клиент Messages API для диалога (add-gui, design §4.1).
@@ -582,6 +582,12 @@ func sendObserved(client *http.Client, req *http.Request, note func(StreamAttemp
 		return client.Do(req)
 	}
 	note(StreamAttempt{Start: true})
+	return sendPlanned(client, req, note)
+}
+func sendPlanned(client *http.Client, req *http.Request, note func(StreamAttempt)) (*http.Response, error) {
+	if note == nil {
+		return client.Do(req)
+	}
 	if err := req.Context().Err(); err != nil {
 		note(StreamAttempt{Err: err})
 		return nil, err

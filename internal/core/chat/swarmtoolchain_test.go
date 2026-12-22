@@ -437,7 +437,7 @@ func TestSwarmToolchainWarnings(t *testing.T) {
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 			e, _, _, _ := stlNew(t, st, stlMaven, true, func(o *chat.Options) {
 				o.App = func() (config.AppSettings, error) { return config.AppSettings{SwarmSandbox: sandboxOn}, nil }
-				o.Sandbox = func(*config.Config) (sandbox.Env, error) { return swmSandbox{}, nil }
+				o.Sandbox = func(context.Context, *config.Config) (sandbox.Env, error) { return swmSandbox{}, nil }
 			})
 			id := e.create()
 			r := stlCardRun(e, id, 1)
@@ -527,7 +527,7 @@ func TestSwarmToolchainTrialSandbox(t *testing.T) {
 		st := chtNewStand(t, chtSteps(chtCalls(chtCall("s1", "start_swarm", stlCall)), chtText("жду")))
 		e, g, _, _ := stlNew(t, st, stlMaven, true, func(o *chat.Options) {
 			o.App = func() (config.AppSettings, error) { return config.AppSettings{SwarmSandbox: on}, nil }
-			o.Sandbox = func(*config.Config) (sandbox.Env, error) { return swmSandbox{}, nil }
+			o.Sandbox = func(context.Context, *config.Config) (sandbox.Env, error) { return swmSandbox{}, nil }
 		})
 		id := e.create()
 		r := stlCardRun(e, id, 1)

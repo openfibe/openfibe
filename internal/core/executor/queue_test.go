@@ -3,9 +3,12 @@ package executor
 import (
 	"context"
 	"errors"
+	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -117,4 +120,53 @@ func TestQueueNil(t *testing.T) {
 			t.Fatalf("release %v, err %v", release != nil, err)
 		}
 	}
+}
+
+func TestProjectCommandWaitsForCandidate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := &Queue{}
+		ctx := WithProjectQueue(t.Context(), q)
+		release, err := q.Acquire(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := make(chan struct{})
+		go func() {
+			_, err := ProjectCommand(ctx, true, func() (int, error) { close(started); return 0, nil })
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-started:
+			t.Fatal("base gate overlapped candidate")
+		default:
+		}
+		release()
+		<-started
+	})
+}
+
+func TestCancelledWriterNotCharged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := &Queue{}
+		ctx, cancel := context.WithCancel(WithProjectQueue(t.Context(), q))
+		defer cancel()
+		release, err := q.Acquire(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		done := make(chan error)
+		go func() {
+			_, err := RunTestWriter(ctx, nil, func() { t.Error("charged before admission") }, ExecRequest{Profile: config.Profile{Executor: config.ExecutorCLI}, Toolchain: &toolchain.Toolchain{Serial: true}})
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
 }

@@ -56,11 +56,10 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fibe plan: load config: %v\n", err)
 		return 1
 	}
-	history := planHistory(absRepo, cfg, stderr)
-
 	// Контекст с сигналами — тот же, что у fibe run.
 	ctx, stop := signalContext(context.Background(), onSignalNotice)
 	defer stop()
+	history := planHistory(ctx, absRepo, cfg, stderr)
 
 	eng := run.NewEngine(nil, nil).WithJournal(openJournal())
 	saved, err := eng.PlanTask(ctx, run.PlanSpec{
@@ -177,19 +176,21 @@ func cmdDo(args []string, stdout, stderr io.Writer) int {
 	}
 	// Песочница собирается до любых действий прогона: отказ не создаёт .fibe
 	// и не вызывает планировщик.
+	ctx, stop := signalContext(context.Background(), onSignalNotice)
+	defer stop()
 	var sbx sandbox.Env
 	if *sandboxFlag {
 		ok := false
-		sbx, ok = sandboxEnvFor("do", cfg, stderr)
+		sbx, ok = sandboxEnvFor(ctx, "do", cfg, stderr)
 		if !ok {
+			if ctx.Err() != nil {
+				return 130
+			}
 			return 1
 		}
 	}
 
-	history := planHistory(absRepo, cfg, stderr)
-
-	ctx, stop := signalContext(context.Background(), onSignalNotice)
-	defer stop()
+	history := planHistory(ctx, absRepo, cfg, stderr)
 
 	var keepProbes *bool
 	if *noKeepProbe {
@@ -278,13 +279,13 @@ func planSlider(cheap, balanced, quality bool) run.Slider {
 
 // planHistory читает ячейки журнала репозитория для промпта планировщика;
 // сбой журнала — предупреждение в stderr и пустая история.
-func planHistory(repoDir string, cfg *config.Config, stderr io.Writer) []store.Cell {
+func planHistory(ctx context.Context, repoDir string, cfg *config.Config, stderr io.Writer) []store.Cell {
 	key, err := store.RepoKey(repoDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "Warning: journal was not read: %v\n", err)
 		return nil
 	}
-	cells, err := openJournal().Stats(context.Background(), key, store.ResolveMinN(cfg.JournalMinN))
+	cells, err := openJournal().Stats(ctx, key, store.ResolveMinN(cfg.JournalMinN))
 	if err != nil {
 		fmt.Fprintf(stderr, "Warning: journal was not read: %v\n", err)
 		return nil

@@ -16,6 +16,13 @@ func (c *Core) SaveToolchain(repo string, tc config.ToolchainConfig, gateTimeout
 	if err != nil {
 		return err
 	}
+	cfg, err := config.Load(c.Paths.GlobalDir, repo)
+	if err != nil {
+		return fmt.Errorf("check current toolchain: %w", err)
+	}
+	if cfg.Toolchain != nil {
+		return fmt.Errorf("save toolchain: a toolchain is already configured")
+	}
 	return c.saveToolchainAt(repo, cur.Version, tc, gateTimeoutMin)
 }
 

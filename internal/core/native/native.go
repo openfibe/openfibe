@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"github.com/openfibe/openfibe/internal/core/timing"
 	"io"
 	"net/http"
@@ -63,6 +64,7 @@ type Options struct {
 
 // Executor — нативный агентный цикл; состояние только для чтения после New.
 type Executor struct {
+	acquire         func(context.Context) (func(), error)
 	httpClient      *http.Client
 	maxTurns        int
 	maxTokens       int
@@ -201,6 +203,14 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 
 	// Проверка запроса до сети (дизайн §2): любая ошибка — ошибка Run.
 	// Профиль api ведётся только на чтение (advisory-reviewers §4).
+	if session := scheduler.From(ctx); session != nil && req.Profile.Kind == config.KindLocalStand && req.Profile.Lane != config.LanePaid {
+		local := *e
+		client := *e.httpClient
+		local.acquire = session.Transport(req.Profile, req.UsageRole, nil).(scheduler.Transport).Acquire
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		local.httpClient = &client
+		e = &local
+	}
 	if req.Profile.Kind != config.KindLocalStand && req.Profile.Kind != config.KindAPI {
 		return executor.ExecResult{}, fmt.Errorf("native executor does not support kind %s", req.Profile.Kind)
 	}
@@ -899,16 +909,31 @@ func (e *Executor) request(ctx context.Context, endpoint string, payload message
 		httpReq.Header.Set("x-api-key", "local")
 
 		retryable := false
+		if onAttempt != nil {
+			onAttempt(StreamAttempt{Start: true})
+		}
+		release := func() {}
+		if e.acquire != nil {
+			release, err = e.acquire(ctx)
+			if err != nil {
+				if onAttempt != nil {
+					onAttempt(StreamAttempt{Err: err})
+				}
+				return failed, fmt.Sprintf("wait for model: %v", err), false
+			}
+		}
 		netCtx, endRequest := timing.Begin(ctx, "request")
 		_, first := timing.Begin(netCtx, "first_data")
-		resp, err := sendObserved(e.httpClient, httpReq.WithContext(netCtx), onAttempt)
+		resp, err := sendPlanned(e.httpClient, httpReq.WithContext(netCtx), onAttempt)
 		first(timing.Result(ctx, err))
 		if err != nil {
+			release()
 			endRequest(timing.Result(ctx, err))
 		}
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 			resp.Body.Close()
+			release()
 			if readErr != nil || resp.StatusCode != http.StatusOK {
 				endRequest("error")
 			} else {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/toolchain"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -219,6 +220,8 @@ func (pm *ProbeMatrix) PassingFilesFor(candidateIndex int) map[string][]byte {
 
 // ProbeOptions задаёт параметры генерации и прогона слепых тестов-зондов.
 type ProbeOptions struct {
+	OnStart      func()
+	Toolchain    *toolchain.Toolchain
 	TaskID       string
 	TaskPrompt   string
 	FrozenBase   string
@@ -275,20 +278,20 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 
 	prompt := probeAuthorPrompt(opts.TaskPrompt)
 
-	agentCtx, done := timing.Begin(timing.Agent(ctx, "probe_author", 0), "executor")
-	execRes, err := exec.Run(agentCtx, executor.ExecRequest{
-		WorkDir: probeWS.Path,
-		Prompt:  prompt,
-		Profile: opts.ProbeProfile,
-		Mode:    executor.ModeTestOnly,
-		Timeout: opts.Timeout,
-		Sandbox: opts.Sandbox,
+	agentCtx := timing.Agent(ctx, "probe_author", 0)
+	execRes, err := executor.RunTestWriter(agentCtx, exec, opts.OnStart, executor.ExecRequest{
+		Toolchain: opts.Toolchain,
+		WorkDir:   probeWS.Path,
+		Prompt:    prompt,
+		Profile:   opts.ProbeProfile,
+		Mode:      executor.ModeTestOnly,
+		Timeout:   opts.Timeout,
+		Sandbox:   opts.Sandbox,
 		// Учёт попыток probe_author (complete-token-accounting).
 		UsageSink:  opts.UsageSink,
 		UsageOwner: opts.TaskID,
 		UsageRole:  "probe_author",
 	})
-	done(timing.Completed(ctx, err, execRes.TimedOut, execRes.IsError || execRes.ExitCode != 0))
 	if opts.OnExecResult != nil {
 		opts.OnExecResult(execRes)
 	}
@@ -431,7 +434,7 @@ func RunBlindProbes(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, op
 				return nil, err
 			}
 
-			gRes, runErr := gate.RunIn(ctx, opts.Sandbox, ws.Path, cmd, gateTimeout)
+			gRes, runErr := executor.ProjectCommand(ctx, opts.Toolchain != nil && opts.Toolchain.Serial, func() (gate.Result, error) { return gate.RunIn(ctx, opts.Sandbox, ws.Path, cmd, gateTimeout) })
 			_ = os.Remove(target)
 
 			if runErr != nil {

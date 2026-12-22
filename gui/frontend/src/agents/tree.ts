@@ -161,16 +161,18 @@ export function runNodes(view: SessionView, recent: Record<string, string[]> = {
           const prog = last("candidate", c.Index);
           // Гейт идёт после работы агента, поэтому его событие новее хода.
           const check = steps.filter((x) => x.Kind === "candidate_gate" && x.Index === c.Index).at(-1);
-          const queue = res || r.State !== "running" ? "" : check ? (check.Waiting ? "waiting to run the check" : "running the check") : prog?.Progress?.Waiting ? action(prog) : "";
+          const rechecking = !!res && !!check && !finished && r.State === "running" &&
+            stages.at(-1)?.Stage === "recheck" && steps.lastIndexOf(check) > steps.lastIndexOf(results[results.length - 1]);
+          const queue = (res && !rechecking) || r.State !== "running" ? "" : check ? (check.Waiting ? "waiting to run the check" : "running the check") : prog?.Progress?.Waiting ? action(prog) : "";
           rows.push({
             key: `run:${r.ID}:candidate:${c.Index}`,
             label: `Candidate ${c.Index}`,
             title: c.Lens || "",
             lens: c.Lens || "",
-            state: res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",
+            state: rechecking ? "running" : res ? (res.gate_passed && !res.dq ? "done" : "failed") : r.State === "running" ? "running" : "stopped",
             model: res?.model || c.Model,
             paid: res?.lane ? res.lane === "paid" : c.Paid,
-            action: res ? "" : queue || action(prog),
+            action: queue || (res ? "" : action(prog)),
             queue,
             context: progressContext(prog),
             condensations: prog?.Progress ? prog.Progress.Condensations : null,
