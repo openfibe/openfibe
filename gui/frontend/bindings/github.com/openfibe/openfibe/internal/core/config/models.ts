@@ -96,6 +96,7 @@ export interface Config {
  * Description — оба слоя, собранный конфиг и источники его значений.
  */
 export interface Description {
+    "Efforts"?: { [_ in string]?: string[] | null } | null;
     "Global": LayerInfo;
     "Repo": LayerInfo;
 
@@ -188,6 +189,7 @@ export interface LayerInfo {
  * Mode — действующие параметры режима: заданные в modes и умолчания.
  */
 export interface Mode {
+    "effort"?: { [_ in string]?: string } | null;
     "name": string;
 
     /**
@@ -236,6 +238,7 @@ export interface Mode {
  * Незаданное поле — прежнее значение.
  */
 export interface ModeSettings {
+    "effort"?: { [_ in string]?: string } | null;
     "local"?: string;
     "paid"?: string;
     "candidates"?: number | null;

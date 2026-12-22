@@ -23,7 +23,7 @@ func TestLocalUpgradeAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := prev.Exec("DROP TABLE local_attempts; PRAGMA user_version=18"); err != nil {
+	if _, err := prev.Exec("DROP TABLE local_attempts; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version=18"); err != nil {
 		t.Fatal(err)
 	}
 	if err := prev.Close(); err != nil {

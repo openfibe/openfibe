@@ -71,6 +71,8 @@ type StandModel struct {
 
 // Profile описывает модельный профиль OpenFibe.
 type Profile struct {
+	// Effort задаётся на время вызова, в профиле не хранится.
+	Effort              string `yaml:"-" json:"-"`
 	CodexSandbox        string `yaml:"codex_sandbox,omitempty" json:"codex_sandbox,omitempty"`
 	CodexApprovalPolicy string `yaml:"codex_approval_policy,omitempty" json:"codex_approval_policy,omitempty"`
 	Name                string `yaml:"name,omitempty" json:"name"`

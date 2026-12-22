@@ -24,8 +24,9 @@ type LayerInfo struct {
 
 // Description — оба слоя, собранный конфиг и источники его значений.
 type Description struct {
-	Global LayerInfo
-	Repo   LayerInfo
+	Efforts map[string][]string `json:",omitempty"`
+	Global  LayerInfo
+	Repo    LayerInfo
 	// Effective — собранный конфиг; nil, если его не собрать (Error — почему).
 	Effective *Config
 	Error     string
@@ -56,6 +57,12 @@ func Describe(globalDir, repoDir string) Description {
 		return d
 	}
 	d.Effective = cfg
+	d.Efforts = make(map[string][]string)
+	for name, p := range cfg.Profiles {
+		if levels := p.EffortLevels(); len(levels) > 0 {
+			d.Efforts[name] = levels
+		}
+	}
 	for _, name := range []string{ModeCheap, ModeBalanced, ModeQuality} {
 		if m, err := cfg.Mode(name); err == nil {
 			d.Modes = append(d.Modes, m)

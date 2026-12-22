@@ -102,6 +102,10 @@ func (a *ChatAPI) SetModel(ctx context.Context, id, model string) error {
 	return a.svc.SetModel(ctx, id, model)
 }
 
+func (a *ChatAPI) SetEffort(ctx context.Context, id, model, level string) error {
+	return a.svc.SetEffort(ctx, id, model, level)
+}
+
 func (a *ChatAPI) SetSlider(ctx context.Context, id, slider string) error {
 	return a.svc.SetSlider(ctx, id, slider)
 }

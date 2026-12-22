@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/openfibe/openfibe/internal/core/config"
@@ -106,6 +108,9 @@ func Run(ctx context.Context, runner TaskRunner, tasks []Task, opts Options) (*R
 	if slider != run.SliderCheap {
 		mode.Probes = config.ProbesAlways
 	}
+	maps.DeleteFunc(mode.Effort, func(role, _ string) bool {
+		return role == "test_author" || role == "orchestrator" || role == "planner" || strings.HasPrefix(role, "reviewer/")
+	})
 	mode.TestAuthor = ""
 	mode.Reviewers = nil // ревьюеры в бенче не работают (advisory-reviewers)
 	if err := ensureOutDir(opts.OutDir); err != nil {

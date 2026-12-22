@@ -32,6 +32,7 @@ var ErrNoSession = errors.New("the codex session was not found")
 
 // TurnOptions — один ход диалога на codex app-server.
 type TurnOptions struct {
+	Effort                  string
 	OutputSchema            json.RawMessage // обязательное ревью без инструментов
 	Sandbox, ApprovalPolicy string
 	Program                 string // поле program профиля
@@ -179,6 +180,9 @@ func (c *client) turn(o TurnOptions) (TurnResult, error) {
 		o.OnSend()
 	}
 	turnParams := map[string]any{"threadId": started.Thread.ID, "input": input}
+	if o.Effort != "" {
+		turnParams["effort"] = o.Effort
+	}
 	if len(o.OutputSchema) > 0 {
 		turnParams["outputSchema"] = o.OutputSchema
 	}
@@ -363,6 +367,7 @@ func untrusted(dir string) (json.RawMessage, error) {
 
 // Model — модель из списка codex.
 type Model struct {
+	Efforts []string `json:",omitempty"`
 	ID      string
 	Name    string
 	Default bool
@@ -387,8 +392,9 @@ func Models(ctx context.Context, program string) ([]Model, error) {
 		}
 		var page struct {
 			Data []struct {
-				Model, DisplayName string
-				Hidden, IsDefault  bool
+				Model, DisplayName        string
+				SupportedReasoningEfforts []struct{ ReasoningEffort string }
+				Hidden, IsDefault         bool
 			}
 			NextCursor string
 		}
@@ -399,7 +405,13 @@ func Models(ctx context.Context, program string) ([]Model, error) {
 			if m.Hidden || m.Model == "" || slices.ContainsFunc(out, func(x Model) bool { return x.ID == m.Model }) {
 				continue
 			}
-			out = append(out, Model{ID: m.Model, Name: m.DisplayName, Default: m.IsDefault})
+			model := Model{ID: m.Model, Name: m.DisplayName, Default: m.IsDefault}
+			for _, option := range m.SupportedReasoningEfforts {
+				if v := option.ReasoningEffort; v != "" && !slices.Contains(model.Efforts, v) {
+					model.Efforts = append(model.Efforts, v)
+				}
+			}
+			out = append(out, model)
 		}
 		if page.NextCursor == "" || page.NextCursor == cursor {
 			break

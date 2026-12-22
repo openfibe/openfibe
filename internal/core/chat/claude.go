@@ -204,6 +204,9 @@ func (r *turnRun) claudeOnce(fresh bool) (history.TurnState, string, error) {
 	args := []string{"-p", "--model", model, "--tools", builtin, "--mcp-config", mcpFile, "--strict-mcp-config",
 		"--setting-sources", "", "--allowedTools", allowed, "--system-prompt", system,
 		"--output-format", "stream-json", "--include-partial-messages", "--verbose"}
+	if r.model.profile.Effort != "" {
+		args = append(args, "--effort", r.model.profile.Effort)
+	}
 	if streamInput {
 		args = append(args, "--input-format", "stream-json")
 	}
@@ -694,9 +697,12 @@ func (r *turnRun) claudeSummary(text string) (_ string, _ native.StreamUsage, re
 	}
 	var out bytes.Buffer
 	env := append(os.Environ(), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-	res, err := proc.RunObserved(r.ctx, r.model.repo, env, []byte(text), proc.DefaultGracePeriod, &out, begin,
-		r.s.claudeBinary(r.model.profile), "-p", "--model", model, "--tools", "", "--strict-mcp-config",
-		"--setting-sources", "", "--system-prompt", summaryPrompt, "--output-format", "json")
+	args := []string{"-p", "--model", model, "--tools", "", "--strict-mcp-config",
+		"--setting-sources", "", "--system-prompt", summaryPrompt, "--output-format", "json"}
+	if r.model.profile.Effort != "" {
+		args = append(args, "--effort", r.model.profile.Effort)
+	}
+	res, err := proc.RunObserved(r.ctx, r.model.repo, env, []byte(text), proc.DefaultGracePeriod, &out, begin, r.s.claudeBinary(r.model.profile), args...)
 	var got struct {
 		IsError bool               `json:"is_error"`
 		Result  string             `json:"result"`

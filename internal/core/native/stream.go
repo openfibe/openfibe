@@ -29,6 +29,7 @@ type Message struct {
 
 // StreamRequest — один запрос к модели.
 type StreamRequest struct {
+	Effort    string
 	BaseURL   string
 	Model     string
 	System    string
@@ -196,14 +197,19 @@ func (c *StreamClient) Send(ctx context.Context, req StreamRequest, onEvent func
 		}
 		return c.send(ctx, strings.TrimRight(req.BaseURL, "/")+"/chat/completions", req, body, readOpenAIStream, onEvent)
 	}
+	var output map[string]string
+	if req.Effort != "" {
+		output = map[string]string{"effort": req.Effort}
+	}
 	body, err := json.Marshal(struct {
-		Model     string    `json:"model"`
-		MaxTokens int       `json:"max_tokens"`
-		System    string    `json:"system,omitempty"`
-		Messages  []Message `json:"messages"`
-		Tools     []any     `json:"tools,omitempty"`
-		Stream    bool      `json:"stream"`
-	}{req.Model, req.MaxTokens, req.System, req.Messages, anthropicTools(req), true})
+		OutputConfig map[string]string `json:"output_config,omitempty"`
+		Model        string            `json:"model"`
+		MaxTokens    int               `json:"max_tokens"`
+		System       string            `json:"system,omitempty"`
+		Messages     []Message         `json:"messages"`
+		Tools        []any             `json:"tools,omitempty"`
+		Stream       bool              `json:"stream"`
+	}{output, req.Model, req.MaxTokens, req.System, req.Messages, anthropicTools(req), true})
 	if err != nil {
 		return StreamReply{}, fmt.Errorf("build model request: %w", err)
 	}

@@ -173,6 +173,9 @@ func (s *authorStep) create(ctx context.Context) (testauthor.Attempt, string, er
 				break
 			}
 		}
+		if !fallback && p.Lane == config.LanePaid {
+			p = s.spec.mode.ForRole("test_author", p)
+		}
 		a, why, err := s.call(ctx, p, fallback, previous, nil)
 		if err != nil || a.Accepted {
 			return a, "", err

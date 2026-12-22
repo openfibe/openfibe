@@ -545,6 +545,36 @@ func (s *Service) SetModel(ctx context.Context, id, model string) error {
 	return s.modelChanged(ctx, id)
 }
 
+// SetEffort сохраняет выбор только для модели, которую видел пользователь.
+func (s *Service) SetEffort(ctx context.Context, id, model, level string) error {
+	d, err := s.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer d.mu.Unlock()
+	x, err := s.opts.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	if x.Model != model {
+		return errors.New("set effort: the chat model changed")
+	}
+	if level != "" {
+		cfg, err := s.opts.Config(x.Repo)
+		if err != nil {
+			return fmt.Errorf("set effort: %w", err)
+		}
+		if !slices.Contains(cfg.Profiles[model].EffortLevels(), level) {
+			return fmt.Errorf("set effort: unsupported level %q for profile %s", level, model)
+		}
+	}
+	x.Effort = level
+	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
+		return err
+	}
+	return s.emitSession(ctx, d)
+}
+
 // modelChanged рассылает окно и состояние оркестратора новой модели.
 func (s *Service) modelChanged(ctx context.Context, id string) error {
 	// У другой модели и окно, и учёт свои.
@@ -619,6 +649,9 @@ func (s *Service) update(ctx context.Context, id string, change func(*history.Se
 	}
 	previous := x
 	change(&x)
+	if previous.Model != x.Model {
+		x.Effort = ""
+	}
 	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
 		return err
 	}

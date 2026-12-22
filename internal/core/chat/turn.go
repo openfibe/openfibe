@@ -144,7 +144,8 @@ func (s *Service) modelFor(ctx context.Context, id, override, expectedKey string
 	if err := run.CheckRepoTrust(ctx, cfg); err != nil {
 		return turnModel{}, err
 	}
-	if override != "" {
+	if override != "" && override != x.Model {
+		x.Effort = ""
 		x.Model = override
 	}
 	if x.Model == "" {
@@ -156,6 +157,17 @@ func (s *Service) modelFor(ctx context.Context, id, override, expectedKey string
 	}
 	if expectedKey != "" && !(p.Kind == config.KindLocalStand && p.Model == "") && profileKey(p) != expectedKey {
 		return turnModel{}, fmt.Errorf("recovery profile %q changed, restore the approved provider and model or enable carry to end again", override)
+	}
+	p.Effort = x.Effort
+	if p.Effort == "" {
+		mode, err := cfg.Mode(sliderOf(x))
+		if err != nil {
+			return turnModel{}, err
+		}
+		p.Effort = mode.OrchestratorEffort(x.Model)
+	}
+	if p.Effort != "" && !slices.Contains(p.EffortLevels(), p.Effort) {
+		return turnModel{}, fmt.Errorf("reset unsupported effort %q for profile %s", p.Effort, x.Model)
 	}
 	var key string
 	switch {

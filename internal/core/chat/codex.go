@@ -109,7 +109,7 @@ func (r *turnRun) codexOnce(fresh bool) (history.TurnState, string, error) {
 	for _, t := range tools {
 		cx.tools = append(cx.tools, t.Name)
 	}
-	o := codex.TurnOptions{Program: r.model.profile.Program, Dir: r.model.repo, Model: r.model.profile.Model, System: system,
+	o := codex.TurnOptions{Effort: r.model.profile.Effort, Program: r.model.profile.Program, Dir: r.model.repo, Model: r.model.profile.Model, System: system,
 		Sandbox: r.model.profile.CodexSandbox, ApprovalPolicy: r.model.profile.CodexApprovalPolicy,
 		Text: prompt, Images: paths, Tools: srv, OnStart: cx.start, OnEvent: cx.event}
 	if resume {
@@ -317,7 +317,7 @@ func (r *turnRun) codexSummary(text string) (_ string, _ native.StreamUsage, res
 	defer func() { end(resultErr) }()
 	var spent native.StreamUsage
 	var summary string
-	res, err := codex.RunTurn(r.ctx, codex.TurnOptions{Program: r.model.profile.Program, Dir: r.model.repo,
+	res, err := codex.RunTurn(r.ctx, codex.TurnOptions{Effort: r.model.profile.Effort, Program: r.model.profile.Program, Dir: r.model.repo,
 		Model: r.model.profile.Model, System: summaryPrompt, Text: text, OnSend: begin, OnEvent: func(ev codex.Event) {
 			switch ev.Kind {
 			case codex.EventReply:

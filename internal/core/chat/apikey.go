@@ -22,6 +22,7 @@ func (s *Service) apiKey(ctx context.Context, p config.Profile) (string, string)
 func (m turnModel) stream(req native.StreamRequest) native.StreamRequest {
 	req.BaseURL, req.Model, req.Session = m.profile.BaseURL, m.profile.Model, m.session
 	if m.profile.Kind == config.KindAPI {
+		req.Effort = m.profile.Effort
 		req.Format, req.APIKey = m.profile.FormatOf(), m.key
 		if req.Format == config.FormatAnthropic {
 			req.Messages = dropOpenAIThinking(req.Messages)

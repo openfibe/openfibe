@@ -20,6 +20,9 @@ const ClaudeMissing = "claude is not installed or not on PATH"
 
 // ModelChoice — профиль, который можно выбрать моделью диалога.
 type ModelChoice struct {
+	Efforts     []string          `json:",omitempty"`
+	ModeEffort  map[string]string `json:",omitempty"`
+	CodexModel  *string           `json:",omitempty"`
 	Name        string
 	Paid        bool
 	Claude      bool
@@ -55,6 +58,22 @@ func (s *Service) Models(ctx context.Context, repo string) ([]ModelChoice, error
 			_, c.Unavailable = s.apiKey(ctx, p)
 		default:
 			continue
+		}
+		c.Efforts = p.EffortLevels()
+		if isCodex(p) {
+			c.CodexModel = &p.Model
+		}
+		for _, slider := range []string{config.ModeCheap, config.ModeBalanced, config.ModeQuality} {
+			m, err := cfg.Mode(slider)
+			if err != nil {
+				return nil, fmt.Errorf("list models: %w", err)
+			}
+			if level := m.OrchestratorEffort(name); level != "" {
+				if c.ModeEffort == nil {
+					c.ModeEffort = map[string]string{}
+				}
+				c.ModeEffort[slider] = level
+			}
 		}
 		out = append(out, c)
 	}

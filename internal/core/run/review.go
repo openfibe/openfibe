@@ -28,6 +28,7 @@ func DefaultExecutor(keys secrets.KeyGetter, version string) executor.Executor {
 
 // reviewInput — что нужно шагу ревью, кроме отчёта.
 type reviewInput struct {
+	mode               config.Mode
 	names              []string // ревьюеры режима
 	config             *config.Config
 	taskPrompt         string
@@ -49,7 +50,7 @@ func (e *Engine) reviewWinner(ctx context.Context, repo *gitx.Repo, report *RunR
 	}
 	profiles := make([]config.Profile, 0, len(in.names))
 	for _, name := range in.names {
-		profiles = append(profiles, in.config.Profiles[name])
+		profiles = append(profiles, in.mode.ForRole("reviewer/"+name, in.config.Profiles[name]))
 	}
 	// Промежуточное сохранение перед ревью не завершает измерения.
 	if em.timing != nil {

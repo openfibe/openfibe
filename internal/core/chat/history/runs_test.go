@@ -272,7 +272,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version = 8"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version = 8"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -286,7 +286,7 @@ func TestRunsMigrateFromV8(t *testing.T) {
 	if got.Usage != nil {
 		t.Errorf("прогон прежней версии со счётом: %+v", got.Usage)
 	}
-	if history.SchemaVersion != 19 {
+	if history.SchemaVersion != 20 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
@@ -309,7 +309,7 @@ func TestRunsMigrateFromV9(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version = 9"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version = 9"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -320,7 +320,7 @@ func TestRunsMigrateFromV9(t *testing.T) {
 	if err != nil || got.Task != "старый" || got.Usage != nil {
 		t.Fatalf("после миграции: %+v %v", got, err)
 	}
-	if history.SchemaVersion != 19 {
+	if history.SchemaVersion != 20 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
@@ -343,7 +343,7 @@ func TestRunsMigrateFromV10(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version = 10"); err != nil {
+	if _, err := db.Exec("ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version = 10"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

@@ -388,6 +388,9 @@ func (e *CLIExecutor) buildInvocation(req ExecRequest) ([]string, []string) {
 			sources = ""
 		}
 		args = append(args, "--setting-sources", sources, "--model", model)
+		if req.Profile.Effort != "" {
+			args = append(args, "--effort", req.Profile.Effort)
+		}
 	}
 
 	args = append(args, "--output-format", "json")

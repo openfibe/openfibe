@@ -690,7 +690,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		GateMode:         spec.GateMode,
 		GateCmd:          spec.GateCmd,
 		GateTimeout:      spec.GateTimeout,
-		LocalProfile:     localProf,
+		LocalProfile:     spec.mode.ForRole("candidate", localProf),
 		N:                spec.N,
 		OptimalJobs:      optimalJobs,
 		AgentTimeout:     spec.AgentTimeout,
@@ -707,7 +707,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		UsageSink:        em.usageSink(),
 	}
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
-		p := paidProf
+		p := spec.mode.ForRole("paid_candidate", paidProf)
 		swarmOpts.ExtraPaidProfile = &p
 		swarmOpts.OnCandidateStart = func(index int, lens swarm.Lens, profile config.Profile) {
 			if index == spec.N+1 {
@@ -794,7 +794,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					TaskPrompt:   spec.TaskPrompt,
 					FrozenBase:   frozenSHA,
 					AuthorFamily: localProf.Family,
-					ProbeProfile: paidProf,
+					ProbeProfile: spec.mode.ForRole("probe_author", paidProf),
 					Groups:       groups,
 					Timeout:      spec.AgentTimeout,
 					GateTimeout:  spec.GateTimeout,
@@ -990,7 +990,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			escBase.OnProgress = em.progress(RoleEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
 				Base:        escBase,
-				PaidProfile: paidProf,
+				PaidProfile: spec.mode.ForRole("escalation", paidProf),
 				Feedback:    feedback,
 			})
 
@@ -1077,6 +1077,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			report.WallSeconds = time.Since(t0).Seconds()
 			if err := e.reviewWinner(ctx, repo, report, em, reviewInput{
 				names:            spec.mode.Reviewers,
+				mode:             spec.mode,
 				config:           spec.Config,
 				taskPrompt:       spec.TaskPrompt,
 				patch:            winner.Patch,
@@ -1487,7 +1488,7 @@ func plannerProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if !ok {
 		return config.Profile{}, fmt.Errorf("planner profile %q not found in the config", m.PlannerProfile())
 	}
-	return p, nil
+	return m.ForRole("planner", p), nil
 }
 
 // judgeProfile — судья режима slider (judge, а без него — платный профиль режима);
@@ -1504,7 +1505,7 @@ func judgeProfile(cfg *config.Config, slider Slider) (config.Profile, error) {
 	if !ok {
 		return config.Profile{}, fmt.Errorf("judge profile %q not found in the config", m.JudgeProfile())
 	}
-	return p, nil
+	return m.ForRole("judge", p), nil
 }
 
 // gateFailureHeader и allAttemptsFailedNote — тексты для модели (фидбек дожима).

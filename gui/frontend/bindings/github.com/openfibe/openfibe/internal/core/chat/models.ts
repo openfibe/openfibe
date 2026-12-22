@@ -385,6 +385,9 @@ export interface InstructionSource {
  * ModelChoice — профиль, который можно выбрать моделью диалога.
  */
 export interface ModelChoice {
+    "Efforts"?: string[] | null;
+    "ModeEffort"?: { [_ in string]?: string } | null;
+    "CodexModel"?: string | null;
     "Name": string;
     "Paid": boolean;
     "Claude": boolean;

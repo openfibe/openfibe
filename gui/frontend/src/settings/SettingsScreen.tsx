@@ -123,7 +123,7 @@ export function SettingsScreen({ repo, session, onEnvironment }: { repo: string;
               save={save}
               run={run}
             />
-            <ModesSection modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
+            <ModesSection repo={repo} efforts={d.Efforts} modes={d.Modes ?? []} profiles={cfg.profiles ?? {}} set={d.Global.Set ?? []} version={d.Global.File.Version} saveGlobal={saveGlobal} />
             <PermissionsSection s={s} sandbox={sandbox} saveApp={saveApp} />
             {/* Ключи с версией файла: после записи черновики берут прочитанные значения. */}
             <SwarmSection key={`swarm-${d.Global.File.Version}`} s={s} sandbox={sandbox} saveApp={saveApp} saveGlobal={saveGlobal} />

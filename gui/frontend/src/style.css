@@ -1785,6 +1785,11 @@ code.wrap {
   background: color-mix(in srgb, var(--accent) 88%, var(--fg));
   color: var(--on-accent);
 }
+.chat-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .composer-bar .model {
   display: inline-flex;
   align-items: center;
@@ -2735,6 +2740,28 @@ td.probe.compile_error {
 }
 .mode-card select {
   max-width: 100%;
+}
+.mode-effort {
+  display: grid;
+  gap: 6px;
+  align-self: stretch;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 6px 0;
+  padding: 8px 0 0;
+}
+.mode-effort legend {
+  padding: 0 6px 0 0;
+  font-weight: 600;
+}
+.mode-effort label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 .mode-reviewers {
   display: flex;

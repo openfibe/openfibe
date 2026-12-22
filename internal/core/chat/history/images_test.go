@@ -61,7 +61,7 @@ func TestImagesMigrateFromV6(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("ALTER TABLE sessions DROP COLUMN permissions; DROP TABLE images; ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; PRAGMA user_version = 6"); err != nil {
+	if _, err := db.Exec("ALTER TABLE sessions DROP COLUMN permissions; DROP TABLE images; ALTER TABLE runs DROP COLUMN toolchain; ALTER TABLE runs DROP COLUMN trial; ALTER TABLE runs DROP COLUMN usage; ALTER TABLE runs DROP COLUMN from_model; ALTER TABLE runs DROP COLUMN reserve_model; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version = 6"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

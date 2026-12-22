@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -307,7 +308,7 @@ func TestModels(t *testing.T) {
 		{"model":"old","displayName":"Old","hidden":true,"isDefault":false},
 		{"model":"gpt-6","displayName":"GPT-6","hidden":false,"isDefault":true}],"nextCursor":null}`}})
 	got, err := codex.Models(t.Context(), bin)
-	if err != nil || !slices.Equal(got, []codex.Model{{ID: "gpt-6", Name: "GPT-6", Default: true}}) {
+	if err != nil || !reflect.DeepEqual(got, []codex.Model{{ID: "gpt-6", Name: "GPT-6", Default: true}}) {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	for _, q := range codextest.Requests(codextest.Dir()) {

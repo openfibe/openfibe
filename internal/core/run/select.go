@@ -337,6 +337,7 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 		// Ревьюеры — режима прогона, как и судья (advisory-reviewers).
 		if err := e.reviewWinner(ctx, repo, report, em, reviewInput{
 			names:              mode.Reviewers,
+			mode:               mode,
 			config:             spec.Config,
 			taskPrompt:         taskPrompt,
 			patch:              winner.Patch,

@@ -229,6 +229,10 @@ export function SetDraft(id: string, draft: string): $CancellablePromise<void> {
     return $Call.ByID(158029310, id, draft);
 }
 
+export function SetEffort(id: string, model: string, level: string): $CancellablePromise<void> {
+    return $Call.ByID(1375656469, id, model, level);
+}
+
 export function SetMode(id: string, mode: string): $CancellablePromise<void> {
     return $Call.ByID(770123900, id, mode);
 }

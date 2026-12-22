@@ -264,6 +264,7 @@ func openAIBody(req StreamRequest) ([]byte, error) {
 	}
 	body, err := json.Marshal(struct {
 		Model               string       `json:"model"`
+		Effort              string       `json:"reasoning_effort,omitempty"`
 		Messages            []oaiMessage `json:"messages"`
 		Tools               []oaiTool    `json:"tools,omitempty"`
 		MaxCompletionTokens int          `json:"max_completion_tokens,omitempty"`
@@ -271,7 +272,7 @@ func openAIBody(req StreamRequest) ([]byte, error) {
 		StreamOptions       struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
-	}{Model: req.Model, Messages: msgs, Tools: toolList, MaxCompletionTokens: req.MaxTokens, Stream: true,
+	}{Effort: req.Effort, Model: req.Model, Messages: msgs, Tools: toolList, MaxCompletionTokens: req.MaxTokens, Stream: true,
 		StreamOptions: struct {
 			IncludeUsage bool `json:"include_usage"`
 		}{true}})

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,12 +26,13 @@ const (
 // ModeSettings — параметры одного режима из раздела modes (add-gui, design §9).
 // Незаданное поле — прежнее значение.
 type ModeSettings struct {
-	Local        string `yaml:"local,omitempty" json:"local,omitempty"`
-	Paid         string `yaml:"paid,omitempty" json:"paid,omitempty"`
-	Candidates   *int   `yaml:"candidates,omitempty" json:"candidates,omitempty"`
-	MaxPaidCalls *int   `yaml:"max_paid_calls,omitempty" json:"max_paid_calls,omitempty"`
-	Probes       string `yaml:"probes,omitempty" json:"probes,omitempty"`
-	Orchestrator string `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
+	Effort       map[string]string `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Local        string            `yaml:"local,omitempty" json:"local,omitempty"`
+	Paid         string            `yaml:"paid,omitempty" json:"paid,omitempty"`
+	Candidates   *int              `yaml:"candidates,omitempty" json:"candidates,omitempty"`
+	MaxPaidCalls *int              `yaml:"max_paid_calls,omitempty" json:"max_paid_calls,omitempty"`
+	Probes       string            `yaml:"probes,omitempty" json:"probes,omitempty"`
+	Orchestrator string            `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
 	// Reviewers — ревьюеры итогового патча; только у balanced и quality.
 	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 	// Judge — судья режима; только у balanced и quality.
@@ -64,7 +66,8 @@ func (m Modes) get(name string) *ModeSettings {
 
 // Mode — действующие параметры режима: заданные в modes и умолчания.
 type Mode struct {
-	Name string `json:"name"`
+	Effort map[string]string `json:"effort,omitempty"`
+	Name   string            `json:"name"`
 	// Local — профиль кандидатов (бесплатная полоса).
 	Local string `json:"local"`
 	// Paid — платный профиль: зонды, платный кандидат, эскалация, а без Judge и
@@ -118,9 +121,9 @@ const (
 
 // modeParams — параметры, которые есть у режима.
 var modeParams = map[string][]string{
-	ModeCheap:    {"local", "paid", "candidates", "orchestrator", "planner"},
-	ModeBalanced: {"local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner", "test_author"},
-	ModeQuality:  {"local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner", "test_author"},
+	ModeCheap:    {"effort", "local", "paid", "candidates", "orchestrator", "planner"},
+	ModeBalanced: {"effort", "local", "paid", "candidates", "max_paid_calls", "probes", "orchestrator", "reviewers", "judge", "planner", "test_author"},
+	ModeQuality:  {"effort", "local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner", "test_author"},
 }
 
 // Mode возвращает действующие параметры режима name (cheap, balanced, quality;
@@ -168,6 +171,7 @@ func (c *Config) Mode(name string) (Mode, error) {
 	if s.Probes != "" {
 		m.Probes = s.Probes
 	}
+	m.Effort = maps.Clone(s.Effort)
 	m.Orchestrator = s.Orchestrator
 	m.Judge = s.Judge
 	m.Planner = s.Planner
@@ -279,6 +283,9 @@ func validateModes(c *Config) error {
 		}
 		m, err := c.Mode(name)
 		if err != nil {
+			return err
+		}
+		if err := m.validateEffort(c); err != nil {
 			return err
 		}
 		local, ok := c.Profiles[m.Local]

@@ -411,3 +411,22 @@ test("with the Cmd/Ctrl+Enter setting, Enter breaks the line and Cmd/Ctrl+Enter 
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   expect(b.chat.Send).toHaveBeenCalledWith("s", "first\nsecond", []);
 });
+
+test("chat effort shows the mode default and only changes the current chat", async () => {
+  const b = backend({ Models: vi.fn().mockResolvedValue([
+    ...MODELS, { Name: "gpt", CodexModel: "gpt-6", Efforts: ["low", "high", "max"], ModeEffort: { balanced: "high" } },
+  ]) });
+  vi.mocked(b.settings.CodexModels).mockResolvedValue([{ ID: "gpt-6", Name: "GPT", Default: true, Efforts: ["low", "high"] }]);
+  const { rerender } = show(view({}, { Model: "gpt" }), b);
+  const pick = await screen.findByLabelText("Reasoning effort");
+  expect(pick.textContent).toContain("Mode · High");
+  await waitFor(() => expect(pick.textContent).not.toContain("Max"));
+  await userEvent.selectOptions(pick, "low");
+  expect(b.chat.SetEffort).toHaveBeenCalledWith("s", "gpt", "low");
+  rerender(view({}, { Model: "gpt", Effort: "low" }));
+  expect((pick as HTMLSelectElement).value).toBe("low");
+  await userEvent.selectOptions(pick, "");
+  expect(b.chat.SetEffort).toHaveBeenCalledWith("s", "gpt", "");
+  rerender(view());
+  expect(screen.queryByLabelText("Reasoning effort")).toBeNull();
+});

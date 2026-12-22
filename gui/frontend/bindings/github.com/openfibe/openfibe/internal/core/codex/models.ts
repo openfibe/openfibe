@@ -5,6 +5,7 @@
  * Model — модель из списка codex.
  */
 export interface Model {
+    "Efforts"?: string[] | null;
     "ID": string;
     "Name": string;
     "Default": boolean;

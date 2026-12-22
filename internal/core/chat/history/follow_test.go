@@ -25,7 +25,7 @@ func TestFollowUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("ALTER TABLE sessions DROP COLUMN follow; ALTER TABLE runs DROP COLUMN applied; ALTER TABLE runs DROP COLUMN result_sha; DROP TABLE transfers; DROP TABLE cleanup; PRAGMA user_version=17"); err != nil {
+	if _, err = db.Exec("ALTER TABLE sessions DROP COLUMN follow; ALTER TABLE runs DROP COLUMN applied; ALTER TABLE runs DROP COLUMN result_sha; DROP TABLE transfers; DROP TABLE cleanup; ALTER TABLE sessions DROP COLUMN effort; PRAGMA user_version=17"); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {

@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 19 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change, 19 — локальные попытки
+const SchemaVersion = 20 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change, 19 — локальные попытки, 20 — усилие чата
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -50,6 +50,7 @@ type Session struct {
 	Repo        string
 	Title       string
 	Model       string
+	Effort      string `json:",omitempty"`
 	Mode        string
 	// Permissions — режим разрешений: ask, allow, deny, sandbox (chat-permissions);
 	// пусто при создании — ask.
@@ -419,6 +420,8 @@ CREATE TABLE IF NOT EXISTS local_attempts (
  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
  turn INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id,turn)
 );
+`, `
+ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
@@ -671,10 +674,10 @@ func insertSession(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, in Session) error {
 	_, err := db.ExecContext(ctx, `INSERT INTO sessions
-		(id, repo, title, title_search, model, mode, permissions, slider, draft, parent_id, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(id, repo, title, title_search, model, mode, permissions, slider, draft, parent_id, created_at, updated_at, effort)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		in.ID, in.Repo, in.Title, strings.ToLower(in.Title), in.Model, in.Mode, in.Permissions, in.Slider, in.Draft, in.ParentID,
-		formatTime(in.CreatedAt), formatTime(in.UpdatedAt))
+		formatTime(in.CreatedAt), formatTime(in.UpdatedAt), in.Effort)
 	return err
 }
 
@@ -685,7 +688,7 @@ type CarryProgress struct {
 	Closed, Total int
 }
 
-const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at,
+const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at, effort,
  EXISTS (SELECT 1 FROM session_trees t WHERE t.session=s.id AND json_extract(CAST(t.data AS TEXT),'$.State')='removed'), follow,
  CASE WHEN follow <> '' THEN EXISTS (SELECT 1 FROM pending p WHERE p.session_id=s.id AND p.open=1)
  OR EXISTS (SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.state='proposed') ELSE 0 END
@@ -695,7 +698,7 @@ func scanSession(scan func(...any) error) (Session, error) {
 	var x Session
 	var created, updated, follow string
 	var pending bool
-	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated, &x.CopyRemoved, &follow, &pending)
+	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated, &x.Effort, &x.CopyRemoved, &follow, &pending)
 	if err == nil && follow != "" {
 		var f Follow
 		if err := json.Unmarshal([]byte(follow), &f); err != nil {
@@ -768,9 +771,9 @@ func (s *Store) UpdateSession(ctx context.Context, in Session) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
 		title = CASE WHEN ?1 = '' THEN title ELSE ?1 END,
 		title_search = CASE WHEN ?1 = '' THEN title_search ELSE ?2 END,
-		model = ?3, mode = ?4, slider = ?5, draft = ?6,
+		model = ?3, effort = ?9, mode = ?4, slider = ?5, draft = ?6,
 		permissions = CASE WHEN ?8 = '' THEN permissions ELSE ?8 END WHERE id = ?7`,
-		title, strings.ToLower(title), in.Model, in.Mode, in.Slider, in.Draft, in.ID, in.Permissions)
+		title, strings.ToLower(title), in.Model, in.Mode, in.Slider, in.Draft, in.ID, in.Permissions, in.Effort)
 	if err := affected(res, err, ErrNotFound); err != nil {
 		return fmt.Errorf("update chat session %q: %w", in.ID, err)
 	}

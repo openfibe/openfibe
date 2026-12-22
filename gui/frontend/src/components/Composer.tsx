@@ -1,6 +1,6 @@
 // Поле ввода диалога (задача 4.7): режим, модель, переключатель роя, подсказки «@» и «/»,
 // черновик, очередь и индикатор контекста.
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { useBackend } from "../api/backend";
 import type { chat } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -8,6 +8,7 @@ import { lastTurn } from "../chat/tabs";
 import { contextInfo, formatTokens } from "../chat/contextUse";
 import { SLIDERS, paidCalls } from "../swarm/SwarmCard";
 import { SEND_KEY, parseSendKey, usePref } from "../prefs";
+import { EffortSelect, effortLevels, useCodexEfforts } from "./Effort";
 import { GitNotice } from "./GitNotice";
 import { HelpersNotice } from "./HelpersNotice";
 import { SwarmRepository } from "./SwarmRepository";
@@ -49,6 +50,10 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
   }, [backend, repo]);
   const model = view.session.Model;
   const chosen = models.find((m) => m.Name === model);
+  const targets = useMemo(() => chosen?.CodexModel != null && !chosen.Unavailable
+    ? [{ name: model, model: chosen.CodexModel }] : [], [chosen, model]);
+  const catalog = useCodexEfforts(repo, targets);
+  const levels = effortLevels(chosen?.Efforts, catalog[model]);
   const paid = chosen ? chosen.Paid : !!view.agents[0]?.Paid;
 
   const perm = view.session.Permissions || "ask";
@@ -106,6 +111,14 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
             {paid && <span className="paid">paid</span>}
             {chosen?.WebSearch && <span className="search-mark">search</span>}
           </label>
+          {(levels.length > 0 || view.session.Effort) && (
+            <label className="chat-effort">
+              Effort
+              <EffortSelect label="Reasoning effort" levels={levels} value={view.session.Effort ?? ""}
+                inherited={chosen?.ModeEffort?.[current]}
+                onChange={(value) => backend.chat.SetEffort(id, model, value).catch(fail)} />
+            </label>
+          )}
           <div className="composer-policy">
             <label className="permissions">
               <span className="sr-only">Permissions</span>

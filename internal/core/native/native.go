@@ -508,6 +508,7 @@ func (e *Executor) Run(ctx context.Context, req executor.ExecRequest) (executor.
 				Messages:  msgs,
 				Tools:     toolSpecs,
 				Format:    req.Profile.FormatOf(),
+				Effort:    req.Profile.Effort,
 				APIKey:    apiKey,
 				Session:   session,
 				OnAttempt: tracker.onAttempt,

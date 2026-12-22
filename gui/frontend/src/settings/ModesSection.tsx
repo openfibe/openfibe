@@ -1,7 +1,8 @@
 // Режимы (спека app-settings «Режимы»): Cheap, Balanced, Power рядом, параметры
 // раздела modes, платные вызовы режима и сброс к умолчаниям. Те же пределы и
 // правило чужого семейства, что у ядра (config.validateModes), проверяются до записи.
-import { useState } from "react";
+import { EffortSelect, effortLevels, useCodexEfforts } from "../components/Effort";
+import { useMemo, useState } from "react";
 import type { config } from "../api/models";
 import { SLIDERS } from "../swarm/SwarmCard";
 import { delKey, label, names, setKey, type Edit, type Profiles } from "./SettingsScreen";
@@ -18,19 +19,30 @@ const PARAMS: Record<string, string[]> = {
   quality: ["local", "paid", "candidates", "max_paid_calls", "orchestrator", "reviewers", "judge", "planner", "test_author"],
 };
 
+type Efforts = Record<string, string[] | undefined | null>;
+
 export function ModesSection({
+  repo,
+  efforts,
   modes,
   profiles,
   set,
   version,
   saveGlobal,
 }: {
+  repo: string;
+  efforts?: Efforts | null;
   modes: config.Mode[];
   profiles: Profiles;
   set: string[];
   version: string;
   saveGlobal: (edits: Edit[]) => Promise<boolean>;
 }) {
+  const targets = useMemo(() => Object.entries(profiles).flatMap(([name, p]) =>
+    p?.kind === "codex_sub" && efforts?.[name] ? [{ name, program: p.program, model: p.model ?? "" }] : []
+  ), [profiles, efforts]);
+  const catalog = useCodexEfforts(repo, targets);
+  const levels = (name: string) => effortLevels(efforts?.[name], catalog[name]);
   return (
     <section aria-label="Modes" className="settings-modes">
       <h3>Modes</h3>
@@ -40,7 +52,7 @@ export function ModesSection({
           const m = modes.find((x) => x.name === sl.value);
           if (!m) return null;
           // Ключ с версией файла: после записи черновик берёт новые значения.
-          return <ModeCard key={`${sl.value}-${version}`} title={sl.label} mode={m} profiles={profiles} isSet={set.includes(`modes.${sl.value}`)} saveGlobal={saveGlobal} />;
+          return <ModeCard levels={levels} key={`${sl.value}-${version}`} title={sl.label} mode={m} profiles={profiles} isSet={set.includes(`modes.${sl.value}`)} saveGlobal={saveGlobal} />;
         })}
       </div>
     </section>
@@ -105,13 +117,34 @@ function AuthorHint({ draft: d, profiles, mode }: { draft: Draft; profiles: Prof
   );
 }
 
+function effortRoles(mode: string, d: Draft, reviewers: string[]) {
+  const assignments: [string, string, string][] = [
+    ["orchestrator", "Orchestrator", d.orchestrator],
+    ["candidate", "Candidates", d.local],
+    ["planner", "Planner", d.planner || d.paid],
+  ];
+  if (mode !== "cheap") {
+    assignments.push(
+      ["judge", "Judge", d.judge || d.paid],
+      ["test_author", "Paid test author", d.test_author || d.paid],
+      ["probe_author", "Probe author", d.paid],
+      ["escalation", "Escalation", d.paid],
+    );
+    if (mode === "quality") assignments.push(["paid_candidate", "Extra candidate", d.paid]);
+  }
+  for (const name of reviewers) assignments.push(["reviewer/" + name, "Reviewer · " + name, name]);
+  return assignments;
+}
+
 function ModeCard({
+  levels,
   title,
   mode,
   profiles,
   isSet,
   saveGlobal,
 }: {
+  levels: (name: string) => string[];
   title: string;
   mode: config.Mode;
   profiles: Profiles;
@@ -167,6 +200,24 @@ function ModeCard({
   if (reviewed && reviewers.join("\n") !== origReviewers.join("\n")) {
     const key = ["modes", mode.name, "reviewers"];
     edits.push(reviewers.length > 0 ? setKey(key, reviewers) : delKey(key));
+  }
+
+  const [effort, setEffort] = useState(mode.effort ?? {});
+  const initial = new Map(effortRoles(mode.name, orig, origReviewers).map(([role, , name]) => [role, name]));
+  const assignments = effortRoles(mode.name, d, reviewers);
+  const fields = assignments.map(([role, text, name]) => ({ role, text, name, options: levels(name) }))
+    .filter(({ role, name, options }) => options.length > 0 || (initial.get(role) === name && mode.effort?.[role]));
+  const selected: Record<string, string> = {};
+  for (const { role, name, options } of fields) {
+    const value = effort[role];
+    // Обновившийся каталог не должен молча стереть настройку при сохранении другой роли.
+    const unchanged = initial.get(role) === name && value === mode.effort?.[role];
+    if (value && (unchanged || options.includes(value))) selected[role] = value;
+  }
+  for (const role of new Set([...Object.keys(mode.effort ?? {}), ...Object.keys(selected)])) {
+    if (selected[role] === mode.effort?.[role]) continue;
+    const key = ["modes", mode.name, "effort", role];
+    edits.push(selected[role] ? setKey(key, selected[role]) : delKey(key));
   }
 
   const pick = (k: keyof Draft, text: string, options: string[], none?: string) => (
@@ -226,6 +277,18 @@ function ModeCard({
             </label>
           ))}
           {reviewers.length > 1 && <p className="muted">Order: {reviewers.join(", ")}</p>}
+        </fieldset>
+      )}
+      {fields.length > 0 && (
+        <fieldset className="mode-effort">
+          <legend>Reasoning effort</legend>
+          {fields.map(({ role, text, name, options }) => (
+            <label key={role} title={name}>
+              <span>{text}<span className="sr-only"> effort</span></span>
+              <EffortSelect label={text + " effort"} levels={options} value={selected[role] ?? ""}
+                onChange={(value) => setEffort((prev) => ({ ...prev, [role]: value }))} />
+            </label>
+          ))}
         </fieldset>
       )}
       {problems.map((p) => (

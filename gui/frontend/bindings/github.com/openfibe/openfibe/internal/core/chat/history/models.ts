@@ -463,6 +463,7 @@ export interface Session {
     "Repo": string;
     "Title": string;
     "Model": string;
+    "Effort"?: string;
     "Mode": string;
 
     /**

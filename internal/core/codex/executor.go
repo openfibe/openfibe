@@ -128,6 +128,9 @@ func execArgs(req executor.ExecRequest, url string) ([]string, func(), error) {
 	if req.Profile.Model != "" {
 		args = append(args, "-m", req.Profile.Model)
 	}
+	if req.Profile.Effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+tomlString(req.Profile.Effort))
+	}
 	cleanup := func() {}
 	if req.JSONSchema != "" {
 		schema, err := strictSchema(req.JSONSchema)
@@ -496,7 +499,7 @@ func requiredTurn(ctx context.Context, req executor.ExecRequest, start time.Time
 	}
 	r := roleRun{req: req}
 	var text string
-	o := TurnOptions{Dir: req.WorkDir, Program: req.Profile.Program, Model: req.Profile.Model,
+	o := TurnOptions{Effort: req.Profile.Effort, Dir: req.WorkDir, Program: req.Profile.Program, Model: req.Profile.Model,
 		System: "Review the supplied diff only. Do not call tools. Return only the requested JSON.", Text: req.Prompt, OutputSchema: json.RawMessage(schema),
 		OnSend: func() { r.att = r.planAttempt(); r.confirmSend() },
 		OnEvent: func(e Event) {

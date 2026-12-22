@@ -68,6 +68,9 @@ func modeWarnings(base, cur *config.Mode) []string {
 	diff("probes", base.Probes, cur.Probes)
 	diff("judge", base.Judge, cur.Judge)
 	diff("planner", base.Planner, cur.Planner)
+	for _, role := range []string{"candidate", "paid_candidate", "judge", "escalation", "probe_author"} {
+		diff("effort."+role, base.Effort[role], cur.Effort[role])
+	}
 	return out
 }
 
