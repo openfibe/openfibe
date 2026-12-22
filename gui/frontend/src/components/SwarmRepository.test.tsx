@@ -32,7 +32,7 @@ function show(chat: Record<string, unknown>, app: Record<string, unknown> = {}) 
 }
 
 const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
-const swarm = () => screen.getByRole("button", { name: "Hand to swarm" }) as HTMLButtonElement;
+const swarm = () => screen.getByRole("button", { name: "Propose swarm run" }) as HTMLButtonElement;
 const ask = async () => {
   await userEvent.type(box(), "fix it");
   await waitFor(() => expect(swarm().title).toBe(NEEDS.Unavailable));

@@ -5,6 +5,16 @@
 // @ts-ignore: Unused imports
 import * as json$0 from "../../../../../../../encoding/json/models.js";
 
+/**
+ * CarryProgress содержит только данные для индикатора в истории.
+ */
+export interface CarryProgress {
+    "NeedsDecision"?: boolean;
+    "State": string;
+    "Closed": number;
+    "Total": number;
+}
+
 export interface Cleanup {
     "ID": string;
     "Token": string;
@@ -443,6 +453,8 @@ export interface RunUsage {
  * Session — диалог.
  */
 export interface Session {
+    "Carry"?: CarryProgress | null;
+
     /**
      * CopyRemoved вычисляется при чтении. Отсутствие копии не означает её удаление.
      */

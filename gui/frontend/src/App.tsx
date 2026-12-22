@@ -490,6 +490,7 @@ export function App() {
             </nav>
             {side === "history" && (
               <HistoryPanel
+                tabs={tabs.tabs}
                 repo={project.Root}
                 version={`${historyVersion}|${tabs.tabs.map((t) => `${t.id}:${t.view?.session.Title ?? ""}`).join(",")}`}
                 onOpen={(id) => {

@@ -136,7 +136,8 @@ test("a conflicting transfer cannot be applied, a clean one names its destinatio
     return tree();
   });
   bar(worktree);
-  await userEvent.click(await screen.findByRole("button", { name: "Review changes for the project" }));
+  await userEvent.click(await screen.findByText("Copy actions"));
+  await userEvent.click(await screen.findByRole("button", { name: "Preview transfer" }));
   expect((await screen.findByRole("dialog", { name: "Transfer to the project" })).textContent).toContain("conflicting");
   expect(screen.queryByRole("button", { name: "Apply to /src/proj" })).toBeNull();
   conflict = false;
@@ -151,6 +152,7 @@ test("removal needs a separate confirmation with the path and keeps a refused co
     return tree();
   });
   bar(worktree);
+  await userEvent.click(await screen.findByText("Copy actions"));
   await userEvent.click(await screen.findByRole("button", { name: "Remove the copy" }));
   expect(worktree).not.toHaveBeenCalledWith("s", "remove", expect.anything(), null);
   expect(screen.getByRole("dialog", { name: "Remove the chat copy" }).textContent).toContain("fibe/session-s");

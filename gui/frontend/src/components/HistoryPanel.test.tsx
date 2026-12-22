@@ -20,6 +20,19 @@ function setup(list: ReturnType<typeof vi.fn>, chat: Record<string, unknown> = {
   return { backend, onOpen, onDeleted };
 }
 
+test("closed sessions refresh carry progress on background decisions", async () => {
+  const Carry = { State: "active", Closed: 1, Total: 2, NeedsDecision: false };
+  const { backend } = setup(vi.fn(async () => [{ ...tstSession("x", "task"), Carry: { ...Carry } }]));
+  expect(await screen.findByText("Auto 1/2")).toBeTruthy();
+  Carry.NeedsDecision = true;
+  act(() => backend.emit({ SessionID: "x", Kind: "pending", Seq: 1 }));
+  expect(await screen.findByText("Needs attention 1/2")).toBeTruthy();
+  Carry.State = "done";
+  Carry.Closed = 2;
+  act(() => backend.emit({ SessionID: "x", Kind: "follow", Seq: 2 }));
+  expect(await screen.findByText("Done 2/2")).toBeTruthy();
+});
+
 // Поиск по тексту: слово только внутри сообщения — поиск ядра (List) его находит.
 test("search passes the word to the core and shows the chats it found", async () => {
   const list = vi.fn(async (_repo: string, q: string) =>

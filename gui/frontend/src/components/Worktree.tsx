@@ -280,16 +280,21 @@ export function WorktreeBar({ view }: { view: SessionView }) {
         Chat copy: {tree.Root} on {tree.Branch}
       </span>
       {tree.Reason && <p className="warning">{tree.Reason}</p>}
+      <details className="copy-actions">
+        <summary>Copy actions</summary>
+        <div className="buttons" onClick={e => { e.currentTarget.closest("details")!.open = false; }}>
       <button
         type="button"
         disabled={busy || running}
         onClick={() => void act("preview", "", null, setTransfer)}
       >
-        Review changes for the project
+        Preview transfer
       </button>
       <button type="button" disabled={busy || running} onClick={() => setRemoving(true)}>
         Remove the copy
       </button>
+        </div>
+      </details>
       {transfer && (
         <div role="dialog" aria-label="Transfer to the project" className="worktree-dialog">
           {(transfer.Paths ?? []).length === 0 ? (

@@ -43,6 +43,7 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Session — диалог.
 type Session struct {
+	Carry *CarryProgress `json:",omitempty"`
 	// CopyRemoved вычисляется при чтении. Отсутствие копии не означает её удаление.
 	CopyRemoved bool `json:",omitempty"`
 	ID          string
@@ -656,6 +657,7 @@ func (s *Store) newSession(in Session) (Session, error) {
 	}
 	in.ID = hex.EncodeToString(raw)
 	in.CopyRemoved = false
+	in.Carry = nil
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Permissions == "" {
 		in.Permissions = "ask"
@@ -676,15 +678,33 @@ func insertSession(ctx context.Context, db interface {
 	return err
 }
 
-// selectSessions — запрос диалогов; к нему дописываются условие и порядок.
+// CarryProgress содержит только данные для индикатора в истории.
+type CarryProgress struct {
+	NeedsDecision bool `json:",omitempty"`
+	State         string
+	Closed, Total int
+}
+
 const selectSessions = `SELECT id, repo, title, model, mode, permissions, slider, draft, parent_id, created_at, updated_at,
- EXISTS (SELECT 1 FROM session_trees t WHERE t.session=s.id AND json_extract(CAST(t.data AS TEXT),'$.State')='removed')
+ EXISTS (SELECT 1 FROM session_trees t WHERE t.session=s.id AND json_extract(CAST(t.data AS TEXT),'$.State')='removed'), follow,
+ CASE WHEN follow <> '' THEN EXISTS (SELECT 1 FROM pending p WHERE p.session_id=s.id AND p.open=1)
+ OR EXISTS (SELECT 1 FROM runs r WHERE r.session_id=s.id AND r.state='proposed') ELSE 0 END
  FROM sessions s `
 
 func scanSession(scan func(...any) error) (Session, error) {
 	var x Session
-	var created, updated string
-	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated, &x.CopyRemoved)
+	var created, updated, follow string
+	var pending bool
+	err := scan(&x.ID, &x.Repo, &x.Title, &x.Model, &x.Mode, &x.Permissions, &x.Slider, &x.Draft, &x.ParentID, &created, &updated, &x.CopyRemoved, &follow, &pending)
+	if err == nil && follow != "" {
+		var f Follow
+		if err := json.Unmarshal([]byte(follow), &f); err != nil {
+			// Полное чтение Follow вернёт ошибку при открытии самого чата.
+			x.Carry = &CarryProgress{State: "unknown"}
+		} else if f.State != "" {
+			x.Carry = &CarryProgress{State: f.State, Closed: f.Closed, Total: f.Total, NeedsDecision: pending}
+		}
+	}
 	if err != nil {
 		return Session{}, err
 	}
@@ -851,7 +871,7 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
  THEN 'application restarted before chat delivery' ELSE 'application restarted during local work' END) WHERE json_extract(data,'$.State') IN ('selecting','queued','working','checking') OR (json_extract(data,'$.State')='chat' AND coalesce(json_extract(data,'$.MessageID'),0)=0)`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET follow=json_set(follow,'$.State','paused','$.Code','restarted','$.Reason','application restarted, review changes before resuming','$.Waiting','') WHERE follow<>'' AND json_extract(NULLIF(follow,''),'$.State')='active'`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET follow=json_set(follow,'$.State','paused','$.Code','restarted','$.Reason','application restarted, review changes before resuming','$.Waiting','') WHERE CASE WHEN json_valid(follow) THEN json_extract(follow,'$.State')='active' ELSE 0 END`); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, number FROM turns t WHERE state = 'running'

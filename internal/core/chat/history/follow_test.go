@@ -36,8 +36,12 @@ func TestFollowUpgrade(t *testing.T) {
 	if err != nil || r.Applied || r.ResultSHA != "" || r.ExecutionError {
 		t.Fatal(r, err)
 	}
-	if err = s.SaveFollow(ctx, x.ID, history.Follow{State: "active", Spent: 3}); err != nil {
+	if err = s.SaveFollow(ctx, x.ID, history.Follow{State: "active", Spent: 3, Closed: 2, Total: 7}); err != nil {
 		t.Fatal(err)
+	}
+	items, err := s.Sessions(ctx, x.Repo, "")
+	if err != nil || len(items) != 1 || items[0].Carry == nil || *items[0].Carry != (history.CarryProgress{State: "active", Closed: 2, Total: 7, NeedsDecision: true}) {
+		t.Fatal(items, err)
 	}
 	y, err := s.ForkSession(ctx, x.ID, 1<<40, history.Session{Repo: x.Repo})
 	if err != nil {
@@ -46,8 +50,19 @@ func TestFollowUpgrade(t *testing.T) {
 	if f, err := s.Follow(ctx, y.ID); err != nil || f.State != "" {
 		t.Fatal(f, err)
 	}
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE sessions SET follow='{' WHERE id=?", y.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.Recover(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if item, err := s.Session(ctx, y.ID); err != nil || item.Carry == nil || item.Carry.State != "unknown" {
+		t.Fatal(item, err)
 	}
 	if f, err := s.Follow(ctx, x.ID); err != nil || f.State != "paused" || f.Code != "restarted" || f.Spent != 3 {
 		t.Fatal(f, err)

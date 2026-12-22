@@ -91,20 +91,6 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
               </label>
             ))}
           </div>
-          <label className="permissions">
-            <span className="sr-only">Permissions</span>
-            <select aria-label="Permissions" value={perm} onChange={(e) => backend.chat.SetPermissions(id, e.target.value).catch(fail)}>
-              {PERMISSIONS.map((p) => {
-                const off = p.value === "sandbox" && !view.sandboxReady && perm !== "sandbox";
-                return (
-                  <option key={p.value} value={p.value} disabled={off} title={off ? SANDBOX_MISSING : p.hint}>
-                    {p.label}
-                  </option>
-                );
-              })}
-            </select>
-            {perm !== "ask" && <span className={perm === "allow" ? "perm-mark danger" : "perm-mark"}>{PERMISSIONS.find((p) => p.value === perm)?.mark}</span>}
-          </label>
           <label className="model">
             <span className="sr-only">Model</span>
             <select aria-label="Model" value={model} onChange={(e) => backend.chat.SetModel(id, e.target.value).catch(fail)}>
@@ -120,17 +106,33 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
             {paid && <span className="paid">paid</span>}
             {chosen?.WebSearch && <span className="search-mark">search</span>}
           </label>
-          <div role="radiogroup" aria-label="Swarm price" className="segmented">
-            {SLIDERS.map((s) => {
-              const cap = view.swarm.Ceilings?.[s.value];
-              return (
-                <label key={s.value} title={cap === undefined ? undefined : `At most ${paidCalls(cap)} per swarm run`}>
-                  <input type="radio" name={`slider-${id}`} checked={slider === s.value} onChange={() => pickSlider(s.value)} />
-                  {s.label}
-                  {cap !== undefined && <span className="cap"> ≤{cap} paid</span>}
-                </label>
-              );
-            })}
+          <div className="composer-policy">
+            <label className="permissions">
+              <span className="sr-only">Permissions</span>
+              <select aria-label="Permissions" value={perm} onChange={(e) => backend.chat.SetPermissions(id, e.target.value).catch(fail)}>
+                {PERMISSIONS.map((p) => {
+                  const off = p.value === "sandbox" && !view.sandboxReady && perm !== "sandbox";
+                  return (
+                    <option key={p.value} value={p.value} disabled={off} title={off ? SANDBOX_MISSING : p.hint}>
+                      {p.label}
+                    </option>
+                  );
+                })}
+              </select>
+              {perm !== "ask" && <span className={perm === "allow" ? "perm-mark danger" : "perm-mark"}>{PERMISSIONS.find((p) => p.value === perm)?.mark}</span>}
+            </label>
+            <div role="radiogroup" aria-label="Swarm price" className="segmented">
+              {SLIDERS.map((s) => {
+                const cap = view.swarm.Ceilings?.[s.value];
+                return (
+                  <label key={s.value} title={cap === undefined ? undefined : `At most ${paidCalls(cap)} per swarm run`}>
+                    <input type="radio" name={`slider-${id}`} checked={slider === s.value} onChange={() => pickSlider(s.value)} />
+                    {s.label}
+                    {cap !== undefined && <span className="cap"> ≤{cap} paid</span>}
+                  </label>
+                );
+              })}
+            </div>
           </div>
           <ContextMeter view={view} running={running} onError={fail} />
         </div>
@@ -551,14 +553,24 @@ function Input({
         <button type="button" disabled={needsCopy || (!text.trim() && images.length === 0) || sending} onClick={() => void send()}>
           {running ? "Queue" : "Send"}
         </button>
+        <details className="action-menu" onKeyDown={e => {
+          if (e.key === "Escape") e.currentTarget.open = false;
+        }}>
+          <summary aria-label="More actions" title="More actions">+</summary>
         <button
           type="button"
           disabled={needsCopy || !text.trim() || sending || (!!swarm.Unavailable && !creatable) || images.length > 0}
           title={images.length > 0 ? "The swarm takes text only; remove the images to hand the task to the swarm" : swarm.Unavailable || "Propose this task to the swarm; it starts after you confirm"}
-          onClick={() => (creatable ? setCreating(true) : void send(true))}
+          onClick={e => {
+            e.currentTarget.closest("details")!.open = false;
+            if (creatable) setCreating(true);
+            else void send(true);
+          }}
         >
-          Hand to swarm
+          Propose swarm run
         </button>
+
+        </details>
         {running && (
           <button type="button" onClick={() => backend.chat.Stop(id).catch(onError)}>
             Stop
