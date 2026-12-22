@@ -53,7 +53,7 @@ func (b *prmBox) options(t *testing.T, more ...func(*chat.Options)) func(*chat.O
 			b.mu.Unlock()
 			return cfg, err
 		}
-		o.Sandbox = func(cfg *config.Config) (sandbox.Env, error) {
+		o.Sandbox = func(_ context.Context, cfg *config.Config) (sandbox.Env, error) {
 			return sandbox.NewContainer(sandbox.Options{Image: cfg.Sandbox.Image, BuildCache: cache,
 				Exec: func(_ context.Context, _ string, args ...string) (proc.Result, error) {
 					b.mu.Lock()

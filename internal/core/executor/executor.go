@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"os"
 	"strings"
 	"time"
@@ -158,6 +159,25 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 	if req.Profile.Kind == config.KindLocalStand && strings.TrimSpace(req.Profile.BaseURL) == "" {
 		return ExecResult{}, fmt.Errorf("cli executor: profile has no base_url")
 	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	timeout := req.Timeout
+	if timeout <= 0 && req.Profile.TimeoutMin > 0 {
+		timeout = time.Duration(req.Profile.TimeoutMin) * time.Minute
+	}
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	if session := scheduler.From(ctx); session != nil && req.Profile.Kind == config.KindLocalStand && req.Profile.Lane != config.LanePaid {
+		addr, stop, err := session.Proxy(runCtx, req.Profile, req.UsageRole)
+		if err != nil {
+			return ExecResult{}, fmt.Errorf("start cli proxy: %w", err)
+		}
+		defer stop()
+		req.Profile.BaseURL = addr
+	}
 	bin := e.Binary
 	if req.Profile.Program != "" {
 		bin = req.Profile.Program
@@ -173,17 +193,6 @@ func (e *CLIExecutor) Run(ctx context.Context, req ExecRequest) (ExecResult, err
 			return ExecResult{}, fmt.Errorf("prepare git settings for %s: %w", bin, gErr)
 		}
 		env = guarded
-	}
-
-	runCtx := ctx
-	var cancel context.CancelFunc
-	timeout := req.Timeout
-	if timeout <= 0 && req.Profile.TimeoutMin > 0 {
-		timeout = time.Duration(req.Profile.TimeoutMin) * time.Minute
-	}
-	if timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
 	}
 
 	// Учёт попыток CLI (complete-token-accounting): намерение фиксируется до

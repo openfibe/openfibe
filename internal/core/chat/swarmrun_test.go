@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -197,8 +198,7 @@ func TestChatSwarmRunDelivered(t *testing.T) {
 	}
 }
 
-// Сценарии «Сообщение во время прогона» и «Смена во время прогона»; одна
-// очередь на приложение: второй прогон ждёт первого.
+// Отдельные диалоги работают параллельно и сохраняют свой ход.
 func TestChatSwarmQueue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -215,7 +215,8 @@ func TestChatSwarmQueue(t *testing.T) {
 	e.must(e.svc.SetSlider(ctx, other, config.ModeQuality))
 	r2 := swmPropose(e, other, "второй")
 	e.must(e.svc.ConfirmSwarm(ctx, other, r2.ID))
-	if p := e.open(other).Swarm.Progress; p != nil {
+	swmWaitRun(e, other, r2.ID, history.RunRunning)
+	if p := e.open(other).Swarm.Progress; p == nil || p.Run != r2.ID {
 		t.Errorf("ход чужого прогона: %+v", p)
 	}
 	// Диалог отвечает, пока рой идёт.
@@ -224,8 +225,8 @@ func TestChatSwarmQueue(t *testing.T) {
 		t.Fatalf("ход во время прогона: %+v", got)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if n := len(g.calls()); n != 1 || swmRuns(e, other)[0].State != history.RunQueued {
-		t.Fatalf("второй прогон не ждёт: вызовов %d, %+v", n, swmRuns(e, other))
+	if n := len(g.calls()); n != 2 || swmRuns(e, other)[0].State != history.RunRunning {
+		t.Fatalf("второй прогон не запущен: вызовов %d, %+v", n, swmRuns(e, other))
 	}
 	close(release)
 	swmWaitRun(e, id, r1.ID, history.RunFinished)
@@ -652,7 +653,7 @@ func TestChatSwarmSandboxSetting(t *testing.T) {
 			}
 			return *app, nil
 		}
-		o.Sandbox = func(cfg *config.Config) (sandbox.Env, error) {
+		o.Sandbox = func(_ context.Context, cfg *config.Config) (sandbox.Env, error) {
 			built = append(built, cfg.Sandbox.Image)
 			if cfg.Sandbox.Image == "" {
 				return nil, errors.New("sandbox: container image is not set (sandbox.image)")
@@ -815,3 +816,100 @@ func (swmSandbox) Run(context.Context, string, string, ...string) (proc.Result, 
 }
 func (swmSandbox) Check(context.Context) error { return nil }
 func (swmSandbox) Info() sandbox.Info          { return sandbox.Info{Runtime: "docker", Image: "fake"} }
+
+func TestChatSwarmParallelProjects(t *testing.T) {
+	ctx := t.Context()
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	a := e.create()
+	other := &chtEnv{root: t.TempDir(), t: t}
+	swmGit(other)
+	x, err := e.svc.Create(ctx, other.root)
+	e.must(err)
+	b := x.ID
+	gate := make(chan struct{})
+	started := make(chan string, 3)
+	g.set(func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		session := scheduler.From(ctx)
+		tr := session.Transport(config.Profile{Kind: config.KindLocalStand, BaseURL: "http://shared"}, "candidate", nil).(scheduler.Transport)
+		release, err := tr.Acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		release()
+		started <- spec.Request
+		return swmGate(gate, swmReady)(ctx, spec)
+	})
+	first := swmPropose(e, a, "first")
+	second := swmPropose(e, a, "second")
+	third := swmPropose(e, b, "third")
+	e.must(e.svc.ConfirmSwarm(ctx, a, first.ID))
+	if <-started != "first" {
+		t.Fatal("first run missing")
+	}
+	e.must(e.svc.ConfirmSwarm(ctx, a, second.ID))
+	e.must(e.svc.ConfirmSwarm(ctx, b, third.ID))
+	if <-started != "third" {
+		t.Fatal("blocked project overtook its predecessor")
+	}
+	e.must(e.svc.StopSwarm(ctx, b, third.ID))
+	swmWaitRun(e, b, third.ID, history.RunInterrupted)
+	if runs := swmRuns(e, a); runs[0].State != history.RunRunning || runs[1].State != history.RunQueued {
+		t.Fatalf("%+v", runs)
+	}
+	close(gate)
+	if <-started != "second" {
+		t.Fatal("second run missing")
+	}
+	swmWaitRun(e, a, second.ID, history.RunFinished)
+	if len(g.calls()) != 3 {
+		t.Fatal("duplicate start")
+	}
+}
+
+func TestChatSwarmCloseAll(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	ids := []string{e.create(), e.create()}
+	for _, id := range ids {
+		r := swmPropose(e, id, "parallel close")
+		e.must(e.svc.ConfirmSwarm(t.Context(), id, r.ID))
+		swmWaitRun(e, id, r.ID, history.RunRunning)
+	}
+	e.restart()
+	for _, id := range ids {
+		runs := swmRuns(e, id)
+		if len(runs) != 1 || runs[0].State != history.RunInterrupted {
+			t.Fatalf("%s: %+v", id, runs)
+		}
+	}
+	if len(g.calls()) != 2 || e.svc.SwarmRunning() {
+		t.Fatal("unexpected restart")
+	}
+}
+
+func TestChatSwarmCommandQueueScope(t *testing.T) {
+	e, g := swmNew(t, chtNewStand(t, chtSteps()), true)
+	swmGit(e)
+	other := &chtEnv{root: t.TempDir(), t: t}
+	swmGit(other)
+	x, err := e.svc.Create(t.Context(), other.root)
+	e.must(err)
+	seen := make(chan *executor.Queue, 3)
+	g.set(func(ctx context.Context, spec run.DoSpec) (*run.RunReport, error) {
+		seen <- executor.ProjectQueue(ctx)
+		return swmHold(ctx, spec)
+	})
+	var first *executor.Queue
+	for i, id := range []string{e.create(), e.create(), x.ID} {
+		r := swmPropose(e, id, "serial")
+		e.must(e.svc.ConfirmSwarm(t.Context(), id, r.ID))
+		q := <-seen
+		if i == 0 {
+			first = q
+		}
+		if q == nil || (q == first) != (i < 2) {
+			t.Fatal("wrong project queue", i)
+		}
+	}
+}

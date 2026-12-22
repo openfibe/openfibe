@@ -3,6 +3,7 @@ package swarm
 import (
 	"context"
 	"errors"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,13 +47,30 @@ func TestRecheckSerialCancellation(t *testing.T) {
 	dq := c
 	dq.Index = 3
 	dq.DQ = gate.DQTestTampered
+	q := &executor.Queue{}
+	ctx = executor.WithProjectQueue(ctx, q)
+	release, err := q.Acquire(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var states []bool
 	var done []int
-	opts := BestOfNOptions{TaskID: "replay", FrozenBase: base, Manifest: manifest, Toolchain: &tc, OptimalJobs: 3, GateTimeout: time.Minute, GateCmd: "test ! -f calc.go && test -s new.bin", OnCandidateGate: func(i int, _ Lens, _ bool) {
+	opts := BestOfNOptions{TaskID: "replay", FrozenBase: base, Manifest: manifest, Toolchain: &tc, OptimalJobs: 3, GateTimeout: time.Minute, GateCmd: "test ! -f calc.go && test -s new.bin", OnCandidateGate: func(i int, _ Lens, waiting bool) {
+		if i == 1 {
+			states = append(states, waiting)
+			if waiting {
+				release()
+			}
+		}
 		if i == 2 {
 			cancel()
 		}
 	}, OnCandidateDone: func(v CandidateResult) { done = append(done, v.Index) }}
 	out, err := NewRunner(repo, nil).Recheck(ctx, opts, []CandidateResult{c, d, dq})
+	if !slices.Equal(states, []bool{true, false}) {
+		t.Fatal(states)
+	}
 	if err == nil || len(done) != 1 || done[0] != 1 || !out[0].GatePassed || out[0].InputTokens != 40 || out[1].GateInterrupted || out[1].GateOutput != "before" || out[2].DQ != dq.DQ {
 		t.Fatalf("%+v %v %v", out, err, done)
 	}

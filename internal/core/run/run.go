@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"github.com/openfibe/openfibe/internal/core/timing"
 	"os"
 	"os/exec"
@@ -150,10 +151,11 @@ type RunSpec struct {
 
 // RunReport — типизированный отчёт о прогоне задачи (сохраняется в report.json и отдаётся CLI/GUI).
 type RunReport struct {
-	Timing       *timing.Summary `json:"timing,omitempty"`
-	RecoveryGate RecoveryGate    `json:"-"`
-	BranchSHA    string          `json:"branch_sha,omitempty"`
-	TaskID       string          `json:"task_id"`
+	Generation   []scheduler.Sample `json:"generation,omitempty"`
+	Timing       *timing.Summary    `json:"timing,omitempty"`
+	RecoveryGate RecoveryGate       `json:"-"`
+	BranchSHA    string             `json:"branch_sha,omitempty"`
+	TaskID       string             `json:"task_id"`
 	// RunID — идентификатор прогона: ключ строки журнала (журнал пишется после
 	// последнего сохранения отчёта, поэтому JournalError в report.json не попадает).
 	RunID string `json:"run_id,omitempty"`
@@ -398,6 +400,7 @@ func (e *Engine) RunTask(ctx context.Context, spec RunSpec) (*RunReport, error) 
 	} else {
 		em.freshJournal(filepath.Join(spec.RepoRoot, ".fibe", "runs", spec.TaskID))
 	}
+	em.session = scheduler.From(ctx)
 	em.timing = timing.From(ctx)
 	if em.timing == nil {
 		ctx, em.timing = timing.New(ctx, nil, spec.OnTiming)
@@ -456,6 +459,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	var probeRes *stand.ProbeResult
 	optimalJobs := localProf.OptimalJobs
 	if localProf.Kind == config.KindLocalStand {
+		observe := scheduler.From(ctx).Probe(localProf)
 		probeRes, err = e.prober.Probe(ctx, localProf)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -464,6 +468,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			// Текст ошибки прежний: ErrStandUnavailable уже содержит префикс.
 			return nil, fmt.Errorf("%w: %w", ErrStandUnavailable, err)
 		}
+		observe(probeRes.ModelID)
 		localProf.Model = probeRes.ModelID
 		if probeRes.Family != "" {
 			localProf.Family = probeRes.Family
@@ -529,9 +534,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	}
 	var setupDur time.Duration
 	if tc.Setup != "" {
-		setupCtx, finishSetup := timing.Begin(ctx, "setup")
-		d, sErr := runSetup(setupCtx, spec.Sandbox, preWS.Path, tc.Setup, spec.GateTimeout)
-		finishSetup(timing.Result(ctx, sErr))
+		d, sErr := executor.ProjectCommand(ctx, tc.Serial, func() (time.Duration, error) {
+			setupCtx, finishSetup := timing.Begin(ctx, "setup")
+			d, sErr := runSetup(setupCtx, spec.Sandbox, preWS.Path, tc.Setup, spec.GateTimeout)
+			finishSetup(timing.Result(ctx, sErr))
+			return d, sErr
+		})
 		setupDur = d
 		if sErr != nil {
 			_ = preWS.Cleanup(context.Background())
@@ -552,9 +560,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	// Зелёная база в red_green без --frozen-tests — не ошибка, а условие шага
 	// test_author; с --frozen-tests откат как раньше: тест человека не воспроизводит задачу.
 	needTestAuthor := false
-	baseCtx, finishBase := timing.Begin(ctx, "base_gate")
-	baseRes, pErr := gate.PreflightIn(baseCtx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout)
-	finishBase(timing.Completed(ctx, pErr, baseRes.TimedOut, false))
+	baseRes, pErr := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) {
+		baseCtx, finishBase := timing.Begin(ctx, "base_gate")
+		baseRes, pErr := gate.PreflightIn(baseCtx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout)
+		finishBase(timing.Completed(ctx, pErr, baseRes.TimedOut, false))
+		return baseRes, pErr
+	})
 	if pErr != nil {
 		if !keepBase {
 			_ = preWS.Cleanup(context.Background())
@@ -698,7 +709,12 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	if spec.Slider == SliderQuality && report.PaidCalls < spec.MaxPaidCalls {
 		p := paidProf
 		swarmOpts.ExtraPaidProfile = &p
-		em.spend(&report.PaidCalls)
+		swarmOpts.OnCandidateStart = func(index int, lens swarm.Lens, profile config.Profile) {
+			if index == spec.N+1 {
+				em.spend(&report.PaidCalls)
+			}
+			em.candStart(index, lens, profile)
+		}
 	}
 
 	runner := swarm.NewRunner(repo, e.exec)
@@ -772,6 +788,8 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			if runProbes && report.PaidCalls < spec.MaxPaidCalls {
 				em.startAgent(StageProbes, paidProf)
 				probes, err = selector.RunBlindProbes(ctx, repo, e.exec, selector.ProbeOptions{
+					OnStart:      func() { em.spend(&report.PaidCalls) },
+					Toolchain:    tc,
 					TaskID:       spec.TaskID,
 					TaskPrompt:   spec.TaskPrompt,
 					FrozenBase:   frozenSHA,
@@ -784,8 +802,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 					OnExecResult: em.execTokens(),
 					UsageSink:    em.usageSink(),
 				})
-				// Отказ платного агента учитываем в бюджете консервативно: таймаут мог стоить денег.
-				em.spend(&report.PaidCalls)
+
 				if probes != nil {
 					em.usage(StageProbes, probes.ExecResult.InputTokens, probes.ExecResult.OutputTokens)
 				}
@@ -870,10 +887,10 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 		// Затравка — только из локальных кандидатов: платный патч дожиму не передаётся.
 		seedPatch, feedback := buildRepairInput(local, verdict)
 		em.startAgent(StageRepair, localProf)
-		if localProf.Lane != config.LanePaid {
-			em.startFreeCall()
-		}
 		repairBase := swarmOpts
+		if localProf.Lane != config.LanePaid {
+			repairBase.OnExecutorStart = em.startFreeCall
+		}
 		repairBase.OnProgress = em.progress(RoleRepair)
 		timeout := ResolveRepairTimeout(spec.RepairTimeout, spec.Config)
 		rc, cancel := context.WithTimeout(ctx, timeout)
@@ -969,14 +986,14 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 			_, feedback := buildRepairInput(candidates, verdict)
 			em.startAgent(StageEscalate, paidProf)
 			escBase := swarmOpts
+			escBase.OnExecutorStart = func() { em.spend(&report.PaidCalls); report.Escalated = true }
 			escBase.OnProgress = em.progress(RoleEscalate)
 			esc, eErr := runner.RunEscalate(ctx, swarm.EscalateOptions{
 				Base:        escBase,
 				PaidProfile: paidProf,
 				Feedback:    feedback,
 			})
-			em.spend(&report.PaidCalls)
-			report.Escalated = true
+
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				// Оплаченный патч не теряем: эскалация, вернувшаяся целиком в момент
 				// сигнала, или эскалация с прерванным гейтом попадает в отчёт
@@ -1734,6 +1751,10 @@ func saveStamped(em *emitter, save func(*RunReport) error, report *RunReport, er
 	if em.timing != nil {
 		em.timing.Close()
 		report.Timing = em.timing.Snapshot()
+	}
+	if em.session != nil {
+		em.session.Close()
+		report.Generation = append(em.previousGeneration, em.session.History()...)
 	}
 	em.stamp(report)
 	return saveJoin(save, report, err)

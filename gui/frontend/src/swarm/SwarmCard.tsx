@@ -342,6 +342,9 @@ function Running({ run, view }: { run: history.Run; view: SessionView }) {
         <dt>Time</dt>
         <dd>{duration(run.StartedAt, "", now)}</dd>
       </dl>
+      {p?.Generation?.map((g) => (
+        <p key={g.Stand}>{g.Stand} · Model requests {g.Active}/{g.Limit} · Waiting for model {g.Waiting}</p>
+      ))}
       <Timing value={p?.Timing} now={now} />
       {cands.length > 0 && (
         <ul className="agent-list" aria-label={`Candidates of swarm run ${run.ID}`}>
@@ -382,7 +385,7 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
   const [d, setD] = useState<runs.Detail | null>(null);
   const [loadError, setLoadError] = useState("");
   // Отчёт есть только у законченного или прерванного прогона с каталогом.
-  const report = !!run.TaskID && run.State !== "failed";
+  const report = !!run.TaskID && (run.State !== "failed" || (!!run.RunDir && !!run.Status));
   useEffect(() => {
     setD(null);
     setLoadError("");
@@ -407,6 +410,14 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
   };
   return (
     <>
+      {!!d?.Report?.generation?.length && (
+        <details>
+          <summary>Model request history</summary>
+          {d.Report.generation.map((g, i) => (
+            <div key={i}>{g.Time} · {g.Stand} · {g.Role} #{g.Request} {g.State} · {g.Active}/{g.Limit} active · {g.Waiting} waiting</div>
+          ))}
+        </details>
+      )}
       <Timing value={d?.Report?.timing} />
       <dl className="run-facts">
         <dt>Cost</dt>
@@ -467,7 +478,7 @@ function Ended({ run, view, onOpenRun }: { run: history.Run; view: SessionView; 
             Show winner diff
           </button>
         )}
-        {report && (
+        {report && (run.State !== "failed" || !!d?.Report) && (
           <button type="button" onClick={() => onOpenRun?.(run.TaskID, undefined)}>
             Open run
           </button>

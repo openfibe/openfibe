@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -194,5 +195,31 @@ func TestWorktreeLocksPlainRepoNoBlock(t *testing.T) {
 	case <-done2:
 	case <-time.After(500 * time.Millisecond):
 		t.Error("NewRepoShared with nil registry blocks like it should not")
+	}
+}
+
+func TestLinkedWorktreesShareExclude(t *testing.T) {
+	main := initWtRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGit(t, main, "worktree", "add", "--detach", linked, "HEAD")
+	locks := NewWorktreeLocks()
+	done := make(chan error, 8)
+	start := make(chan struct{})
+	for i := range cap(done) {
+		repo := NewRepoShared([]string{main, linked}[i%2], locks)
+		go func() { <-start; done <- repo.excludeFibeDir(t.Context()) }()
+	}
+	close(start)
+	for range cap(done) {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(main, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "\n.fibe/\n") != 1 {
+		t.Fatal(string(data))
 	}
 }

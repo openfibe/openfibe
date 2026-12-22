@@ -299,7 +299,7 @@ test("runs without a winner keep their candidates viewable and offer no apply", 
 
 test("a run that failed before its report shows the reason and the paid calls spent", async () => {
   const Load = vi.fn(async () => detail);
-  const r = mkRun({ State: "failed", TaskID: "t1", Error: "planner did not produce a valid plan", PaidCalls: 2, Slider: "quality" });
+  const r = mkRun({ State: "failed", TaskID: "t1", RunDir: "/runs/t1", Error: "planner did not produce a valid plan", PaidCalls: 2, Slider: "quality" });
   show(r, { runs: { Load } });
   await act(flush);
   expect(screen.getByText("planner did not produce a valid plan")).toBeTruthy();
@@ -449,4 +449,35 @@ test("a finished run shows actual attempts instead of today's profiles", async (
   expect(await screen.findByText(/fallback fix · astra \(free\) · fixed and rechecked/)).toBeTruthy();
   expect(card().textContent).toContain("terra (paid)");
   expect(card().textContent).not.toContain("new-author");
+});
+
+test("model waiting counts and stops belong to the selected run", async () => {
+  const StopSwarm = vi.fn(async () => {});
+  for (const ID of [4, 5]) {
+    const r = mkRun({ ID, State: "running", StartedAt: at(0) });
+    const view = mkView(r);
+    view.swarm.Progress = { Run: ID, Steps: [], Agents: [], Generation: [
+      { Stand: "local", Role: "candidate", Request: ID, Time: at(0), State: "waiting", Active: 0, Waiting: ID - 4, Limit: 2 },
+    ] };
+    show(r, { view, chat: { StopSwarm } });
+  }
+  expect(screen.getByText(/Model requests 0.2 · Waiting for model 1/)).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Stop run" })[1]);
+  await flush();
+  expect(StopSwarm).toHaveBeenCalledWith("s", 5);
+  expect(StopSwarm).toHaveBeenCalledTimes(1);
+});
+
+test("repair timeout keeps the saved generation history", async () => {
+  const Load = vi.fn(async () => ({ Report: { generation: [
+    { Time: at(1), Stand: "local", Role: "candidate", Request: 1, State: "done", Active: 0, Limit: 1, Waiting: 0 },
+  ] }, Candidates: [] }));
+  show(mkRun({ State: "failed", TaskID: "timeout", Status: "NEEDS_HUMAN", RunDir: "/runs/timeout", Error: "repair timed out" }), { runs: { Load } });
+  expect(await screen.findByText("Model request history")).toBeTruthy();
+});
+
+test("failed repair shows an unreadable report", async () => {
+  const Load = vi.fn(async () => { throw new Error("corrupt report"); });
+  show(mkRun({ State: "failed", TaskID: "timeout", Status: "NEEDS_HUMAN", RunDir: "/runs/timeout", Error: "repair timed out" }), { runs: { Load } });
+  expect(await screen.findByText(/Cannot read the run: .*corrupt report/)).toBeTruthy();
 });

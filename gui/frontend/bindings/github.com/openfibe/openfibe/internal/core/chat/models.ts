@@ -18,6 +18,9 @@ import * as review$0 from "../review/models.js";
 import * as run$0 from "../run/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as scheduler$0 from "../scheduler/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as snapshot$0 from "../snapshot/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -488,6 +491,7 @@ export interface RevertResult {
  * RunProgress — ход идущего прогона; живёт в памяти, пока прогон идёт.
  */
 export interface RunProgress {
+    "Generation"?: scheduler$0.Sample[] | null;
     "Timing"?: timing$0.Summary | null;
     "Run": number;
 

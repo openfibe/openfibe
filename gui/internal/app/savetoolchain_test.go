@@ -142,3 +142,18 @@ func toolchainCore(t *testing.T, repoFile string) (*SettingsAPI, *Core, string) 
 	}
 	return api, core, repo
 }
+
+func TestSaveToolchainDoesNotReplaceConcurrentChoice(t *testing.T) {
+	_, core, repo := toolchainCore(t, toolchainRepoFile)
+	tc := config.ToolchainConfig{Name: config.ToolchainCustom, Check: "first", Tests: []string{"t/**"}}
+	if err := core.SaveToolchain(repo, tc, 0); err != nil {
+		t.Fatal(err)
+	}
+	tc.Check = "second"
+	if err := core.SaveToolchain(repo, tc, 0); err == nil {
+		t.Fatal("overwrote another selection")
+	}
+	if !strings.Contains(read(t, config.RepoPath(repo)), "first") {
+		t.Fatal("lost initial selection")
+	}
+}

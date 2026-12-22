@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/openfibe/openfibe/internal/core/timing"
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/config"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/run"
 	"github.com/openfibe/openfibe/internal/core/sandbox"
+	"github.com/openfibe/openfibe/internal/core/timing"
 )
 
 // SwarmEngine — fibe do и fibe select для прогонов диалога (run.Engine с журналом);
@@ -31,8 +33,9 @@ var errSwarmStopped = errors.New("the swarm run was stopped by the user")
 
 // RunProgress — ход идущего прогона; живёт в памяти, пока прогон идёт.
 type RunProgress struct {
-	Timing *timing.Summary `json:",omitempty"`
-	Run    int64
+	Generation []scheduler.Sample `json:",omitempty"`
+	Timing     *timing.Summary    `json:",omitempty"`
+	Run        int64
 	// Steps — события шагов по порядку: stage_start, candidate_*, task_done.
 	Steps []run.Event
 	// Agents — последний agent_progress каждого агента (роль и номер).
@@ -41,6 +44,11 @@ type RunProgress struct {
 
 // swarmJob — идущий прогон приложения.
 type swarmJob struct {
+	project      string
+	commands     *executor.Queue
+	finished     bool
+	preparing    bool
+	ctx          context.Context
 	notes        runNotes
 	pendingNotes sync.WaitGroup
 	session      string
@@ -53,7 +61,12 @@ type swarmJob struct {
 func (s *Service) SwarmRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.job != nil
+	for _, job := range s.swarms {
+		if job == nil || !job.finished {
+			return true
+		}
+	}
+	return false
 }
 
 // kick запускает разбор очереди прогонов, если он не идёт.
@@ -72,7 +85,17 @@ func (s *Service) kick() {
 			if !ok {
 				return
 			}
-			s.execRun(r)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				defer func() {
+					s.mu.Lock()
+					delete(s.swarms, r.SessionID)
+					s.mu.Unlock()
+					s.kick()
+				}()
+				s.execRun(r)
+			}()
 		}
 	}()
 }
@@ -92,44 +115,57 @@ func (s *Service) nextRun() (history.Run, bool) {
 		s.working = false
 		return history.Run{}, false
 	}
-	return queued[0], true
+	for _, r := range queued {
+		if _, busy := s.swarms[r.SessionID]; !busy {
+			runCtx, cancel := context.WithCancelCause(s.base)
+			s.swarms[r.SessionID] = &swarmJob{session: r.SessionID, run: r.ID, ctx: runCtx, cancel: cancel, preparing: true, progress: RunProgress{Run: r.ID}}
+			return r, true
+		}
+	}
+	s.working = false
+	return history.Run{}, false
 }
 
 // execRun ведёт один прогон очереди до конца. Прогон с предложенным набором начинается
-// с пробы под тем же s.job: остановка, закрытие приложения и удаление диалога действуют на неё.
+// с пробы под тем же резервом: остановка, закрытие приложения и удаление диалога действуют на неё.
 func (s *Service) execRun(queued history.Run) {
 	ctx := context.Background()
+	s.mu.Lock()
+	job := s.swarms[queued.SessionID]
+	s.mu.Unlock()
+	runCtx := job.ctx
+	defer job.cancel(nil)
 	d, err := s.lock(ctx, queued.SessionID)
 	if err != nil {
 		return
 	}
-	runCtx, cancel := context.WithCancelCause(s.base)
-	defer cancel(nil)
-	job := &swarmJob{session: d.id, run: queued.ID, cancel: cancel, progress: RunProgress{Run: queued.ID}}
+
 	tried := len(queued.Toolchain) > 0
 	if tried {
 		if !s.tryToolchain(ctx, runCtx, d, job, queued) {
 			return
 		}
 		if d, err = s.lock(ctx, queued.SessionID); err != nil {
-			s.clearJob()
 			return
 		}
 	}
-	r, spec, sel, err := s.prepareRun(ctx, d, queued.ID)
+	r, spec, sel, err := s.prepareRun(runCtx, d, queued.ID, job)
 	if err != nil || r.State != history.RunRunning {
+		s.finishPreparation(d, job)
 		s.wakeFollow(d)
 		d.mu.Unlock()
-		if tried {
-			s.clearJob()
-		}
 		return
 	}
 	s.mu.Lock()
-	s.job = job
+	job.preparing = false
 	s.mu.Unlock()
 	d.mu.Unlock()
 
+	runCtx = executor.WithProjectQueue(runCtx, job.commands)
+	emit := s.onRunEvent(d, job)
+	runCtx, session := s.pool.Start(runCtx, fmt.Sprint(queued.ID), func(v scheduler.Sample) {
+		emit(run.Event{Kind: "generation", Generation: &v, Time: v.Time, TaskID: r.TaskID})
+	})
 	var rep *run.RunReport
 	if sel != nil {
 		sel.OnEvent = s.onRunEvent(d, job)
@@ -142,13 +178,20 @@ func (s *Service) execRun(queued history.Run) {
 		rep, err = s.opts.Swarm.DoTask(runCtx, spec)
 	}
 
+	session.Close()
+	if rep != nil && sel == nil {
+		rep.Generation = session.History()
+	}
 	job.pendingNotes.Wait()
 	s.mu.Lock()
-	s.job = nil
+
 	paid := job.progress.paid()
 	s.mu.Unlock()
 	d.mu.Lock()
 	r, saveErr := s.endRun(ctx, d, r.ID, rep, paid, err, context.Cause(runCtx))
+	s.mu.Lock()
+	job.finished = true
+	s.mu.Unlock()
 	if saveErr == nil {
 		s.emitUsage(d)
 	}
@@ -163,7 +206,7 @@ func (s *Service) execRun(queued history.Run) {
 
 // prepareRun переводит подтверждённый прогон в running и собирает его запуск;
 // d.mu взят. Прогон, у которого сменился HEAD, снова ждёт подтверждения.
-func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.Run, run.DoSpec, *run.SelectSpec, error) {
+func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64, job *swarmJob) (history.Run, run.DoSpec, *run.SelectSpec, error) {
 	r, err := s.opts.Store.GetRun(ctx, d.id, id)
 	if err != nil || r.State != history.RunQueued {
 		return r, run.DoSpec{}, nil, err
@@ -181,6 +224,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		return fail(fmt.Errorf("load config: %w", err))
 	}
 	project := x.Repo
+	s.assignCommands(job, project)
 	x, err = s.execution(ctx, d.id, id, 0)
 	if err != nil {
 		return fail(err)
@@ -196,7 +240,7 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64) (history.
 		if s.opts.Sandbox == nil {
 			return fail(errors.New("the swarm sandbox is not available in this build"))
 		}
-		if sbx, err = s.opts.Sandbox(cfg); err != nil {
+		if sbx, err = s.opts.Sandbox(ctx, cfg); err != nil {
 			return fail(err)
 		}
 	}
@@ -283,7 +327,16 @@ func (s *Service) onRunEvent(d *dialog, job *swarmJob) func(run.Event) {
 		}
 		s.mu.Lock()
 		p := &job.progress
-		if ev.Timing != nil {
+		if ev.Generation != nil {
+			values := slices.Clone(p.Generation)
+			i := slices.IndexFunc(values, func(v scheduler.Sample) bool { return v.Stand == ev.Generation.Stand })
+			if i < 0 {
+				values = append(values, *ev.Generation)
+			} else {
+				values[i] = *ev.Generation
+			}
+			p.Generation = values
+		} else if ev.Timing != nil {
 			p.Timing = ev.Timing
 		} else if ev.Kind == run.EventAgentProgress {
 			i := slices.IndexFunc(p.Agents, func(a run.Event) bool { return a.Role == ev.Role && a.Index == ev.Index })
@@ -334,10 +387,10 @@ func (s *Service) saveRunUsage(d *dialog, id int64, u run.Usage, detail *run.Usa
 func (s *Service) progress(id string) *RunProgress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job == nil || s.job.session != id {
+	if s.swarms[id] == nil || s.swarms[id].finished {
 		return nil
 	}
-	p := s.job.progress
+	p := s.swarms[id].progress
 	p.Steps, p.Agents = slices.Clone(p.Steps), slices.Clone(p.Agents)
 	return &p
 }
@@ -595,11 +648,33 @@ func resultText(r history.Run) string {
 // StopSwarm останавливает прогон: идущий кончается со статусом INTERRUPTED,
 // ждущий в очереди — не начинается.
 func (s *Service) StopSwarm(ctx context.Context, id string, runID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	job := s.swarms[id]
+	preparing := job != nil && job.run == runID && job.preparing
+	if preparing {
+		job.cancel(errSwarmStopped)
+	}
+	s.mu.Unlock()
 	d, err := s.lock(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer d.mu.Unlock()
+	if preparing {
+		r, err := s.opts.Store.GetRun(ctx, id, runID)
+		if err != nil {
+			return err
+		}
+		if r.State == history.RunInterrupted || r.State == history.RunProposed {
+			if d.follow.RunID == runID && d.follow.State == "active" {
+				return s.pauseFollow(d, "stopped", "swarm stopped by the user")
+			}
+			return nil
+		}
+	}
 	return s.stopRunLocked(ctx, d, runID)
 }
 func (s *Service) stopRunLocked(ctx context.Context, d *dialog, runID int64) error {
@@ -618,8 +693,8 @@ func (s *Service) stopRunLocked(ctx context.Context, d *dialog, runID int64) err
 		return s.saveRun(ctx, d, r)
 	case history.RunRunning, history.RunTrying:
 		s.mu.Lock()
-		if s.job != nil && s.job.run == runID {
-			s.job.cancel(errSwarmStopped)
+		if job := s.swarms[d.id]; job != nil && job.run == runID {
+			job.cancel(errSwarmStopped)
 		}
 		s.mu.Unlock()
 		return nil
@@ -654,9 +729,42 @@ func (s *Service) ReselectSwarm(ctx context.Context, id string, runID int64) err
 func (s *Service) stopSwarmOf(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job != nil && s.job.session == id {
-		s.job.cancel(errSwarmStopped)
+	if job := s.swarms[id]; job != nil {
+		job.cancel(errSwarmStopped)
 	}
 }
 
 var _ SwarmEngine = (*run.Engine)(nil)
+
+// Отменённая подготовка не должна повторно попасть в разбор очереди.
+// При выходе приложения подтверждение восстановит recoverRuns.
+func (s *Service) finishPreparation(d *dialog, job *swarmJob) {
+	if !errors.Is(context.Cause(job.ctx), errSwarmStopped) {
+		return
+	}
+	ctx := context.Background()
+	r, err := s.opts.Store.GetRun(ctx, d.id, job.run)
+	if err == nil && r.State == history.RunQueued {
+		err = s.stopRunLocked(ctx, d, job.run)
+	}
+	if err != nil {
+		s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("stop preparation: %v", err)})
+	}
+}
+
+func (s *Service) assignCommands(job *swarmJob, project string) {
+	s.mu.Lock()
+	if job.commands != nil {
+		s.mu.Unlock()
+		return
+	}
+	job.project = project
+	job.commands = &executor.Queue{}
+	for _, other := range s.swarms {
+		if other != job && other.project == project && other.commands != nil {
+			job.commands = other.commands
+			break
+		}
+	}
+	s.mu.Unlock()
+}

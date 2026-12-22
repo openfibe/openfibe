@@ -58,6 +58,9 @@ func CheckProposal(ctx context.Context, repo, ref string, tc config.ToolchainCon
 	for _, pat := range patterns {
 		n := 0
 		for _, f := range files {
+			if err := ctx.Err(); err != nil {
+				return Proposal{}, fmt.Errorf("check proposal: %w", err)
+			}
 			if matchAny([]string{pat}, f) {
 				n++
 			}
@@ -66,6 +69,9 @@ func CheckProposal(ctx context.Context, repo, ref string, tc config.ToolchainCon
 	}
 	protected := Toolchain{Tests: patterns}
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return Proposal{}, fmt.Errorf("check proposal: %w", err)
+		}
 		switch {
 		case protected.IsTest(f):
 			p.TestFiles++

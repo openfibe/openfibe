@@ -215,14 +215,10 @@ func attempt(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Opti
 	if err := ctx.Err(); err != nil {
 		return a, err
 	}
-	if opts.OnStart != nil {
-		opts.OnStart()
-	}
 
 	// 3. Запуск агента.
 	ctx = timing.Agent(ctx, "test_author", 0)
-	execCtx, finish := timing.Begin(ctx, "executor")
-	res, err := exec.Run(execCtx, executor.ExecRequest{
+	res, err := executor.RunTestWriter(ctx, exec, opts.OnStart, executor.ExecRequest{
 		WorkDir:    ws.Path,
 		Prompt:     prompt,
 		Profile:    opts.Profile,
@@ -236,7 +232,7 @@ func attempt(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Opti
 		UsageOwner: fmt.Sprintf("test-author-%d", opts.Attempt),
 		UsageRole:  "test_author",
 	})
-	finish(timing.Completed(ctx, err, res.TimedOut, res.IsError || res.ExitCode != 0))
+
 	a.InputTokens = res.InputTokens
 	a.OutputTokens = res.OutputTokens
 	if err != nil {
@@ -358,10 +354,13 @@ func attempt(ctx context.Context, repo *gitx.Repo, exec AgentExecutor, opts Opti
 	}
 	defer func() { _ = gateWS.Cleanup(context.Background()) }()
 
-	a.GateStarted = true
-	gateCtx, endGate := timing.Begin(ctx, "red_gate")
-	gRes, err := gate.RunIn(gateCtx, opts.Sandbox, gateWS.Path, opts.GateCmd, opts.GateTimeout)
-	endGate(timing.Completed(ctx, err, gRes.TimedOut, gRes.Passed))
+	gRes, err := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) {
+		a.GateStarted = true
+		gateCtx, endGate := timing.Begin(ctx, "red_gate")
+		gRes, err := gate.RunIn(gateCtx, opts.Sandbox, gateWS.Path, opts.GateCmd, opts.GateTimeout)
+		endGate(timing.Completed(ctx, err, gRes.TimedOut, gRes.Passed))
+		return gRes, err
+	})
 	a.GateOutput, a.GateDuration = gRes.Output, gRes.Duration
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

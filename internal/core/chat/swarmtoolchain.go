@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"strings"
 	"time"
 
@@ -121,6 +122,10 @@ func (s *Service) proposalFor(ctx context.Context, r history.Run) (SwarmProposal
 	if len(r.Toolchain) == 0 || (r.State != history.RunProposed && r.State != history.RunTrying) {
 		return SwarmProposal{}, false
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.base, cancel)
+	defer stop()
 	x, err := s.execution(ctx, r.SessionID, r.ID, 0)
 	if err != nil {
 		return SwarmProposal{}, false
@@ -323,10 +328,21 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 
 // tryToolchain — проба набора прогона в очереди (первый шаг прогона): d.mu взят при
 // входе и снят при выходе. true — набор сохранён, прогон снова queued и идёт дальше
-// (s.job остаётся за ним); false — прогон вернулся на карточку (s.job снят).
+// с тем же резервом диалога, false — прогон вернулся на карточку.
 func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *dialog, job *swarmJob, queued history.Run) bool {
 	r, err := s.opts.Store.GetRun(ctx, d.id, queued.ID)
-	x, xErr := s.execution(ctx, d.id, queued.ID, 0)
+	cancelled := func() bool {
+		if runCtx.Err() == nil {
+			return false
+		}
+		s.finishPreparation(d, job)
+		d.mu.Unlock()
+		return true
+	}
+	x, xErr := s.execution(runCtx, d.id, queued.ID, 0)
+	if cancelled() {
+		return false
+	}
 	if xErr != nil && err == nil && r.State == history.RunQueued {
 		r.State, r.Error, r.EndedAt = history.RunFailed, xErr.Error(), time.Now().UTC()
 		if saveErr := s.saveRun(ctx, d, r); saveErr != nil {
@@ -342,7 +358,10 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		r.State, r.QueuedAt = history.RunProposed, time.Time{}
 	}
 	// Набор появился, сбой записи недоступен, предложение больше не проходит — карточка называет причину.
-	if err := s.checkToolchain(ctx, d, &r, x.Repo); err != nil {
+	if err := s.checkToolchain(runCtx, d, &r, x.Repo); err != nil {
+		if cancelled() {
+			return false
+		}
 		if !errors.Is(err, ErrToolchainAppeared) { // при появлении набора прогон уже записан
 			back()
 			r.Error = err.Error()
@@ -351,7 +370,10 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		d.mu.Unlock()
 		return false
 	}
-	if head, dirty, err := projectBase(ctx, x.Repo); err != nil || head != r.Base {
+	if head, dirty, err := projectBase(runCtx, x.Repo); err != nil || head != r.Base {
+		if cancelled() {
+			return false
+		}
 		back()
 		if err != nil {
 			r.Error = err.Error()
@@ -362,30 +384,48 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		d.mu.Unlock()
 		return false
 	}
-	tc, spec, err := s.trySpec(x.Repo, r)
+	if cancelled() {
+		return false
+	}
+	tc, spec, err := s.trySpec(runCtx, x.Repo, r)
+	if cancelled() {
+		return false
+	}
 	if err != nil {
 		return s.trialFailed(ctx, d, r, SwarmTrial{Error: err.Error()})
 	}
 	r.State, r.Trial, r.Error = history.RunTrying, nil, ""
-	if err := s.saveRun(ctx, d, r); err != nil {
+	// Снимок карточки нужен и при остановке, когда повторная проверка уже невозможна.
+	proposal := s.proposalOf(runCtx, x.Repo, r)
+	if cancelled() {
+		return false
+	}
+	if err := s.saveRunWithProposal(runCtx, d, r, &proposal); err != nil {
+		if cancelled() {
+			return false
+		}
 		d.mu.Unlock()
 		return false
 	}
-	s.mu.Lock()
-	s.job = job
-	s.mu.Unlock()
+	if runCtx.Err() != nil {
+		return s.tryStopped(ctx, d, r.ID, proposal)
+	}
 	d.mu.Unlock()
 
-	res, tryErr := s.opts.Swarm.TryToolchain(runCtx, spec)
+	project, tryErr := s.opts.Store.Session(runCtx, queued.SessionID)
+	var res run.TryResult
+	if tryErr == nil {
+		s.assignCommands(job, project.Repo)
+		res, tryErr = s.opts.Swarm.TryToolchain(executor.WithProjectQueue(runCtx, job.commands), spec)
+	}
 
 	d, err = s.lock(ctx, d.id)
 	if err != nil {
-		s.clearJob()
 		return false
 	}
 	// Остановка, закрытие приложения: прогон не начался, ждёт решения; сообщать нечего.
 	if cause := context.Cause(runCtx); cause != nil {
-		return s.tryStopped(ctx, d, r.ID)
+		return s.tryStopped(ctx, d, r.ID, proposal)
 	}
 	switch {
 	case tryErr != nil:
@@ -394,15 +434,22 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 		return s.trialFailed(ctx, d, r, SwarmTrial{Step: res.Step, Command: res.Command, ExitCode: res.ExitCode, TimedOut: res.TimedOut, Output: res.Output})
 	}
 	// Пока шла проба, файл конфига могли изменить: набора всё ещё нет?
-	if err := s.checkToolchain(ctx, d, &r, x.Repo); err != nil {
+	err = s.checkToolchain(runCtx, d, &r, x.Repo)
+	if runCtx.Err() != nil {
+		return s.tryStopped(ctx, d, r.ID, proposal)
+	}
+	if err != nil {
 		if !errors.Is(err, ErrToolchainAppeared) {
 			back()
 			r.Error = err.Error()
 			_ = s.saveRun(ctx, d, r)
 		}
-		s.clearJob()
+
 		d.mu.Unlock()
 		return false
+	}
+	if runCtx.Err() != nil {
+		return s.tryStopped(ctx, d, r.ID, proposal)
 	}
 	if err := s.opts.SaveToolchain(x.Repo, tc.custom(), tc.GateTimeoutMin); err != nil {
 		return s.trialFailed(ctx, d, r, SwarmTrial{Error: "save the toolchain: " + err.Error()})
@@ -410,7 +457,7 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 	r.Toolchain, r.Trial, r.Error = nil, nil, ""
 	r.State = history.RunQueued
 	if err := s.saveRun(ctx, d, r); err != nil {
-		s.clearJob()
+
 		d.mu.Unlock()
 		return false
 	}
@@ -419,7 +466,7 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 }
 
 // trySpec собирает запуск пробы: конфиг и песочница — те же, что у прогона.
-func (s *Service) trySpec(repo string, r history.Run) (SwarmToolchain, run.TrySpec, error) {
+func (s *Service) trySpec(ctx context.Context, repo string, r history.Run) (SwarmToolchain, run.TrySpec, error) {
 	tc, err := decodeToolchain(r.Toolchain)
 	if err != nil {
 		return tc, run.TrySpec{}, err
@@ -438,7 +485,7 @@ func (s *Service) trySpec(repo string, r history.Run) (SwarmToolchain, run.TrySp
 		if s.opts.Sandbox == nil {
 			return tc, spec, errors.New("the swarm sandbox is not available in this build")
 		}
-		if spec.Sandbox, err = s.opts.Sandbox(cfg); err != nil {
+		if spec.Sandbox, err = s.opts.Sandbox(ctx, cfg); err != nil {
 			return tc, spec, err
 		}
 	}
@@ -454,7 +501,7 @@ func (s *Service) trialFailed(ctx context.Context, d *dialog, r history.Run, tr 
 		err = s.saveRun(ctx, d, r)
 	}
 	d.mu.Unlock()
-	s.clearJob()
+
 	if err == nil {
 		s.deliver(ctx, r)
 	}
@@ -463,21 +510,15 @@ func (s *Service) trialFailed(ctx context.Context, d *dialog, r history.Run, tr 
 
 // tryStopped возвращает прогон на карточку после остановки пробы; d.mu взят при входе
 // и снят при выходе.
-func (s *Service) tryStopped(ctx context.Context, d *dialog, id int64) bool {
+func (s *Service) tryStopped(ctx context.Context, d *dialog, id int64, proposal SwarmProposal) bool {
 	if r, err := s.opts.Store.GetRun(ctx, d.id, id); err == nil && r.State == history.RunTrying {
 		r.State, r.QueuedAt = history.RunProposed, time.Time{}
-		_ = s.saveRun(ctx, d, r)
+		if err := s.saveRunWithProposal(ctx, d, r, &proposal); err != nil {
+			s.emit(d, Event{Kind: EventNotice, Notice: fmt.Sprintf("save stopped trial: %v", err)})
+		}
 	}
 	d.mu.Unlock()
-	s.clearJob()
 	return false
-}
-
-// clearJob снимает идущий прогон приложения.
-func (s *Service) clearJob() {
-	s.mu.Lock()
-	s.job = nil
-	s.mu.Unlock()
 }
 
 // trialText — неудачная проба для модели.

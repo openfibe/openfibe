@@ -57,7 +57,9 @@ func TestFollowGateConcurrency(t *testing.T) {
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"),
 				chtCalls(chtCall("fix", "write_file", `{"path":"fix","content":"first"}`)), carryCheck(1, "1", "fix"), chtText("checked"),
 				chtCalls(chtCall("update", "edit_file", `{"path":"fix","old_string":"first","new_string":"second"}`), chtCall("c2", "commit_step", `{"paths":["fix"],"message":"update"}`)), chtText("updated")))
-			e, g, _ := wtEnv(t, st, func(o *chat.Options) { o.Sandbox = func(*config.Config) (sandbox.Env, error) { return b, nil } })
+			e, g, _ := wtEnv(t, st, func(o *chat.Options) {
+				o.Sandbox = func(context.Context, *config.Config) (sandbox.Env, error) { return b, nil }
+			})
 			wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 			swmGit(e)
 			id := e.create()

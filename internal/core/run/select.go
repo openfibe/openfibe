@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"maps"
 	"os"
 	"path/filepath"
@@ -206,6 +207,8 @@ func (e *Engine) selectTask(ctx context.Context, spec SelectSpec) (*RunReport, e
 	}
 
 	em := newEmitter(spec.OnEvent, spec.TaskID)
+	em.session = scheduler.From(ctx)
+	em.previousGeneration = report.Generation
 	em.journal(report.RunDir)
 	em.seedPaid(report.PlanPaidCalls + report.PaidCalls)
 	// Отчёт со счётом — эмиттер продолжает его; отчёт без счёта (прежняя версия)

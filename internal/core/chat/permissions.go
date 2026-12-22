@@ -100,7 +100,7 @@ func (r *turnRun) commandSandbox(dir string) (sandbox.Env, string) {
 	if !cfgSandbox(cfg) {
 		return nil, prefix + "the sandbox section is missing in the global config; ask the user to add it or change the mode"
 	}
-	env, err := r.s.opts.Sandbox(cfg)
+	env, err := r.s.opts.Sandbox(r.ctx, cfg)
 	if err != nil {
 		return nil, prefix + err.Error()
 	}

@@ -307,7 +307,7 @@ func (s *Service) launchRecoveryGate(d *dialog, f history.Follow, t history.Tree
 		if err != nil {
 			return err
 		}
-		env, err = s.opts.Sandbox(cfg)
+		env, err = s.opts.Sandbox(s.base, cfg)
 		if err != nil {
 			return err
 		}

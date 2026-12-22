@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 	"github.com/openfibe/openfibe/internal/core/gitx"
 )
@@ -58,7 +59,12 @@ func (r *Runner) onPatches(ctx context.Context, opts BestOfNOptions, candidates 
 func (r *Runner) Recheck(ctx context.Context, opts BestOfNOptions, candidates []CandidateResult) ([]CandidateResult, error) {
 	out := slices.Clone(candidates)
 	err := r.onPatches(ctx, opts, candidates, func(i int, ws *gitx.Workspace, name string) error {
-		next, err := checkPatch(ctx, opts, ws, name, candidates[i])
+		local := opts
+		if q := executor.ProjectQueue(ctx); q != nil && opts.Toolchain != nil && opts.Toolchain.Serial {
+			local.turn = &turn{queue: q}
+			defer local.turn.leave()
+		}
+		next, err := checkPatch(ctx, local, ws, name, candidates[i])
 		if err != nil {
 			return err
 		}
@@ -98,7 +104,9 @@ func (r *Runner) CompileTests(ctx context.Context, opts BestOfNOptions, candidat
 				args = append(args, "-C", tc.Dir)
 			}
 			args = append(args, "test", "-c", "-gcflags=-e", "-o", "/dev/null", pkg)
-			result, err := gate.RunCommand(ctx, opts.Sandbox, ws.Path, opts.GateTimeout, "go", args...)
+			result, err := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) {
+				return gate.RunCommand(ctx, opts.Sandbox, ws.Path, opts.GateTimeout, "go", args...)
+			})
 			if err != nil {
 				return fmt.Errorf("compile tests for %s: %w", name, err)
 			}

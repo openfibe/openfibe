@@ -367,6 +367,9 @@ func (s *Service) EditSwarm(ctx context.Context, id string, runID int64, task, s
 
 // saveRun записывает прогон и рассылает его; d.mu взят.
 func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error {
+	return s.saveRunWithProposal(ctx, d, run, nil)
+}
+func (s *Service) saveRunWithProposal(ctx context.Context, d *dialog, run history.Run, p *SwarmProposal) error {
 	f, err := s.followTransition(ctx, d, run)
 	if err != nil {
 		return err
@@ -377,7 +380,11 @@ func (s *Service) saveRun(ctx context.Context, d *dialog, run history.Run) error
 	if f != nil {
 		s.publishFollow(d, *f)
 	}
-	s.emitRun(ctx, d, run)
+	if p != nil {
+		s.emit(d, Event{Kind: EventRun, Run: &run, Proposal: p})
+	} else {
+		s.emitRun(ctx, d, run)
+	}
 	return nil
 }
 

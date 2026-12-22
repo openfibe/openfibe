@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"fmt"
+	"github.com/openfibe/openfibe/internal/core/scheduler"
 	"os/exec"
 	"path"
 	"slices"
@@ -42,6 +43,7 @@ func (s *authorStep) fallback(ctx context.Context) (config.Profile, string) {
 	case name == s.spec.mode.Local:
 		return s.local, ""
 	case p.Kind == config.KindLocalStand:
+		observe := scheduler.From(ctx).Probe(p)
 		probe, err := s.engine.prober.Probe(ctx, p)
 		if err != nil {
 			return p, fmt.Sprintf("fallback unavailable: probe %s: %v", name, err)
@@ -49,6 +51,7 @@ func (s *authorStep) fallback(ctx context.Context) (config.Profile, string) {
 		if probe == nil || probe.ModelID == "" {
 			return p, "fallback unavailable: no active model on " + name
 		}
+		observe(probe.ModelID)
 		p.Model = probe.ModelID
 		if probe.Family != "" {
 			p.Family = probe.Family

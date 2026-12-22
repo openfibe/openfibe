@@ -682,6 +682,11 @@ func (c *Container) Check(ctx context.Context) error {
 // GOMODCACHE (сбой — без кэша модулей). cacheDir "" — os.UserCacheDir. Так
 // песочницу собирают и fibe --sandbox, и приложение.
 func ForUser(runtime, image, cacheDir string) (*Container, error) {
+	return ForUserContext(context.Background(), runtime, image, cacheDir)
+}
+
+// ForUserContext прерывает поиск кэша вместе с подготовкой прогона.
+func ForUserContext(ctx context.Context, runtime, image, cacheDir string) (*Container, error) {
 	if cacheDir == "" {
 		dir, err := os.UserCacheDir()
 		if err != nil {
@@ -694,8 +699,13 @@ func ForUser(runtime, image, cacheDir string) (*Container, error) {
 		return nil, fmt.Errorf("sandbox: create build cache directory %s: %w", buildCache, err)
 	}
 	opts := Options{Runtime: runtime, Image: image, BuildCache: buildCache, UID: os.Getuid(), GID: os.Getgid()}
-	if out, err := proc.Run(context.Background(), "", nil, nil, proc.DefaultGracePeriod, "go", "env", "GOMODCACHE"); err == nil {
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if out, err := proc.Run(probe, "", nil, nil, proc.DefaultGracePeriod, "go", "env", "GOMODCACHE"); err == nil && out.ExitCode == 0 {
 		opts.ModCache = strings.TrimSpace(string(out.Stdout))
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("prepare sandbox: %w", err)
 	}
 	return NewContainer(opts)
 }

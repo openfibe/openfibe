@@ -103,8 +103,8 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 			s, _, err := config.LoadApp(p.GlobalDir)
 			return s, err
 		},
-		Sandbox: func(cfg *config.Config) (sandbox.Env, error) {
-			return sandbox.ForUser(cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
+		Sandbox: func(ctx context.Context, cfg *config.Config) (sandbox.Env, error) {
+			return sandbox.ForUserContext(ctx, cfg.Sandbox.Runtime, cfg.Sandbox.Image, "")
 		},
 		Client:       native.NewStreamClient(native.StreamOptions{Version: p.Version}),
 		SnapshotRoot: p.Snapshots,

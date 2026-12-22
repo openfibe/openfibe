@@ -44,6 +44,7 @@ var xlTranslated = []string{
 	"internal/core/runs",
 	"internal/core/sandbox",
 	"internal/core/secrets",
+	"internal/core/scheduler",
 	"internal/core/selector",
 	"internal/core/skills",
 	"internal/core/snapshot",
