@@ -29,7 +29,12 @@
 
 #### Scenario: Окружение
 - **WHEN** у процесса `fibe` задана переменная `SECRET_TOKEN=x`
-- **THEN** аргументы рантайма MUST NOT содержать `SECRET_TOKEN`, а переменные контейнера MUST включать `HOME=/tmp`, `GOPROXY=off`, `GOFLAGS=-buildvcs=false`, `GOTOOLCHAIN=local`, `GOCACHE=/gocache` и `GOMODCACHE=/go/pkg/mod`
+- **THEN** аргументы рантайма MUST NOT содержать `SECRET_TOKEN`, а переменные контейнера MUST включать `HOME=/tmp`, `GOPROXY=off`, `GOFLAGS=-buildvcs=false -trimpath`, `GOTOOLCHAIN=local`, `GOCACHE=/gocache` и `GOMODCACHE=/go/pkg/mod`
+
+#### Scenario: Общий кэш базы и кандидата
+- **WHEN** базовый гейт и гейт кандидата собирают один модуль в разных рабочих копиях с одним кэшем сборки
+- **THEN** оба контейнера MUST получить одинаковое значение `GOFLAGS=-buildvcs=false -trimpath` одним аргументом после `-e` и один и тот же том в `/gocache`
+- **AND** при одинаковых входных данных Go MUST иметь возможность повторно использовать сборку неизменённых пакетов независимо от пути копии
 
 #### Scenario: Кэш модулей не задан
 - **WHEN** кэш модулей не задан
