@@ -1,0 +1,50 @@
+name: Branch flow
+
+on:
+  pull_request_target:
+    branches: [main, test]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  pull-requests: read
+  statuses: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # Статус относится к пробному слиянию этого PR. У разных веток может быть общий HEAD.
+          for attempt in {1..6}; do
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+            merge_sha=$(jq -r 'select(.state == "open" and .mergeable == true) | .merge_commit_sha // empty' <<< "$pr")
+            [[ -n "$merge_sha" ]] && break
+            sleep 2
+          done
+          if [[ -z "$merge_sha" ]]; then
+            echo "::error::cannot check source branch without a mergeable pull request"
+            exit 1
+          fi
+
+          base=$(jq -r '.base.ref' <<< "$pr")
+          case "$base" in
+            main) required=test ;;
+            test) required=dev ;;
+            *) exit 1 ;;
+          esac
+
+          state=failure
+          if jq -e --arg branch "$required" '.head.repo.id == .base.repo.id and .head.ref == $branch' <<< "$pr" >/dev/null; then
+            state=success
+          fi
+
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/statuses/$merge_sha" \
+            -f context="branch-flow/$base" \
+            -f state="$state" \
+            -f description="source must be $required in $GITHUB_REPOSITORY" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          [[ "$state" == success ]]
