@@ -169,13 +169,16 @@ func (r *turnRun) changePaths(ctx context.Context, force []string, do func(*snap
 			if wt {
 				key = root
 			}
+			r.stateMu.Lock()
 			if r.missed[key] {
+				r.stateMu.Unlock()
 				continue
 			}
 			if r.missed == nil {
 				r.missed = map[string]bool{}
 			}
 			r.missed[key] = true
+			r.stateMu.Unlock()
 			if wt {
 				r.notice(root + " is an executor's own git worktree: the chat does not track or revert changes there")
 				continue
@@ -186,14 +189,20 @@ func (r *turnRun) changePaths(ctx context.Context, force []string, do func(*snap
 	if afterErr == nil && after.Tree == before.Tree {
 		return res
 	}
-	a := history.Action{SessionID: r.d.id, Turn: r.turn, Message: r.last, Tool: r.tool, ToolID: r.call, Before: before.Tree, After: after.Tree, Head: head}
+	// Привязка действия — из контекста вызова, а не из полей хода: параллельное
+	// чтение не должно подменить сообщение и ToolUseID изменяющего вызова.
+	msg, tool, id := r.lastCall()
+	if v, ok := callIdentityOf(ctx); ok && v.id != "" {
+		msg, tool, id = v.msg, v.name, v.id
+	}
+	a := history.Action{SessionID: r.d.id, Turn: r.turn, Message: msg, Tool: tool, ToolID: id, Before: before.Tree, After: after.Tree, Head: head}
 	if afterErr != nil {
 		a.After = ""
 	}
 	if _, err := r.s.opts.Store.AddAction(bg, a); err != nil {
-		r.abort = fmt.Errorf("record the action for rollback: %w", err)
+		r.recordAbort(ctx, fmt.Errorf("record the action for rollback: %w", err))
 	} else if afterErr != nil {
-		r.abort = fmt.Errorf("snapshot after the action failed: %w", afterErr)
+		r.recordAbort(ctx, fmt.Errorf("snapshot after the action failed: %w", afterErr))
 	}
 	return res
 }

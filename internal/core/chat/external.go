@@ -186,6 +186,16 @@ func hasResult(content json.RawMessage) bool {
 	return false
 }
 
+// isIndependentToolCall — чтение, которое не меняет копию и может идти
+// параллельно с ожидающим разрешения изменяющим вызовом.
+func isIndependentToolCall(name string) bool {
+	switch name {
+	case "read_file", "grep", "glob", "explore":
+		return true
+	}
+	return false
+}
+
 // mcpCall исполняет вызов инструмента от claude.
 func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result {
 	cl := r.cl
@@ -194,13 +204,34 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	}
 	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
 	note := r.startReading(call)
-	end := tooldiag.Begin(ctx, r.diagSink(), "call_lock")
-	cl.calls.Lock()
-	end(tooldiag.OutcomeOK)
-	defer cl.calls.Unlock()
+	// Изменяющие вызовы идут по очереди ворот, и ожидание разрешения входит
+	// в это владение; независимые чтения ворот не ждут.
+	if !isIndependentToolCall(c.Name) {
+		end := tooldiag.Begin(ctx, r.diagSink(), "call_lock")
+		release, ok := cl.acquireWrite(ctx)
+		if !ok {
+			end(tooldiag.OutcomeCancelled)
+			return mcpserve.Result{Content: "the call is already finished", IsError: true}
+		}
+		end(tooldiag.OutcomeOK)
+		defer release()
+
+		// Получение ворот может совпасть с отменой HTTP: исполнение до
+		// записи в историю ещё не начато, поэтому отменённый вызов не
+		// исполняется — ворота освобождаются defer-ом, ход не отменяется.
+		if ctx.Err() != nil {
+			return mcpserve.Result{Content: "the call is already finished", IsError: true}
+		}
+	}
+	defer cl.lockAccess(c.Name)()
 	msg, ok := r.claudeRecorded(ctx, c.ToolUseID)
 	if !ok {
 		return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
+	}
+	// Отмена HTTP во время ожидания записи сообщения: claim ещё не занят,
+	// поэтому результат не теряется — его запишет разбор потока.
+	if ctx.Err() != nil {
+		return mcpserve.Result{Content: "the call is already finished", IsError: true}
 	}
 	// Программа не дождалась вызова, пока он стоял в очереди: исполнять его уже нельзя.
 	if !cl.claim(c.ToolUseID) {
@@ -208,13 +239,15 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	}
 	// Место действия в истории — последнее записанное сообщение, как у локального цикла.
 	cl.mu.Lock()
-	r.last = max(msg, cl.link.Synced)
+	synced := cl.link.Synced
 	cl.mu.Unlock()
+	r.maxLast(max(msg, synced))
 	if c.Name == "stop_swarm" || c.Name == "ask_user" || c.Name == "start_swarm" {
 		return r.claudeCard(ctx, call)
 	}
-	// Исполнение по-прежнему живёт в контексте хода. Из HTTP берём только метки.
-	execCtx := r.ctx
+	// Исполнение живёт в контексте хода; HTTP-контекст уходит только в
+	// привязку вызова: отмена ожидания разрешения не отменяет исполнение.
+	execCtx := withCallIdentity(r.ctx, call.ID, call.Name, msg, ctx)
 	if turn, id := tooldiag.CallOf(ctx); id != "" {
 		execCtx = tooldiag.WithCall(execCtx, turn, id)
 		defer r.observeExecution(execCtx, id)()
@@ -231,8 +264,8 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 	if err != nil {
 		cl.fail(err)
 	}
-	if r.abort != nil {
-		cl.fail(r.abort)
+	if abort := r.abortFor(execCtx); abort != nil {
+		cl.fail(abort)
 	}
 	r.act("")
 	out := mcpserve.Result{Content: res.Content, IsError: res.IsError}
@@ -306,11 +339,20 @@ func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 		return 0, false
 	}
 	cl := r.cl
+	var wake *time.Timer
+	defer func() { wake.Stop() }()
+	arm := func(d time.Duration) {
+		// Просыпает waiters по истечении срока; запись ответа будит cond сама.
+		if wake != nil {
+			wake.Stop()
+		}
+		wake = time.AfterFunc(d, func() { cl.mu.Lock(); cl.cond.Broadcast(); cl.mu.Unlock() })
+	}
 	deadline := time.Now().Add(claudeRecordWait)
-	wake := time.AfterFunc(claudeRecordWait, func() { cl.mu.Lock(); cl.cond.Broadcast(); cl.mu.Unlock() })
-	defer wake.Stop()
+	arm(claudeRecordWait)
 	stopWake := context.AfterFunc(ctx, func() { cl.mu.Lock(); cl.cond.Broadcast(); cl.mu.Unlock() })
 	defer stopWake()
+	graceUsed := false
 	cl.mu.Lock()
 	for {
 		if msg, ok := cl.recorded[id]; ok {
@@ -330,11 +372,23 @@ func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 					cl.fail(err) // история не записана: ход продолжать нельзя
 					return 0, false
 				}
+				// Запись будит cond; дождаться её, а не возвращаться до записи:
+				// у параллельных вызовов flush может делать не этот waiter.
+				deadline = time.Now().Add(claudeRecordWait)
+				arm(claudeRecordWait)
+				cl.mu.Lock()
+				continue
 			}
-			cl.mu.Lock()
-			msg, ok := cl.recorded[id]
-			cl.mu.Unlock()
-			return msg, ok
+			// pending пуст: запись, возможно, делает другой waiter. Один раз
+			// ждём её пробуждения; после этого вызова в истории нет.
+			if !graceUsed {
+				graceUsed = true
+				deadline = time.Now().Add(claudeRecordWait)
+				arm(claudeRecordWait)
+				cl.mu.Lock()
+				continue
+			}
+			return 0, false
 		}
 		cl.cond.Wait()
 	}
@@ -417,8 +471,12 @@ func (r *turnRun) claudeLimit(limit bool) error {
 }
 
 // claudeSynced отмечает, что сессия claude знает диалог до сообщения id.
+// Обновление памяти и запись в историю идут под linkMu: два параллельных
+// вызова не запишут более ранний Synced поверх уже записанного большего.
 func (r *turnRun) claudeSynced(id int64) error {
 	cl := r.cl
+	cl.linkMu.Lock()
+	defer cl.linkMu.Unlock()
 	cl.mu.Lock()
 	cl.link.Synced = max(cl.link.Synced, id)
 	link, started := cl.link, cl.started
@@ -465,4 +523,14 @@ func (s *Service) failCard(d *dialog, toolUseID string, err error) error {
 // waitsFor — вызов claude ждёт ответа на карточку с этим tool_use; d.mu взят.
 func (d *dialog) waitsFor(toolUseID string) bool {
 	return d.wait != nil && d.wait.id == toolUseID
+}
+
+// lockAccess защищает исполнение, очередь изменений остаётся отдельной.
+func (cl *claudeRun) lockAccess(name string) func() {
+	if isIndependentToolCall(name) {
+		cl.access.RLock()
+		return cl.access.RUnlock
+	}
+	cl.access.Lock()
+	return cl.access.Unlock
 }

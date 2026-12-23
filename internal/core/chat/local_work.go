@@ -135,7 +135,7 @@ func (r *turnRun) localWork(job *localJob) (err error) {
 		if cmd != job.tc.Setup && cmd != job.tc.Check {
 			check.Dir = ""
 		}
-		r.call = fmt.Sprintf("local-%d-%d", a.Turn, len(a.Checks))
+		r.setCallID(fmt.Sprintf("local-%d-%d", a.Turn, len(a.Checks)))
 		decision, e := r.approveIn(ctx, tools.ApprovalRequest{Command: cmd}, ws.Path)
 		if e != nil || !decision.Allow {
 			a.Checks = append(a.Checks, check)

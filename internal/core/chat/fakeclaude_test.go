@@ -34,11 +34,12 @@ func TestMain(m *testing.M) {
 
 // fakeStep — один ответ модели или действие процесса.
 type fakeStep struct {
-	Text  string     `json:"text,omitempty"`
-	Calls []fakeCall `json:"calls,omitempty"`
-	Hang  bool       `json:"hang,omitempty"`  // ждать, пока не снимут
-	Exit  int        `json:"exit,omitempty"`  // выйти без итога с этим кодом
-	Error string     `json:"error,omitempty"` // итог с ошибкой
+	ParallelAfter string     `json:"parallel_after,omitempty"`
+	Text          string     `json:"text,omitempty"`
+	Calls         []fakeCall `json:"calls,omitempty"`
+	Hang          bool       `json:"hang,omitempty"`  // ждать, пока не снимут
+	Exit          int        `json:"exit,omitempty"`  // выйти без итога с этим кодом
+	Error         string     `json:"error,omitempty"` // итог с ошибкой
 	// Early — вызовы приходят раньше конца ответа, после них — ещё текст Tail
 	// того же ответа API (так ответ записывается по частям).
 	Early bool   `json:"early,omitempty"`
@@ -209,7 +210,28 @@ func fakeClaude(dir string) int {
 			return 1
 		}
 		var results []string
-		for _, c := range st.Calls {
+		var first chan string
+		for i, c := range st.Calls {
+			if i == 0 && st.ParallelAfter != "" {
+				first = make(chan string, 1)
+				client := *mcp
+				client.id += 1000
+				go func() {
+					text, bad, err := client.call(c)
+					if err != nil {
+						text, bad = err.Error(), true
+					}
+					write(fakeLog{Call: c.ID, Result: text, IsError: bad})
+					first <- fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q}],"is_error":%t}`, c.ID, text, bad)
+				}()
+				for {
+					if _, err := os.Stat(st.ParallelAfter); err == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				continue
+			}
 			if c.Builtin {
 				results = append(results, fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"content":%q}`, c.ID, c.Result))
 				continue
@@ -220,6 +242,9 @@ func fakeClaude(dir string) int {
 			}
 			write(fakeLog{Call: c.ID, Result: text, IsError: isErr})
 			results = append(results, fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q}],"is_error":%t}`, c.ID, text, isErr))
+		}
+		if first != nil {
+			results = append(results, <-first)
 		}
 		if st.Early {
 			assistant([]string{fmt.Sprintf(`{"type":"text","text":%q}`, st.Tail)})

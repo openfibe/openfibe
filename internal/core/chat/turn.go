@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
@@ -82,17 +83,110 @@ type turnRun struct {
 	compactionOwner string
 	model           turnModel
 	set             *tools.Set
-	call            string // id исполняемого вызова
-	tool            string // имя исполняемого инструмента
-	last            int64  // последнее сообщение диалога: место действий в истории
-	copy            chan struct{}
-	held            bool            // замок рабочей копии взят этим циклом
-	abort           error           // ход нельзя продолжать: снимок после действия не записан
-	cl              *claudeRun      // запуск claude или codex; nil — ход ведёт fibe сам
-	manual          bool            // сжатие по кнопке (Compact), а не внутри хода
-	images          *bool           // видит ли модель картинки; nil — ещё не узнавали (imagesShown)
-	missed          map[string]bool // правки во вложенных репозиториях, о которых уже сказано
-	paused          bool            // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
+	// stateMu защищает call, tool, last, abort и callAborts: независимые
+	// чтения могут идти параллельно с изменяющим вызовом, а привязка действия
+	// к вызову берётся из контекста (callIdentity), а не из этих полей.
+	stateMu    sync.Mutex
+	call       string           // id исполняемого вызова (последний, для путей без контекста)
+	tool       string           // имя исполняемого инструмента
+	last       int64            // последнее сообщение диалога: место действий в истории
+	callAborts map[string]error // сбой снимка по id вызова, для внешних вызовов
+	copy       chan struct{}
+	held       bool            // замок рабочей копии взят этим циклом
+	abort      error           // ход нельзя продолжать: снимок после действия не записан
+	cl         *claudeRun      // запуск claude или codex; nil — ход ведёт fibe сам
+	manual     bool            // сжатие по кнопке (Compact), а не внутри хода
+	imagesOnce sync.Once       // lazy-инициализация imagesOK при параллельных чтениях
+	imagesOK   bool            // видит ли модель картинки (imagesShown)
+	missed     map[string]bool // правки во вложенных репозиториях, о которых уже сказано
+	paused     bool            // последний ответ — pause_turn: ход продолжает тот же ответ (chat-web)
+}
+
+// callIdentity — привязка одного вызова к его ToolUseID и сообщению, в котором
+// он записан. Идёт в контексте исполнения (r.ctx), а не в полях хода, чтобы
+// параллельные чтения не переписывали привязку изменяющего вызова.
+type callIdentity struct {
+	id      string
+	name    string
+	msg     int64
+	httpCtx context.Context // HTTP-запрос вызова: отмена ожидания разрешения; nil — ждать в ctx исполнения
+}
+
+type callIdentityKey struct{}
+
+func withCallIdentity(ctx context.Context, id, name string, msg int64, httpCtx context.Context) context.Context {
+	return context.WithValue(ctx, callIdentityKey{}, callIdentity{id: id, name: name, msg: msg, httpCtx: httpCtx})
+}
+
+func callIdentityOf(ctx context.Context) (callIdentity, bool) {
+	v, ok := ctx.Value(callIdentityKey{}).(callIdentity)
+	return v, ok
+}
+
+// callIDOf — ToolUseID вызова из контекста, иначе последнее установленное поле.
+func (r *turnRun) callIDOf(ctx context.Context) string {
+	if v, ok := callIdentityOf(ctx); ok && v.id != "" {
+		return v.id
+	}
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	return r.call
+}
+
+func (r *turnRun) setCall(c toolCall) {
+	r.stateMu.Lock()
+	r.call, r.tool = c.ID, c.Name
+	r.stateMu.Unlock()
+}
+
+func (r *turnRun) setCallID(id string) {
+	r.stateMu.Lock()
+	r.call = id
+	r.stateMu.Unlock()
+}
+
+func (r *turnRun) setLast(id int64) {
+	r.stateMu.Lock()
+	r.last = id
+	r.stateMu.Unlock()
+}
+
+func (r *turnRun) maxLast(id int64) {
+	r.stateMu.Lock()
+	if id > r.last {
+		r.last = id
+	}
+	r.stateMu.Unlock()
+}
+
+// lastCall — снимок привязки для путей без контекста вызова (локальный цикл).
+func (r *turnRun) lastCall() (msg int64, tool, id string) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	return r.last, r.tool, r.call
+}
+
+// recordAbort запоминает сбой снимка: общий для хода и по вызову, если он есть
+// в контексте, чтобы параллельное чтение не приписало чужой сбой к себе.
+func (r *turnRun) recordAbort(ctx context.Context, err error) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.abort = err
+	if v, ok := callIdentityOf(ctx); ok && v.id != "" {
+		if r.callAborts == nil {
+			r.callAborts = map[string]error{}
+		}
+		r.callAborts[v.id] = err
+	}
+}
+
+func (r *turnRun) abortFor(ctx context.Context) error {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if v, ok := callIdentityOf(ctx); ok && v.id != "" {
+		return r.callAborts[v.id]
+	}
+	return r.abort
 }
 
 // toolSkills собирает каталог invoke_skill. Встроенная инструкция поиска
@@ -561,7 +655,7 @@ func (r *turnRun) loop() (history.TurnState, string) {
 			if r.ctx.Err() != nil {
 				break
 			}
-			r.last = msgs[len(msgs)-1].ID
+			r.setLast(msgs[len(msgs)-1].ID)
 			note := r.startReading(c)
 			res, waits := r.exec(c)
 			if waits {
@@ -576,8 +670,8 @@ func (r *turnRun) loop() (history.TurnState, string) {
 				return fail(err)
 			}
 			msgs = append(msgs, m)
-			if r.abort != nil {
-				return fail(r.abort)
+			if abort := r.abortFor(r.ctx); abort != nil {
+				return fail(abort)
 			}
 		}
 		if r.ctx.Err() != nil {
@@ -759,7 +853,7 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		}
 	}
 	executor.RecordTool(r.usageSink(), fmt.Sprintf("turn-%d", r.turn), "orchestrator", r.model.name, r.band())
-	r.call, r.tool = c.ID, c.Name
+	r.setCall(c)
 	r.act(strings.TrimSpace(c.Name + " " + native.ToolTarget(c.Input)))
 	switch c.Name {
 	case applyTool, "commit_step":
@@ -805,7 +899,7 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		}
 		return r.explore(c.Input), false
 	case "web_fetch":
-		return r.webFetch(c.Input), false
+		return r.webFetch(ctx, c.Input), false
 	case "attempt_completion": // не объявлен: ход кончается ответом без вызовов
 		return tools.Result{Content: "unknown tool: " + c.Name, IsError: true}, false
 	case "write_file", "edit_file", "terminal":
@@ -830,7 +924,9 @@ func (r *turnRun) lockCopy(ctx context.Context) error {
 	select {
 	case r.copy <- struct{}{}:
 		end(tooldiag.OutcomeOK)
+		r.stateMu.Lock()
 		r.held = true
+		r.stateMu.Unlock()
 		if guard := r.model.recoveryGuard; guard != nil {
 			if err := r.s.verifyRecovery(ctx, r.d.id, guard); err != nil {
 				r.unlockCopy()
@@ -847,10 +943,14 @@ func (r *turnRun) lockCopy(ctx context.Context) error {
 }
 
 func (r *turnRun) unlockCopy() {
-	if r.held {
-		r.held = false
-		<-r.copy
+	r.stateMu.Lock()
+	if !r.held {
+		r.stateMu.Unlock()
+		return
 	}
+	r.held = false
+	r.stateMu.Unlock()
+	<-r.copy
 }
 
 // approve показывает карточку команды и ждёт решения, не держа рабочую копию.
@@ -890,7 +990,7 @@ func (r *turnRun) approveIn(ctx context.Context, req tools.ApprovalRequest, root
 		}
 		return tools.Decision{Allow: true, In: env}, nil
 	}
-	p, err := r.card(history.PendingCommand, CommandCard{ToolUseID: r.call, Command: req.Command, Secrets: req.Secrets})
+	p, err := r.card(history.PendingCommand, CommandCard{ToolUseID: r.callIDOf(ctx), Command: req.Command, Secrets: req.Secrets})
 	if err != nil {
 		d.mu.Unlock()
 		return tools.Decision{}, err
@@ -899,16 +999,37 @@ func (r *turnRun) approveIn(ctx context.Context, req tools.ApprovalRequest, root
 	d.decisions[p.ID] = answer
 	d.mu.Unlock()
 
+	// Ожидание решения отменяет только HTTP-запрос вызова: исполнение после
+	// согласия идёт в ctx хода, и разрыв HTTP начатую команду не отменяет.
 	r.unlockCopy()
-	select {
-	case got := <-answer:
+	got, waitCtx, external := r.waitCommand(ctx, answer)
+	// Отменённую карточку закрываем до ожидания уже допущенных чтений.
+	if external {
+		if got.Allow && waitCtx.Err() == nil && ctx.Err() == nil {
+			r.cl.access.Lock()
+		} else {
+			defer r.cl.access.Lock()
+		}
+	}
+	d.mu.Lock()
+	err = d.acceptCommand(ctx, waitCtx, req.Command, got)
+	if err == nil {
+		d.mu.Unlock()
 		if !got.Allow {
 			return tools.Decision{Comment: got.Comment}, nil
 		}
 		return tools.Decision{Allow: true}, r.lockCopy(ctx)
-	case <-ctx.Done():
-		return tools.Decision{}, ctx.Err()
 	}
+	defer d.mu.Unlock()
+	if d.decisions[p.ID] == answer {
+		if err := r.s.resolve(d, p.ID, Decision{}); err != nil {
+			return tools.Decision{}, fmt.Errorf("cancel approval: %w", err)
+		}
+		delete(d.decisions, p.ID)
+		d.main.State = AgentRunning
+		r.s.emitMain(d)
+	}
+	return tools.Decision{}, err
 }
 
 // allowed — команда есть в списке настроек приложения (точный текст без крайних пробелов).
@@ -1001,9 +1122,7 @@ func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decisio
 		if err := s.resolve(d, card, dec); err != nil {
 			return err
 		}
-		if dec.Allow && dec.Always {
-			d.always[c.Command] = true
-		}
+
 	}
 	if answer := d.decisions[card]; answer != nil {
 		delete(d.decisions, card)
@@ -1012,4 +1131,38 @@ func (s *Service) Decide(ctx context.Context, id string, card int64, dec Decisio
 		answer <- dec
 	}
 	return nil
+}
+
+// Вызывается под d.mu при принятии ответа, включая гонку ответа с отменой.
+func (d *dialog) acceptCommand(ctx, request context.Context, cmd string, got Decision) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := request.Err(); err != nil {
+		return err
+	}
+	if got.Allow && got.Always {
+		d.always[cmd] = true
+	}
+	return nil
+}
+
+// waitCommand временно отдаёт доступ к файлам. approveIn возвращает
+// исключительный доступ до запуска команды или после закрытия карточки.
+func (r *turnRun) waitCommand(ctx context.Context, answer <-chan Decision) (Decision, context.Context, bool) {
+	waitCtx := ctx
+
+	v, external := callIdentityOf(ctx)
+	external = external && v.httpCtx != nil && !isIndependentToolCall(v.name)
+	if external {
+		waitCtx = v.httpCtx
+		r.cl.access.Unlock()
+	}
+	var got Decision
+	select {
+	case got = <-answer:
+	case <-waitCtx.Done():
+	case <-ctx.Done():
+	}
+	return got, waitCtx, external
 }

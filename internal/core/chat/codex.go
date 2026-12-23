@@ -140,12 +140,7 @@ func (r *turnRun) codexOnce(fresh bool) (history.TurnState, string, error) {
 // start запоминает начатую сессию.
 func (cx *codexRun) start(session string) {
 	cl := cx.r.cl
-	cl.mu.Lock()
-	cl.started = true
-	cl.link.ClaudeID = session
-	link := cl.link
-	cl.mu.Unlock()
-	if err := cx.r.s.opts.Store.SetClaudeLink(context.Background(), link); err != nil {
+	if err := cx.r.markClaudeStarted(cl, session); err != nil {
 		cl.fail(err)
 	}
 }

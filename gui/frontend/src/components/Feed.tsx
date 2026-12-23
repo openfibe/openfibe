@@ -1,15 +1,19 @@
 // Лента диалога: сообщения, рассуждения, инструменты; прокрутка следует за
 // ответом, только пока пользователь внизу.
 import { Component, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { MessageActionsContext } from "../chat/actions";
+import { MessageActionsContext, useChatActions } from "../chat/actions";
 import type { FeedItem } from "../feed/items";
 import type { SessionView } from "../chat/session";
+import type { CommandPayload, FetchPayload, QuestionPayload, history } from "../api/models";
 import { SwarmCard, type OpenRun } from "../swarm/SwarmCard";
 import { LocalCard } from "./LocalCard";
 import { Markdown, type OpenFile } from "./Markdown";
 import { ImageStrip } from "./ChatImage";
 import { ToolCall } from "./ToolCall";
 import { Sources, WebSearch } from "./WebSearch";
+import { PermissionCard } from "./PermissionCard";
+import { FetchCard } from "./FetchCard";
+import { QuestionCard } from "./QuestionCard";
 
 // NEAR_BOTTOM — насколько выше конца ещё считается «внизу», пикселей.
 const NEAR_BOTTOM = 40;
@@ -126,9 +130,30 @@ function Item({ it, view, onOpenFile, onOpenRun }: { it: FeedItem; view?: Sessio
     case "tool":
       return <ToolCall item={it} onOpenFile={onOpenFile} session={view?.session.ID ?? ""} />;
     case "card":
-      return <p className="notice">Waiting for your decision ({it.card.Kind}).</p>;
+      return <PendingCard card={it.card} />;
     case "run":
       return view ? <SwarmCard run={it.run} view={view} onOpenRun={onOpenRun} /> : null;
+  }
+}
+
+// PendingCard — интерактивная карточка, у которой пока нет вызова в ленте
+// (запрос пришёл до сохранённого сообщения): решение доступно сразу, а
+// связывание по идентификатору делается в feedItems, чтобы дубля не было.
+function PendingCard({ card }: { card: history.Pending }) {
+  const actions = useChatActions();
+  switch (card.Kind) {
+    case "command":
+      return <PermissionCard card={card.ID} command={card.Payload as unknown as CommandPayload} onDecide={actions.decide} />;
+    case "fetch":
+      return <FetchCard card={card.ID} fetch={card.Payload as unknown as FetchPayload} onDecide={actions.decide} />;
+    case "question": {
+      const questions = (card.Payload as unknown as QuestionPayload)?.questions;
+      return Array.isArray(questions)
+        ? <QuestionCard card={card.ID} questions={questions} onAnswer={actions.answer} onDecline={actions.decline} />
+        : <p className="notice">Waiting for your decision ({card.Kind}).</p>;
+    }
+    default:
+      return <p className="notice">Waiting for your decision ({card.Kind}).</p>;
   }
 }
 

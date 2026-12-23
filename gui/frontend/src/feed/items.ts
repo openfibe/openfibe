@@ -163,19 +163,23 @@ export function feedItems(v: SessionView, diffs: Map<string, chat.ActionDiff> = 
     if (reason && shown[index + 1]?.Turn !== m.Turn) out.push({ kind: "failure", key: `failure-${m.Turn}`, text: reason });
   }
   for (; next < events.length; next++) out.push(events[next].item);
-  const placed = new Set<number>();
-  for (const it of out) {
-    if (it.kind === "tool" && cards.has(it.id)) {
-      it.card = cards.get(it.id);
-      placed.add(it.card!.ID);
-    }
-  }
   for (const p of v.partial) {
     const key = `partial-${p.Index}-${p.Kind}`;
     if (p.Kind === "text") out.push({ kind: "text", key, text: p.Text, streaming: true });
     else if (p.Kind === "thinking") out.push({ kind: "thinking", key, text: p.Text, streaming: true });
     else if (p.Kind === "tool_start" && p.ToolName === "web_search") out.push({ kind: "search", key, query: "", results: [], streaming: true });
     else if (p.Kind === "tool_start") out.push({ kind: "tool", key, id: p.ToolID, name: p.ToolName, input: {}, streaming: true });
+  }
+  // Карточка связывается с первым вызовом по идентификатору — сохранённым
+  // сообщением или потоковым tool_start; повтор того же id не даёт второй
+  // интерактивной карточки. Остальные pending ниже — несвязанные.
+  const placed = new Set<number>();
+  for (const it of out) {
+    if (it.kind !== "tool" || !cards.has(it.id)) continue;
+    const card = cards.get(it.id)!;
+    if (placed.has(card.ID)) continue;
+    it.card = card;
+    placed.add(card.ID);
   }
   // Идентификатор сообщения появляется только при записи. Нумеруем тексты
   // от реплики пользователя, чтобы запись и вызовы инструментов не меняли ключ.

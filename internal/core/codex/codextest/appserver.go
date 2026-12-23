@@ -51,9 +51,10 @@ type Reply struct {
 
 // AppCall — вызов инструмента OpenFibe.
 type AppCall struct {
-	ID, Name, Args string
-	After          time.Duration // пауза перед вызовом
-	GiveUp         time.Duration // не ждать ответа дольше; 0 — ждать
+	ID, Name, Args       string
+	After                time.Duration // пауза перед вызовом
+	WaitFile, CancelFile string
+	GiveUp               time.Duration // не ждать ответа дольше; 0 — ждать
 }
 
 // Request — запрос клиента к app-server.
@@ -294,11 +295,20 @@ func (a *appServer) call(c AppCall) {
 		IsError bool
 	}
 	time.Sleep(c.After)
+	if c.WaitFile != "" {
+		waitSignal(context.Background(), c.WaitFile)
+	}
 	ctx := context.Background()
 	if c.GiveUp > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.GiveUp)
 		defer cancel()
+	}
+	if c.CancelFile != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() { waitSignal(ctx, c.CancelFile); cancel() }()
 	}
 	ans := Answer{}
 	params := map[string]any{"name": c.Name, "arguments": json.RawMessage(c.Args), "_meta": map[string]string{"callId": c.ID}}
@@ -357,4 +367,18 @@ func (a *appServer) notify(method, params string) {
 func js(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
+}
+
+// Сигнал между тестом и дочерним процессом.
+func waitSignal(ctx context.Context, path string) {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }

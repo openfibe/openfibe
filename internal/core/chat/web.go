@@ -37,7 +37,7 @@ var webFetchSpec = tools.Spec{
 }
 
 // webFetch исполняет вызов web_fetch: согласие, затем чтение.
-func (r *turnRun) webFetch(input json.RawMessage) tools.Result {
+func (r *turnRun) webFetch(ctx context.Context, input json.RawMessage) tools.Result {
 	var in struct {
 		URL    string `json:"url"`
 		Offset int    `json:"offset"`
@@ -49,10 +49,10 @@ func (r *turnRun) webFetch(input json.RawMessage) tools.Result {
 	if normalizeURL(in.URL) == "" {
 		return tools.Result{Content: "web_fetch: the url is not an http or https address", IsError: true}
 	}
-	if refused, ok := r.fetchAllowed(in.URL); !ok {
+	if refused, ok := r.fetchAllowed(ctx, in.URL); !ok {
 		return refused
 	}
-	page, err := r.s.opts.Fetcher.Fetch(r.ctx, in.URL, in.Offset)
+	page, err := r.s.opts.Fetcher.Fetch(ctx, in.URL, in.Offset)
 	if err != nil {
 		return tools.Result{Content: err.Error(), IsError: true}
 	}
@@ -61,7 +61,7 @@ func (r *turnRun) webFetch(input json.RawMessage) tools.Result {
 
 // fetchAllowed решает, можно ли читать адрес: он был в диалоге, сайт разрешён
 // «всегда» или пользователь разрешил в карточке. Отказ — результат для модели.
-func (r *turnRun) fetchAllowed(raw string) (tools.Result, bool) {
+func (r *turnRun) fetchAllowed(ctx context.Context, raw string) (tools.Result, bool) {
 	msgs, err := r.s.opts.Store.Messages(context.Background(), r.d.id)
 	if err != nil {
 		return tools.Result{Content: "web_fetch: " + err.Error(), IsError: true}, false
@@ -84,7 +84,7 @@ func (r *turnRun) fetchAllowed(raw string) (tools.Result, bool) {
 		d.mu.Unlock()
 		return tools.Result{Content: denyFetch + raw, IsError: true}, false
 	}
-	p, err := r.card(history.PendingFetch, FetchCard{ToolUseID: r.call, URL: raw, Site: site})
+	p, err := r.card(history.PendingFetch, FetchCard{ToolUseID: r.callIDOf(ctx), URL: raw, Site: site})
 	if err != nil {
 		d.mu.Unlock()
 		return tools.Result{Content: "web_fetch: " + err.Error(), IsError: true}, false

@@ -140,12 +140,10 @@ func (s *Service) checkModelImages(ctx context.Context, x history.Session) error
 }
 
 // imagesShown — видит ли модель хода картинки; узнаётся один раз за ход.
+// sync.Once: независимые чтения могут спросить одновременно.
 func (r *turnRun) imagesShown() bool {
-	if r.images == nil {
-		v := r.s.acceptsImages(r.ctx, r.model.profile)
-		r.images = &v
-	}
-	return *r.images
+	r.imagesOnce.Do(func() { r.imagesOK = r.s.acceptsImages(r.ctx, r.model.profile) })
+	return r.imagesOK
 }
 
 // withImages подставляет данные картинок в запрос: последние maxRequestImages —

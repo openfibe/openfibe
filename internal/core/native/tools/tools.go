@@ -1166,7 +1166,7 @@ func (s *Set) terminal(ctx context.Context, input json.RawMessage) Result {
 		return res
 	}
 	// Команды списка режима readonly копию не меняют: снимки им не нужны.
-	if commandAllowed(words, modeWhitelist[executor.ModeReadOnly]) {
+	if isOpenSpecView(cmd) || commandAllowed(words, modeWhitelist[executor.ModeReadOnly]) {
 		return s.runListed(ctx, words)
 	}
 	return s.change(ctx, "", func() Result { return s.runListed(ctx, words) })
@@ -1179,6 +1179,10 @@ func (s *Set) checkCommand(cmd string) ([]string, error) {
 	if len(allow) == 0 {
 		allow = modeWhitelist[s.mode]
 	}
+	if s.mode == executor.ModeImplement && s.asks() && isOpenSpecView(cmd) {
+		words := strings.Fields(cmd)
+		return words, s.checkTerminalArgs(words)
+	}
 	words, err := parseAllowedCommand(cmd, allow)
 	if err != nil {
 		return nil, err
@@ -1189,8 +1193,15 @@ func (s *Set) checkCommand(cmd string) ([]string, error) {
 	return words, nil
 }
 
+func isOpenSpecView(cmd string) bool {
+	return cmd == "openspec list --json" || cmd == "openspec context --json"
+}
+
 // IsReadOnlyCommand проверяет команду без привязки путей к рабочей копии.
 func IsReadOnlyCommand(cmd string) bool {
+	if isOpenSpecView(cmd) {
+		return true
+	}
 	_, err := parseAllowedCommand(cmd, modeWhitelist[executor.ModeReadOnly])
 	return err == nil
 }

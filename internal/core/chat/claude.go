@@ -46,9 +46,17 @@ type claudeRun struct {
 	program string // имя программы в причинах сбоя
 	link    history.ClaudeLink
 	stop    context.CancelCauseFunc // снимает процесс
-	calls   sync.Mutex              // вызовы инструментов идут по одному, как у локальной модели
-	stderr  []byte
+	// writeGate — FIFO-очередь изменяющих вызовов: только один за раз, в
+	// порядке поступления, и ожидание разрешения терминала входит в его
+	// владение. При ожидании решения освобождается только доступ к файлам.
+	access    sync.RWMutex
+	writeGate writeGate
+	stderr    []byte
 
+	// linkMu сериализует обновление cl.link и запись связи в историю:
+	// параллельные вызовы не должны записать более ранний Synced поверх
+	// уже записанного большего.
+	linkMu       sync.Mutex
 	mu           sync.Mutex
 	err          error // ход нельзя продолжать
 	cond         *sync.Cond
@@ -87,6 +95,96 @@ type claudeResult struct {
 	subtype string
 	text    string
 	windows map[string]int
+}
+
+// writeGate — FIFO-очередь на один изменяющий вызов. Билет ставится в конец
+// при входе; освобождение передаёт владение строго первому ожидающему.
+// Отмена контекста снимает только свой билет: ход и остальные не трогаются.
+type writeGate struct {
+	mu    sync.Mutex
+	queue []*writeTicket
+	inUse bool
+}
+
+type writeTicket struct {
+	granted     chan struct{}
+	grantedFlag bool
+}
+
+func (g *writeGate) acquire(ctx context.Context) (func(), bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	t := &writeTicket{granted: make(chan struct{})}
+	g.mu.Lock()
+	if !g.inUse && len(g.queue) == 0 {
+		g.inUse = true
+		g.mu.Unlock()
+		if ctx.Err() != nil {
+			// Отмена пришла вместе с получением ворот: владение не брать.
+			g.release()
+			return nil, false
+		}
+		return g.release, true
+	}
+	g.queue = append(g.queue, t)
+	g.mu.Unlock()
+	select {
+	case <-t.granted:
+		return g.release, true
+	case <-ctx.Done():
+		g.mu.Lock()
+		if t.grantedFlag {
+			// Владение уже передано этому билету: вызывающий увидит
+			// отменённый контекст и отпустит ворота без исполнения.
+			g.mu.Unlock()
+			return g.release, true
+		}
+		for i, q := range g.queue {
+			if q == t {
+				g.queue = append(g.queue[:i], g.queue[i+1:]...)
+				break
+			}
+		}
+		g.mu.Unlock()
+		return nil, false
+	}
+}
+
+func (g *writeGate) release() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.queue) == 0 {
+		g.inUse = false
+		return
+	}
+	next := g.queue[0]
+	g.queue = g.queue[1:]
+	next.grantedFlag = true
+	close(next.granted)
+	// inUse остаётся: владение передаётся первому в очереди.
+}
+
+// acquireWrite занимает очередь изменяющих вызовов; отмена HTTP-запроса
+// снимает ожидание, не трогая ход. Освобождение — возвращённая функция.
+func (cl *claudeRun) acquireWrite(ctx context.Context) (func(), bool) {
+	return cl.writeGate.acquire(ctx)
+}
+
+// markClaudeStarted отмечает начало сессии и записывает связь в историю.
+// Обновление памяти и запись идут под linkMu: параллельный claudeSynced не
+// запишет прежнюю связь поверх новой.
+func (r *turnRun) markClaudeStarted(cl *claudeRun, sessionID string) error {
+	cl.linkMu.Lock()
+	defer cl.linkMu.Unlock()
+	cl.mu.Lock()
+	cl.started = true
+	if sessionID != "" {
+		cl.link.ClaudeID = sessionID
+	}
+	link := cl.link
+	cl.mu.Unlock()
+	return r.s.opts.Store.SetClaudeLink(context.Background(), link)
 }
 
 // fail снимает процесс: ход нельзя продолжать.
@@ -338,7 +436,7 @@ func (r *turnRun) claudeOutcome(turnCtx, runCtx context.Context, resume bool, ru
 	started, result, limit, failed := cl.started, cl.result, cl.limit, cl.err
 	cl.mu.Unlock()
 	if failed == nil {
-		failed = r.abort
+		failed = r.abortFor(turnCtx)
 	}
 	switch {
 	case turnCtx.Err() != nil:
@@ -470,13 +568,7 @@ func (r *turnRun) claudeLine(line []byte) {
 	switch ev.Type {
 	case "system":
 		if ev.Subtype == "init" {
-			cl.mu.Lock()
-			cl.started = true
-			cl.mu.Unlock()
-			cl.mu.Lock()
-			link := cl.link
-			cl.mu.Unlock()
-			if err := r.s.opts.Store.SetClaudeLink(context.Background(), link); err != nil {
+			if err := r.markClaudeStarted(cl, ""); err != nil {
 				cl.fail(err)
 			}
 		}
