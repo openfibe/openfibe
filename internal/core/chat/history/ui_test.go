@@ -70,7 +70,7 @@ func TestUIStateMigratesFromV4(t *testing.T) {
 	if err := s.SetUI(ctx, "theme", json.RawMessage(`"dark"`)); err != nil {
 		t.Fatal(err)
 	}
-	if history.SchemaVersion != 20 {
+	if history.SchemaVersion != 21 {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }

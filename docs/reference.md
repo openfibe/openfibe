@@ -1,5 +1,18 @@
 # OpenFibe: full reference
 
+## Spec review settings
+
+Set two distinct reviewer profiles in `~/.config/fibe/app.yaml` only.
+Project profiles cannot override this setting. Omitting the block selects no pair.
+The separate call limit defaults to four and must be at least two.
+
+```yaml
+spec_review:
+  reviewers: [deepseek, astra]
+  max_calls: 4
+```
+
+
 The short introduction is in the [README](../README.md). This page covers everything else:
 installation details, commands, configuration, toolchains, the benchmark and the security model.
 

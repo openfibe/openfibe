@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion — версия схемы, которую знает эта версия приложения.
-const SchemaVersion = 20 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change, 19 — локальные попытки, 20 — усилие чата
+const SchemaVersion = 21 // 2 — agents; 3 — actions, reverts, reverted_by у messages и compactions; 4 — runs; 5 — ui_state, tool_id у actions; 6 — claude_links, модель и платность ходов, учёт сжатий; 7 — images; 8 — permissions у sessions; 9 — toolchain и trial у runs; 10 — usage у runs; 11 — источник прогона, 12 — рабочие копии диалогов; 13 — попытки модели; 14 — задачи и этапы; 15 — авторы задачи; 16 — фактически вложенные скиллы; 17 — резерв автора тестов; 18 — ведение change, 19 — локальные попытки, 20 — усилие чата, 21 — ревью планов
 
 var (
 	// ErrSchemaTooNew — файл создан более новой версией приложения.
@@ -422,6 +422,12 @@ CREATE TABLE IF NOT EXISTS local_attempts (
 );
 `, `
 ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE IF NOT EXISTS spec_reviews (
+ session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ change_name TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL,
+ PRIMARY KEY(session_id,change_name)
+);
 `}
 
 // createMu упорядочивает создание файла в процессе: закрытие своего дескриптора
