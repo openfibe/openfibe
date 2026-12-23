@@ -10,6 +10,7 @@ import (
 func TestChatTreeSummary(t *testing.T) {
 	t.Parallel()
 	e, _ := isolatedChat(t)
+	id := e.create() // старый диалог без привязки к копии
 	git := swmGit(e)
 	e.write("large.bin", "untracked data")
 	// Если Git построит снимок, он запишет объект даже без копирования файла.
@@ -20,7 +21,11 @@ func TestChatTreeSummary(t *testing.T) {
 			t.Fatal("opening a chat wrote an untracked blob")
 		}
 	}
-	id := e.create()
+	fresh := viewTree(e, e.create(), "summary", "")
+	if fresh.State != "ready" {
+		t.Fatal(fresh)
+	}
+	wtGone(t, filepath.Join(fresh.Root, "large.bin"))
 	assertNoBlob()
 	v := viewTree(e, id, "summary", "")
 	if v.State != "choose" || v.Base != git("rev-parse", "HEAD") || v.Token == "" || len(v.Paths) != 0 || v.Source != e.root {

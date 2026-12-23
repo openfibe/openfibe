@@ -22,17 +22,34 @@ func treeGit(ctx context.Context, root string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(res.Stdout), "\n"), nil
 }
 
+// InspectRegistration читает только регистрацию, даже если у текущей ветки ещё нет коммита.
+func InspectRegistration(ctx context.Context, root string) (Checkout, error) {
+	return inspectCheckout(ctx, root, false)
+}
+
 func InspectCheckout(ctx context.Context, root string) (Checkout, error) {
+	return inspectCheckout(ctx, root, true)
+}
+
+func inspectCheckout(ctx context.Context, root string, withHead bool) (Checkout, error) {
 	var x Checkout
-	raw, err := treeGit(ctx, root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--show-prefix", "--verify", "HEAD^{commit}")
+	args := []string{"rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--show-prefix"}
+	if withHead {
+		args = append(args, "--verify", "HEAD^{commit}")
+	}
+	raw, err := treeGit(ctx, root, args...)
 	if err != nil {
 		return x, err
 	}
 	fields := strings.Split(raw, "\n")
-	if len(fields) != 5 {
+	if withHead && len(fields) != 5 || !withHead && len(fields) != 4 {
 		return x, errors.New("cannot identify worktree registration")
 	}
-	x.Top, x.Common, x.GitDir, x.Prefix, x.Head = fields[0], fields[1], fields[2], fields[3], fields[4]
+	x.Top, x.Common, x.GitDir, x.Prefix = fields[0], fields[1], fields[2], fields[3]
+	if !withHead {
+		return x, nil
+	}
+	x.Head = fields[4]
 	x.Branch, err = treeGit(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
 	return x, err
 }
@@ -94,7 +111,7 @@ func AddPersistent(ctx context.Context, source, path, branch, base string) (Chec
 		return empty, err
 	}
 	defer unlock()
-	src, err := InspectCheckout(ctx, source)
+	src, err := InspectRegistration(ctx, source)
 	if err != nil {
 		return empty, err
 	}

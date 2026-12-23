@@ -298,10 +298,11 @@ export function App() {
   // Полоса вкладок — только вкладки активного проекта (desktop-app «Вкладки проекта»).
   const visible = tabs.tabs.filter((t) => t.view?.session.Repo === ws.active);
 
-  const newChat = async () => {
-    if (!project) return;
+  const newChat = async (repo = project?.Root) => {
+    if (!repo || model.creating(repo)) return;
+    setError("");
     try {
-      await model.create(project.Root);
+      await model.create(repo);
       toChat();
       setHistoryVersion((v) => v + 1);
     } catch (err) {
@@ -325,9 +326,7 @@ export function App() {
       try {
         const p = await backend.app.OpenProject(dir);
         showProject(p.Root, p);
-        await model.create(p.Root);
-        toChat();
-        setHistoryVersion((v) => v + 1);
+        await newChat(p.Root);
       } catch (err) {
         setError(String(err));
       }
@@ -575,6 +574,7 @@ export function App() {
             onClose={(id, stop) =>
               void model.close(id, stop).catch((err) => setError(String(err)))
             }
+            creating={model.creating(ws.active)}
             onNew={() => void newChat()}
           />
           {activeTab?.view && screenKind === "chat" && (

@@ -22,6 +22,7 @@ export interface TabBarProps {
   running(id: string): boolean;
   onActivate(id: string): void;
   onClose(id: string, stop: boolean): void;
+  creating?: boolean;
   onNew(): void;
   ref?: Ref<TabBarHandle>;
 }
@@ -31,7 +32,7 @@ export interface TabBarHandle {
   requestClose(id: string): void;
 }
 
-export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref }: TabBarProps) {
+export function TabBar({ tabs, active, running, onActivate, onClose, creating, onNew, ref }: TabBarProps) {
   const [asking, setAsking] = useState("");
   const close = (id: string) => {
     if (running(id)) setAsking(id);
@@ -69,8 +70,8 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
           );
         })}
       </div>
-      <button type="button" aria-label="New chat" onClick={onNew}>
-        +
+      <button type="button" aria-label="New chat" disabled={creating} aria-busy={creating} title={creating ? "Creating chat…" : "New chat"} onClick={onNew}>
+        {creating ? "…" : "+"}
       </button>
       {asked && (
         <div role="alertdialog" aria-label="Close a working chat" className="dialog">

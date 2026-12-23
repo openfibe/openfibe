@@ -904,7 +904,7 @@ func (s *Service) Stop(ctx context.Context, id string) error {
 	return s.finish(d, history.TurnStopped, errStopped.Error())
 }
 
-// ActiveSessions возвращает отсортированные id диалогов с ходом или сжатием.
+// ActiveSessions возвращает отсортированные id занятых диалогов для обзора рабочих копий.
 func (s *Service) ActiveSessions() []string {
 	// Снимок под s.mu; d.mu берут после её снятия, чтобы не инвертировать порядок.
 	s.mu.Lock()
@@ -915,9 +915,13 @@ func (s *Service) ActiveSessions() []string {
 	s.mu.Unlock()
 	out := []string{}
 	for _, d := range dialogs {
-		d.mu.Lock()
-		busy := d.busy()
-		d.mu.Unlock()
+		// При смене ветки обзор уже держит замок папки, которого может ждать
+		// диалог. До следующей проверки считаем такой диалог занятым.
+		busy := true
+		if d.mu.TryLock() {
+			busy = d.busy()
+			d.mu.Unlock()
+		}
 		if busy {
 			out = append(out, d.id)
 		}

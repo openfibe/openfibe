@@ -140,22 +140,22 @@ files. The swarm works from a commit, so when you hand it a task in a folder wit
 repository, the app explains why, shows the files of the first commit and creates both if you
 agree. Files that may hold secrets, dependencies and files over 10 MiB are left out.
 
-**Each chat works in its own copy.** In a git project every chat gets its own git worktree on
-its own branch, `fibe/session-<chat id>`, made from the commit that `HEAD` of the project folder
-points at. The copy lives in the app's data, not next to the project. Say you open two chats,
-A and B, in the same project: A rewrites `limiter.go`, B rewrites the same file in another way,
-and neither sees the other's edits, the other's index or its commits. Your project folder stays
-as it was: its branch, its index and your own unsaved edits are not touched. The bar above the
-input field shows the copy's folder and branch, and Files, Search, Changes and Runs show the
-active chat's copy.
+**Each chat works in its own copy.** A new chat in a Git project starts automatically
+from the latest commit on the first local branch available in this order — `dev`, `main`,
+then `master`. OpenFibe uses local commits only, even when you have a different branch
+checked out. If none of these branches exists locally, the app shows an error.
+Create one of them with a commit and start the chat again.
 
-- **Your local edits.** A new copy starts from `HEAD`. A chat opened before this version, and a
-  chat whose project folder has unsaved edits, first asks which of them to copy: you choose
-  changed, deleted and new files, a renamed file goes with its old name. The copy gets the
-  version on disk, unstaged. Secrets, ignored files and `.git` and `.fibe` data are never
-  copied; symbolic links and other special files are named and left out, here and when you
-  bring the result back. If the project changes between the list and your choice, the app asks again. Nothing
-  runs until the copy exists.
+Each chat gets a separate worktree on its own branch, `fibe/session-<chat id>`.
+The bar above the input shows the starting branch and commit along with the copy's
+folder and branch. Files, Search, Changes and Runs use the active chat's copy.
+A later commit on the base branch only affects new chats.
+
+- **Your local edits.** A new chat leaves staged, unstaged and untracked files in the
+  original folder. It keeps your checkout and index intact. An older chat without a
+  copy or a fork with local changes in its parent can still ask which edits to copy.
+  Selected files use their content on disk and stay unstaged. Secrets, ignored files,
+  symbolic links and Git and OpenFibe metadata stay out of the copy.
 - **Bringing the result back.** *Review changes for the project* shows what the chat changed
   since its copy was made or since the last transfer: commits on the chat's branch, unsaved
   edits and new files. *Apply* writes them to the project folder as unstaged edits, without a

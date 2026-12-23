@@ -69,6 +69,7 @@ export function tabStatus(
 
 export class TabsModel {
   private order: string[] = [];
+  private pendingCreates = new Set<string>();
   private active = "";
   private syncs = new Map<string, SessionSync>();
   private views = new Map<string, SessionView | null>();
@@ -112,11 +113,22 @@ export class TabsModel {
     this.activate(id);
   }
 
+  creating(repo: string): boolean {
+    return this.pendingCreates.has(repo);
+  }
+
   // create начинает диалог в проекте repo и открывает его.
   async create(repo: string): Promise<string> {
-    const x = await this.backend.chat.Create(repo);
-    this.open(x.ID);
-    return x.ID;
+    this.pendingCreates.add(repo);
+    this.changed(false);
+    try {
+      const x = await this.backend.chat.Create(repo);
+      this.open(x.ID);
+      return x.ID;
+    } finally {
+      this.pendingCreates.delete(repo);
+      this.changed(false);
+    }
   }
 
   activate(id: string): void {

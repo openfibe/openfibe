@@ -158,3 +158,30 @@ test("a restart in a project without tabs stays in it", async () => {
   expect(pressed("c")).toBe("true");
   expect(screen.queryAllByRole("tab")).toEqual([]);
 });
+
+test("a pending new chat cannot be duplicated by click or shortcut, and a failure allows retry", async () => {
+  const backend = await mount({ active: "/a", tabActive: "a1" });
+  const create = vi.mocked(backend.chat.Create);
+  let reject!: (error: Error) => void;
+  create.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const button = screen.getByRole("button", { name: "New chat" }) as HTMLButtonElement;
+  await userEvent.click(button);
+  expect(button.disabled).toBe(true);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await userEvent.click(button);
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", metaKey: mac, ctrlKey: !mac }));
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+  await act(async () => reject(new Error("cannot create chat")));
+  expect(button.disabled).toBe(false);
+  expect(await screen.findByText(/cannot create chat/)).toBeTruthy();
+
+  const session = tstSession("new", "newly opened", "/a");
+  create.mockResolvedValueOnce(session);
+  vi.mocked(backend.chat.Open).mockResolvedValueOnce(tstState("new", { Session: session }));
+  await userEvent.click(button);
+  await waitFor(() => expect(selected()).toContain("newly opened"));
+  expect(screen.queryByText(/cannot create chat/)).toBeNull();
+});
