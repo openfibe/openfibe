@@ -38,7 +38,7 @@ func TestAuthorCorrection(t *testing.T) {
 	for _, name := range []string{"28", "31", "explicit", "spent", "budget", "rejected", "again", "free", "third", "cheap", "quality", "interrupt", "cancelGate", "cancelRecheck", "missing", "same"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOPROXY", "off")
-			t.Setenv("GOFLAGS", "")
+			t.Setenv("GOFLAGS", "-trimpath=false")
 			t.Setenv("GOWORK", "off")
 			dir := initDemoRepo(t)
 			spec := taSpec(dir, "broken", SliderBalanced)

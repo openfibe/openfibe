@@ -179,7 +179,7 @@ func TestSbxRunArgs(t *testing.T) {
 	}
 
 	env := sbxValues(args, "-e")
-	for _, want := range []string{"HOME=/tmp", "GOPROXY=off", "GOFLAGS=-buildvcs=false", "GOTOOLCHAIN=local", "GOCACHE=/gocache", "GOMODCACHE=/go/pkg/mod"} {
+	for _, want := range []string{"HOME=/tmp", "GOPROXY=off", "GOFLAGS=-buildvcs=false -trimpath", "GOTOOLCHAIN=local", "GOCACHE=/gocache", "GOMODCACHE=/go/pkg/mod"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("нет переменной %s: %v", want, env)
 		}
