@@ -108,6 +108,8 @@ html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 body {
   margin: 0;
@@ -410,7 +412,8 @@ button.link:hover:not(:disabled) {
 .app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
+  overflow: clip;
   background: var(--bg);
 }
 .titlebar {
@@ -887,9 +890,12 @@ button.link:hover:not(:disabled) {
 }
 .right {
   display: flex;
-  flex: 0 0 min(400px, 36%);
+  flex: none;
   flex-direction: column;
-  min-width: 300px;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: clip;
   background: var(--bg);
   border-left: 1px solid var(--border);
 }
@@ -2326,8 +2332,17 @@ td.probe.compile_error {
   overflow: hidden;
   font-size: 0.923rem;
 }
-.right > * + .agents {
-  flex: 0 1 40%;
+.right > :first-child:has(+ .sidebar-resizer) {
+  flex: 0 0 var(--preview-height);
+  overflow: hidden;
+}
+.sidebar-resizer[aria-orientation="horizontal"] {
+  width: auto;
+  height: 8px;
+  margin: -4px 0;
+  cursor: row-resize;
+}
+.right > .sidebar-resizer + .agents {
   border-top: 1px solid var(--border);
 }
 .agents::before {
@@ -2340,18 +2355,32 @@ td.probe.compile_error {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-/* Верх — что работает или ждёт: своя прокрутка, не выше 60% панели. */
+/* При обновлении текста граница истории не зависит от числа строк наверху. */
 .agents-top {
-  flex: none;
-  max-height: 60%;
-  overflow-y: auto;
-}
-/* История законченного: остальное место, своя прокрутка. */
-.agents-history {
-  flex: 1;
+  flex: 0 1 min(35%, 18rem);
   min-height: 0;
-  overflow-y: auto;
+}
+.agents-top:not(:has(+ .agents-history)) {
+  flex: 1;
+}
+.agents-top:has(> .agent-list:first-child:empty + .muted) {
+  flex: 0 1 auto;
+}
+.agents-history {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 4.5rem;
+  min-height: 0;
   margin-bottom: 8px;
+}
+/* Заголовок и итог остаются вне прокрутки списков. */
+.agents-top,
+.agents-history > .agent-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .agents-finished {
   display: flex;
@@ -2417,6 +2446,14 @@ td.probe.compile_error {
 }
 .agent-label {
   font-weight: 600;
+}
+/* Смена текущего действия не переносит счётчики на другую строку. */
+.agent > .agent-action {
+  flex: 0 0 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .agent-title {
   color: var(--fg-3);
@@ -2486,10 +2523,14 @@ td.probe.compile_error {
 .run-agents > .agent-list.nested {
   flex: 1 1 100%;
 }
-/* Итог — не сжимается и не прокручивается: граница сверху, прижат к низу панели,
-   виден при любой прокрутке (и без истории). */
+/* Итог всегда внизу. В низкой панели длинные пояснения прокручиваются отдельно. */
 .agents-totals {
   flex: none;
+  box-sizing: border-box;
+  max-height: min(40%, max(3rem, 100% - 13rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -2886,3 +2927,12 @@ td.probe.compile_error {
 .carry .worktree-dialog { width: 100%; }
 .carry > span { white-space: normal; flex: 0 1 auto; overflow: visible; }
 .carry > .error { flex-basis: 100%; }
+
+/* Перетаскивание вкладок внутри своего ряда. */
+[data-tab-index] {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+[data-drop="before"] { box-shadow: inset 3px 0 var(--accent); }
+[data-drop="after"] { box-shadow: inset -3px 0 var(--accent); }

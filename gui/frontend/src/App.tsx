@@ -16,6 +16,7 @@ import { ProjectBar } from "./components/ProjectBar";
 import { ProjectActionsContext, type ProjectActions } from "./workspace/context";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { useTaskPanel } from "./components/TaskPanel";
+import { RightPanel } from "./components/RightPanel";
 import { ChatView } from "./components/ChatView";
 import { runRoot } from "./swarm/SwarmCard";
 import { TreeContext, TreesPanel, useActiveTree } from "./components/Worktree";
@@ -397,6 +398,11 @@ export function App() {
       <header className="titlebar">
         <ProjectBar
           open={ws.projects}
+          onMove={(from, to) => {
+            const projects = [...ws.projects];
+            projects.splice(to, 0, ...projects.splice(from, 1));
+            save({ ...ws, projects });
+          }}
           active={ws.active}
           onOpen={(p) => showProject(p.Root, p)}
           onSelect={(root) => showProject(root)}
@@ -565,6 +571,7 @@ export function App() {
           <TabBar
             ref={bar}
             tabs={visible}
+            onMove={(from, to) => model.move(visible[from].id, to, ws.active)}
             active={tabs.active}
             running={(id) => model.running(id)}
             onActivate={(id) => {
@@ -618,7 +625,12 @@ export function App() {
         {project &&
           screenKind === "chat" &&
           (pane || (agentsOpen && activeTab?.view)) && (
-            <div className="right">
+            <RightPanel
+              preview={!!pane}
+              agents={agentsOpen && activeTab?.view && (
+                <AgentsPanel task={taskPanel.data} key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
+              )}
+            >
               {pane?.kind === "file" && (
                 <Viewer
                   repo={root}
@@ -646,10 +658,7 @@ export function App() {
               {pane?.kind === "journal" && (
                 <JournalView repo={project.Root} onClose={closePane} />
               )}
-              {agentsOpen && activeTab?.view && (
-                <AgentsPanel task={taskPanel.data} key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
-              )}
-            </div>
+            </RightPanel>
           )}
         </div>
         </div>

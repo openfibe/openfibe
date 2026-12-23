@@ -67,6 +67,7 @@ test("a subagent that finished before its request goes to history while the requ
   show(v);
   const top = within(screen.getByRole("list", { name: "Active agents" }));
   expect(top.getAllByRole("listitem")[1].textContent).toContain("find commands");
+  expect(top.getByTitle("read_file a.go").textContent?.trim()).toBe("read_file a.go");
   const items = within(screen.getByRole("list", { name: "Finished" })).getAllByRole("listitem");
   expect(items[0].textContent).toContain("list the callers");
 });

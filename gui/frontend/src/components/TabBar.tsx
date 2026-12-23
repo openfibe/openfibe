@@ -1,4 +1,5 @@
 // Полоса вкладок диалогов с названием, состоянием и кнопкой закрытия.
+import { useTabDrag } from "./useTabDrag";
 import { CarryBadge } from "./CarryBadge";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
@@ -22,6 +23,7 @@ export interface TabBarProps {
   running(id: string): boolean;
   onActivate(id: string): void;
   onClose(id: string, stop: boolean): void;
+  onMove?(from: number, to: number): void;
   creating?: boolean;
   onNew(): void;
   ref?: Ref<TabBarHandle>;
@@ -32,7 +34,8 @@ export interface TabBarHandle {
   requestClose(id: string): void;
 }
 
-export function TabBar({ tabs, active, running, onActivate, onClose, creating, onNew, ref }: TabBarProps) {
+export function TabBar({ tabs, active, running, onActivate, onClose, onMove, creating, onNew, ref }: TabBarProps) {
+  const drag = useTabDrag(tabs.map(t => t.id), onMove);
   const [asking, setAsking] = useState("");
   const close = (id: string) => {
     if (running(id)) setAsking(id);
@@ -55,6 +58,7 @@ export function TabBar({ tabs, active, running, onActivate, onClose, creating, o
               <button
                 type="button"
                 role="tab"
+                {...drag(t.id)}
                 aria-selected={t.id === active}
                 title={t.view?.session.Repo}
                 onClick={() => onActivate(t.id)}
