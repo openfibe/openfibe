@@ -79,9 +79,6 @@ func (r *turnRun) localWork(job *localJob) (err error) {
 		return err
 	}
 	defer r.unlockCopy()
-	if err := r.s.specGuard(ctx, r.d.id, "local", false); err != nil {
-		return err
-	}
 	base, err := cleanLocal(ctx, job.root)
 	if err != nil || base != a.Base {
 		return errors.Join(err, errors.New("chat copy changed since selection"))

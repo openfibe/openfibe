@@ -174,17 +174,6 @@ func (s *Service) SendRouted(ctx context.Context, id, route, text string, images
 	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("send message: text is empty")
 	}
-	_, explicit := implementationCommand(text)
-	v, err := s.SpecStatus(ctx, id)
-	if err != nil {
-		return err
-	}
-	if (v.State != "" && v.State != "cancelled") || explicit {
-		if route == "auto" {
-			return s.Send(ctx, id, text, images...)
-		}
-		return errors.New("use Build for OpenSpec implementation")
-	}
 	start := time.Now()
 	a := history.LocalAttempt{Route: route, Task: text, State: "selecting"}
 	job, err := s.chooseLocal(ctx, id, text, images, &a)

@@ -126,17 +126,6 @@ export interface ApplyResult {
     "Conflicts": string[] | null;
 }
 
-export interface ArchiveMerge {
-    "Branch": string;
-    "Expected": string;
-    "Current": string;
-    "Approved": string;
-    "Commit": string;
-    "Token": string;
-    "Reason": string;
-    "Merged": boolean;
-}
-
 /**
  * Changes — изменения для экрана «Изменения» (спека «Просмотр изменений»), по путям.
  */
@@ -438,15 +427,6 @@ export interface ModelUsage {
     "Searches": number;
 }
 
-export interface PlanCommit {
-    "Head": string;
-    "Branch": string;
-    "Diff": string;
-    "Token": string;
-    "Commit": string;
-    "Paths": string[] | null;
-}
-
 /**
  * ProjectData — данные приложения о проекте: число диалогов и размер его снимков.
  */
@@ -544,15 +524,6 @@ export interface SkillUse {
     "Name": string;
     "Declared": boolean;
     "Loaded": boolean;
-}
-
-export interface SpecSelection {
-    "RunID": number;
-    "Change": string;
-    "Branch": string;
-    "Method": string;
-    "Authors": string[] | null;
-    "Extra": string[] | null;
 }
 
 export interface StageReadiness {
@@ -832,7 +803,6 @@ export interface TaskSettings {
     "Branch": string;
     "Paths": string[] | null;
     "AllowExternal": boolean;
-    "LocalReview": boolean;
 }
 
 /**

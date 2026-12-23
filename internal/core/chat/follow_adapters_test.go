@@ -18,7 +18,7 @@ func TestFollowRecoveryAdapters(t *testing.T) {
 			g.set(func(ctx context.Context, s run.DoSpec) (*run.RunReport, error) {
 				return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, GateCmd: "test -f fix", GateTimeoutSec: 10}, nil
 			})
-			options := func(o *chat.Options) { o.WorktreeRoot = home; o.Swarm = g; reviewOptions(o, &specStub{}) }
+			options := func(o *chat.Options) { o.WorktreeRoot = home; o.Swarm = g }
 			args := []struct{ name, input string }{
 				{"write_file", `{"path":"fix","content":"solution"}`},
 				{"edit_file", `{"path":"openspec/changes/demo/tasks.md","old_string":"[ ] 2.1","new_string":"[x] 2.1"}`},
@@ -38,14 +38,13 @@ func TestFollowRecoveryAdapters(t *testing.T) {
 				}
 				c = cxNew(t, codextest.App{Turns: []codextest.Turn{cxTurn(codextest.Reply{Calls: []codextest.AppCall{cxCall("s", "start_swarm", swmCall)}, Direct: true}, codextest.Reply{Text: "waiting"}), cxTurn(append(turn, codextest.Reply{Text: "checked"})...)}}, fakeScript{}, options).clEnv
 			}
-			wtWrite(t, c.path("openspec/changes/demo/proposal.md"), "Update a.go")
 			wtWrite(t, c.path(carryFile), "- [ ] 2.1\n")
 			swmGit(c.chtEnv)
 			v := viewTree(c.chtEnv, c.id, "status", "")
 			viewTree(c.chtEnv, c.id, "create", v.Token)
-			c.must(c.enableReviewed(t.Context(), c.id, "demo", 40, profile, 0))
+			c.must(c.svc.EnableFollow(t.Context(), c.id, "demo", 40, profile, 0))
 			f := carryWait(c.chtEnv, c.id)
-			if f.State != "paused" || f.Code != "finalization_blocked" || f.Spent != 2 || len(f.Results) != 1 || !strings.Contains(c.transcript(c.id), "NEEDS_HUMAN") {
+			if f.State != "done" || f.Spent != 2 || len(f.Results) != 1 || !strings.Contains(c.transcript(c.id), "NEEDS_HUMAN") {
 				t.Fatal(f, c.transcript(c.id))
 			}
 		})

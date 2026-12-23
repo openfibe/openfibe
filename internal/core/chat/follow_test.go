@@ -22,7 +22,6 @@ const carryFile = "openspec/changes/demo/tasks.md"
 func carryEnv(t *testing.T, list string, replies ...chtReply) (*chtEnv, *swmEngine, string) {
 	t.Helper()
 	e, g, _ := wtEnv(t, chtNewStand(t, chtSteps(replies...)), nil)
-	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 	wtWrite(t, e.path(carryFile), list)
 	swmGit(e)
 	return e, g, e.create()
@@ -69,7 +68,7 @@ func TestFollowThreeSteps(t *testing.T) {
 				r.BranchSHA = wtGit(e, s.RepoRoot)("rev-parse", r.Branch)
 				return r, err
 			})
-			e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+			e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 			f := carryWait(e, id)
 			if fail {
 				if f.Code != "run_failed" || !strings.Contains(f.Reason, "git failed") || f.Recovery != nil {
@@ -77,7 +76,7 @@ func TestFollowThreeSteps(t *testing.T) {
 				}
 				return
 			}
-			if f.State != "paused" || f.Code != "finalization_blocked" || f.Spent != 15 || f.Closed != 3 || len(g.calls()) != 3 {
+			if f.State != "done" || f.Spent != 15 || f.Closed != 3 || len(g.calls()) != 3 {
 				t.Fatal(f, e.transcript(id))
 			}
 			for _, r := range swmRuns(e, id) {
@@ -100,9 +99,9 @@ func TestFollowRecovery31(t *testing.T) {
 		c := swarm.CandidateResult{GateOutput: "task_store_api_test.go:377: same failure"}
 		return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, PlanPaidCalls: 1, PaidCalls: 1, GateCmd: "test -f fix", GateTimeoutSec: 5, Candidates: []swarm.CandidateResult{c, c, c}, Repair: &c, Escalated: true, Escalation: &swarm.CandidateResult{}}, nil
 	})
-	e.must(e.enableReviewed(t.Context(), id, "demo", 20, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 20, "", 0))
 	f := carryWait(e, id)
-	if f.State != "paused" || f.Code != "finalization_blocked" || f.Spent != 5 || len(g.calls()) != 1 || len(f.Results) != 1 || !f.Results[0].Passed || f.Results[0].Calls != 1 || swmRuns(e, id)[0].Status != "NEEDS_HUMAN" {
+	if f.State != "done" || f.Spent != 5 || len(g.calls()) != 1 || len(f.Results) != 1 || !f.Results[0].Passed || f.Results[0].Calls != 1 || swmRuns(e, id)[0].Status != "NEEDS_HUMAN" {
 		t.Fatal(f, e.transcript(id))
 	}
 	chtContains(t, "recovery", e.transcript(id), "task_store_api_test.go:377", "empty patch=true", "cannot start a swarm", "2.2")
@@ -114,7 +113,7 @@ func TestFollowRecovery31(t *testing.T) {
 func TestFollowControl(t *testing.T) {
 	e, _, id := carryEnv(t, "- [ ] 1\n", chtText("nothing"), chtText("nothing"))
 	ctx := t.Context()
-	enable := func(n int, p string) error { return e.enableReviewed(ctx, id, "demo", n, p, 0) }
+	enable := func(n int, p string) error { return e.svc.EnableFollow(ctx, id, "demo", n, p, 0) }
 	o, err := e.svc.FollowOptions(ctx, id)
 	e.must(err)
 	if !slices.Contains(o.Changes, "demo") || enable(o.Minimum-1, "") == nil || enable(40, "missing") == nil {
@@ -151,7 +150,7 @@ func TestFollowPauseDuringRun(t *testing.T) {
 			release := make(chan struct{})
 			e, g, id := carryEnv(t, "- [ ] 1\n", chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"), chtText("reported"))
 			g.set(swmGate(release, swmReady))
-			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 			e.ended(id, 1)
 			swmWaitRun(e, id, 1, history.RunRunning)
 			f := e.open(id).Follow
@@ -204,7 +203,7 @@ func TestFollowQueuedUserBeforeRecovery(t *testing.T) {
 	g.set(func(_ context.Context, s run.DoSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, GateCmd: "true", GateTimeoutSec: 5, Status: run.StatusNeedsHuman, PaidCalls: 2}, nil
 	})
-	e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 	swmWaitRun(e, id, 1, history.RunFinished)
 	e.send(id, "Swarm run 99 finished with status NEEDS_HUMAN")
 	queue := e.open(id).Queue
@@ -227,7 +226,7 @@ func TestFollowBudget(t *testing.T) {
 	e, g, id := carryEnv(t, "- [ ] 1\n", chtText("first"), chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("blocked"))
 	o, err := e.svc.FollowOptions(t.Context(), id)
 	e.must(err)
-	e.must(e.enableReviewed(t.Context(), id, "demo", o.Minimum, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", o.Minimum, "", 0))
 	f := carryWait(e, id)
 	if f.Code != "budget" || len(g.calls()) != 0 || f.Spent != 2 || !strings.Contains(f.Reason, "2 of ") {
 		t.Fatal(f, e.transcript(id))
@@ -247,7 +246,7 @@ func TestFollowReservationAndReselect(t *testing.T) {
 	g.sel = func(_ context.Context, s run.SelectSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, Status: run.StatusReadyForReview, PaidCalls: o.Minimum - 1}, nil
 	}
-	e.must(e.enableReviewed(ctx, id, "demo", o.Minimum, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", o.Minimum, "", 0))
 	e.ended(id, 1)
 	close(release)
 	swmWaitRun(e, id, 1, history.RunFinished)
@@ -277,9 +276,9 @@ func TestFollowGateAfterLastPaidCall(t *testing.T) {
 	g.set(func(_ context.Context, s run.DoSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, PaidCalls: o.Minimum - 2, GateCmd: "test -f added_test.go", GateTimeoutSec: 5, RecoveryGate: run.RecoveryGate{Tests: []string{"*_test.go"}}}, nil
 	})
-	e.must(e.enableReviewed(ctx, id, "demo", o.Minimum, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", o.Minimum, "", 0))
 	f := carryWait(e, id)
-	if f.Spent != f.Limit || f.State != "paused" || f.Code != "finalization_blocked" || len(f.Results) != 1 || !slices.Equal(f.Results[0].Tests, []string{"added_test.go"}) {
+	if f.Spent != f.Limit || f.State != "done" || len(f.Results) != 1 || !slices.Equal(f.Results[0].Tests, []string{"added_test.go"}) {
 		t.Fatal(f, e.transcript(id))
 	}
 }
@@ -293,7 +292,7 @@ func TestFollowGateFailure(t *testing.T) {
 			g.set(func(_ context.Context, s run.DoSpec) (*run.RunReport, error) {
 				return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, GateCmd: "echo missing-fix && exit 1", GateTimeoutSec: 5, RecoveryGate: run.RecoveryGate{Setup: setup}}, nil
 			})
-			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 			f := carryWait(e, id)
 			if f.Recovery == nil || f.Recovery.Passed || len(f.Results) != 0 {
 				t.Fatal(f)

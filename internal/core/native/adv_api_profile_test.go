@@ -391,24 +391,3 @@ func TestAPIProfileKeyCutFromStructuredOutput(t *testing.T) {
 		t.Fatalf("StructuredOutput: %s", s)
 	}
 }
-
-func TestIsolatedReviewHasNoTools(t *testing.T) {
-	for _, attemptTool := range []bool{false, true} {
-		var rec advRecord
-		srv := httptest.NewServer(rec.handler(t, func(w http.ResponseWriter, _ *http.Request) {
-			raw := advOAIText(`{"verdict":"approve"}`)
-			if attemptTool {
-				raw = advOAIToolCall("call_1", "read_file", `{"path":"file"}`)
-			}
-			_, _ = io.WriteString(w, strings.ReplaceAll(raw, `{"choices":`, `{"model":"m","choices":`))
-		}))
-		req := advAPIReq(t, advAPIProfile(srv, config.FormatOpenAI, config.LanePaid), executor.ModeReadOnly)
-		req.IsolatedReview, req.RequireModel = true, true
-		req.JSONSchema = advSchema
-		res, err := advAPIEx(advAPIStore(t, srv, "sk-test")).Run(t.Context(), req)
-		srv.Close()
-		if err != nil || rec.count() != 1 || strings.Contains(rec.bodies[0], "read_file") || res.IsError != attemptTool || !attemptTool && string(res.StructuredOutput) != `{"verdict":"approve"}` {
-			t.Fatal(res, err, rec.bodies)
-		}
-	}
-}

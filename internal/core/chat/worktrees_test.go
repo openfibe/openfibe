@@ -33,9 +33,6 @@ func wtEnv(t *testing.T, st *chtStand, more func(*chat.Options)) (*chtEnv, *swmE
 		if more != nil {
 			more(o)
 		}
-		if o.Reviewer == nil {
-			reviewOptions(o, &specStub{})
-		}
 	})
 	// Платная модель: итог ручного прогона роя не начинает ход сам (как swmNew).
 	e.load = func(repo string) (*config.Config, error) {

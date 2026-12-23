@@ -501,9 +501,6 @@ func (r *turnRun) claudeTools() []mcpserve.Tool {
 func (r *turnRun) specs() []tools.Spec {
 	specs := slices.DeleteFunc(r.set.Specs(), func(x tools.Spec) bool { return x.Name == "attempt_completion" })
 	specs = append(specs, sessionTools...)
-	if r.model.mode == ModeBuild {
-		specs = append(specs, implementationTool())
-	}
 	if r.model.stages {
 		specs = append(specs, stageSpec)
 	}

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { chat, history } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -29,46 +29,6 @@ function CleanupDetails({ plan }: { plan: history.Cleanup }) {
   </>;
 }
 
-export function OpenSpecInstallation({ id = "", saved, onAllow }: { id?: string; saved?: history.CLITrust | null; onAllow?: (digest: string) => void }) {
-  const { chat: api } = useBackend();
-  const [bin, setBin] = useState("");
-  const [node, setNode] = useState("");
-  const [cli, setCLI] = useState<history.CLITrust>();
-  const [trusted, setTrusted] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    setTrusted(saved);
-    const refresh = () => {
-      api.ArchiveCLI("", "", "", "").then(value => {
-        if (live && value?.Digest) setTrusted(value);
-      }, e => { if (live) setError(String(e)); });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => { live = false; window.removeEventListener("focus", refresh); };
-  }, [id, api, saved]);
-  const act = async (call: () => Promise<void>) => {
-    setBusy(true);
-    setError("");
-    try { await call(); }
-    catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
-  };
-  return <fieldset disabled={busy}>
-    <legend>OpenSpec installation for all chats</legend>
-    <label>OpenSpec executable <input value={bin} placeholder="Absolute path" onChange={e => { setBin(e.target.value); setCLI(undefined); }}/></label>
-    <label>Node executable for npm <input value={node} placeholder="Absolute path" onChange={e => { setNode(e.target.value); setCLI(undefined); }}/></label>
-    <button disabled={busy || !bin} onClick={() => act(async () => setCLI(await api.ArchiveCLI(id, bin, node, "")))}>Inspect installation</button>
-    {(cli || trusted) && <p>{(cli || trusted)?.Path} · {(cli || trusted)?.Version} · {(cli || trusted)?.Interpreter} · {(cli || trusted)?.Digest}</p>}
-    {cli && <button disabled={busy} onClick={() => act(async () => { setTrusted(await api.ArchiveCLI(id, bin, node, cli.Digest)); setCLI(undefined); })}>Trust this installation</button>}
-
-    {trusted && onAllow && <button disabled={!!cli} onClick={() => onAllow(trusted.Digest)}>Allow validation and archive</button>}
-    {error && <p role="alert" className="error">{error}</p>}
-  </fieldset>;
-}
-
 export function Carry({ view }: { view: SessionView }) {
   const { chat: api } = useBackend();
   const { tree } = useContext(TreeContext);
@@ -84,7 +44,6 @@ export function Carry({ view }: { view: SessionView }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [merge, setMerge] = useState<chat.ArchiveMerge>();
   const active = f?.State === "active";
   const done = f?.State === "done";
   const last = result ?? view.cleanup;
@@ -121,7 +80,7 @@ export function Carry({ view }: { view: SessionView }) {
     {!f?.State && !form && <button disabled={busy} onClick={setup}>Carry to end</button>}
     {form && <form className="worktree-dialog" onSubmit={(e) => {
       e.preventDefault();
-      void act(async () => { await api.EnableFollow(id, change, limit, profile, selected); setForm(undefined); window.dispatchEvent(new Event("spec-requested")); });
+      void act(async () => { await api.EnableFollow(id, change, limit, profile, selected); setForm(undefined); });
     }}>
       <strong>Carry to end</strong>
       <p>Choose a committed change with open tasks in this chat copy. The chat may apply winners and commit to its own branch.</p>
@@ -145,7 +104,7 @@ export function Carry({ view }: { view: SessionView }) {
     {f?.State && <>
       <strong>{f.Change}</strong> {f.Closed}/{f.Total} · {f.Spent} of {f.Limit} paid
       {!!f.Reserved && <span>{f.Reserved} reserved</span>}
-      <span>{f.Phase} {f.State} {f.Code} {f.Waiting || f.Reason}</span>
+      <span>{f.State} {f.Code} {f.Waiting || f.Reason}</span>
       {active && !!view.pending.length && <span>Waiting for your decision</span>}
       {!!f.Ignored?.length && <span>Uncommitted: {f.Ignored.join(", ")}</span>}
       {!done && <>
@@ -153,24 +112,6 @@ export function Carry({ view }: { view: SessionView }) {
         {editing ? <>{input}<button disabled={busy || !Number.isInteger(limit)} onClick={() => control("limit")}>Save limit</button></>
           : <button onClick={() => { setLimit(f.Limit); setEditing(true); }}>Change limit</button>}
         <button disabled={busy} onClick={() => control("off")}>Turn off</button>
-      </>}
-      {f.Phase === "archive" && !done && !active && <section className="worktree-dialog">
-        <p>Validate and archive {f.Change} with a trusted OpenSpec installation in an isolated folder.</p>
-        <OpenSpecInstallation id={id} saved={f.CLI} onAllow={busy ? undefined : digest => control("archive:" + digest)} />
-      </section>}
-      {done && f.Archive && !last?.Removed && <>
-        <p>Reviewed {f.Archive.Approved} · Archive {f.Archive.Commit}</p>
-        <button disabled={busy} onClick={() => act(async () => setMerge(await api.MergeArchive(id, "")))}>Preview local merge</button>
-        {merge && <section role="dialog" aria-label="Local fast-forward" className="worktree-dialog">
-          <p>Branch {merge.Branch} · current {merge.Current} · expected {merge.Expected}</p>
-          <p>Reviewed {merge.Approved} · archive {merge.Commit}</p>
-          {merge.Reason && <p>{merge.Reason}</p>}
-          {merge.Merged ? <p>Local branch updated</p> : merge.Token && <button disabled={busy} onClick={() => act(async () => {
-            setMerge(undefined);
-            setMerge(await api.MergeArchive(id, merge.Token));
-          })}>Confirm fast-forward</button>}
-          <button disabled={busy} onClick={() => setMerge(undefined)}>Close</button>
-        </section>}
       </>}
       {done && !last?.Complete && !plan && <button disabled={busy} onClick={() => cleanup()}>
         {last?.Error || error ? "Review cleanup again" : "Finish and clean up"}

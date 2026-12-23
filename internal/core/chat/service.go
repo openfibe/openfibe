@@ -222,15 +222,14 @@ type Service struct {
 
 // dialog — состояние диалога в памяти; поля защищает mu.
 type dialog struct {
-	cleanupPreview               *history.Cleanup
-	mergePreview, archiveConsent string
-	preparingFollow              bool
-	autoRun                      int64
-	follow                       history.Follow
-	gateCancel                   context.CancelFunc
-	gateGeneration               int
-	notes                        []string
-	autoTurn                     int
+	cleanupPreview  *history.Cleanup
+	preparingFollow bool
+	autoRun         int64
+	follow          history.Follow
+	gateCancel      context.CancelFunc
+	gateGeneration  int
+	notes           []string
+	autoTurn        int
 
 	thinkingThrough int64
 	id              string
@@ -409,16 +408,6 @@ func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
 	}
 	if d.follow, err = s.opts.Store.Follow(ctx, id); err != nil {
 		return nil, err
-	}
-	if d.follow.ArchiveDir != "" {
-		if e := cleanArchiveTemp(id, d.follow.ArchiveDir); e != nil {
-			d.follow = pausedFollow(d.follow, "finalization_blocked", e.Error())
-		} else {
-			d.follow.ArchiveDir = ""
-		}
-		if err = s.opts.Store.SaveFollow(ctx, id, d.follow); err != nil {
-			return nil, err
-		}
 	}
 	if rec := d.follow.Recovery; rec != nil && rec.Turn > 0 && rec.Turn == d.turn {
 		d.autoTurn, d.autoRun = rec.Turn, rec.RunID
@@ -675,12 +664,6 @@ func (s *Service) update(ctx context.Context, id string, change func(*history.Se
 	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
 		return err
 	}
-	if d.follow.Phase == "archive" && d.gateCancel != nil && previous.Permissions != x.Permissions {
-		d.cancelGate()
-		if err = s.pauseFollow(d, "stopped", "command permission changed, verify the archive request"); err != nil {
-			return err
-		}
-	}
 	if d.cancel != nil && d.run != nil && d.run.remote && (previous.Mode != x.Mode || previous.Model != x.Model || previous.Permissions != x.Permissions) {
 		d.cancel(errRemote)
 	}
@@ -760,11 +743,7 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 			return nil
 		}
 		busy := d.busy()
-		separate := func(q Queued) bool {
-			_, apply := implementationCommand(q.Text)
-			return q.local != nil || q.Source == "user" && apply
-		}
-		if busy || text != nil && len(d.queue) > 0 && (separate(*text) || slices.ContainsFunc(d.queue, separate)) {
+		if busy || text != nil && len(d.queue) > 0 && (text.local != nil || slices.ContainsFunc(d.queue, func(q Queued) bool { return q.local != nil })) {
 			if text != nil {
 				d.hold = false
 				d.lastQueued++
@@ -794,10 +773,10 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		if len(texts) == 0 {
 			return nil
 		}
-		// Команда реализации и локальное задание не делят ход с соседними сообщениями.
-		if separate(texts[0]) {
+		// Локальное задание нельзя смешивать с соседним сообщением.
+		if texts[0].local != nil {
 			texts = texts[:1]
-		} else if i := slices.IndexFunc(texts, separate); i >= 0 {
+		} else if i := slices.IndexFunc(texts, func(q Queued) bool { return q.local != nil }); i >= 0 {
 			texts = texts[:i]
 		}
 		var model turnModel
@@ -856,14 +835,6 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		defer d.mu.Unlock()
 		for _, n := range notices {
 			s.emit(d, Event{Kind: EventNotice, Notice: n})
-		}
-		if model.mode == ModeBuild && model.local == nil && texts[0].Source == "user" {
-			if change, ok := implementationCommand(texts[0].Text); ok {
-				if err := s.requestImplementation(ctx, id, change, nil, true); err != nil {
-					return err
-				}
-				model.reviewChange = change
-			}
 		}
 		return s.start(d, model, msgs)
 	}

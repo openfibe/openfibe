@@ -430,7 +430,7 @@ func TestChatTaskWithoutQuestions(t *testing.T) {
 	for _, x := range reqs[0].Tools {
 		names = append(names, x.Name)
 	}
-	if want := "read_file write_file edit_file grep glob terminal list_sessions read_session swarm_status stop_swarm implement_spec explore web_fetch ask_user"; strings.Join(names, " ") != want {
+	if want := "read_file write_file edit_file grep glob terminal list_sessions read_session swarm_status stop_swarm explore web_fetch ask_user"; strings.Join(names, " ") != want {
 		t.Errorf("инструменты: %v", names)
 	}
 	if reqs[0].Model != "qwen-test" || reqs[0].System == "" {

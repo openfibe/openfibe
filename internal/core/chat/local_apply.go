@@ -62,9 +62,6 @@ func (s *Service) ApplyLocal(ctx context.Context, id string, turn int, checksum 
 		return res, err
 	}
 	defer release()
-	if err := s.specGuard(ctx, id, "local", false); err != nil {
-		return ApplyResult{}, err
-	}
 	if task, ok, e := s.opts.Store.ActiveTask(ctx, id); e != nil {
 		return res, e
 	} else if ok && task.Policy.Profile != "" {

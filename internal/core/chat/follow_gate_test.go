@@ -60,7 +60,6 @@ func TestFollowGateConcurrency(t *testing.T) {
 			e, g, _ := wtEnv(t, st, func(o *chat.Options) {
 				o.Sandbox = func(context.Context, *config.Config) (sandbox.Env, error) { return b, nil }
 			})
-			wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 			wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 			swmGit(e)
 			id := e.create()
@@ -68,7 +67,7 @@ func TestFollowGateConcurrency(t *testing.T) {
 				info := b.Info()
 				return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, GateCmd: "check", GateTimeoutSec: 90, Sandbox: &info}, nil
 			})
-			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 			b.wait(t, "first")
 			switch action {
 			case "message":
@@ -76,7 +75,7 @@ func TestFollowGateConcurrency(t *testing.T) {
 				e.ended(id, 3)
 				close(b.release)
 				b.wait(t, "second")
-				if f := carryWait(e, id); f.State != "paused" || f.Code != "finalization_blocked" || f.Results[0].Commit != wtGit(e, wtTree(e, id).Root)("rev-parse", "HEAD") {
+				if f := carryWait(e, id); f.State != "done" || f.Results[0].Commit != wtGit(e, wtTree(e, id).Root)("rev-parse", "HEAD") {
 					t.Fatal(f)
 				}
 				return
@@ -87,7 +86,7 @@ func TestFollowGateConcurrency(t *testing.T) {
 					return ev.Follow != nil && ev.Follow.State == "paused" && ev.Follow.Recovery != nil && ev.Follow.Recovery.Passed
 				})
 				e.must(e.svc.ControlFollow(ctx, id, "resume", 0))
-				if f := e.open(id).Follow; f.State != "paused" || f.Code != "finalization_blocked" || f.Spent != 2 {
+				if f := e.open(id).Follow; f.State != "done" || f.Spent != 2 {
 					t.Fatal(f)
 				}
 				return
@@ -125,11 +124,10 @@ func TestFollowStopBetweenTurns(t *testing.T) {
 			return nil
 		}
 	})
-	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 	wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 	swmGit(e)
 	id := e.create()
-	e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 	select {
 	case <-entered:
 	case <-time.After(chtWait):

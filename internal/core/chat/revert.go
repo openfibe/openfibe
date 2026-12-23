@@ -128,10 +128,6 @@ func (r *turnRun) change(ctx context.Context, path string, do func() tools.Resul
 				return r.blockRecovery(err)
 			}
 		}
-		// Изменение начинается только после разрешения команды и снимка для отката.
-		if err := r.guardWrite(ctx, path); err != nil {
-			return followError(err)
-		}
 		res := do()
 		if !res.IsError && r.model.recoveryGuard != nil {
 			if err := r.recordRecoveryEdit(context.WithoutCancel(ctx), path); err != nil {

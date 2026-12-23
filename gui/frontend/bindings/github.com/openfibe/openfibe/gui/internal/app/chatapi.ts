@@ -54,24 +54,12 @@ export function ApplySwarm(id: string, runID: number): $CancellablePromise<chat$
     return $Call.ByID(2416624957, id, runID);
 }
 
-export function ArchiveCLI(id: string, bin: string, node: string, confirm: string): $CancellablePromise<history$0.CLITrust> {
-    return $Call.ByID(236324441, id, bin, node, confirm);
-}
-
-export function CancelSpec(id: string, revision: number): $CancellablePromise<void> {
-    return $Call.ByID(530364796, id, revision);
-}
-
 export function CleanupCopy(id: string, token: string): $CancellablePromise<history$0.Cleanup> {
     return $Call.ByID(2773145802, id, token);
 }
 
 export function CloseTask(id: string, ref: history$0.TaskRef): $CancellablePromise<void> {
     return $Call.ByID(1623628050, id, ref);
-}
-
-export function CommitPlan(id: string, token: string): $CancellablePromise<chat$0.PlanCommit> {
-    return $Call.ByID(104652319, id, token);
 }
 
 export function Compact(id: string): $CancellablePromise<void> {
@@ -162,10 +150,6 @@ export function List(repo: string, query: string): $CancellablePromise<history$0
     return $Call.ByID(53899953, repo, query);
 }
 
-export function MergeArchive(id: string, token: string): $CancellablePromise<chat$0.ArchiveMerge> {
-    return $Call.ByID(1059681271, id, token);
-}
-
 /**
  * Models — профили, которые можно выбрать моделью диалога в проекте repo.
  */
@@ -182,10 +166,6 @@ export function Open(id: string): $CancellablePromise<chat$0.State> {
 
 export function PreviewRevert(id: string, message: number): $CancellablePromise<chat$0.RevertPreview> {
     return $Call.ByID(3244026497, id, message);
-}
-
-export function PreviewSpec(id: string, $in: chat$0.SpecSelection): $CancellablePromise<history$0.SpecReview> {
-    return $Call.ByID(1659425264, id, $in);
 }
 
 export function ProposeSwarm(id: string, task: string): $CancellablePromise<history$0.Run> {
@@ -210,10 +190,6 @@ export function RetryRevert(id: string): $CancellablePromise<chat$0.RevertResult
 
 export function Revert(id: string, message: number, kind: history$0.RevertKind, shown: snapshot$0.PathPlan[] | null, overwrite: string[] | null): $CancellablePromise<chat$0.RevertResult> {
     return $Call.ByID(3307006259, id, message, kind, shown, overwrite);
-}
-
-export function ReviewSpec(id: string, snapshot: string): $CancellablePromise<void> {
-    return $Call.ByID(2790540658, id, snapshot);
 }
 
 export function ReviewTask(id: string, ref: history$0.TaskRef, stage: string, checkOnly: boolean): $CancellablePromise<void> {
@@ -285,10 +261,6 @@ export function SetTitle(id: string, title: string): $CancellablePromise<void> {
  */
 export function Skills(repo: string): $CancellablePromise<chat$0.SkillChoice[] | null> {
     return $Call.ByID(1780117455, repo);
-}
-
-export function SpecStatus(id: string): $CancellablePromise<history$0.SpecReview> {
-    return $Call.ByID(3161331856, id);
 }
 
 export function Stop(id: string): $CancellablePromise<void> {

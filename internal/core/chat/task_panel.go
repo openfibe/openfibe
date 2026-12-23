@@ -21,7 +21,7 @@ type TaskSettings struct {
 	Ref                                        history.TaskRef
 	Title, Profile, BaseSHA, RemoteURL, Branch string
 	Paths                                      []string
-	AllowExternal, LocalReview                 bool
+	AllowExternal                              bool
 }
 type TaskPanel struct {
 	Tasks    []TaskItem
@@ -58,7 +58,7 @@ func (s *Service) TaskPanel(ctx context.Context, id string) (TaskPanel, error) {
 			if err := json.Unmarshal(t.Policy.Policy, &p); err != nil {
 				return out, fmt.Errorf("read task settings: %w", err)
 			}
-			out.Active = TaskSettings{Ref: history.TaskRef{TaskID: t.ID, Version: t.Policy.Version}, Title: t.Title, Profile: t.Policy.Profile, BaseSHA: p.BaseSHA, RemoteURL: p.RemoteURL, Branch: p.Branch, Paths: t.Policy.Paths, LocalReview: p.LocalReview, AllowExternal: p.AllowExternal}
+			out.Active = TaskSettings{Ref: history.TaskRef{TaskID: t.ID, Version: t.Policy.Version}, Title: t.Title, Profile: t.Policy.Profile, BaseSHA: p.BaseSHA, RemoteURL: p.RemoteURL, Branch: p.Branch, Paths: t.Policy.Paths, AllowExternal: p.AllowExternal}
 		}
 	}
 	out.Ready, err = s.TaskReadiness(ctx, id)
@@ -136,13 +136,9 @@ func (s *Service) SaveTask(ctx context.Context, id string, in TaskSettings) erro
 		p.BaseSHA = in.BaseSHA
 	}
 	url, branch := strings.TrimSpace(in.RemoteURL), strings.TrimSpace(in.Branch)
-	if p.LocalReview != in.LocalReview {
-		p.TargetVersion++
-	}
-	changed := !creating && (p.LocalReview != in.LocalReview || url != p.RemoteURL || branch != p.Branch)
+	changed := !creating && (url != p.RemoteURL || branch != p.Branch)
 	p = p.WithProfile(profile).WithRemote(url, branch)
-	p.LocalReview = in.LocalReview
-	p.AllowExternal = !changed && in.AllowExternal && (p.LocalReview || url != "" && branch != "")
+	p.AllowExternal = !changed && in.AllowExternal && url != "" && branch != ""
 	version := history.TaskPolicy{Profile: in.Profile, Policy: mustJSON(p), Paths: slices.Compact(paths)}
 	if creating {
 		_, err = s.opts.Store.CreateTask(ctx, id, in.Title, version)

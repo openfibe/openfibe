@@ -149,16 +149,12 @@ func (s *Service) checkFollow(ctx context.Context, id string, f *history.Follow)
 }
 
 func (s *Service) EnableFollow(ctx context.Context, id, change string, limit int, profile string, selected int64) error {
-	return s.enableReviewed(ctx, id, change, limit, profile, selected, false)
-}
-
-func (s *Service) enableReviewed(ctx context.Context, id, change string, limit int, profile string, selected int64, approved bool) error {
 	d, err := s.lock(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer d.mu.Unlock()
-	if d.busy() || (!approved && len(d.queue) > 0) || d.follow.Enabled() || d.gateCancel != nil {
+	if d.busy() || len(d.queue) > 0 || d.follow.Enabled() || d.gateCancel != nil {
 		return ErrBusy
 	}
 	o, err := s.FollowOptions(ctx, id)
@@ -215,23 +211,9 @@ func (s *Service) enableReviewed(ctx context.Context, id, change string, limit i
 		return err
 	}
 	f.Head, f.Total, f.Closed, f.Item = head, l.total(), len(l.Checked), l.first()
-	if !approved {
-		return s.requestImplementation(ctx, id, change, &f, true)
-	}
-	v, e := s.SpecStatus(ctx, id)
-	if e != nil {
-		return e
-	}
-	if v.Change != change || v.State != "approved" || v.Pending == nil || v.Pending.Task != f.Task || v.Pending.ProfileKey != f.ProfileKey {
-		return errors.New("carry request changed, review again")
-	}
-	if err = s.specGuard(ctx, id, "follow", false); err != nil {
+	if err = s.saveFollow(d, f); err != nil {
 		return err
 	}
-	if err = s.opts.Store.StartReviewedFollow(ctx, id, v.Revision, f); err != nil {
-		return err
-	}
-	s.publishFollow(d, f)
 	d.hold = false
 	return s.advance(d)
 }
@@ -259,17 +241,6 @@ func (s *Service) ControlFollow(ctx context.Context, id, action string, limit in
 	if !f.Enabled() {
 		return errors.New("carry to end is off")
 	}
-	if digest, ok := strings.CutPrefix(action, "archive:"); ok {
-		trusted, e := s.opts.Store.TrustedCLI(ctx)
-		if e != nil {
-			return e
-		}
-		if trusted == nil || trusted.Digest != digest || digest == "" {
-			return errors.New("OpenSpec installation changed, refresh before allowing archive")
-		}
-		f.CLI = trusted
-		action = "archive"
-	}
 	switch action {
 	case "pause":
 		return s.pauseFollow(d, "user_paused", "paused by the user")
@@ -286,12 +257,6 @@ func (s *Service) ControlFollow(ctx context.Context, id, action string, limit in
 		}
 		f.Limit = limit
 		return s.saveFollow(d, f)
-	case "archive":
-		if f.Phase != "archive" || f.CLI == nil || f.State != "paused" {
-			return errors.New("refresh the archive request")
-		}
-		d.archiveConsent = specHash([]any{f.Head, f.Task, f.CLI})
-		fallthrough
 	case "resume":
 		if f.State != "paused" {
 			return errors.New("carry to end is already active")

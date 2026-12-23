@@ -41,7 +41,7 @@ func (s *taskReviewStub) Run(ctx context.Context, q executor.ExecRequest) (execu
 }
 
 func TestReviewTaskLifecycle(t *testing.T) {
-	for _, tc := range []string{"timeout", "concern", "scope", "local"} {
+	for _, tc := range []string{"timeout", "concern", "scope"} {
 		t.Run(tc, func(t *testing.T) { t.Parallel(); testReviewLifecycle(t, tc) })
 	}
 }
@@ -78,12 +78,6 @@ func testReviewLifecycle(t *testing.T, scenario string) {
 	git("commit", "-qm", "base")
 	id := e.create()
 	settings := chat.TaskSettings{Title: "test", Profile: "mr", RemoteURL: remote, Branch: "test", Paths: []string{"file"}}
-	if scenario == "local" {
-		settings.LocalReview = true
-		settings.Branch = ""
-		settings.RemoteURL = ""
-		stub.timeout = 0
-	}
 	e.must(e.svc.SaveTask(ctx, id, settings))
 	check := func(status string) chat.StageReadiness {
 		t.Helper()
@@ -111,33 +105,6 @@ func testReviewLifecycle(t *testing.T, scenario string) {
 	e.must(err)
 	if !manual.ExternalChanges {
 		t.Fatal("missing external changes")
-	}
-	if scenario == "local" {
-		if run(true) == nil {
-			t.Fatal("local push check")
-		}
-		e.write("file", "uncommitted")
-		e.must(run(false))
-		if v := check(chat.Complete); v.PushChecked != "" || v.PushSHA != "" || v.Calls != 2 {
-			t.Fatal(v)
-		}
-		for _, local := range []bool{false, true} {
-			settings.LocalReview = local
-			settings.AllowExternal = true
-			e.must(e.svc.SaveTask(ctx, id, settings))
-			if v := check(chat.Blocked); v.Calls != 2 || len(v.Reports) > 0 || settings.AllowExternal || run(false) == nil {
-				t.Fatal(v)
-			}
-		}
-		settings.AllowExternal = true
-		e.must(e.svc.SaveTask(ctx, id, settings))
-		check(chat.Incomplete)
-		profiles["b"] = config.Profile{Model: "model-a", Family: "two", Lane: config.LanePaid}
-		check(chat.Blocked)
-		if run(false) == nil || len(stub.calls) != 2 {
-			t.Fatal(stub.calls)
-		}
-		return
 	}
 	if run(false) == nil || len(stub.calls) > 0 {
 		t.Fatal("local ref accepted")

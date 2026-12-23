@@ -5,26 +5,6 @@
 // @ts-ignore: Unused imports
 import * as json$0 from "../../../../../../../encoding/json/models.js";
 
-export interface ArchiveProof {
-    "Session": string;
-    "Change": string;
-    "Base": string;
-    "Approved": string;
-    "Tree": string;
-    "Commit": string;
-    "Inputs": string;
-    "Journal": string;
-    "Binding": string;
-    "Task": TaskRef;
-}
-
-export interface CLITrust {
-    "Path": string;
-    "Interpreter": string;
-    "Version": string;
-    "Digest": string;
-}
-
 /**
  * CarryProgress содержит только данные для индикатора в истории.
  */
@@ -102,12 +82,6 @@ export interface Compaction {
  * Follow — согласие пользователя и контрольная точка продолжения одного списка.
  */
 export interface Follow {
-    "Phase": string;
-    "Progress": string;
-    "FinalStage": string;
-    "ArchiveDir": string;
-    "Archive": ArchiveProof | null;
-    "CLI": CLITrust | null;
     "ProfileKey"?: string;
     "Change": string;
     "State": string;
@@ -502,65 +476,6 @@ export interface Session {
     "ParentID": string;
     "CreatedAt": string;
     "UpdatedAt": string;
-}
-
-export interface SpecAttempt {
-    "Runs": number[] | null;
-    "Selected": number;
-    "Branch": string;
-    "Generation": number;
-    "Snapshot": string;
-    "Head": string;
-    "BranchSHA": string;
-    "Plan": string;
-    "Requirements": string;
-    "Inputs": string;
-    "Method": string;
-    "Recipients": string;
-    "Patch": string;
-    "Authors": string[] | null;
-    "Files": string[] | null;
-    "Bytes": number;
-    "Calls": SpecCall[] | null;
-}
-
-export interface SpecCall {
-    "Profile": string;
-    "Model": string;
-    "Family": string;
-    "Provider": string;
-    "Address": string;
-    "State": string;
-    "Reason": string;
-    "Verdict": string;
-    "Findings": json$0.RawMessage;
-    "InputTokens": number;
-    "OutputTokens": number;
-}
-
-/**
- * SpecReview хранит решения без содержимого отправленных файлов.
- * Наибольшая ревизия диалога указывает на последний выбор, включая отмену.
- */
-export interface SpecReview {
-    "TargetRun": number;
-    "Session": string;
-    "Change": string;
-    "State": string;
-    "Reason": string;
-    "Revision": number;
-    "Spent": number;
-    "Reserved": number;
-    "Limit": number;
-    "Authors": string[] | null;
-    "Branch": string;
-    "Method": string;
-    "Extra": string[] | null;
-    "Pending": Follow | null;
-    "Attempts": SpecAttempt[] | null;
-    "Objections": SpecCall[] | null;
-    "RejectedPlan": string;
-    "RejectedFiles": { [_ in string]?: string } | null;
 }
 
 /**

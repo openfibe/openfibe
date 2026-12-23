@@ -21,8 +21,10 @@ func TestCarryRegressionLocalData(t *testing.T) {
 	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
 		t.Run(flag, func(t *testing.T) {
 			e, _, id := carryEnv(t, "- [ ] 1\n", carryCheck(1, "1"), chtText("done"))
-			e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
-			legacyCompletion(e, id)
+			e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
+			if f := carryWait(e, id); f.State != "done" {
+				t.Fatal(f)
+			}
 			tr := wtTree(e, id)
 			wtGit(e, e.root)("merge", "--ff-only", tr.Branch)
 			plan, err := e.svc.CleanupCopy(t.Context(), id, "")
@@ -54,7 +56,7 @@ func TestCarryRegressionResumeQueue(t *testing.T) {
 	hold := chtText("abc")
 	hold.hold = wait
 	e, _, id := carryEnv(t, "- [ ] 1\n", hold, carryCheck(1, "1"), chtText("next"))
-	e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 	e.wait(id, 1, "first", func(ev chat.Event) bool { return ev.Kind == chat.EventDelta })
 	e.send(id, "important user request")
 	e.must(e.svc.Stop(t.Context(), id))
@@ -76,7 +78,7 @@ func TestCarryRegressionLostAssignment(t *testing.T) {
 	g.set(func(_ context.Context, s run.DoSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, Status: run.StatusNeedsHuman, GateCmd: "true", GateTimeoutSec: 5, Error: "unique evidence abcxyz"}, nil
 	})
-	e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 	f := carryWait(e, id)
 	if f.Recovery == nil {
 		t.Fatal(f)
@@ -106,7 +108,7 @@ func TestCarryRegressionReselectOld(t *testing.T) {
 	g.sel = func(_ context.Context, s run.SelectSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, Status: run.StatusReadyForReview, PaidCalls: 3}, nil
 	}
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 	e.ended(id, 2)
 	e.must(e.svc.ControlFollow(ctx, id, "resume", 0))
 	e.ended(id, 4)
@@ -139,7 +141,6 @@ func TestCarryRegressionDirtyDuringRecoveryPrep(t *testing.T) {
 			return nil
 		}
 	})
-	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 	wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 	swmGit(e)
 	id := e.create()
@@ -147,7 +148,7 @@ func TestCarryRegressionDirtyDuringRecoveryPrep(t *testing.T) {
 		change.Store(true)
 		return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, GateCmd: "true", GateTimeoutSec: 5, Status: run.StatusNeedsHuman, PaidCalls: 1}, nil
 	})
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 	f := carryWait(e, id)
 	root := wtTree(e, id).Root
 	_, foreign := os.Stat(filepath.Join(root, "unrelated"))
@@ -183,7 +184,6 @@ func TestCarryRegressionRecoveryProfile(t *testing.T) {
 				return cfg, err
 			}
 			e.restart()
-			wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 			wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 			swmGit(e)
 			id := e.create()
@@ -193,7 +193,7 @@ func TestCarryRegressionRecoveryProfile(t *testing.T) {
 				}
 				return &run.RunReport{TaskID: s.TaskID, BaseSHA: s.BaseRef, GateCmd: "true", GateTimeoutSec: 5, Status: run.StatusNeedsHuman, PaidCalls: 1}, nil
 			})
-			e.must(e.enableReviewed(ctx, id, "demo", 40, "repair", 0))
+			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "repair", 0))
 			if kind != "replace" {
 				p := e.card(id, 1)
 				if kind == "missing_answer" {
@@ -225,12 +225,11 @@ func TestCarryRegressionRecoveryProfile(t *testing.T) {
 func TestCarryRegressionDuplicateRejection(t *testing.T) {
 	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s", "start_swarm", stlCall)), chtText("ack"), chtText("wait"), chtText("wait")))
 	files := stdmaps.Clone(stlMaven)
-	files["openspec/changes/demo/proposal.md"] = "Update pom.xml"
 	files[carryFile] = "- [ ] 1\n"
 	root := t.TempDir()
-	e, _, _, _ := stlNew(t, st, files, true, func(o *chat.Options) { o.WorktreeRoot = root; reviewOptions(o, &specStub{}) })
+	e, _, _, _ := stlNew(t, st, files, true, func(o *chat.Options) { o.WorktreeRoot = root })
 	id := e.create()
-	e.must(e.enableReviewed(t.Context(), id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(t.Context(), id, "demo", 40, "", 0))
 	e.card(id, 1)
 	e.must(e.svc.RejectSwarm(t.Context(), id, 1, "unique refusal A17"))
 	e.ended(id, 2)
@@ -264,7 +263,7 @@ func TestCarryRegressionLostNote(t *testing.T) {
 		}
 		return swmReady(c, s)
 	})
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 	e.ended(id, 1)
 	swmWaitRun(e, id, 1, history.RunRunning)
 	close(signal)
@@ -295,7 +294,7 @@ func TestCarrySelectedWinner(t *testing.T) {
 		return swmReady(ctx, s)
 	})
 	r := swmPropose(e, id, "existing winner")
-	if err := e.enableReviewed(ctx, id, "demo", 40, "", r.ID); err == nil || !strings.Contains(err.Error(), "run 1") {
+	if err := e.svc.EnableFollow(ctx, id, "demo", 40, "", r.ID); err == nil || !strings.Contains(err.Error(), "run 1") {
 		t.Fatal(err)
 	}
 	e.must(e.svc.ConfirmSwarm(ctx, id, r.ID))
@@ -305,9 +304,9 @@ func TestCarrySelectedWinner(t *testing.T) {
 	if len(o.Ready) != 1 || o.Ready[0] != r.ID {
 		t.Fatal(o)
 	}
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", r.ID))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", r.ID))
 	f := carryWait(e, id)
-	if f.State != "paused" || f.Code != "finalization_blocked" || f.Spent != 1 || len(g.calls()) != 1 || !swmRuns(e, id)[0].Applied {
+	if f.State != "done" || f.Spent != 1 || len(g.calls()) != 1 || !swmRuns(e, id)[0].Applied {
 		t.Fatal(f, e.transcript(id))
 	}
 	chtContains(t, "selected winner", e.transcript(id), "finish or apply swarm run 1 first", "already applied")
@@ -329,7 +328,7 @@ func TestCarryConcurrentReservations(t *testing.T) {
 	g.sel = func(c context.Context, s run.SelectSpec) (*run.RunReport, error) {
 		return &run.RunReport{TaskID: s.TaskID, Status: run.StatusReadyForReview, PaidCalls: 3}, nil
 	}
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
 	e.ended(id, 2)
 	e.must(e.svc.ControlFollow(ctx, id, "resume", 0))
 	swmWaitRun(e, id, 2, history.RunRunning)

@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useBackend } from "../api/backend";
 import type { app, config } from "../api/models";
-import { OpenSpecInstallation } from "../components/Carry";
 import { BehaviorSection, DataSection } from "./BehaviorSection";
 import { ModesSection } from "./ModesSection";
 import { PermissionsSection, ProjectSection, SwarmSection } from "./PermissionsSection";
@@ -137,7 +136,6 @@ export function SettingsScreen({ repo, session, onEnvironment }: { repo: string;
         )}
         <BehaviorSection key={`app-${s.AppFile.Version}`} s={s} saveApp={saveApp} />
         {s.Remote && <RemoteSection key={session?.ID} status={s.Remote} session={session?.Repo === repo ? session : undefined} run={run} />}
-        <OpenSpecInstallation />
         <DataSection repo={repo} />
       </div>
     </section>

@@ -32,7 +32,7 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 	if head == "" {
 		blockers = append(blockers, "review needs a git commit")
 	}
-	if !p.LocalReview && (p.RemoteURL == "" || p.Branch == "") {
+	if p.RemoteURL == "" || p.Branch == "" {
 		blockers = append(blockers, "set the review server URL and branch")
 	}
 	if !p.AllowExternal {
@@ -47,13 +47,13 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 		if q.Reviewer != "" && a.StageID == stage.ID {
 			out.Calls++
 		}
-		if q.LocalReview != p.LocalReview || q.RemoteURL != p.RemoteURL || q.Branch != p.Branch || q.TargetVersion != p.TargetVersion {
+		if q.RemoteURL != p.RemoteURL || q.Branch != p.Branch || q.TargetVersion != p.TargetVersion {
 			continue
 		}
 		var result StageResult
 		valid := json.Unmarshal(a.Result, &result) == nil
 		if q.Reviewer == "" {
-			if p.LocalReview || q.Stage.ID != a.StageID || q.DefinitionHash != StageDefinitionHash(q.Stage) {
+			if q.Stage.ID != a.StageID || q.DefinitionHash != StageDefinitionHash(q.Stage) {
 				continue
 			}
 			out.PushSHA, pushReason = "", ""
@@ -111,7 +111,7 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 			continue
 		}
 		reports[q.Reviewer] = rep
-		approved[q.Reviewer] = a.State == "passed" && result.Outcome == "passed" && ((!p.LocalReview && result.PushSHA == head) || (p.LocalReview && result.PushSHA == "")) && rep.Verdict == "approve" &&
+		approved[q.Reviewer] = a.State == "passed" && result.Outcome == "passed" && result.PushSHA == head && rep.Verdict == "approve" &&
 			!slices.ContainsFunc(rep.Severities, func(s string) bool { return s != "Minor" }) &&
 			!slices.ContainsFunc(rep.Findings, func(f review.Finding) bool { return f.Severity != "Minor" })
 	}
@@ -141,8 +141,8 @@ func evaluateReviews(stage config.Stage, p TaskPolicyData, head string, records 
 	case running:
 		out.Reason = "review in progress"
 	case out.needsFix:
-		out.Reason = "fix the required findings in a new commit"
-	case !p.LocalReview && out.PushSHA != head:
+		out.Reason = "fix the required findings and push a new commit"
+	case out.PushSHA != head:
 		out.Reason = firstNonEmpty(pushReason, "confirm push of the current commit")
 	case len(out.MissingReviewers) > 0:
 		out.Reason = "obtain approval without required findings from " + strings.Join(out.MissingReviewers, ", ")
@@ -199,11 +199,6 @@ func (s *Service) reviewers(ctx context.Context, cfg *config.Config, stage confi
 			}
 		}
 		families = append(families, prof.Family)
-		for _, other := range profiles {
-			if strings.EqualFold(strings.TrimSpace(other.Model), strings.TrimSpace(prof.Model)) {
-				return nil, fmt.Errorf("choose different models for reviewers %q and %q", other.Name, name)
-			}
-		}
 		profiles = append(profiles, prof)
 	}
 	return profiles, nil

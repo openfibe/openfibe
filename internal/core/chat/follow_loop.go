@@ -53,28 +53,9 @@ func (s *Service) advanceOnce(d *dialog, refresh *bool) error {
 			return s.saveFollow(d, f)
 		}
 	}
-	if f.ArchiveDir != "" {
-		if err := cleanArchiveTemp(d.id, f.ArchiveDir); err != nil {
-			return fail("finalization_blocked", err)
-		}
-		f.ArchiveDir = ""
-	}
-	if f.Archive != nil {
-		return s.finishArchive(ctx, d, f)
-	}
 	t, l, err := s.followBase(ctx, d)
 	if err != nil {
 		return fail("tasks_changed", err)
-	}
-	reviewed, e := s.SpecStatus(ctx, d.id)
-	if e != nil {
-		return fail("tasks_changed", e)
-	}
-	if reviewed.Change != f.Change || reviewed.State == "" || reviewed.State == "cancelled" {
-		return s.pauseFollow(d, "tasks_changed", "request review of this change before resuming")
-	}
-	if e = s.specGuard(ctx, d.id, "follow", true); e != nil {
-		return s.pauseFollow(d, "tasks_changed", e.Error())
 	}
 	head, dirty, err := projectBase(ctx, t.Root)
 	if err != nil {
@@ -82,36 +63,14 @@ func (s *Service) advanceOnce(d *dialog, refresh *bool) error {
 	}
 	files, ignored := splitStepPaths(dirty)
 	f.Head, f.Closed, f.Total, f.Ignored, f.Waiting = head, len(l.Checked), l.total(), ignored, ""
-	var final string
-	if !failed && f.Recovery == nil && len(l.Open) == 0 {
-		if f.Phase == "" {
-			f.Idle = 0
-		}
-		f.Phase = "checks"
-		if len(dirty) > 0 {
-			return s.saveFollow(d, pausedFollow(f, "finalization_blocked", "resolve uncommitted files: "+strings.Join(dirty, ", ")))
-		}
-		final, err = s.finalStage(ctx, t, &f)
-		if err != nil {
-			code := "finalization_blocked"
-			if errors.Is(err, errFinalIdle) {
-				code = "no_progress"
-			}
-			return s.saveFollow(d, pausedFollow(f, code, err.Error()))
-		}
-		if f.Phase == "archive" {
-			return s.beginArchive(d, t, f)
-		}
-	} else if len(l.Open) > 0 {
-		f.Phase, f.Progress, f.FinalStage = "", "", ""
+	if !failed && f.Recovery == nil && len(l.Open) == 0 && len(files) == 0 {
+		f.State, f.Reason = "done", "all tasks are checked off"
+		return s.saveFollow(d, f)
 	}
 	if !failed && f.Recovery == nil && f.Idle >= 2 {
 		return s.pauseFollow(d, "no_progress", "two consecutive turns without progress")
 	}
 	message := fmt.Sprintf("Follow-through: %s, %d open tasks.\n%s\nUncommitted files: %v. %s", f.Change, len(l.Open), strings.Join(l.Open[:min(5, len(l.Open))], "\n"), files, f.Notice)
-	if final != "" {
-		message = "Follow-through: finalize " + f.Change + ". " + final
-	}
 	if failed {
 		message = "Carry to end paused. Report the following failure once."
 		if current.Noted {

@@ -72,13 +72,10 @@ func (s *Service) runReview(ctx context.Context, d *dialog, root string, t histo
 		return out, err
 	}
 	idx := slices.IndexFunc(ready.Stages, func(v StageReadiness) bool { return v.ID == st.ID })
-	if p.LocalReview && checkOnly {
-		return out, errors.New("push checks are unavailable for local review")
+	if idx < 0 || ready.HeadSHA == "" || p.BaseSHA == "" || !p.AllowExternal || p.RemoteURL == "" || p.Branch == "" {
+		return out, errors.New("choose the task base, remote and branch and authorize external review")
 	}
-	if idx < 0 || ready.HeadSHA == "" || p.BaseSHA == "" || !p.AllowExternal || !p.LocalReview && (p.RemoteURL == "" || p.Branch == "") {
-		return out, errors.New("check the task base and review target and authorize external review")
-	}
-	q := StageRequest{Stage: st, Base: p.BaseSHA, SHA: ready.HeadSHA, RemoteURL: p.RemoteURL, Branch: p.Branch, LocalReview: p.LocalReview, TargetVersion: p.TargetVersion}
+	q := StageRequest{Stage: st, Base: p.BaseSHA, SHA: ready.HeadSHA, RemoteURL: p.RemoteURL, Branch: p.Branch, TargetVersion: p.TargetVersion}
 	if checkOnly {
 		return out, s.confirmPush(ctx, t, q)
 	}
@@ -109,10 +106,8 @@ func (s *Service) runReview(ctx context.Context, d *dialog, root string, t histo
 	if len(v.MissingReviewers) > 0 && v.Limit-v.Calls < len(v.MissingReviewers) || (!manual && v.Status == Blocked) {
 		return out, errors.New(v.Reason)
 	}
-	if !p.LocalReview {
-		if err = s.confirmPush(ctx, t, q); err != nil {
-			return out, err
-		}
+	if err = s.confirmPush(ctx, t, q); err != nil {
+		return out, err
 	}
 	if len(v.MissingReviewers) == 0 {
 		return out, nil
@@ -142,10 +137,7 @@ func (s *Service) runReview(ctx context.Context, d *dialog, root string, t histo
 		}
 		s.reviewUpdated(d)
 		res := review.RunRequired(ctx, exec, review.RequiredInput{Profile: prof, AuthorFamilies: authorsOf(ready.Authors), Base: p.BaseSHA, SHA: q.SHA, Patch: string(patch), Owner: reviewOwner(a.ID), Usage: s.journal(d.id).ledger})
-		result := StageResult{ResponseModel: res.ResponseModel, Outcome: res.State, Reason: res.Reason, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens}
-		if !p.LocalReview {
-			result.PushSHA = q.SHA
-		}
+		result := StageResult{ResponseModel: res.ResponseModel, Outcome: res.State, Reason: res.Reason, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, PushSHA: q.SHA}
 		if res.Report.SHA != "" {
 			r := StageReview{Reviewer: prof.Name, SHA: res.Report.SHA, Verdict: res.Report.Verdict, Findings: res.Report.Findings}
 			for _, f := range r.Findings {

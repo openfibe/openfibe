@@ -39,9 +39,6 @@ func (r *turnRun) followTool(ctx context.Context, c toolCall) tools.Result {
 		return followError(err)
 	}
 	defer r.unlockCopy()
-	if err := r.s.specGuard(ctx, r.d.id, "follow", true); err != nil {
-		return followError(err)
-	}
 	d, s := r.d, r.s
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -127,9 +124,6 @@ func (r *turnRun) followTool(ctx context.Context, c toolCall) tools.Result {
 		defer d.mu.Unlock()
 		if d.follow.State != "active" || d.follow.RunID != run.ID {
 			return followError(errors.New("carry to end was paused or disabled"))
-		}
-		if err := s.guardSpecPatch(ctx, d.id, run, diff); err != nil {
-			return followError(err)
 		}
 		if err := s.applyWinner(ctx, t.Root, run, res, diff, repo, before); err != nil {
 			return followError(err)

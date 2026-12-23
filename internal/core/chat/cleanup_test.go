@@ -37,8 +37,10 @@ func TestFinishCopy(t *testing.T) {
 				wtWrite(t, filepath.Join(r.RunDir, "c1.patch"), "patch")
 				return r, err
 			})
-			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
-			legacyCompletion(e, id)
+			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+			if f := carryWait(e, id); f.State != "done" {
+				t.Fatal(f, e.transcript(id))
+			}
 			e.must(e.svc.SetDraft(ctx, id, "draft"))
 			r := swmRuns(e, id)[0]
 			if _, err := e.svc.CleanupCopy(ctx, id, ""); err == nil {
@@ -123,8 +125,10 @@ func TestFinishCopy(t *testing.T) {
 func TestFinishCopyInterrupted(t *testing.T) {
 	ctx := t.Context()
 	e, _, id := carryEnv(t, "- [ ] 1\n", carryCheck(1, "1"), chtText("done"))
-	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
-	legacyCompletion(e, id)
+	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	if f := carryWait(e, id); f.State != "done" {
+		t.Fatal(f)
+	}
 	tr := wtTree(e, id)
 	git := wtGit(e, e.root)
 	git("merge", "--ff-only", tr.Branch)
@@ -159,16 +163,4 @@ func TestFinishCopyInterrupted(t *testing.T) {
 	if !result.Complete || git("branch", "--list", tr.Branch) == "" {
 		t.Fatal(result)
 	}
-}
-
-// Старые записи done не содержат доказательств архивации.
-func legacyCompletion(e *chtEnv, id string) {
-	e.t.Helper()
-	f := carryWait(e, id)
-	if f.State != "paused" || f.Code != "finalization_blocked" || f.Closed != f.Total {
-		e.t.Fatal(f)
-	}
-	f.State, f.Phase, f.Code, f.Reason = "done", "", "", ""
-	e.must(e.store.SaveFollow(e.t.Context(), id, f))
-	e.restart()
 }

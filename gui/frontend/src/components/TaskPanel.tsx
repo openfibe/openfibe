@@ -74,7 +74,7 @@ function TaskEditor({ data, id, disabled, act }: { data: chat.TaskPanel; id: str
   const active = data.Active;
   const [draft, set] = useState(active);
   const creating = !draft.Ref.TaskID;
-  const targetChanged = !creating && (draft.LocalReview !== active.LocalReview || draft.RemoteURL !== active.RemoteURL || draft.Branch !== active.Branch);
+  const targetChanged = !creating && (draft.RemoteURL !== active.RemoteURL || draft.Branch !== active.Branch);
   const field = (key: "Title" | "RemoteURL" | "Branch" | "BaseSHA", text: string) => (
     <label>{text}<input value={draft[key]} onChange={(e) => set({ ...draft, [key]: e.target.value })} /></label>
   );
@@ -94,7 +94,7 @@ function TaskEditor({ data, id, disabled, act }: { data: chat.TaskPanel; id: str
           </option>)}
         </select>
         {active.Ref.TaskID > 0 && <button type="button" onClick={() => set(creating ? active : {
-          LocalReview: false, Title: "", Ref: { TaskID: 0, Version: 0 }, Profile: "", Paths: [], RemoteURL: "", Branch: "", BaseSHA: "", AllowExternal: false,
+          Title: "", Ref: { TaskID: 0, Version: 0 }, Profile: "", Paths: [], RemoteURL: "", Branch: "", BaseSHA: "", AllowExternal: false,
         })}>{creating ? "Cancel" : "New task"}</button>}
       </div>
       {creating && field("Title", "New task title")}
@@ -112,17 +112,11 @@ function TaskEditor({ data, id, disabled, act }: { data: chat.TaskPanel; id: str
         {field("BaseSHA", "Base commit")}
         <button type="button" onClick={() => set({ ...draft, BaseSHA: "HEAD" })}>Use HEAD</button>
       </div>
-      <label>Review target
-        <select value={draft.LocalReview ? "local" : "published"} onChange={(e) => set({ ...draft, LocalReview: e.target.value === "local", AllowExternal: false })}>
-          <option value="published">Published branch</option>
-          <option value="local">Local commit</option>
-        </select>
-      </label>
-      {!draft.LocalReview && <div className="task-line">{field("RemoteURL", "Review server URL")}{field("Branch", "Remote branch")}</div>}
+      <div className="task-line">{field("RemoteURL", "Review server URL")}{field("Branch", "Remote branch")}</div>
       <label className="task-permission">
-        <input type="checkbox" checked={draft.AllowExternal && !targetChanged} disabled={targetChanged || (!draft.LocalReview && (!draft.RemoteURL || !draft.Branch))}
+        <input type="checkbox" checked={draft.AllowExternal && !targetChanged} disabled={targetChanged || !draft.RemoteURL || !draft.Branch}
           onChange={(e) => set({ ...draft, AllowExternal: e.target.checked })} />
-        {draft.LocalReview ? "Send the local commit diff to both external reviewers without pushing" : "Allow external review of this task’s code for this server and branch"}
+        Allow external review of this task’s code for this server and branch
       </label>
       {targetChanged && <div>Save the new destination before authorizing external review.</div>}
       <div className="task-line">
@@ -169,12 +163,12 @@ export function TaskBar({ panel, view }: { panel: PanelState; view: SessionView 
               {!!s.AttemptID && <div>{s.Outcome} {s.ExitCode != null && "· exit " + s.ExitCode} {["exit", "timeout", "cancelled"].includes(s.Outcome) && (s.Sandbox ? "· sandbox" : "· host")}</div>}
             </div>}
             {!!s.Limit && <>
-              <div>{s.Calls} of {s.Limit} paid reviews{active.LocalReview ? " · local commit diff" : " · last remote check " + (s.PushChecked || "never")}</div>
+              <div>{s.Calls} of {s.Limit} paid reviews · last remote check {s.PushChecked || "never"}</div>
               {s.PushSHA && <code>{s.PushSHA}</code>}
               {s.Reviewers?.map((r) => <div key={r.Name}>{r.Name} · {r.Model} · {r.State} {r.Reason}</div>)}
               {s.Reports?.flatMap((r) => r.Findings?.map((f, i) => <div key={r.Reviewer + i}>{r.Reviewer} · {f.severity} · {f.file} {f.line} {f.text}</div>) ?? [])}
               <div className="task-line">
-                {!active.LocalReview && <button disabled={busy} onClick={() => act(() => api.ReviewTask(id, active.Ref, s.ID, true))}>Check push</button>}
+                <button disabled={busy} onClick={() => act(() => api.ReviewTask(id, active.Ref, s.ID, true))}>Check push</button>
                 <button disabled={busy} onClick={() => act(() => api.ReviewTask(id, active.Ref, s.ID, false))}>Run review</button>
                 {s.Reviewers?.some((r) => r.State === "running") && <button onClick={() => void api.Stop(id).catch((e) => setError(reason(e)))}>Stop review</button>}
               </div>

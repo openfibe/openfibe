@@ -114,16 +114,6 @@ func (s *Service) cleanupPlan(ctx context.Context, t history.Tree, archive strin
 		}
 		p.Head = got.Head
 	}
-	follow, err := s.opts.Store.Follow(ctx, t.ID)
-	if err != nil {
-		return p, err
-	}
-	if follow.Archive != nil {
-		included, e := repo.IsMerged(ctx, follow.Archive.Commit, p.Head)
-		if e != nil || !included {
-			return p, errors.Join(e, errors.New("the chat branch no longer includes the reviewed archive"))
-		}
-	}
 	merged, err := repo.IsMerged(ctx, p.Head, p.TargetSHA)
 	if err != nil {
 		return p, err

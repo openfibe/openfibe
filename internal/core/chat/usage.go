@@ -153,11 +153,7 @@ func (s *Service) usage(ctx context.Context, id string, turns []history.Turn, ms
 	if err != nil {
 		return Usage{}, nil, err
 	}
-	specs, e := s.opts.Store.SpecHistory(ctx, id)
-	if e != nil {
-		return Usage{}, nil, e
-	}
-	u, a := accountedWithSpecs(turns, msgs, comps, agents, runs, records, specs, calls...)
+	u, a := accountedUsage(turns, msgs, comps, agents, runs, records, calls...)
 	return u, a, nil
 }
 
@@ -198,10 +194,6 @@ type Accounting struct {
 // Для старой истории остаются суммы без выдуманных обращений.
 // Записи попыток замещают только свой ход, сжатие, агента или часть прогона.
 func accountedUsage(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run, records []executor.Record, calls ...history.StageAttempt) (Usage, *Accounting) {
-	return accountedWithSpecs(turns, msgs, comps, agents, runs, records, nil, calls...)
-}
-
-func accountedWithSpecs(turns []history.Turn, msgs []history.Message, comps []history.Compaction, agents []history.Agent, runs []history.Run, records []executor.Record, specs []history.SpecReview, calls ...history.StageAttempt) (Usage, *Accounting) {
 	u := usageOf(turns, msgs, comps, agents, runs)
 	covered := map[string]bool{}
 	type pair struct{ in, out int }
@@ -283,17 +275,6 @@ func accountedWithSpecs(turns []history.Turn, msgs []history.Message, comps []hi
 		u.Paid.Calls++
 		invalid := json.Unmarshal(call.Result, &v) != nil
 		legacy(reviewOwner(call.ID), "task_reviewer", q.Reviewer, true, v.InputTokens, v.OutputTokens, invalid || v.InputTokens+v.OutputTokens == 0)
-	}
-	for _, r := range specs {
-		u.Paid.Calls += r.Spent
-		for _, attempt := range r.Attempts {
-			for i, c := range attempt.Calls {
-				if c.State == "" || c.State == "reserved" || c.State == "cancelled" && c.Findings == nil {
-					continue
-				}
-				legacy(fmt.Sprintf("spec-%s-%d", attempt.Snapshot, i), "spec_reviewer", c.Profile, true, c.InputTokens, c.OutputTokens, c.InputTokens+c.OutputTokens == 0)
-			}
-		}
 	}
 	a := &Accounting{Turns: len(turns)}
 	a.Total, a.Groups = executor.ProjectRecords(records)
