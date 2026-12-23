@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,15 @@ import (
 	"github.com/openfibe/openfibe/internal/core/executor"
 	"github.com/openfibe/openfibe/internal/core/gate"
 )
+
+func TestLensesForPriority(t *testing.T) {
+	want := []Lens{"surgical", "contract", "boundary", "simplicity", "reliability", "security", "architecture", "performance", "surgical"}
+	for n := 1; n <= len(want); n++ {
+		if got := LensesFor(n); !slices.Equal(got, want[:n]) {
+			t.Errorf("LensesFor(%d) = %v, want %v", n, got, want[:n])
+		}
+	}
+}
 
 // Спека message-language, сценарий «Русская задача не переводится»: текст задачи уходит
 // кандидату дословно, собственный текст fibe (ракурс) — английский.
@@ -31,16 +41,16 @@ func TestEnglishAngleRussianTask(t *testing.T) {
 		GateCmd:      "go test -count=1 ./...",
 		GateTimeout:  time.Minute,
 		LocalProfile: config.Profile{Name: "basalt", Family: "qwen", Lane: config.LaneFree, Model: "qwen4"},
-		N:            3,
+		N:            8,
 		OptimalJobs:  1,
 	})
 	if err != nil {
 		t.Fatalf("RunBestOfN: %v", err)
 	}
-	if len(reqs) != 3 {
-		t.Fatalf("ожидали 3 запроса, получили %d", len(reqs))
+	if len(reqs) != 8 {
+		t.Fatalf("ожидали 8 запросов, получили %d", len(reqs))
 	}
-	for _, lens := range []string{"surgical", "contract", "boundary"} {
+	for _, lens := range []string{"surgical", "contract", "boundary", "simplicity", "reliability", "security", "architecture", "performance"} {
 		found := 0
 		for _, req := range reqs { // порядок запуска кандидатов не задан
 			if strings.Contains(req.SystemAppend, "Angle "+lens+": ") {

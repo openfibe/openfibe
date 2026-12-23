@@ -133,6 +133,25 @@ func TestModesConfigured(t *testing.T) {
 	}
 }
 
+func TestModesCandidateLimit(t *testing.T) {
+	for _, name := range []string{ModeCheap, ModeBalanced, ModeQuality} {
+		t.Run(name, func(t *testing.T) {
+			prefix := "modes:\n  " + name + ":\n    candidates: "
+			cfg, err := modesLoad(t, prefix+"8\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := modeOf(t, cfg, name).Candidates; got != 8 {
+				t.Errorf("candidates = %d, want 8", got)
+			}
+			_, err = modesLoad(t, prefix+"9\n")
+			if err == nil || !strings.Contains(err.Error(), "modes."+name+".candidates") || !strings.Contains(err.Error(), "1–8") {
+				t.Errorf("candidates: 9: %v", err)
+			}
+		})
+	}
+}
+
 func TestModesRejected(t *testing.T) {
 	for _, c := range []struct {
 		name, yaml string
@@ -144,7 +163,6 @@ func TestModesRejected(t *testing.T) {
 		{"неизвестный профиль", "modes:\n  quality:\n    paid: nope\n", []string{"modes.quality.paid", "nope"}},
 		{"неизвестный оркестратор", "modes:\n  balanced:\n    orchestrator: nope\n", []string{"modes.balanced.orchestrator", "nope"}},
 		{"кандидатов 0", "modes:\n  balanced:\n    candidates: 0\n", []string{"modes.balanced.candidates", "0"}},
-		{"кандидатов 4", "modes:\n  quality:\n    candidates: 4\n", []string{"modes.quality.candidates", "4"}},
 		{"потолок 3", "modes:\n  balanced:\n    max_paid_calls: 3\n", []string{"modes.balanced.max_paid_calls", "3"}},
 		{"потолок 9", "modes:\n  quality:\n    max_paid_calls: 9\n", []string{"modes.quality.max_paid_calls", "9"}},
 		{"зонды", "modes:\n  balanced:\n    probes: never\n", []string{"modes.balanced.probes", "never"}},

@@ -24,14 +24,22 @@ import (
 type Lens string
 
 const (
-	LensSurgical Lens = "surgical"
-	LensContract Lens = "contract"
-	LensBoundary Lens = "boundary"
+	LensSurgical     Lens = "surgical"
+	LensContract     Lens = "contract"
+	LensBoundary     Lens = "boundary"
+	LensSimplicity   Lens = "simplicity"
+	LensReliability  Lens = "reliability"
+	LensSecurity     Lens = "security"
+	LensArchitecture Lens = "architecture"
+	LensPerformance  Lens = "performance"
 )
 
-// LensesFor возвращает ракурсы для N кандидатов по порядку surgical -> contract -> boundary.
+// LensesFor назначает ракурсы по номеру кандидата. Для -n выше восьми цикл повторяется.
 func LensesFor(n int) []Lens {
-	order := []Lens{LensSurgical, LensContract, LensBoundary}
+	order := []Lens{
+		LensSurgical, LensContract, LensBoundary, LensSimplicity,
+		LensReliability, LensSecurity, LensArchitecture, LensPerformance,
+	}
 	out := make([]Lens, 0, n)
 	for i := 0; i < n; i++ {
 		out = append(out, order[i%len(order)])
@@ -68,6 +76,16 @@ func LensInstruction(l Lens) string {
 		return "Angle contract: first read the calling code, the neighboring packages, AGENTS.md and the domain invariants of state and channels; check every entry point of the entity you change, and only then make the change."
 	case LensBoundary:
 		return "Angle boundary: check boundary modes and failures: the order of context.WithTimeout/cancel, independence from the order of elements in collections, overflows, empty and unconfirmed states."
+	case LensSimplicity:
+		return "Angle simplicity: solve the full task with clear control flow. Reuse existing helpers and avoid duplicate logic, unnecessary branches and new abstractions."
+	case LensReliability:
+		return "Angle reliability: trace what happens if an operation fails halfway or is retried. Preserve consistent state, release resources and avoid duplicate side effects."
+	case LensSecurity:
+		return "Angle security: trace untrusted input across trust boundaries. Enforce existing permissions, validate input at entry points and keep secrets out of output and logs."
+	case LensArchitecture:
+		return "Angle architecture: identify the module responsible for the behavior. Keep dependencies in the established direction and avoid unrelated restructuring."
+	case LensPerformance:
+		return "Angle performance: check the cost of the changed path as input grows. Avoid repeated work, unnecessary I/O and excess allocations without speculative optimization."
 	default:
 		return ""
 	}

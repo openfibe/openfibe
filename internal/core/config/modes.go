@@ -113,10 +113,10 @@ func (m Mode) RunCeiling() int { return m.MaxPaidCalls - 1 }
 // Пределы параметров режима (spec run-modes «Параметры режима»).
 const (
 	minCandidates   = 1
-	maxCandidates   = 3 // по числу ракурсов
+	maxCandidates   = 8
 	minModePaidCall = 4 // три попытки планировщика и хотя бы один вызов прогону
 	maxModePaidCall = 8
-	maxReviewers    = 3 // по числу локальных кандидатов (advisory-reviewers, решение 8)
+	maxReviewers    = 3 // advisory-reviewers, решение 8
 )
 
 // modeParams — параметры, которые есть у режима.

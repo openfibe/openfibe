@@ -234,6 +234,26 @@ test("candidates and the paid model of one family are refused before saving", as
   expect((within(power).getByRole("button", { name: "Save Power" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+test.each([
+  ["Cheap", "cheap"],
+  ["Balanced", "balanced"],
+  ["Power", "quality"],
+])("%s accepts eight candidates and rejects nine", async (name, mode) => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  show(vi.fn().mockResolvedValue(settings()), { Save: save });
+  const group = within(await screen.findByRole("group", { name }));
+  const input = group.getByLabelText("Candidates");
+  const button = group.getByRole("button", { name: "Save " + name }) as HTMLButtonElement;
+  await userEvent.clear(input);
+  await userEvent.type(input, "9");
+  expect(group.getByText("Candidates must be from 1 to 8.")).toBeTruthy();
+  expect(button.disabled).toBe(true);
+  await userEvent.clear(input);
+  await userEvent.type(input, "8");
+  await userEvent.click(button);
+  expect(save).toHaveBeenCalledWith("/r", false, "gv", [set(["modes", mode, "candidates"], 8)]);
+});
+
 test("out-of-range numbers are refused before saving", async () => {
   show(vi.fn().mockResolvedValue(settings()));
   const power = await screen.findByRole("group", { name: "Power" });
@@ -244,7 +264,7 @@ test("out-of-range numbers are refused before saving", async () => {
   const cand = within(power).getByLabelText("Candidates");
   await userEvent.clear(cand);
   await userEvent.type(cand, "0");
-  expect(within(power).getByText("Candidates must be from 1 to 3.")).toBeTruthy();
+  expect(within(power).getByText("Candidates must be from 1 to 8.")).toBeTruthy();
   expect((within(power).getByRole("button", { name: "Save Power" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -382,7 +402,7 @@ test("a fractional number of candidates is refused", async () => {
   const cand = within(power).getByLabelText("Candidates");
   await userEvent.clear(cand);
   await userEvent.type(cand, "2.5");
-  expect(within(power).getByText("Candidates must be from 1 to 3.")).toBeTruthy();
+  expect(within(power).getByText("Candidates must be from 1 to 8.")).toBeTruthy();
 });
 
 test("clearing a mode's orchestrator removes the key", async () => {

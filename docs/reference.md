@@ -30,8 +30,14 @@ It is a single static Go binary: no daemon, no external runtime.
   the experiment behind this tool it chose wrong 11 times out of 11.
 - **Checkers come from a different model family** than the model that wrote the code. With
   `--quality` the judge and the probes see only the local candidates, never the paid one.
-- **Isolation in `git worktree`.** Each candidate works in its own working copy and looks
-  at the task through its own lens (`surgical`, `contract`, `boundary`).
+- **Isolation in `git worktree`.** Each candidate works in a separate working copy
+  without exchanging messages with the others. Each solves the full task. The first
+  four local candidates focus on a targeted fix (`surgical`), caller expectations
+  (`contract`), edge cases (`boundary`) and simple code (`simplicity`), in that order.
+  Candidates five and six focus on recovery from failures (`reliability`) and trust
+  boundaries (`security`). Seven and eight focus on module responsibilities
+  (`architecture`) and resource use (`performance`). The order repeats for `-n` above
+  eight. The model's `optimal_jobs` setting limits how many can run at once.
 - **A hard cap on paid calls** per task, with at most one paid escalation.
 - **Decision journal.** Every run is recorded in SQLite; `fibe report` shows how often the
   judge rejected a green gate and when escalation was needed.
@@ -292,6 +298,8 @@ Flags: `fibe <command> -h`. Most commands accept `--json`. `fibe run`, `fibe do`
 `--balanced` (default) — 3 candidates and a judge; `--quality` — adds a paid candidate
 and always runs probes. The paid candidate is an escalation made in advance: it is taken
 only if it passes the gate and no local candidate is accepted, and no judge reviews it.
+In `--cheap`, the first three preferences among distinct passing solutions are `contract`,
+`boundary` and `surgical`. The other five follow in assignment order.
 `report.json` then gives the reason in `paid_pick` (`no_green`, `judge_rejected` or
 `not_judged`). `fibe plan` and `fibe do` call the paid planner on every slider setting,
 including `--cheap`. The numbers above are the defaults; the `modes` section of the
@@ -610,7 +618,7 @@ card stays open. New chats take the mode from Settings → Permissions
 
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
-`cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
+`cheap` only the planner), the number of local candidates (`candidates`, 1–8), the
 `fibe do` ceiling of paid calls together with the planner (`max_paid_calls`, 4–8, not for
 `cheap`; `fibe run` gets one less), `probes` (`auto` or `always`, only for `balanced`) and
 the app's orchestrator (`orchestrator`). `judge` (only for `balanced` and `quality`) and
