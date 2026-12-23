@@ -55,6 +55,24 @@ function show(v: SessionView, b = backend()) {
   return { b, ...r, rerender };
 }
 
+test("swarm controls remain available without an active turn", async () => {
+  const v = view();
+  const run = (State: string) => ({ ID: 50, State }) as NonNullable<typeof v.swarm.Runs>[number];
+  v.swarm.Runs = [run("queued"), { ...run("finished"), ID: 49 }];
+  const { b, rerender } = show(v);
+  expect(screen.queryByText(/run #49/)).toBeNull();
+  await userEvent.click(screen.getByText("Cancel run #50"));
+  for (const state of ["trying", "running"]) {
+    rerender({ ...v, swarm: { ...v.swarm, Runs: [run(state)] } });
+    await userEvent.click(screen.getByText("Stop run #50"));
+  }
+  expect(b.chat.StopSwarm).toHaveBeenCalledTimes(3);
+  expect(b.chat.StopSwarm).toHaveBeenCalledWith("s", 50);
+  expect(b.chat.Stop).not.toHaveBeenCalled();
+  rerender(view());
+  expect(screen.queryByText(/run #50/)).toBeNull();
+});
+
 const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 
 test("local route is explicit, independent of price and applies once", async () => {

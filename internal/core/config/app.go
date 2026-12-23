@@ -33,7 +33,9 @@ type AppSettings struct {
 	// SwarmSandbox — прогоны роя из диалога идут в песочнице из раздела sandbox общего конфига.
 	SwarmSandbox bool `yaml:"swarm_sandbox,omitempty"`
 	// Instructions — инструкции пользователя для агента; пустая — без них.
-	Instructions string `yaml:"instructions,omitempty"`
+	Instructions string       `yaml:"instructions,omitempty"`
+	SpecReview   *ReviewStage `yaml:"spec_review,omitempty"`
+
 	// StageProfiles — профили стадий по именам; nil — не заданы.
 	StageProfiles map[string]StageProfile `yaml:"stage_profiles,omitempty"`
 }
@@ -142,6 +144,11 @@ func (s AppSettings) check() error {
 	for _, c := range s.AllowedCommands {
 		if strings.TrimSpace(c) == "" {
 			return errors.New("allowed_commands: empty command")
+		}
+	}
+	if r := s.SpecReview; r != nil {
+		if !validReviewers(r.Reviewers) || strings.TrimSpace(r.Reviewers[0]) == strings.TrimSpace(r.Reviewers[1]) || r.CallLimit() < 2 {
+			return fmt.Errorf("spec_review: configure two distinct reviewers and a limit of at least 2")
 		}
 	}
 	return s.checkStageProfiles()

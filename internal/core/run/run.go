@@ -269,6 +269,7 @@ func testAuthorProfiles(slider Slider, local, paid config.Profile) []config.Prof
 
 // Engine объединяет зависимости через явный ручной DI (композиционный корень).
 type Engine struct {
+	baseCache     greenBase
 	exec          executor.Executor
 	prober        StandProber
 	journal       Journal
@@ -562,7 +563,7 @@ func (e *Engine) runTask(ctx context.Context, spec RunSpec, em *emitter) (*RunRe
 	needTestAuthor := false
 	baseRes, pErr := executor.ProjectCommand(ctx, tc.Serial, func() (gate.Result, error) {
 		baseCtx, finishBase := timing.Begin(ctx, "base_gate")
-		baseRes, pErr := gate.PreflightIn(baseCtx, spec.Sandbox, preWS.Path, spec.GateMode, spec.GateCmd, spec.GateTimeout)
+		baseRes, pErr := e.baseCache.check(baseCtx, spec, preWS.Path, frozenSHA)
 		finishBase(timing.Completed(ctx, pErr, baseRes.TimedOut, false))
 		return baseRes, pErr
 	})

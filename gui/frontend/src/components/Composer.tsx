@@ -568,6 +568,11 @@ function Input({
         </button>
 
         </details>
+        {view.swarm.Runs?.filter(run => ["queued", "trying", "running"].includes(run.State)).map(run => (
+          <button key={run.ID} type="button" onClick={() => backend.chat.StopSwarm(id, run.ID).catch(onError)}>
+            {run.State === "queued" ? "Cancel" : "Stop"} run #{run.ID}
+          </button>
+        ))}
         {running && (
           <button type="button" onClick={() => backend.chat.Stop(id).catch(onError)}>
             Stop
