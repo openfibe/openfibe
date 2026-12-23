@@ -60,10 +60,11 @@ type claudeRun struct {
 	mu           sync.Mutex
 	err          error // ход нельзя продолжать
 	cond         *sync.Cond
-	started      bool             // claude сообщил о начале сессии
-	pending      *claudeMessage   // собираемый ответ модели
-	recorded     map[string]int64 // tool_use в истории → его сообщение
-	answered     map[string]bool  // вызовы, чей результат уже пишут (claim)
+	started      bool                 // claude сообщил о начале сессии
+	pending      *claudeMessage       // собираемый ответ модели
+	recorded     map[string]int64     // tool_use в истории → его сообщение
+	registeredAt map[string]time.Time // момент публикации ID для ожидающего Codex
+	answered     map[string]bool      // вызовы, чей результат уже пишут (claim)
 	usage        native.StreamUsage
 	usageID      string
 	sent         bool

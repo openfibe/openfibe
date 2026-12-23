@@ -203,6 +203,15 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		return mcpserve.Result{Content: "the turn is over", IsError: true}
 	}
 	call := toolCall{ID: c.ToolUseID, Name: c.Name, Input: c.Input}
+	var msg int64
+	if cl.program == "codex" {
+		// Пока ID не подтверждён, вызов не занимает очередь и доступ к файлам.
+		var ok bool
+		msg, ok = r.claudeRecorded(ctx, c.ToolUseID)
+		if !ok {
+			return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
+		}
+	}
 	note := r.startReading(call)
 	// Изменяющие вызовы идут по очереди ворот, и ожидание разрешения входит
 	// в это владение; независимые чтения ворот не ждут.
@@ -224,13 +233,16 @@ func (r *turnRun) mcpCall(ctx context.Context, c mcpserve.Call) mcpserve.Result 
 		}
 	}
 	defer cl.lockAccess(c.Name)()
-	msg, ok := r.claudeRecorded(ctx, c.ToolUseID)
-	if !ok {
-		return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
+	if cl.program != "codex" {
+		var ok bool
+		msg, ok = r.claudeRecorded(ctx, c.ToolUseID)
+		if !ok {
+			return mcpserve.Result{Content: "the call is not part of a model reply", IsError: true}
+		}
 	}
 	// Отмена HTTP во время ожидания записи сообщения: claim ещё не занят,
 	// поэтому результат не теряется — его запишет разбор потока.
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || r.ctx.Err() != nil {
 		return mcpserve.Result{Content: "the call is already finished", IsError: true}
 	}
 	// Программа не дождалась вызова, пока он стоял в очереди: исполнять его уже нельзя.
@@ -333,12 +345,45 @@ func (r *turnRun) claudeCard(ctx context.Context, call toolCall) mcpserve.Result
 	}
 }
 
+// registerCalls будит MCP после записи в БД, до рассылки событий и расчёта расхода.
+func (cl *claudeRun) registerCalls(m history.Message) {
+	calls := callsOf(m.Content)
+	if len(calls) == 0 {
+		return
+	}
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	for _, c := range calls {
+		cl.recorded[c.ID] = m.ID
+		if cl.program == "codex" {
+			if cl.registeredAt == nil {
+				cl.registeredAt = make(map[string]time.Time)
+			}
+			cl.registeredAt[c.ID] = time.Now()
+		}
+	}
+	cl.cond.Broadcast()
+}
+
 // claudeRecorded ждёт, пока tool_use вызова будет в истории; сообщение с ним.
 func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 	if id == "" {
 		return 0, false
 	}
 	cl := r.cl
+	// У Codex HTTP и item/started идут независимо. Пустой pending
+	// не означает, что событие вызова отсутствует в потоке.
+	codex := cl.program == "codex"
+	request := ctx
+	var until time.Time
+	if codex {
+		until = time.Now().Add(time.Minute)
+		wait, cancel := context.WithDeadline(ctx, until)
+		stop := context.AfterFunc(r.ctx, cancel)
+		defer stop()
+		defer cancel()
+		ctx = wait
+	}
 	var wake *time.Timer
 	defer func() { wake.Stop() }()
 	arm := func(d time.Duration) {
@@ -355,11 +400,19 @@ func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 	graceUsed := false
 	cl.mu.Lock()
 	for {
-		if msg, ok := cl.recorded[id]; ok {
+		if request.Err() != nil || (codex && r.ctx.Err() != nil) {
 			cl.mu.Unlock()
+			return 0, false
+		}
+		if msg, ok := cl.recorded[id]; ok {
+			late := codex && !cl.registeredAt[id].Before(until)
+			cl.mu.Unlock()
+			if late {
+				return 0, false
+			}
 			return msg, true
 		}
-		if ctx.Err() != nil {
+		if codex && !time.Now().Before(until) {
 			cl.mu.Unlock()
 			return 0, false
 		}
@@ -381,7 +434,7 @@ func (r *turnRun) claudeRecorded(ctx context.Context, id string) (int64, bool) {
 			}
 			// pending пуст: запись, возможно, делает другой waiter. Один раз
 			// ждём её пробуждения; после этого вызова в истории нет.
-			if !graceUsed {
+			if codex || !graceUsed {
 				graceUsed = true
 				deadline = time.Now().Add(claudeRecordWait)
 				arm(claudeRecordWait)
@@ -426,15 +479,12 @@ func (r *turnRun) claudeRecord(p *claudeMessage, keepText bool) error {
 	}
 	cl.mu.Unlock()
 	r.d.mu.Lock()
-	m, err := r.s.recordMessage(r.d, m, keepText)
+	m, err := r.s.recordMessage(r.d, m, keepText, cl.registerCalls)
 	r.d.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	cl.mu.Lock()
-	for _, c := range callsOf(m.Content) {
-		cl.recorded[c.ID] = m.ID
-	}
 	if !part && !cl.counted {
 		cl.steps++
 	}
