@@ -74,3 +74,18 @@ func TestUIStateMigratesFromV4(t *testing.T) {
 		t.Fatalf("SchemaVersion = %d", history.SchemaVersion)
 	}
 }
+
+func TestTrustedOpenSpecIsNotAnEditablePreference(t *testing.T) {
+	s := hstStore(t)
+	want := history.CLITrust{Digest: "one", Path: "/opt/openspec"}
+	if err := s.SaveCLITrust(t.Context(), want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUI(t.Context(), "openfibe.archive.installation", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("generic override")
+	}
+	got, err := s.TrustedCLI(t.Context())
+	if err != nil || got == nil || *got != want {
+		t.Fatal(got, err)
+	}
+}

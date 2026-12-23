@@ -32,7 +32,7 @@ const (
 type TaskPolicyData struct {
 	Profile                    config.StageProfile
 	BaseSHA, RemoteURL, Branch string
-	AllowExternal              bool
+	AllowExternal, LocalReview bool
 	TargetVersion              int
 	InitialHead, InitialInputs string
 }
@@ -63,6 +63,7 @@ type StageRequest struct {
 	DefinitionHash, BeforeHash    string
 	SHA, RemoteURL, Branch        string
 	Base, Reviewer, Model, Family string
+	LocalReview                   bool
 	TargetVersion                 int
 }
 

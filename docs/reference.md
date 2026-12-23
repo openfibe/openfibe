@@ -1,10 +1,70 @@
 # OpenFibe: full reference
 
+## Required code review
+
+In Tasks, choose **Published branch** to verify the server branch against HEAD,
+or **Local commit** to review without pushing or contacting a Git remote.
+Save a changed target first. Then authorize sending the diff from the task base
+to HEAD to both external reviewers and save the policy. Uncommitted edits stay
+out of the diff. Switching targets clears consent and invalidates the reports,
+even if you switch back. Paid calls still count against the same stage limit.
+Use **Run review** to request missing reports. Resolve Critical and Important
+findings in a new commit before requesting another review.
+
 ## Spec review settings
 
 Set two distinct reviewer profiles in `~/.config/fibe/app.yaml` only.
 Project profiles cannot override this setting. Omitting the block selects no pair.
 The separate call limit defaults to four and must be at least two.
+Choose two paid API profiles with distinct models and families. Command-line
+profiles cannot provide the required isolation. Only the app settings can
+raise the limit. Neither the swarm budget nor the code review budget pays
+for these requests.
+
+Writing or validating a plan makes no review calls. Choose **Spec review** in
+Build before implementing a change. An explicit `openspec apply A`, loading
+the apply skill, the `implement_spec` tool and **Carry to end** also start
+the selection process. Free-form instructions depend on the orchestrator
+calling the tool. Auto uses Build for a selected change. Fast local execution
+is unavailable while the change is selected.
+
+If B replaced an API after you planned A, check that the chat copy includes
+the tip of the local integration branch containing B. OpenFibe checks local
+refs only. Update the copy yourself if it has fallen behind. Choose direct
+execution for the working files or swarm for the committed base. List the
+families of every plan author, including your own edits as `human`. Inspect the
+files and recipients, add any missing code and tests, and preview again.
+An empty branch in a shared folder means there is no Git base.
+
+**Send shown files to both external reviewers** authorizes one attempt.
+Each started request consumes a call, including failures and unknown outcomes.
+Two approvals of the same inputs are required. Fix Important or Critical
+findings before retrying. Changing task checkboxes alone does not resolve
+findings. Carry to end waits for a clean copy. Preview and confirm the plan
+commit separately, then explicitly request another review. Stop work before
+cancelling an implementation. After a restart check the pending request and
+remaining budget before retrying.
+
+## Finishing an OpenSpec change
+
+Carry to end checks the whole change after the last item. Set the task base
+to the chat's original commit. Include a required command and two independent
+code reviewers. Allow the source documents, dated archive and affected
+`openspec/specs` files in the task paths. Resolve outstanding local files,
+including secrets. The task must pass the required stages for the reviewed
+commit. A mandatory finding requires a new commit and two fresh reports.
+
+In Settings, select the absolute OpenSpec executable and, for npm, the Node
+executable. Inspect and confirm the installation once for all chats. You can
+also do this when Carry to end pauses for archive permission. OpenFibe checks
+the installation against the current project before each CLI invocation.
+A changed installation requires confirmation again. The trusted CLI runs
+in an isolated copy. Errors and new strict warnings block archival.
+The archive has its own commit directly after the reviewed commit.
+Use **Preview local merge** to inspect the expected and actual target.
+Local `dev` takes priority over the saved parent branch. Open the target in
+the source folder, resolve local changes and refresh the preview before
+confirming a fast-forward. Publication and cleanup remain separate actions.
 
 ```yaml
 spec_review:

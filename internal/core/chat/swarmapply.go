@@ -57,8 +57,15 @@ func (s *Service) ApplySwarm(ctx context.Context, id string, runID int64) (Apply
 		return ApplyResult{}, err
 	}
 	defer release()
-	// Кнопка по-прежнему применяет текущую вершину ветки.
-	r.ResultSHA = ""
+	v, e := s.SpecStatus(ctx, id)
+	if e != nil {
+		return ApplyResult{}, e
+	}
+	if v.State == "" || v.State == "cancelled" {
+		r.ResultSHA = ""
+	} else if r.Applied {
+		return ApplyResult{}, errors.New("run already applied")
+	}
 	res, diff, err := prepareWinner(ctx, x, r)
 	if err != nil {
 		return res, err
@@ -126,6 +133,9 @@ func (s *Service) applyChatPatch(ctx context.Context, d *dialog, x history.Sessi
 		}()
 		err = installLocal(ctx, x.Repo, *local)
 	} else {
+		if e := s.guardSpecPatch(ctx, id, r, diff); e != nil {
+			return res, e
+		}
 		err = s.applyWinner(ctx, x.Repo, r, res, diff, repo, before.Tree)
 	}
 	if err != nil {

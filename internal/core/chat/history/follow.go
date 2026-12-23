@@ -10,6 +10,9 @@ import (
 
 // Follow — согласие пользователя и контрольная точка продолжения одного списка.
 type Follow struct {
+	Phase, Progress, FinalStage, ArchiveDir     string
+	Archive                                     *ArchiveProof
+	CLI                                         *CLITrust
 	ProfileKey                                  string `json:",omitempty"`
 	Change, State, Code, Reason, Profile        string
 	Limit, Spent, Reserved, Closed, Total, Idle int
@@ -21,6 +24,12 @@ type Follow struct {
 	Results                                     []Recovery
 	Charges                                     map[int64]int
 	Reservations                                map[int64]int `json:",omitempty"`
+}
+
+type CLITrust struct{ Path, Interpreter, Version, Digest string }
+type ArchiveProof struct {
+	Session, Change, Base, Approved, Tree, Commit, Inputs, Journal, Binding string
+	Task                                                                    TaskRef
 }
 
 type Recovery struct {

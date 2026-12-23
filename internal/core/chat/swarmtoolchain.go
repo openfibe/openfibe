@@ -313,6 +313,9 @@ func (s *Service) AcceptSwarmToolchain(ctx context.Context, id string, runID int
 			return e
 		}
 	}
+	if err := s.guardSpecRun(ctx, d.id, r.ID, false); err != nil {
+		return err
+	}
 	if err := s.opts.SaveToolchain(x.Repo, tc.custom(), tc.GateTimeoutMin); err != nil {
 		return fmt.Errorf("save the toolchain: %w", err)
 	}
@@ -342,6 +345,9 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 	x, xErr := s.execution(runCtx, d.id, queued.ID, 0)
 	if cancelled() {
 		return false
+	}
+	if xErr == nil {
+		xErr = s.guardSpecRun(runCtx, d.id, r.ID, false)
 	}
 	if xErr != nil && err == nil && r.State == history.RunQueued {
 		r.State, r.Error, r.EndedAt = history.RunFailed, xErr.Error(), time.Now().UTC()
@@ -450,6 +456,9 @@ func (s *Service) tryToolchain(ctx context.Context, runCtx context.Context, d *d
 	}
 	if runCtx.Err() != nil {
 		return s.tryStopped(ctx, d, r.ID, proposal)
+	}
+	if err := s.guardSpecRun(ctx, d.id, r.ID, false); err != nil {
+		return s.trialFailed(ctx, d, r, SwarmTrial{Error: err.Error()})
 	}
 	if err := s.opts.SaveToolchain(x.Repo, tc.custom(), tc.GateTimeoutMin); err != nil {
 		return s.trialFailed(ctx, d, r, SwarmTrial{Error: "save the toolchain: " + err.Error()})

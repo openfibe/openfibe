@@ -219,6 +219,9 @@ func (s *Service) newRun(ctx context.Context, d *dialog, x history.Session, from
 	if strings.TrimSpace(task) == "" {
 		return history.Run{}, errors.New("the swarm task is empty")
 	}
+	if err := s.specGuard(ctx, x.ID, "swarm", false); err != nil {
+		return history.Run{}, err
+	}
 	why, propose := s.swarmUnavailable(ctx, x.Repo)
 	switch {
 	case tc != nil && propose:
@@ -449,6 +452,9 @@ func (s *Service) ConfirmSwarm(ctx context.Context, id string, runID int64) erro
 		return err
 	}
 	defer d.mu.Unlock()
+	if err := s.guardSpecRun(ctx, id, runID, false); err != nil {
+		return err
+	}
 	if open && mErr != nil && !d.waitsFor(c.ToolUseID) {
 		// Ход после подтверждения продолжить нечем: прогон ждёт, пока модель не починят.
 		// Вызов claude, ждущий ответа, продолжает ход сам — модель ему не нужна.

@@ -58,11 +58,12 @@ func TestCarryGuard(t *testing.T) {
 			})
 			e, g, _ := wtEnv(t, st, nil)
 			g.set(carryNeedsHuman)
+			wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 			wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 			swmGit(e)
 			id := e.create()
 			root := wtTree(e, id).Root
-			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 			if scenario == "question" {
 				p := e.card(id, 1)
 				wtWrite(t, filepath.Join(root, "a.go"), "package x // user draft\n")
@@ -100,7 +101,7 @@ func TestCarryFailureWithQueue(t *testing.T) {
 	g.set(func(c context.Context, s run.DoSpec) (*run.RunReport, error) {
 		return nil, errors.New("unique failure 971")
 	})
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	swmWaitRun(e, id, 1, history.RunFailed)
 	e.send(id, "queued user text")
 	close(release)
@@ -135,12 +136,13 @@ func TestCarryStaged(t *testing.T) {
 	})
 	e, g, _ := wtEnv(t, st, nil)
 	g.set(carryNeedsHuman)
+	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 	wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 	swmGit(e)
 	id := e.create()
 	root := wtTree(e, id).Root
 	git := wtGit(e, root)
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	select {
 	case <-ready:
 	case <-time.After(chtWait):
@@ -179,7 +181,7 @@ func TestCarryResumeAccounting(t *testing.T) {
 		<-c.Done()
 		return nil, c.Err()
 	}
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	e.ended(id, 2)
 	e.must(e.svc.ControlFollow(ctx, id, "resume", 0))
 	e.wait(id, 1, "held", func(ev chat.Event) bool { return ev.Delta != nil && ev.Delta.Text == "he" })
@@ -289,6 +291,7 @@ func TestCarryJudgeRetry(t *testing.T) {
 			st := chtNewStand(t, chtSteps(chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"), chtText("failure reported"),
 				chtCalls(chtCall("fix", "write_file", `{"path":"fix","content":"solution"}`)), carryCheck(1, "1", "fix"), chtText("checked"), chtText("wait"), chtText("wait")))
 			e, g, _ := wtEnv(t, st, nil)
+			wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
 			wtWrite(t, e.path(carryFile), "- [ ] 1\n")
 			wtWrite(t, e.path(".gitignore"), "node_modules/\n.fibe/\n")
 			swmGit(e)
@@ -327,7 +330,7 @@ func TestCarryJudgeRetry(t *testing.T) {
 			wtGit(e, e.root)("config", "user.name", "tester")
 			wtGit(e, e.root)("config", "user.email", "tester@example.org")
 			wtWrite(t, filepath.Join(e.root, ".git", "info", "exclude"), ".fibe/\nnode_modules/\n")
-			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 			e.ended(id, 2)
 			f := e.open(id).Follow
 			if f.Code != "run_failed" || f.Spent != 5 {
@@ -377,7 +380,7 @@ func TestCarryJudgeRetry(t *testing.T) {
 				return ev.Follow != nil && ev.Follow.Recovery != nil && ev.Follow.Recovery.GateHash != ""
 			})
 			after := e.open(id)
-			if after.Follow.State != "done" || len(after.Follow.Results) != 1 || !after.Follow.Results[0].Passed {
+			if after.Follow.State != "paused" || after.Follow.Code != "finalization_blocked" || len(after.Follow.Results) != 1 || !after.Follow.Results[0].Passed {
 				t.Fatal(after.Follow)
 			}
 		})
@@ -403,7 +406,7 @@ func TestCarryRecoveryForeignEdits(t *testing.T) {
 			e, g, id := carryEnv(t, "- [ ] 1\n", chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"), intermediate, chtCalls(chtCall("edit", "edit_file", `{"path":"a.go","old_string":"package x","new_string":"package y"}`)), carryCheck(1, "1", "a.go"), chtText("done"))
 			g.set(carryNeedsHuman)
 			root := wtTree(e, id).Root
-			e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+			e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 			switch scenario {
 			case "command":
 				card := e.card(id, 1)
@@ -455,7 +458,7 @@ func TestCarryResumeDuringManualTurn(t *testing.T) {
 	manual.hold = release
 	e, g, id := carryEnv(t, "- [ ] 1\n", chtCalls(chtCall("s", "start_swarm", swmCall)), chtText("waiting"), held, manual, chtText("done"))
 	g.set(carryNeedsHuman)
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	e.wait(id, 1, "recovery", func(ev chat.Event) bool { return ev.Delta != nil && ev.Delta.Text == "inter" })
 	e.must(e.svc.Stop(ctx, id))
 	root := wtTree(e, id).Root
@@ -478,7 +481,7 @@ func TestCarryQuestionWhileRecoveryPending(t *testing.T) {
 		chtCalls(chtCall("s", "start_swarm", swmCall)),
 		chtCalls(chtCall("q", "ask_user", `{"questions":[{"question":"Continue?","kind":"text"}]}`)))
 	g.set(swmGate(release, carryNeedsHuman))
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	q := e.card(id, 1)
 	close(release)
 	swmWaitRun(e, id, 1, history.RunFinished)
@@ -502,7 +505,7 @@ func TestCarryRejectLegacyJudgeRetry(t *testing.T) {
 		called.Store(true)
 		return nil, errors.New("unexpected judge call")
 	}
-	e.must(e.svc.EnableFollow(ctx, id, "demo", 40, "", 0))
+	e.must(e.enableReviewed(ctx, id, "demo", 40, "", 0))
 	e.ended(id, 2)
 	before := e.open(id)
 	r := before.Swarm.Runs[0]

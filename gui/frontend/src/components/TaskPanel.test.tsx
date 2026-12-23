@@ -67,3 +67,19 @@ test("the composer has no status bar without a task", async () => {
   await userEvent.click(screen.getByText("Tasks"));
   expect(await screen.findByText("New task title")).toBeTruthy();
 });
+
+test("local review needs separate consent and has no push check", async () => {
+  const local = { ...active, LocalReview: true, RemoteURL: "", Branch: "", AllowExternal: false };
+  const b = fakeBackend({ chat: { TaskPanel: async () => ({ ...data, Active: local }) } });
+  render(<BackendContext.Provider value={b}><Dialog/></BackendContext.Provider>);
+  await userEvent.click(await screen.findByRole("button", { name: /Release/ }));
+  expect(screen.queryByText("Check push")).toBeNull();
+  expect(screen.queryByLabelText("Remote branch")).toBeNull();
+  const consent = screen.getByLabelText(/Send the local commit diff/) as HTMLInputElement;
+  expect(consent.checked).toBe(false);
+  await userEvent.click(consent);
+  await userEvent.click(screen.getByText("Save policy"));
+  expect(b.chat.SaveTask).toHaveBeenCalledWith("s", { ...local, AllowExternal: true });
+  await userEvent.selectOptions(screen.getByLabelText("Review target"), "published");
+  expect((screen.getByLabelText(/Allow external review/) as HTMLInputElement).checked).toBe(false);
+});

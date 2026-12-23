@@ -925,6 +925,9 @@ func (s *Store) Recover(ctx context.Context) (int, error) {
 		if _, err := tx.ExecContext(ctx, "UPDATE stage_attempts SET state = 'interrupted', ended_at = ? WHERE state = 'running'", at); err != nil {
 			return err
 		}
+		if err := recoverSpecReviews(ctx, tx); err != nil {
+			return err
+		}
 		if err := recoverUsageAttempts(ctx, tx); err != nil {
 			return err
 		}

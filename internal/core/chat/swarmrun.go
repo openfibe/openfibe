@@ -281,6 +281,9 @@ func (s *Service) prepareRun(ctx context.Context, d *dialog, id int64, job *swar
 			return fail(errors.New("judge reservation changed"))
 		}
 	}
+	if err := s.guardSpecRun(ctx, d.id, r.ID, true); err != nil {
+		return fail(err)
+	}
 	r.State, r.StartedAt, r.EndedAt, r.Error = history.RunRunning, time.Now().UTC(), time.Time{}, ""
 	if !reselect {
 		// Новый прогон начинается с нулевого счёта; повтору судьи поле не принадлежит

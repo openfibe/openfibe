@@ -260,3 +260,25 @@ func (a *ChatAPI) ControlFollow(ctx context.Context, id, action string, limit in
 func (a *ChatAPI) CleanupCopy(ctx context.Context, id, token string) (history.Cleanup, error) {
 	return a.svc.CleanupCopy(ctx, id, token)
 }
+
+func (a *ChatAPI) SpecStatus(ctx context.Context, id string) (history.SpecReview, error) {
+	return a.svc.SpecStatus(ctx, id)
+}
+func (a *ChatAPI) PreviewSpec(ctx context.Context, id string, in chat.SpecSelection) (history.SpecReview, error) {
+	return a.svc.PreviewSpec(ctx, id, in)
+}
+func (a *ChatAPI) ReviewSpec(ctx context.Context, id, snapshot string) error {
+	return a.svc.ReviewSpec(ctx, id, snapshot)
+}
+func (a *ChatAPI) CancelSpec(ctx context.Context, id string, revision int64) error {
+	return a.svc.CancelSpec(ctx, id, revision)
+}
+func (a *ChatAPI) CommitPlan(ctx context.Context, id, token string) (chat.PlanCommit, error) {
+	return a.svc.CommitPlan(ctx, id, token)
+}
+func (a *ChatAPI) ArchiveCLI(ctx context.Context, id, bin, node, confirm string) (history.CLITrust, error) {
+	return a.svc.ArchiveCLI(ctx, id, bin, node, confirm)
+}
+func (a *ChatAPI) MergeArchive(ctx context.Context, id, token string) (chat.ArchiveMerge, error) {
+	return a.svc.MergeArchive(ctx, id, token)
+}

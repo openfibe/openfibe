@@ -132,6 +132,9 @@ func (s *Store) insertRun(ctx context.Context, r Run, state RunState, f *Follow)
 			return err
 		}
 		r.ID, err = res.LastInsertId()
+		if err == nil {
+			err = bindSpecRun(ctx, tx, r)
+		}
 		if err == nil && f != nil {
 			amount := f.Reservations[0]
 			f.SetReservation(0, 0)

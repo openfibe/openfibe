@@ -57,6 +57,7 @@ export interface AppSettings {
      * Instructions — инструкции пользователя для агента; пустая — без них.
      */
     "Instructions": string;
+    "SpecReview": ReviewStage | null;
 
     /**
      * StageProfiles — профили стадий по именам; nil — не заданы.

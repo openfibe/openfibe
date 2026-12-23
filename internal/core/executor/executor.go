@@ -38,14 +38,15 @@ type SkillRef struct {
 
 // ExecRequest описывает единый запрос на запуск агента (общий контракт для CLI и Native).
 type ExecRequest struct {
-	RequireModel bool // обязательное ревью требует независимого подтверждения модели
-	WorkDir      string
-	Prompt       string
-	SystemAppend string
-	Profile      config.Profile
-	Mode         Mode
-	JSONSchema   string
-	Timeout      time.Duration
+	IsolatedReview bool // один ответ без доступа к инструментам и проекту
+	RequireModel   bool // обязательное ревью требует независимого подтверждения модели
+	WorkDir        string
+	Prompt         string
+	SystemAppend   string
+	Profile        config.Profile
+	Mode           Mode
+	JSONSchema     string
+	Timeout        time.Duration
 	// Skills — каталог скиллов прогона; использует только NativeExecutor.
 	Skills []SkillRef
 	// Sandbox — среда исполнения кода кандидата (design add-sandbox §6, §8);

@@ -222,14 +222,15 @@ type Service struct {
 
 // dialog — состояние диалога в памяти; поля защищает mu.
 type dialog struct {
-	cleanupPreview  *history.Cleanup
-	preparingFollow bool
-	autoRun         int64
-	follow          history.Follow
-	gateCancel      context.CancelFunc
-	gateGeneration  int
-	notes           []string
-	autoTurn        int
+	cleanupPreview               *history.Cleanup
+	mergePreview, archiveConsent string
+	preparingFollow              bool
+	autoRun                      int64
+	follow                       history.Follow
+	gateCancel                   context.CancelFunc
+	gateGeneration               int
+	notes                        []string
+	autoTurn                     int
 
 	thinkingThrough int64
 	id              string
@@ -408,6 +409,16 @@ func (s *Service) load(ctx context.Context, id string) (*dialog, error) {
 	}
 	if d.follow, err = s.opts.Store.Follow(ctx, id); err != nil {
 		return nil, err
+	}
+	if d.follow.ArchiveDir != "" {
+		if e := cleanArchiveTemp(id, d.follow.ArchiveDir); e != nil {
+			d.follow = pausedFollow(d.follow, "finalization_blocked", e.Error())
+		} else {
+			d.follow.ArchiveDir = ""
+		}
+		if err = s.opts.Store.SaveFollow(ctx, id, d.follow); err != nil {
+			return nil, err
+		}
 	}
 	if rec := d.follow.Recovery; rec != nil && rec.Turn > 0 && rec.Turn == d.turn {
 		d.autoTurn, d.autoRun = rec.Turn, rec.RunID
@@ -664,6 +675,12 @@ func (s *Service) update(ctx context.Context, id string, change func(*history.Se
 	if err := s.opts.Store.UpdateSession(ctx, x); err != nil {
 		return err
 	}
+	if d.follow.Phase == "archive" && d.gateCancel != nil && previous.Permissions != x.Permissions {
+		d.cancelGate()
+		if err = s.pauseFollow(d, "stopped", "command permission changed, verify the archive request"); err != nil {
+			return err
+		}
+	}
 	if d.cancel != nil && d.run != nil && d.run.remote && (previous.Mode != x.Mode || previous.Model != x.Model || previous.Permissions != x.Permissions) {
 		d.cancel(errRemote)
 	}
@@ -716,6 +733,11 @@ func (s *Service) sendWithSelection(ctx context.Context, id, text string, select
 	if len(images)+len(att.images) > 0 {
 		if err := s.checkModelImages(ctx, x); err != nil {
 			return fmt.Errorf("send message: %w", err)
+		}
+	}
+	if change, ok := implementationCommand(text); ok && x.Mode != ModePlan {
+		if err := s.requestImplementation(ctx, id, change, nil, true); err != nil {
+			return err
 		}
 	}
 	item := Queued{Source: "user", Text: text, selection: selection}

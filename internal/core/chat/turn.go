@@ -890,7 +890,17 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		r.d.mu.Unlock()
 		return tools.Result{Content: fmt.Sprintf("Swarm run %d (slider %s, base commit %s) is queued and runs in the background. "+
 			"Its result will come in a later message. Do not wait for it and do not repeat its work.", run.ID, run.Slider, short(run.Base)) + detail}, false
+	case "implement_spec":
+		if err := r.specSignal(ctx, c); err != nil {
+			return followError(err), false
+		}
+		return tools.Result{Content: "Open Spec review to prepare the change. Wait for both approvals."}, false
 	case "invoke_skill":
+		if r.model.mode != ModePlan {
+			if err := r.specSignal(ctx, c); err != nil {
+				return followError(err), false
+			}
+		}
 		if len(r.model.skills) == 0 {
 			break
 		}
@@ -918,6 +928,11 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 			return tools.Result{Content: "interrupted: " + err.Error(), IsError: true}, false
 		}
 		defer r.unlockCopy()
+		if c.Name == "terminal" {
+			if err := r.s.specGuard(ctx, r.d.id, "direct", false); err != nil {
+				return followError(err), false
+			}
+		}
 	}
 	return r.set.Exec(ctx, c.Name, c.Input), false
 }
@@ -1021,7 +1036,10 @@ func (r *turnRun) approveIn(ctx context.Context, req tools.ApprovalRequest, root
 		if !got.Allow {
 			return tools.Decision{Comment: got.Comment}, nil
 		}
-		return tools.Decision{Allow: true}, r.lockCopy(ctx)
+		if err := r.lockCopy(ctx); err != nil {
+			return tools.Decision{}, err
+		}
+		return tools.Decision{Allow: true}, nil
 	}
 	defer d.mu.Unlock()
 	if d.decisions[p.ID] == answer {

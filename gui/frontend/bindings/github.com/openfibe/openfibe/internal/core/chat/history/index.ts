@@ -10,6 +10,8 @@ export {
 } from "./models.js";
 
 export type {
+    ArchiveProof,
+    CLITrust,
     CarryProgress,
     Cleanup,
     CleanupBranch,
@@ -25,6 +27,9 @@ export type {
     Run,
     RunUsage,
     Session,
+    SpecAttempt,
+    SpecCall,
+    SpecReview,
     Spend,
     TaskAuthor,
     TaskRef,

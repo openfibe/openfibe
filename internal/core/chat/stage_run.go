@@ -59,6 +59,15 @@ func (r *turnRun) stageTool(ctx context.Context, raw json.RawMessage) tools.Resu
 	if err != nil {
 		return fail(err)
 	}
+	r.d.mu.Lock()
+	carry := r.d.follow
+	r.d.mu.Unlock()
+	if carry.Enabled() && carry.Phase != "" && (carry.State != "active" || carry.FinalStage != st.ID || carry.Task != r.model.task || userHead(ctx, r.model.repo) != carry.Head) {
+		return fail(errors.New("wait for the next required stage"))
+	}
+	if err := r.s.specGuard(ctx, r.d.id, "direct", false); err != nil {
+		return fail(err)
+	}
 	var result tools.Result
 	if st.Review != nil {
 		result, err = r.s.runReview(ctx, r.d, r.model.repo, t, p, st, false, false)
