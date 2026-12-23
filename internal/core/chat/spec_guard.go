@@ -15,6 +15,8 @@ import (
 	"github.com/openfibe/openfibe/internal/core/native/tools"
 )
 
+const pendingPreview = history.PendingSpecPreview
+
 func implementationCommand(text string) (string, bool) {
 	match := regexp.MustCompile("(?i)^/?(?:openspec[ -](?:apply(?:-change)?|implement)|opsx[: -]apply)(?:\\s+(.+))?$").FindStringSubmatch(strings.TrimSpace(text))
 	if match == nil {
@@ -47,13 +49,22 @@ func (s *Service) requestImplementation(ctx context.Context, id, change string, 
 		return errors.New("finish the current review first")
 	}
 	if !explicit && r.State != "" && r.State != "cancelled" {
-		if change == "" || r.Change == change {
+		if change == "" {
 			return nil
 		}
-		return errors.New("cancel the current implementation before selecting another change")
+		if r.Change != change {
+			if r.Change != "" || r.State != "select" || r.Pending != nil {
+				return errors.New("cancel the current implementation before selecting another change")
+			}
+		} else if r.Pending != nil || (r.State != "select" && r.State != "stale") {
+			return nil
+		}
 	}
 	_, err = s.opts.Store.UpdateSpec(ctx, id, change, r.Revision, func(v *history.SpecReview) error {
-		v.Interrupt("select", "choose the change, integration branch and authors in Spec review")
+		v.Interrupt("select", "specify the change with implement_spec or in Spec review")
+		if change != "" {
+			v.Reason = pendingPreview
+		}
 		v.Pending = f
 		v.Method = "direct"
 		if f != nil {
@@ -75,7 +86,13 @@ func (r *turnRun) specSignal(ctx context.Context, c toolCall) error {
 	if c.Name == "invoke_skill" && in.Name != "openspec-apply-change" {
 		return nil
 	}
-	return r.s.requestImplementation(ctx, r.d.id, in.Change, nil, false)
+	if err := r.s.requestImplementation(ctx, r.d.id, in.Change, nil, false); err != nil {
+		return err
+	}
+	if specArtifact(in.Change, taskFile(in.Change)) {
+		r.reviewChange.Store(&in.Change)
+	}
+	return nil
 }
 
 func (s *Service) specGuard(ctx context.Context, id, method string, start bool) error {

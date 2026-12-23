@@ -40,6 +40,7 @@ type CommandCard struct {
 
 // turnModel — модель и режим, взятые в начале хода.
 type turnModel struct {
+	reviewChange                  string
 	local                         *localJob
 	consumed                      int
 	recoveryGuard                 *recoveryGuard
@@ -73,6 +74,7 @@ type turnModel struct {
 
 // turnRun — один запуск цикла хода.
 type turnRun struct {
+	reviewChange    atomic.Pointer[string]
 	remote          bool // вызов stdio, который не должен продолжаться без клиента
 	diagID          string
 	reads           atomic.Uint64
@@ -487,6 +489,7 @@ func (s *Service) launch(d *dialog, model turnModel) {
 		r.diagID = tooldiag.NewID()
 	}
 	if prev := d.run; prev != nil && prev.turn == r.turn {
+		r.reviewChange.Store(prev.reviewChange.Load())
 		r.diagID = prev.diagID
 		r.reads.Store(prev.reads.Load())
 	}
@@ -512,7 +515,32 @@ func (s *Service) launch(d *dialog, model turnModel) {
 		// Закрытие приложения хода не заканчивает (§4.3, Close).
 		closing := errors.Is(context.Cause(ctx), ErrClosed)
 		if state != "" && !closing {
-			_ = s.finish(d, state, reason) // сбой записи виден в событии хода
+			finishErr := s.finish(d, state, reason)
+			if r.model.mode == ModeBuild && finishErr == nil && state == history.TurnDone && ctx.Err() == nil {
+				change := r.model.reviewChange
+				if selected := r.reviewChange.Load(); selected != nil {
+					change = *selected
+				}
+				if change != "" {
+					v, readErr := s.SpecStatus(ctx, d.id)
+					if readErr != nil {
+						s.emit(d, Event{Kind: EventNotice, Notice: readErr.Error()})
+					}
+					if readErr != nil || v.State != "select" || v.Change != change || v.Reason != pendingPreview || d.gateCancel != nil || d.follow.Enabled() {
+						change = ""
+					}
+				}
+				if change != "" {
+					close(done)
+					s.emit(d, Event{Kind: EventTask})
+					if err := s.reviewLocked(s.base, d, "", change); err != nil {
+						d.mu.Lock()
+						s.emit(d, Event{Kind: EventNotice, Notice: "run spec review: " + err.Error()})
+						d.mu.Unlock()
+					}
+					return
+				}
+			}
 		}
 		next := !closing && len(d.queue) > 0 && (state == history.TurnDone || state == history.TurnLimit)
 		close(done)
@@ -894,7 +922,7 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 		if err := r.specSignal(ctx, c); err != nil {
 			return followError(err), false
 		}
-		return tools.Result{Content: "Open Spec review to prepare the change. Wait for both approvals."}, false
+		return tools.Result{Content: "Review requested. If no change is selected, call implement_spec with its name. End this turn to start automatic review by both configured reviewers. Wait for both approvals."}, false
 	case "invoke_skill":
 		if r.model.mode != ModePlan {
 			if err := r.specSignal(ctx, c); err != nil {
@@ -928,7 +956,7 @@ func (r *turnRun) execContext(ctx context.Context, c toolCall) (res tools.Result
 			return tools.Result{Content: "interrupted: " + err.Error(), IsError: true}, false
 		}
 		defer r.unlockCopy()
-		if c.Name == "terminal" {
+		if c.Name == "terminal" && !isReading(c) {
 			if err := r.s.specGuard(ctx, r.d.id, "direct", false); err != nil {
 				return followError(err), false
 			}

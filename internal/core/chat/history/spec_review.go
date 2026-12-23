@@ -8,6 +8,8 @@ import (
 	"fmt"
 )
 
+const PendingSpecPreview = "prepare automatic review after this turn"
+
 // SpecReview хранит решения без содержимого отправленных файлов.
 // Наибольшая ревизия диалога указывает на последний выбор, включая отмену.
 type SpecReview struct {
@@ -157,7 +159,7 @@ func (r *SpecReview) Interrupt(state, reason string) {
 }
 
 func recoverSpecReviews(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "SELECT data FROM spec_reviews WHERE json_extract(data,'$.State') IN ('checking','approved','consent')")
+	rows, err := tx.QueryContext(ctx, "SELECT data FROM spec_reviews WHERE json_extract(data,'$.State') IN ('checking','approved','consent') OR (json_extract(data,'$.State')='select' AND json_extract(data,'$.Reason')=?)", PendingSpecPreview)
 	if err != nil {
 		return err
 	}

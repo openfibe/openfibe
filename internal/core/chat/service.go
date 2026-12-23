@@ -735,11 +735,6 @@ func (s *Service) sendWithSelection(ctx context.Context, id, text string, select
 			return fmt.Errorf("send message: %w", err)
 		}
 	}
-	if change, ok := implementationCommand(text); ok && x.Mode != ModePlan {
-		if err := s.requestImplementation(ctx, id, change, nil, true); err != nil {
-			return err
-		}
-	}
 	item := Queued{Source: "user", Text: text, selection: selection}
 	for i, im := range images {
 		ref := ImageRef{Name: im.Name, MediaType: types[i]}
@@ -765,7 +760,11 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 			return nil
 		}
 		busy := d.busy()
-		if busy || text != nil && len(d.queue) > 0 && (text.local != nil || slices.ContainsFunc(d.queue, func(q Queued) bool { return q.local != nil })) {
+		separate := func(q Queued) bool {
+			_, apply := implementationCommand(q.Text)
+			return q.local != nil || q.Source == "user" && apply
+		}
+		if busy || text != nil && len(d.queue) > 0 && (separate(*text) || slices.ContainsFunc(d.queue, separate)) {
 			if text != nil {
 				d.hold = false
 				d.lastQueued++
@@ -795,10 +794,10 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		if len(texts) == 0 {
 			return nil
 		}
-		// Локальное задание нельзя смешивать с соседним сообщением.
-		if texts[0].local != nil {
+		// Команда реализации и локальное задание не делят ход с соседними сообщениями.
+		if separate(texts[0]) {
 			texts = texts[:1]
-		} else if i := slices.IndexFunc(texts, func(q Queued) bool { return q.local != nil }); i >= 0 {
+		} else if i := slices.IndexFunc(texts, separate); i >= 0 {
 			texts = texts[:i]
 		}
 		var model turnModel
@@ -857,6 +856,14 @@ func (s *Service) begin(ctx context.Context, id string, text *Queued) error {
 		defer d.mu.Unlock()
 		for _, n := range notices {
 			s.emit(d, Event{Kind: EventNotice, Notice: n})
+		}
+		if model.mode == ModeBuild && model.local == nil && texts[0].Source == "user" {
+			if change, ok := implementationCommand(texts[0].Text); ok {
+				if err := s.requestImplementation(ctx, id, change, nil, true); err != nil {
+					return err
+				}
+				model.reviewChange = change
+			}
 		}
 		return s.start(d, model, msgs)
 	}

@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestSpecReviewPendingDispatchRecovery(t *testing.T) {
+	ctx := t.Context()
+	s := hstOpen(t, filepath.Join(t.TempDir(), "chat.db"))
+	id := hstSession(t, s, history.Session{}).ID
+	_, err := s.UpdateSpec(ctx, id, "demo", 0, func(v *history.SpecReview) error {
+		v.Interrupt("select", history.PendingSpecPreview)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.CurrentSpec(ctx, id); err != nil || v.State != "stale" || v.Spent != 0 {
+		t.Fatal(v, err)
+	}
+}
+
 func TestSpecReviewReservation(t *testing.T) {
 	for _, started := range []bool{false, true} {
 		ctx := t.Context()

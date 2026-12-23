@@ -98,6 +98,12 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 		return history.SpecReview{}, err
 	}
 	defer d.mu.Unlock()
+	return s.previewLocked(ctx, d, in)
+}
+
+// previewLocked готовит снимок без отправки. Блокировка диалога уже взята.
+func (s *Service) previewLocked(ctx context.Context, d *dialog, in SpecSelection) (history.SpecReview, error) {
+	id := d.id
 	if d.busy() || d.gateCancel != nil || d.follow.State == "active" {
 		return history.SpecReview{}, ErrBusy
 	}
@@ -111,10 +117,15 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 	if d.follow.Enabled() && d.follow.Change != in.Change {
 		return r, errors.New("turn off carry to end first")
 	}
+	return s.preparePreview(ctx, r, in, d.follow.Enabled(), false)
+}
+
+func (s *Service) preparePreview(ctx context.Context, r history.SpecReview, in SpecSelection, following, automatic bool) (history.SpecReview, error) {
+	id := r.Session
 	if in.Method == "" {
 		in.Method = "direct"
 	}
-	if in.Method != "direct" && in.Method != "swarm" && !(in.Method == "follow" && (r.Pending != nil || d.follow.Enabled())) {
+	if in.Method != "direct" && in.Method != "swarm" && !(in.Method == "follow" && (r.Pending != nil || following)) {
 		return r, errors.New("choose a review target")
 	}
 	x, err := s.execution(ctx, id, 0, 0)
@@ -129,9 +140,12 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 		return r, err
 	}
 	if in.Branch == "" {
-		in.Branch = tree.BaseBranch
+		in.Branch, err = reviewBranch(ctx, x.Repo, tree)
+		if err != nil {
+			return r, err
+		}
 	}
-	r, err = s.opts.Store.UpdateSpec(ctx, id, in.Change, r.Revision, func(v *history.SpecReview) error {
+	configure := func(v *history.SpecReview) error {
 		if v.State == "checking" {
 			return ErrBusy
 		}
@@ -144,7 +158,7 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 		if r.Pending != nil && r.Pending.Change != in.Change {
 			return errors.New("select the pending change")
 		}
-		if v.Pending != nil || d.follow.Enabled() {
+		if v.Pending != nil || following {
 			v.Method = "follow"
 			v.TargetRun = 0
 		}
@@ -161,7 +175,13 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 			}
 		}
 		return nil
-	})
+	}
+	if automatic {
+		// Пока снимок не готов, ревизия для отмены остаётся прежней.
+		err = configure(&r)
+	} else {
+		r, err = s.opts.Store.UpdateSpec(ctx, id, in.Change, r.Revision, configure)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -180,6 +200,9 @@ func (s *Service) PreviewSpec(ctx context.Context, id string, in SpecSelection) 
 		return r, err
 	}
 	return s.opts.Store.UpdateSpec(ctx, id, r.Change, r.Revision, func(v *history.SpecReview) error {
+		if automatic {
+			v.Method, v.Branch, v.TargetRun = r.Method, r.Branch, r.TargetRun
+		}
 		v.Limit = limit
 		v.Attempts = append(v.Attempts, a)
 		v.State, v.Reason = "consent", "confirm external transmission to both reviewers"
@@ -197,7 +220,7 @@ func (s *Service) CancelSpec(ctx context.Context, id string, revision int64) err
 		return err
 	}
 	defer d.mu.Unlock()
-	if d.busy() && !d.reviewing || d.follow.Enabled() || len(d.queue) > 0 {
+	if !d.reviewing && (d.busy() || len(d.queue) > 0) || d.follow.Enabled() {
 		return errors.New("stop active work and disable carry to end before cancelling implementation")
 	}
 	_, err = s.opts.Store.UpdateSpec(ctx, id, r.Change, revision, func(v *history.SpecReview) error {
@@ -206,6 +229,7 @@ func (s *Service) CancelSpec(ctx context.Context, id string, revision int64) err
 		return nil
 	})
 	if err == nil && d.reviewing && d.cancel != nil {
+		d.hold = true
 		d.cancel(errStopped)
 	}
 	return err
@@ -216,12 +240,23 @@ func (s *Service) ReviewSpec(ctx context.Context, id, snapshot string) (err erro
 	if err != nil {
 		return err
 	}
+	return s.reviewLocked(ctx, d, snapshot, "")
+}
+
+// reviewLocked принимает блокировку диалога и освобождает её на всех путях.
+func (s *Service) reviewLocked(ctx context.Context, d *dialog, snapshot, change string) (err error) {
+	id := d.id
 	if d.busy() {
 		d.mu.Unlock()
 		return ErrBusy
 	}
 	r, err := s.SpecStatus(ctx, id)
-	if err != nil || r.State != "consent" || r.Latest() == nil || snapshot != r.Latest().Snapshot {
+	automatic := change != ""
+	if automatic && (err != nil || r.State != "select" || r.Change != change || r.Reason != pendingPreview || d.gateCancel != nil || d.follow.Enabled()) {
+		d.mu.Unlock()
+		return err
+	}
+	if !automatic && (err != nil || r.State != "consent" || r.Latest() == nil || snapshot != r.Latest().Snapshot) {
 		d.mu.Unlock()
 		return errors.Join(err, errors.New("confirm the current review preview"))
 	}
@@ -247,6 +282,9 @@ func (s *Service) ReviewSpec(ctx context.Context, id, snapshot string) (err erro
 		s.emitUsage(d)
 		s.emit(d, Event{Kind: EventTask})
 		pending := r.Pending
+		if ctx.Err() != nil {
+			d.hold = true
+		}
 		next := !d.hold && len(d.queue) > 0 && s.base.Err() == nil
 		d.mu.Unlock()
 		if err == nil && r.State == "approved" && pending != nil && ctx.Err() == nil {
@@ -256,6 +294,19 @@ func (s *Service) ReviewSpec(ctx context.Context, id, snapshot string) (err erro
 			s.sendQueue(d)
 		}
 	}()
+	if automatic {
+		limit, stopPreview := context.WithTimeout(ctx, 30*time.Second)
+		prepared, prepareErr := s.preparePreview(limit, r, SpecSelection{Change: change, Method: r.Method, Extra: r.Extra}, false, true)
+		stopPreview()
+		if prepareErr != nil {
+			return fmt.Errorf("prepare spec review: %w", prepareErr)
+		}
+		r = prepared
+		snapshot = r.Latest().Snapshot
+		d.mu.Lock()
+		s.emit(d, Event{Kind: EventTask})
+		d.mu.Unlock()
+	}
 	x, err := s.execution(ctx, id, 0, 0)
 	if err != nil {
 		return err

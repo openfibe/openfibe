@@ -7,6 +7,21 @@ import { fakeBackend } from "../test/fakeBackend";
 import { tstState } from "../test/state";
 import { SpecReview } from "./SpecReview";
 
+test("opens a newly prepared preview without sending", async () => {
+  const send = vi.fn();
+  let state = { Revision: 1, Change: "demo", State: "select", Branch: "" };
+  const b = fakeBackend({ chat: { SpecStatus: async () => state, ReviewSpec: send } });
+  const view = fromState(tstState("s"));
+  const ui = () => <BackendContext.Provider value={b}><SpecReview view={{ ...view }}/></BackendContext.Provider>;
+  const { rerender } = render(ui());
+  await screen.findByText(/demo · select/);
+  state = { ...state, Revision: 3, State: "consent", Branch: "dev" };
+  view.taskVersion = 1;
+  rerender(ui());
+  expect(await screen.findByDisplayValue("dev")).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+});
+
 test("reviews a pending carry request only after explicit transmission consent", async () => {
   const user = userEvent.setup();
   const send = vi.fn();

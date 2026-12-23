@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { chat, history } from "../api/models";
 import type { SessionView } from "../chat/session";
@@ -24,14 +24,20 @@ export function SpecReview({ view }: { view: SessionView }) {
     window.addEventListener("spec-requested", update);
     return () => window.removeEventListener("spec-requested", update);
   }, []);
+  const previous = useRef<number | undefined>(undefined);
   const attempt = status?.Attempts?.at(-1);
   const linked = status?.State && status.State !== "cancelled";
   useEffect(() => {
     let live = true;
     api.SpecStatus(id).then((v) => {
       if (!live || !v) return;
+      if (previous.current !== undefined && previous.current !== v.Revision &&
+          (v.State === "consent" || v.State === "select")) {
+        show(true);
+      }
+      previous.current = v.Revision;
       setStatus(v);
-      if (!open && v.State && v.State !== "cancelled") {
+      if ((!open || (v.State === "consent" && v.Change !== change)) && v.State && v.State !== "cancelled") {
         select(v.Change);
         setBranch(v.Branch);
         setRun(v.TargetRun || 0);
@@ -61,7 +67,7 @@ export function SpecReview({ view }: { view: SessionView }) {
       {status?.Pending && <p>Carry to end pending · {status.Pending.Change} · {status.Pending.Profile} · limit {status.Pending.Limit}</p>}
       <fieldset disabled={busy}>
         <label>OpenSpec change <input value={change} onChange={e => select(e.target.value)} /></label>
-        <label>Local integration branch <input placeholder="Saved base" value={branch} onChange={e => setBranch(e.target.value)} /></label>
+        <label>Local integration branch <input placeholder="dev or saved base" value={branch} onChange={e => setBranch(e.target.value)} /></label>
         {!status?.Pending && !view.follow?.State && <label>Execution <select value={method} onChange={e => setMethod(e.target.value)}>
           <option value="direct">Build in this copy</option><option value="swarm">Swarm from HEAD</option>
         </select></label>}

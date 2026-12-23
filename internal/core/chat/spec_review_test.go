@@ -76,6 +76,89 @@ func (e *chtEnv) enableReviewed(ctx context.Context, id, change string, limit in
 	return e.svc.ReviewSpec(ctx, id, v.Latest().Snapshot)
 }
 
+func TestSpecReviewAutomaticDispatch(t *testing.T) {
+	ctx := t.Context()
+	stub := &specStub{}
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("s", "implement_spec", `{"change":"demo"}`)), chtText("done")))
+	e, _, _ := wtEnv(t, st, func(o *chat.Options) { reviewOptions(o, stub) })
+	wtWrite(t, e.path(carryFile), "- [ ] change API\n")
+	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
+	git := swmGit(e)
+	id := e.create()
+	git("branch", "-f", "dev", "HEAD")
+	e.must(e.store.RecordPlanAuthor(ctx, id, "demo", "family-a"))
+	e.send(id, "openspec apply")
+	e.ended(id, 1)
+	e.wait(id, 1, "automatic review", func(ev chat.Event) bool {
+		if ev.Kind != chat.EventTask {
+			return false
+		}
+		v, err := e.svc.SpecStatus(ctx, id)
+		return err == nil && v.State == "approved"
+	})
+	e.open(id)
+	v, err := e.svc.SpecStatus(ctx, id)
+	e.must(err)
+	if v.State != "approved" || v.Change != "demo" || v.Branch != "dev" || v.Spent != 2 || len(stub.prompts) != 2 {
+		t.Fatal(v, e.transcript(id))
+	}
+}
+
+func TestSpecReviewRetryStale(t *testing.T) {
+	ctx := t.Context()
+	stub := &specStub{}
+	st := chtNewStand(t, chtSteps(chtCalls(chtCall("retry", "implement_spec", `{"change":"demo"}`)), chtText("done")))
+	e, _, _ := wtEnv(t, st, func(o *chat.Options) { reviewOptions(o, stub) })
+	wtWrite(t, e.path(carryFile), "- [ ] change API\n")
+	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
+	swmGit(e)
+	id := e.create()
+	v, err := e.svc.PreviewSpec(ctx, id, chat.SpecSelection{Change: "demo", Authors: []string{"human"}})
+	e.must(err)
+	file := filepath.Join(wtTree(e, id).Root, carryFile)
+	e.must(os.Remove(file))
+	if e.svc.ReviewSpec(ctx, id, v.Latest().Snapshot) == nil || len(stub.prompts) != 0 {
+		t.Fatal("missing input accepted")
+	}
+	wtWrite(t, file, "- [ ] change API\n")
+	e.send(id, "retry demo")
+	e.wait(id, 1, "retry", func(ev chat.Event) bool {
+		if ev.Kind != chat.EventTask {
+			return false
+		}
+		got, err := e.svc.SpecStatus(ctx, id)
+		return err == nil && got.State == "approved" && got.Spent == 2
+	})
+}
+
+func TestSpecReviewCancelWithQueue(t *testing.T) {
+	ctx := t.Context()
+	stub := &specStub{}
+	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), func(o *chat.Options) { reviewOptions(o, stub) })
+	wtWrite(t, e.path(carryFile), "- [ ] change API\n")
+	wtWrite(t, e.path("openspec/changes/demo/proposal.md"), "Update a.go")
+	swmGit(e)
+	id := e.create()
+	v, err := e.svc.PreviewSpec(ctx, id, chat.SpecSelection{Change: "demo", Authors: []string{"human"}})
+	e.must(err)
+	stub.after = func() {
+		e.send(id, "openspec apply other")
+		current, err := e.svc.SpecStatus(ctx, id)
+		e.must(err)
+		if current.Change != "demo" || current.State != "checking" {
+			t.Fatal(current)
+		}
+		e.must(e.svc.CancelSpec(ctx, id, current.Revision))
+		e.send(id, "queued after cancellation")
+	}
+	if e.svc.ReviewSpec(ctx, id, v.Latest().Snapshot) == nil || len(stub.prompts) != 1 {
+		t.Fatal("cancelled pair continued")
+	}
+	if got := e.open(id); len(got.Queue) != 2 || len(got.Turns) != 0 {
+		t.Fatal(got.Queue, got.Turns)
+	}
+}
+
 func TestSpecReviewConflict(t *testing.T) {
 	ctx := t.Context()
 	stub := &specStub{reject: 2}

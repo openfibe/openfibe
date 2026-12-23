@@ -64,6 +64,23 @@ type specPackage struct {
 	Patch                        string
 }
 
+func reviewBranch(ctx context.Context, root string, tree history.Tree) (string, error) {
+	state, err := gitx.StateOf(ctx, root)
+	if err != nil || state == gitx.StateOutside {
+		return "", err
+	}
+	branches, err := gitx.NewRepo(root).LocalBranches(ctx)
+	if err != nil {
+		return "", fmt.Errorf("list integration branches: %w", err)
+	}
+	for _, b := range branches {
+		if b.Name == "dev" && tree.Branch != "dev" {
+			return b.Name, nil
+		}
+	}
+	return tree.BaseBranch, nil
+}
+
 func specBase(ctx context.Context, root string, t history.Tree, r history.SpecReview) (history.SpecAttempt, gitx.State, error) {
 	a := history.SpecAttempt{Generation: t.Version, Branch: r.Branch, Method: r.Method, Authors: r.Authors}
 	state, err := gitx.StateOf(ctx, root)
