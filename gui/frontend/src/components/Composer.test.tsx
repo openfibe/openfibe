@@ -147,16 +147,16 @@ test("the model list marks unavailable models and switches the model", async () 
   expect(b.chat.SetModel).toHaveBeenCalledWith("s", "payloc");
 });
 
-test("the mode switches between Build and Plan", async () => {
-  const { b } = show(view());
-  const group = screen.getByRole("radiogroup", { name: "Mode" });
-  expect((within(group).getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  await userEvent.click(within(group).getByRole("radio", { name: "Plan" }));
-  expect(b.chat.SetMode).toHaveBeenCalledWith("s", "plan");
+test("the composer has no Build or Plan switch", async () => {
+  show(view());
+  await screen.findByRole("option", { name: /^local$/ });
+  expect(screen.queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+  expect(screen.queryByText(/^(Build|Plan)$/)).toBeNull();
+  expect(screen.getByLabelText("Execution")).toBeTruthy();
 });
 
 // desktop-app «Поле ввода», «Разрешить всё» (chat-permissions).
-test("the permission mode switches next to Build and Plan, Allow all is marked red", async () => {
+test("the permission mode switches in the composer and Allow all is marked red", async () => {
   const { b, rerender } = show(view());
   const select = screen.getByRole("combobox", { name: "Permissions" }) as HTMLSelectElement;
   expect(select.value).toBe("ask");

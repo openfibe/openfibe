@@ -451,7 +451,9 @@ defaults.
 
 ### Choosing how to run a task
 
-In Build, use the execution selector for the next Send. The price slider still
+Desktop chats always use Build. On startup, the app switches saved Plan chats to
+Build and keeps their permission settings. It ignores the legacy `new_chat_mode`
+setting. Use the execution selector for the next Send. The price slider still
 controls full swarm runs.
 
 | Choice | Behavior | Paid calls |
@@ -578,10 +580,10 @@ which, why and what to do, because the paid model then does that work itself:
   reason.
 
 The check runs when a chat opens, at the start and the end of a turn and after you change the
-model, mode or price. It only asks the server for its list of models. **Hide** silences the
+model or price. It only asks the server for its list of models. **Hide** silences the
 current causes in this project until they change or the app restarts.
 
-Next to Build and Plan, each chat has a permission mode. It decides what a command card or
+Each chat has a permission mode. It decides what a command card or
 a page card would otherwise ask you about: a command outside the allowed lists, and an
 address with no source in the chat.
 
@@ -598,7 +600,7 @@ address with no source in the chat.
   read the dependency sources downloaded there. Addresses are handled as in Ask. The mode
   is offered only when the `sandbox` section is set.
 
-No mode skips the swarm confirmation, the model's questions to you, the limits of Plan,
+No permission mode skips the swarm confirmation, the model's questions to you,
 the working copy boundaries, the file tools' refusal of secrets and `.fibe`, or the ban on
 addresses of this machine and the local network. Commands from the lists and earlier
 "always" answers still run in Deny. A new mode applies from the next decision; an open

@@ -233,15 +233,12 @@ test("a missing editor is named on save and not saved", async () => {
   expect(within(box).getByText("Saved.")).toBeTruthy();
 });
 
-test("the mode of new chats and the snapshot period go to app settings", async () => {
+test("the snapshot period is editable and the legacy chat mode is hidden", async () => {
   const saveApp = vi.fn().mockResolvedValue(undefined);
   show({ Load: vi.fn().mockResolvedValue(settings({ app: { NewChatMode: "plan", SnapshotDays: 45 } })), SaveApp: saveApp });
   const box = await screen.findByRole("region", { name: "Appearance and behavior" });
-  expect((within(box).getByLabelText("New chats start in") as HTMLSelectElement).value).toBe("plan");
-  await userEvent.selectOptions(within(box).getByLabelText("New chats start in"), "build");
-  expect(saveApp).toHaveBeenLastCalledWith("", [del(["new_chat_mode"])]);
-  await userEvent.selectOptions(within(box).getByLabelText("New chats start in"), "plan");
-  expect(saveApp).toHaveBeenLastCalledWith("", [set(["new_chat_mode"], "plan")]);
+  expect(within(box).queryByLabelText("New chats start in")).toBeNull();
+  expect(saveApp).not.toHaveBeenCalled();
   const days = within(box).getByLabelText("Keep snapshots, days") as HTMLInputElement;
   expect(days.value).toBe("45");
   const keep = within(box).getByRole("button", { name: "Save snapshot period" }) as HTMLButtonElement;

@@ -69,6 +69,37 @@ func TestNewChatModeSetting(t *testing.T) {
 	}
 }
 
+func TestBuildOnlyRestoresPlanChats(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	settings := &config.AppSettings{NewChatMode: chat.ModePlan}
+	e := chtNew(t, chtNewStand(t, chtSteps()), appSettings(settings))
+	id := e.create()
+	e.must(e.svc.SetPermissions(ctx, id, chat.PermDeny))
+	e.must(e.svc.SetDraft(ctx, id, "draft"))
+	before, err := e.store.Session(ctx, id)
+	e.must(err)
+	if before.Mode != chat.ModePlan {
+		t.Fatal("ожидался сохранённый диалог Plan")
+	}
+	e.options = func(o *chat.Options) {
+		appSettings(settings)(o)
+		o.BuildOnly = true
+	}
+	e.restart()
+	after, err := e.store.Session(ctx, id)
+	e.must(err)
+	if after.Mode != chat.ModeBuild || after.Permissions != chat.PermDeny || after.Draft != "draft" || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("диалог после перезапуска: %+v", after)
+	}
+	if err := e.svc.SetMode(ctx, id, chat.ModePlan); err == nil {
+		t.Fatal("принята смена режима на Plan")
+	}
+	if x, err := e.svc.Create(ctx, e.root); err != nil || x.Mode != chat.ModeBuild {
+		t.Fatalf("новый диалог: %+v %v", x, err)
+	}
+}
+
 // Сценарий «Разрешённая команда»: команда из списка выполняется без вопроса,
 // похожая — спрашивает.
 func TestChatAllowedCommands(t *testing.T) {

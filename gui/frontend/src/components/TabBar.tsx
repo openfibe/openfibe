@@ -1,4 +1,4 @@
-// Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
+// Полоса вкладок диалогов с названием, состоянием и кнопкой закрытия.
 import { CarryBadge } from "./CarryBadge";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
@@ -49,7 +49,6 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
       <div role="tablist" aria-label="Chats" ref={list}>
         {tabs.map((t) => {
           const title = t.view?.session.Title || "New chat";
-          const project = t.view ? baseName(t.view.session.Repo) : "";
           return (
             <div key={t.id} className={`tab status-${t.status}${t.id === active ? " active" : ""}`}>
               <button
@@ -61,7 +60,6 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
               >
                 <span className="tab-title">{title}</span>
                 <CarryBadge progress={t.view?.follow} waiting={t.status === "waiting" || t.view?.swarm.Runs?.some(run => run.State === "proposed")} />
-                {project && <span className="tab-project">{project}</span>}
                 {t.status !== "idle" && <span className="tab-status">{STATUS_TEXT[t.status]}</span>}
               </button>
               <button type="button" aria-label={`Close ${title}`} onClick={() => close(t.id)}>

@@ -247,8 +247,7 @@ details > summary {
   color: var(--muted);
 }
 .muted,
-.detail,
-.tab-project {
+.detail {
   color: var(--muted);
 }
 .warning,
@@ -480,28 +479,31 @@ button.link:hover:not(:disabled) {
 .projects > button:not([aria-pressed]) {
   border-color: transparent;
 }
-.project > button[aria-pressed="true"] {
-  color: var(--fg);
-  font-weight: 600;
-}
-/* Открытый проект с крестиком закрытия, как у вкладки: виден у активного и под курсором. */
+/* Общая рамка для названия проекта и кнопки закрытия. */
 .project {
   display: flex;
   align-items: center;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
 }
-.project > .close {
-  width: 20px;
-  height: 20px;
-  padding: 0;
+.project:hover,
+.project:has(> button[aria-pressed="true"]) {
+  background: var(--hover);
+}
+.project:has(> button[aria-pressed="true"]) {
+  border-color: var(--control-strong);
+}
+.project > button[aria-pressed] {
+  height: 26px;
   border: 0;
-  border-radius: 4px;
-  color: var(--muted-2);
-  opacity: 0;
+  background: transparent;
 }
-.project:hover > .close,
-.project > button[aria-pressed="true"] + .close,
-.project > .close:focus-visible {
-  opacity: 1;
+.project:has(> .close) > button[aria-pressed] {
+  padding-right: 4px;
+}
+.project > button[aria-pressed="true"] {
+  color: var(--fg);
+  font-weight: 600;
 }
 .projects select {
   width: 90px;
@@ -519,7 +521,7 @@ button.link:hover:not(:disabled) {
   flex: none;
   width: 8px;
   height: 8px;
-  margin: 0 4px 0 -2px;
+  margin: 0 4px;
   border-radius: 50%;
 }
 .project-status.status-running {
@@ -625,13 +627,6 @@ button.link:hover:not(:disabled) {
   color: var(--fg);
 }
 .tab:has(.carry-badge) { max-width: 320px; }
-.tab:has(.carry-badge) .tab-project {
-  min-width: 6ch;
-  max-width: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .history-item:has(.carry-badge) { flex-direction: column; align-items: flex-start; gap: 3px; }
 .carry-badge {
   flex: none;
@@ -650,9 +645,6 @@ button.link:hover:not(:disabled) {
 .tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.tab-project {
-  font-size: 0.846rem;
 }
 /* Состояние вкладки — точкой; текст остаётся для чтения с экрана. */
 .tab-status {
@@ -705,6 +697,7 @@ button.link:hover:not(:disabled) {
     animation: none;
   }
 }
+.project > .close,
 .tab > button:not([role="tab"]) {
   flex: none;
   width: 22px;
@@ -716,6 +709,9 @@ button.link:hover:not(:disabled) {
   color: var(--muted-2);
   opacity: 0;
 }
+.project:hover > .close,
+.project > button[aria-pressed="true"] ~ .close,
+.project > .close:focus-visible,
 .tab:hover > button:not([role="tab"]),
 .tab.active > button:not([role="tab"]),
 .tab > button:not([role="tab"]):focus-visible {

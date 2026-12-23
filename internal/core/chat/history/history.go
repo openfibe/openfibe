@@ -763,6 +763,14 @@ func collect[T any](ctx context.Context, db *sql.DB, what string, scan func(func
 	return out, nil
 }
 
+// ReplaceSessionMode меняет только режим диалогов, сохраняя порядок истории.
+func (s *Store) ReplaceSessionMode(ctx context.Context, from, to string) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE sessions SET mode = ? WHERE mode = ?", to, from); err != nil {
+		return fmt.Errorf("replace chat session mode: %w", err)
+	}
+	return nil
+}
+
 // UpdateSession записывает название, модель, режим, режим разрешений, ползунок и
 // черновик; место в списке не меняется. Пустые название и режим разрешений
 // оставляют прежние.

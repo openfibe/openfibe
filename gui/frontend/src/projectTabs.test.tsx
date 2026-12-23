@@ -54,7 +54,7 @@ async function mount(opts: {
   return backend;
 }
 
-const shown = () => screen.queryAllByRole("tab").map((t) => (t.textContent ?? "").replace(/(a|b)$/, ""));
+const shown = () => screen.queryAllByRole("tab").map((t) => t.textContent ?? "");
 const selected = () => screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent ?? "";
 
 test("switching projects shows their own tabs and brings back the active one", async () => {

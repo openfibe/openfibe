@@ -1,4 +1,4 @@
-// Поле ввода диалога (задача 4.7): режим, модель, переключатель роя, подсказки «@» и «/»,
+// Поле ввода диалога (задача 4.7): модель, переключатель роя, подсказки «@» и «/»,
 // черновик, очередь и индикатор контекста.
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { useBackend } from "../api/backend";
@@ -80,22 +80,6 @@ export function Composer({ view, codec = canvasCodec, onOpenSettings }: { view: 
       <div className="composer" aria-label="Message composer" role="group">
         <div className="composer-bar">
           <BranchLabel repo={workDir} sessionId={id} running={running} />
-          <div role="radiogroup" aria-label="Mode" className="segmented">
-            {[
-              { value: "build", label: "Build" },
-              { value: "plan", label: "Plan" },
-            ].map((m) => (
-              <label key={m.value}>
-                <input
-                  type="radio"
-                  name={`mode-${id}`}
-                  checked={view.session.Mode === m.value}
-                  onChange={() => backend.chat.SetMode(id, m.value).catch(fail)}
-                />
-                {m.label}
-              </label>
-            ))}
-          </div>
           <label className="model">
             <span className="sr-only">Model</span>
             <select aria-label="Model" value={model} onChange={(e) => backend.chat.SetModel(id, e.target.value).catch(fail)}>

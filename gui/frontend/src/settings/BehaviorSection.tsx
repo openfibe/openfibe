@@ -1,6 +1,6 @@
 // Поведение, вид и данные (спека app-settings «Поведение, вид и данные»): тема,
-// шрифт, клавиша отправки, уведомления и редактор — в ui_state; режим новых
-// диалогов и срок снимков — в app.yaml; где лежат данные и удаление данных проекта.
+// шрифт, клавиша отправки, уведомления и редактор — в ui_state; срок
+// хранения снимков — в app.yaml; где лежат данные и удаление данных проекта.
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
@@ -88,16 +88,6 @@ export function BehaviorSection({ s, saveApp }: { s: app.Settings; saveApp: (edi
         <select value={sendKey} onChange={(e) => pref(SEND_KEY, e.target.value)}>
           <option value="enter">Enter (Shift+Enter for a new line)</option>
           <option value="mod-enter">Cmd/Ctrl+Enter (Enter for a new line)</option>
-        </select>
-      </label>
-      <label>
-        New chats start in{" "}
-        <select
-          value={s.App.NewChatMode || "build"}
-          onChange={(e) => void saveApp([e.target.value === "plan" ? setKey(["new_chat_mode"], "plan") : delKey(["new_chat_mode"])])}
-        >
-          <option value="build">Build</option>
-          <option value="plan">Plan</option>
         </select>
       </label>
       <label>
