@@ -55,6 +55,24 @@ function show(v: SessionView, b = backend()) {
   return { b, ...r, rerender };
 }
 
+test("swarm controls remain available without an active turn", async () => {
+  const v = view();
+  const run = (State: string) => ({ ID: 50, State }) as NonNullable<typeof v.swarm.Runs>[number];
+  v.swarm.Runs = [run("queued"), { ...run("finished"), ID: 49 }];
+  const { b, rerender } = show(v);
+  expect(screen.queryByText(/run #49/)).toBeNull();
+  await userEvent.click(screen.getByText("Cancel run #50"));
+  for (const state of ["trying", "running"]) {
+    rerender({ ...v, swarm: { ...v.swarm, Runs: [run(state)] } });
+    await userEvent.click(screen.getByText("Stop run #50"));
+  }
+  expect(b.chat.StopSwarm).toHaveBeenCalledTimes(3);
+  expect(b.chat.StopSwarm).toHaveBeenCalledWith("s", 50);
+  expect(b.chat.Stop).not.toHaveBeenCalled();
+  rerender(view());
+  expect(screen.queryByText(/run #50/)).toBeNull();
+});
+
 const box = () => screen.getByRole("combobox", { name: "Message" }) as HTMLTextAreaElement;
 
 test("local route is explicit, independent of price and applies once", async () => {
@@ -147,16 +165,16 @@ test("the model list marks unavailable models and switches the model", async () 
   expect(b.chat.SetModel).toHaveBeenCalledWith("s", "payloc");
 });
 
-test("the mode switches between Build and Plan", async () => {
-  const { b } = show(view());
-  const group = screen.getByRole("radiogroup", { name: "Mode" });
-  expect((within(group).getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  await userEvent.click(within(group).getByRole("radio", { name: "Plan" }));
-  expect(b.chat.SetMode).toHaveBeenCalledWith("s", "plan");
+test("the composer has no Build or Plan switch", async () => {
+  show(view());
+  await screen.findByRole("option", { name: /^local$/ });
+  expect(screen.queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+  expect(screen.queryByText(/^(Build|Plan)$/)).toBeNull();
+  expect(screen.getByLabelText("Execution")).toBeTruthy();
 });
 
 // desktop-app «Поле ввода», «Разрешить всё» (chat-permissions).
-test("the permission mode switches next to Build and Plan, Allow all is marked red", async () => {
+test("the permission mode switches in the composer and Allow all is marked red", async () => {
   const { b, rerender } = show(view());
   const select = screen.getByRole("combobox", { name: "Permissions" }) as HTMLSelectElement;
   expect(select.value).toBe("ask");

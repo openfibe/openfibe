@@ -1,4 +1,5 @@
-// Полоса вкладок диалогов: название, проект, состояние словами, закрытие.
+// Полоса вкладок диалогов с названием, состоянием и кнопкой закрытия.
+import { useTabDrag } from "./useTabDrag";
 import { CarryBadge } from "./CarryBadge";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Tab, TabStatus } from "../chat/tabs";
@@ -22,6 +23,8 @@ export interface TabBarProps {
   running(id: string): boolean;
   onActivate(id: string): void;
   onClose(id: string, stop: boolean): void;
+  onMove?(from: number, to: number): void;
+  creating?: boolean;
   onNew(): void;
   ref?: Ref<TabBarHandle>;
 }
@@ -31,7 +34,8 @@ export interface TabBarHandle {
   requestClose(id: string): void;
 }
 
-export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref }: TabBarProps) {
+export function TabBar({ tabs, active, running, onActivate, onClose, onMove, creating, onNew, ref }: TabBarProps) {
+  const drag = useTabDrag(tabs.map(t => t.id), onMove);
   const [asking, setAsking] = useState("");
   const close = (id: string) => {
     if (running(id)) setAsking(id);
@@ -49,19 +53,18 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
       <div role="tablist" aria-label="Chats" ref={list}>
         {tabs.map((t) => {
           const title = t.view?.session.Title || "New chat";
-          const project = t.view ? baseName(t.view.session.Repo) : "";
           return (
             <div key={t.id} className={`tab status-${t.status}${t.id === active ? " active" : ""}`}>
               <button
                 type="button"
                 role="tab"
+                {...drag(t.id)}
                 aria-selected={t.id === active}
                 title={t.view?.session.Repo}
                 onClick={() => onActivate(t.id)}
               >
                 <span className="tab-title">{title}</span>
                 <CarryBadge progress={t.view?.follow} waiting={t.status === "waiting" || t.view?.swarm.Runs?.some(run => run.State === "proposed")} />
-                {project && <span className="tab-project">{project}</span>}
                 {t.status !== "idle" && <span className="tab-status">{STATUS_TEXT[t.status]}</span>}
               </button>
               <button type="button" aria-label={`Close ${title}`} onClick={() => close(t.id)}>
@@ -71,8 +74,8 @@ export function TabBar({ tabs, active, running, onActivate, onClose, onNew, ref 
           );
         })}
       </div>
-      <button type="button" aria-label="New chat" onClick={onNew}>
-        +
+      <button type="button" aria-label="New chat" disabled={creating} aria-busy={creating} title={creating ? "Creating chat…" : "New chat"} onClick={onNew}>
+        {creating ? "…" : "+"}
       </button>
       {asked && (
         <div role="alertdialog" aria-label="Close a working chat" className="dialog">

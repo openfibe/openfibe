@@ -11,10 +11,11 @@ const tabs: Tab[] = [
   { id: "b", view: fromState(tstState("b")), status: "waiting" },
 ];
 
-test("tabs show title, project and state in words", () => {
+test("tabs show the chat title and status with the project path only in the tooltip", () => {
   render(<TabBar tabs={tabs} active="a" running={() => false} onActivate={() => {}} onClose={() => {}} onNew={() => {}} />);
   const b = screen.getByRole("tab", { name: /chat b/ });
-  expect(b.textContent).toContain("proj");
+  expect(b.textContent).not.toContain("proj");
+  expect(b.title).toBe("/src/proj");
   expect(b.textContent).toContain("waiting for you");
   expect(screen.getByRole("tab", { name: /chat a/ }).getAttribute("aria-selected")).toBe("true");
 });

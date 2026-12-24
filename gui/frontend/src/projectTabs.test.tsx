@@ -1,6 +1,6 @@
 // desktop-app «Вкладки проекта»: полоса вкладок — только активного проекта,
 // строкой под проектами; у каждого проекта своя активная вкладка.
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { BackendContext } from "./api/backend";
@@ -54,8 +54,42 @@ async function mount(opts: {
   return backend;
 }
 
-const shown = () => screen.queryAllByRole("tab").map((t) => (t.textContent ?? "").replace(/(a|b)$/, ""));
+const shown = () => screen.queryAllByRole("tab").map((t) => t.textContent ?? "");
 const selected = () => screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent ?? "";
+
+test("dragging reorders only the source strip and saves without activating", async () => {
+  const backend = await mount({ active: "/a", tabActive: "a2", projects: [A, B, C] });
+  const drag = (source: HTMLElement, target?: HTMLElement, buttons = 1) => {
+    const pointer = { pointerId: 1, buttons, clientX: 10 };
+    const hit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target ?? null });
+    fireEvent.pointerDown(source, pointer);
+    fireEvent.pointerMove(source, { ...pointer, clientX: 100 });
+    if (target) fireEvent.pointerUp(source, { ...pointer, clientX: 100 });
+    else fireEvent.pointerCancel(source, pointer);
+    if (hit) Object.defineProperty(document, "elementFromPoint", hit);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  };
+  const project = (name: string) => screen.getByRole("button", { name });
+  const order = () => Array.from(document.querySelectorAll(".project > button:first-child"), b => b.textContent);
+  drag(project("a"), project("c"), 0);
+  expect(order()).toEqual(["b", "c", "a"]);
+  expect(backend.app.SetUIState).toHaveBeenCalledWith(WORKSPACE, { projects: [B, C, A], active: "/a" });
+  drag(project("a"), project("b"));
+  expect(order()).toEqual(["a", "b", "c"]);
+  const [first] = screen.getAllByRole("tab");
+  drag(first);
+  drag(first, first);
+  drag(first, project("c"));
+  expect(shown()).toEqual(["alpha one", "alpha two"]);
+  drag(first, screen.getByRole("button", { name: "Close alpha two" }));
+  expect(shown()).toEqual(["alpha two", "alpha one"]);
+  expect(selected()).toMatch(/alpha two/);
+  expect(pressed("a")).toBe("true");
+  await waitFor(() => expect(savedTabs(backend)).toMatchObject({
+    open: ["a2", "b1", "a1", "b2"], active: "a2",
+  }));
+});
 
 test("switching projects shows their own tabs and brings back the active one", async () => {
   await mount({ active: "/a", tabActive: "a2", last: { "/a": "a2", "/b": "b1" } });
@@ -157,4 +191,31 @@ test("a restart in a project without tabs stays in it", async () => {
   await mount({ active: "/c", tabActive: "", projects: [A, B, C] });
   expect(pressed("c")).toBe("true");
   expect(screen.queryAllByRole("tab")).toEqual([]);
+});
+
+test("a pending new chat cannot be duplicated by click or shortcut, and a failure allows retry", async () => {
+  const backend = await mount({ active: "/a", tabActive: "a1" });
+  const create = vi.mocked(backend.chat.Create);
+  let reject!: (error: Error) => void;
+  create.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const button = screen.getByRole("button", { name: "New chat" }) as HTMLButtonElement;
+  await userEvent.click(button);
+  expect(button.disabled).toBe(true);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await userEvent.click(button);
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", metaKey: mac, ctrlKey: !mac }));
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+  await act(async () => reject(new Error("cannot create chat")));
+  expect(button.disabled).toBe(false);
+  expect(await screen.findByText(/cannot create chat/)).toBeTruthy();
+
+  const session = tstSession("new", "newly opened", "/a");
+  create.mockResolvedValueOnce(session);
+  vi.mocked(backend.chat.Open).mockResolvedValueOnce(tstState("new", { Session: session }));
+  await userEvent.click(button);
+  await waitFor(() => expect(selected()).toContain("newly opened"));
+  expect(screen.queryByText(/cannot create chat/)).toBeNull();
 });

@@ -97,8 +97,9 @@ func Open(ctx context.Context, p Paths) (*Core, error) {
 	engine := run.NewEngine(swarmExecutor(p), nil).WithJournal(journal)
 	c := &Core{Store: st, Keys: p.Keys, Journal: p.Journal, Paths: p, cleanupDone: make(chan struct{})}
 	opts := chat.Options{
-		Store:  st,
-		Config: func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
+		Store:     st,
+		BuildOnly: true,
+		Config:    func(repo string) (*config.Config, error) { return config.Load(p.GlobalDir, repo) },
 		App: func() (config.AppSettings, error) {
 			s, _, err := config.LoadApp(p.GlobalDir)
 			return s, err

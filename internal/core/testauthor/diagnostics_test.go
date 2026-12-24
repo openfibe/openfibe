@@ -47,7 +47,8 @@ func TestOwnDiagnostics(t *testing.T) {
 
 func TestRealDiagnostics(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("GOFLAGS", "")
+	// При пустом GOFLAGS флаг из go env -w может вернуть из кэша vet путь к прошлой копии.
+	t.Setenv("GOFLAGS", "-trimpath=false")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOPROXY", "off")
 	writeFile(t, filepath.Join(dir, "go.mod"), "module m\ngo 1.23\n")

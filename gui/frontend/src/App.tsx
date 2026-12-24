@@ -16,6 +16,7 @@ import { ProjectBar } from "./components/ProjectBar";
 import { ProjectActionsContext, type ProjectActions } from "./workspace/context";
 import { TabBar, baseName, type TabBarHandle } from "./components/TabBar";
 import { useTaskPanel } from "./components/TaskPanel";
+import { RightPanel } from "./components/RightPanel";
 import { ChatView } from "./components/ChatView";
 import { runRoot } from "./swarm/SwarmCard";
 import { TreeContext, TreesPanel, useActiveTree } from "./components/Worktree";
@@ -298,10 +299,11 @@ export function App() {
   // Полоса вкладок — только вкладки активного проекта (desktop-app «Вкладки проекта»).
   const visible = tabs.tabs.filter((t) => t.view?.session.Repo === ws.active);
 
-  const newChat = async () => {
-    if (!project) return;
+  const newChat = async (repo = project?.Root) => {
+    if (!repo || model.creating(repo)) return;
+    setError("");
     try {
-      await model.create(project.Root);
+      await model.create(repo);
       toChat();
       setHistoryVersion((v) => v + 1);
     } catch (err) {
@@ -325,9 +327,7 @@ export function App() {
       try {
         const p = await backend.app.OpenProject(dir);
         showProject(p.Root, p);
-        await model.create(p.Root);
-        toChat();
-        setHistoryVersion((v) => v + 1);
+        await newChat(p.Root);
       } catch (err) {
         setError(String(err));
       }
@@ -398,6 +398,11 @@ export function App() {
       <header className="titlebar">
         <ProjectBar
           open={ws.projects}
+          onMove={(from, to) => {
+            const projects = [...ws.projects];
+            projects.splice(to, 0, ...projects.splice(from, 1));
+            save({ ...ws, projects });
+          }}
           active={ws.active}
           onOpen={(p) => showProject(p.Root, p)}
           onSelect={(root) => showProject(root)}
@@ -566,6 +571,7 @@ export function App() {
           <TabBar
             ref={bar}
             tabs={visible}
+            onMove={(from, to) => model.move(visible[from].id, to, ws.active)}
             active={tabs.active}
             running={(id) => model.running(id)}
             onActivate={(id) => {
@@ -575,6 +581,7 @@ export function App() {
             onClose={(id, stop) =>
               void model.close(id, stop).catch((err) => setError(String(err)))
             }
+            creating={model.creating(ws.active)}
             onNew={() => void newChat()}
           />
           {activeTab?.view && screenKind === "chat" && (
@@ -618,7 +625,12 @@ export function App() {
         {project &&
           screenKind === "chat" &&
           (pane || (agentsOpen && activeTab?.view)) && (
-            <div className="right">
+            <RightPanel
+              preview={!!pane}
+              agents={agentsOpen && activeTab?.view && (
+                <AgentsPanel task={taskPanel.data} key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
+              )}
+            >
               {pane?.kind === "file" && (
                 <Viewer
                   repo={root}
@@ -646,10 +658,7 @@ export function App() {
               {pane?.kind === "journal" && (
                 <JournalView repo={project.Root} onClose={closePane} />
               )}
-              {agentsOpen && activeTab?.view && (
-                <AgentsPanel task={taskPanel.data} key={activeTab.id} view={activeTab.view} onOpenRun={openRun} />
-              )}
-            </div>
+            </RightPanel>
           )}
         </div>
         </div>

@@ -82,6 +82,23 @@ func TestDeduplicateAndSelectCheap(t *testing.T) {
 	}
 }
 
+func TestSelectCheapLensPriority(t *testing.T) {
+	order := []swarm.Lens{"contract", "boundary", "surgical", "simplicity", "reliability", "security", "architecture", "performance", "unknown"}
+	var candidates []swarm.CandidateResult
+	for i := len(order) - 1; i >= 0; i-- {
+		candidates = append(candidates, swarm.CandidateResult{
+			Index: i + 1, Lens: order[i], GatePassed: true, Patch: "+return " + string(order[i]),
+		})
+		v, err := SelectCheap(candidates)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Unjudged || v.WinnerIndex != i+1 {
+			t.Errorf("expected %s to win without a judge, got %+v", order[i], v)
+		}
+	}
+}
+
 func TestJudgeRunsReadOnlyAndEnforcesCrossFamily(t *testing.T) {
 	repo, baseSHA := initSelectorRepo(t)
 	groups := []UniqueGroup{

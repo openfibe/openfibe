@@ -8,7 +8,7 @@ import { SLIDERS } from "../swarm/SwarmCard";
 import { delKey, label, names, setKey, type Edit, type Profiles } from "./SettingsScreen";
 
 // Пределы параметров режима — как в internal/core/config/modes.go.
-const CANDIDATES = [1, 3];
+const CANDIDATES = [1, 8];
 const PAID_CALLS = [4, 8];
 const MAX_REVIEWERS = 3;
 

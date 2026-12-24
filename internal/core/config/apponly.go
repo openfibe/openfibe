@@ -15,7 +15,7 @@ func checkAppOnlyKeys(data []byte) error {
 	if err := yaml.Unmarshal(data, &top); err != nil {
 		return nil
 	}
-	for _, key := range []string{"instructions", "stage_profiles"} {
+	for _, key := range []string{"instructions", "stage_profiles", "spec_review"} {
 		if _, ok := top[key]; ok {
 			return fmt.Errorf("%s can be set only in the app settings (~/.config/fibe/app.yaml)", key)
 		}

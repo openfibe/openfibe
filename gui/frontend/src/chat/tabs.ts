@@ -69,6 +69,7 @@ export function tabStatus(
 
 export class TabsModel {
   private order: string[] = [];
+  private pendingCreates = new Set<string>();
   private active = "";
   private syncs = new Map<string, SessionSync>();
   private views = new Map<string, SessionView | null>();
@@ -112,11 +113,22 @@ export class TabsModel {
     this.activate(id);
   }
 
+  creating(repo: string): boolean {
+    return this.pendingCreates.has(repo);
+  }
+
   // create начинает диалог в проекте repo и открывает его.
   async create(repo: string): Promise<string> {
-    const x = await this.backend.chat.Create(repo);
-    this.open(x.ID);
-    return x.ID;
+    this.pendingCreates.add(repo);
+    this.changed(false);
+    try {
+      const x = await this.backend.chat.Create(repo);
+      this.open(x.ID);
+      return x.ID;
+    } finally {
+      this.pendingCreates.delete(repo);
+      this.changed(false);
+    }
   }
 
   activate(id: string): void {
@@ -165,11 +177,17 @@ export class TabsModel {
   }
 
   // move ставит вкладку id на место to.
-  move(id: string, to: number): void {
-    const i = this.order.indexOf(id);
-    if (i < 0) return;
-    this.order.splice(i, 1);
-    this.order.splice(Math.max(0, Math.min(to, this.order.length)), 0, id);
+  move(id: string, to: number, repo?: string): void {
+    const order = repo === undefined ? [...this.order] : this.inProject(repo);
+    const i = order.indexOf(id);
+    if (i < 0 || i === to) return;
+    order.splice(i, 1);
+    order.splice(Math.max(0, Math.min(to, order.length)), 0, id);
+    // Заполняем только позиции текущего проекта, не сдвигая чужие вкладки.
+    let next = 0;
+    this.order = repo === undefined ? order : this.order.map((key) =>
+      this.view(key)?.session.Repo === repo ? order[next++] : key,
+    );
     this.changed(true);
   }
 

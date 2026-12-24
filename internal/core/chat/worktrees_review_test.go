@@ -60,10 +60,10 @@ func TestWorktreeQueuedTurn(t *testing.T) {
 func TestWorktreeSymlinksSkipped(t *testing.T) {
 	t.Parallel()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
+	id := e.create() // старый диалог без привязки к копии
 	swmGit(e)
 	e.write("a.go", "package x // своё\n")
 	e.must(os.Symlink("a.go", e.path("link")))
-	id := e.create()
 	v := viewTree(e, id, "status", "")
 	if v.State != "choose" || !slices.Equal(v.Paths, []string{"a.go"}) || !slices.Equal(v.Skipped, []string{"link"}) {
 		t.Fatalf("%+v", v)

@@ -1,5 +1,18 @@
 # OpenFibe: full reference
 
+## Spec review settings
+
+Set two distinct reviewer profiles in `~/.config/fibe/app.yaml` only.
+Project profiles cannot override this setting. Omitting the block selects no pair.
+The separate call limit defaults to four and must be at least two.
+
+```yaml
+spec_review:
+  reviewers: [deepseek, astra]
+  max_calls: 4
+```
+
+
 The short introduction is in the [README](../README.md). This page covers everything else:
 installation details, commands, configuration, toolchains, the benchmark and the security model.
 
@@ -30,8 +43,14 @@ It is a single static Go binary: no daemon, no external runtime.
   the experiment behind this tool it chose wrong 11 times out of 11.
 - **Checkers come from a different model family** than the model that wrote the code. With
   `--quality` the judge and the probes see only the local candidates, never the paid one.
-- **Isolation in `git worktree`.** Each candidate works in its own working copy and looks
-  at the task through its own lens (`surgical`, `contract`, `boundary`).
+- **Isolation in `git worktree`.** Each candidate works in a separate working copy
+  without exchanging messages with the others. Each solves the full task. The first
+  four local candidates focus on a targeted fix (`surgical`), caller expectations
+  (`contract`), edge cases (`boundary`) and simple code (`simplicity`), in that order.
+  Candidates five and six focus on recovery from failures (`reliability`) and trust
+  boundaries (`security`). Seven and eight focus on module responsibilities
+  (`architecture`) and resource use (`performance`). The order repeats for `-n` above
+  eight. The model's `optimal_jobs` setting limits how many can run at once.
 - **A hard cap on paid calls** per task, with at most one paid escalation.
 - **Decision journal.** Every run is recorded in SQLite; `fibe report` shows how often the
   judge rejected a green gate and when escalation was needed.
@@ -140,22 +159,22 @@ files. The swarm works from a commit, so when you hand it a task in a folder wit
 repository, the app explains why, shows the files of the first commit and creates both if you
 agree. Files that may hold secrets, dependencies and files over 10 MiB are left out.
 
-**Each chat works in its own copy.** In a git project every chat gets its own git worktree on
-its own branch, `fibe/session-<chat id>`, made from the commit that `HEAD` of the project folder
-points at. The copy lives in the app's data, not next to the project. Say you open two chats,
-A and B, in the same project: A rewrites `limiter.go`, B rewrites the same file in another way,
-and neither sees the other's edits, the other's index or its commits. Your project folder stays
-as it was: its branch, its index and your own unsaved edits are not touched. The bar above the
-input field shows the copy's folder and branch, and Files, Search, Changes and Runs show the
-active chat's copy.
+**Each chat works in its own copy.** A new chat in a Git project starts automatically
+from the latest commit on the first local branch available in this order — `dev`, `main`,
+then `master`. OpenFibe uses local commits only, even when you have a different branch
+checked out. If none of these branches exists locally, the app shows an error.
+Create one of them with a commit and start the chat again.
 
-- **Your local edits.** A new copy starts from `HEAD`. A chat opened before this version, and a
-  chat whose project folder has unsaved edits, first asks which of them to copy: you choose
-  changed, deleted and new files, a renamed file goes with its old name. The copy gets the
-  version on disk, unstaged. Secrets, ignored files and `.git` and `.fibe` data are never
-  copied; symbolic links and other special files are named and left out, here and when you
-  bring the result back. If the project changes between the list and your choice, the app asks again. Nothing
-  runs until the copy exists.
+Each chat gets a separate worktree on its own branch, `fibe/session-<chat id>`.
+The bar above the input shows the starting branch and commit along with the copy's
+folder and branch. Files, Search, Changes and Runs use the active chat's copy.
+A later commit on the base branch only affects new chats.
+
+- **Your local edits.** A new chat leaves staged, unstaged and untracked files in the
+  original folder. It keeps your checkout and index intact. An older chat without a
+  copy or a fork with local changes in its parent can still ask which edits to copy.
+  Selected files use their content on disk and stay unstaged. Secrets, ignored files,
+  symbolic links and Git and OpenFibe metadata stay out of the copy.
 - **Bringing the result back.** *Review changes for the project* shows what the chat changed
   since its copy was made or since the last transfer: commits on the chat's branch, unsaved
   edits and new files. *Apply* writes them to the project folder as unstaged edits, without a
@@ -292,6 +311,8 @@ Flags: `fibe <command> -h`. Most commands accept `--json`. `fibe run`, `fibe do`
 `--balanced` (default) — 3 candidates and a judge; `--quality` — adds a paid candidate
 and always runs probes. The paid candidate is an escalation made in advance: it is taken
 only if it passes the gate and no local candidate is accepted, and no judge reviews it.
+In `--cheap`, the first three preferences among distinct passing solutions are `contract`,
+`boundary` and `surgical`. The other five follow in assignment order.
 `report.json` then gives the reason in `paid_pick` (`no_green`, `judge_rejected` or
 `not_judged`). `fibe plan` and `fibe do` call the paid planner on every slider setting,
 including `--cheap`. The numbers above are the defaults; the `modes` section of the
@@ -451,7 +472,9 @@ defaults.
 
 ### Choosing how to run a task
 
-In Build, use the execution selector for the next Send. The price slider still
+Desktop chats always use Build. On startup, the app switches saved Plan chats to
+Build and keeps their permission settings. It ignores the legacy `new_chat_mode`
+setting. Use the execution selector for the next Send. The price slider still
 controls full swarm runs.
 
 | Choice | Behavior | Paid calls |
@@ -578,10 +601,10 @@ which, why and what to do, because the paid model then does that work itself:
   reason.
 
 The check runs when a chat opens, at the start and the end of a turn and after you change the
-model, mode or price. It only asks the server for its list of models. **Hide** silences the
+model or price. It only asks the server for its list of models. **Hide** silences the
 current causes in this project until they change or the app restarts.
 
-Next to Build and Plan, each chat has a permission mode. It decides what a command card or
+Each chat has a permission mode. It decides what a command card or
 a page card would otherwise ask you about: a command outside the allowed lists, and an
 address with no source in the chat.
 
@@ -598,7 +621,7 @@ address with no source in the chat.
   read the dependency sources downloaded there. Addresses are handled as in Ask. The mode
   is offered only when the `sandbox` section is set.
 
-No mode skips the swarm confirmation, the model's questions to you, the limits of Plan,
+No permission mode skips the swarm confirmation, the model's questions to you,
 the working copy boundaries, the file tools' refusal of secrets and `.fibe`, or the ban on
 addresses of this machine and the local network. Commands from the lists and earlier
 "always" answers still run in Deny. A new mode applies from the next decision; an open
@@ -608,7 +631,7 @@ card stays open. New chats take the mode from Settings → Permissions
 
 The `modes` section sets what each cost mode uses: the candidates profile (`local`), the
 paid profile (`paid`: planner, judge, probe author, paid candidate and escalation; with
-`cheap` only the planner), the number of local candidates (`candidates`, 1–3), the
+`cheap` only the planner), the number of local candidates (`candidates`, 1–8), the
 `fibe do` ceiling of paid calls together with the planner (`max_paid_calls`, 4–8, not for
 `cheap`; `fibe run` gets one less), `probes` (`auto` or `always`, only for `balanced`) and
 the app's orchestrator (`orchestrator`). `judge` (only for `balanced` and `quality`) and

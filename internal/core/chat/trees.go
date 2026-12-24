@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/openfibe/openfibe/internal/core/chat/history"
 	"github.com/openfibe/openfibe/internal/core/gitx"
@@ -110,7 +111,7 @@ func (s *Service) source(ctx context.Context, x history.Session) (string, error)
 }
 
 func viewOf(t history.Tree) TreeView {
-	return TreeView{ID: t.ID, State: t.State, Root: t.Root, Source: t.Source, Base: t.Base, Branch: t.Branch}
+	return TreeView{ID: t.ID, State: t.State, Root: t.Root, Source: t.Source, SourceBranch: t.BaseBranch, Base: t.Base, Branch: t.Branch}
 }
 
 func (s *Service) lockPaths(ctx context.Context, roots ...string) (func(), error) {
@@ -132,7 +133,24 @@ func (s *Service) lockPaths(ctx context.Context, roots ...string) (func(), error
 	return release, nil
 }
 
-// startTree возвращает выбор без запуска при наличии местных правок.
+// newChatBase выбирает вершину локальной ветки, не обращаясь к сети и рабочим файлам.
+func newChatBase(ctx context.Context, src string) (gitx.LocalBranch, error) {
+	branches, err := gitx.NewRepo(src).LocalBranches(ctx)
+	if err != nil {
+		return gitx.LocalBranch{}, fmt.Errorf("select chat base: %w", err)
+	}
+	for _, name := range []string{"dev", "main", "master"} {
+		for _, b := range branches {
+			if b.Name == name {
+				return b, nil
+			}
+		}
+	}
+	return gitx.LocalBranch{}, errors.New("create chat: no local base branch found (expected dev, main or master)")
+}
+
+// startTree создаёт чистую копию для нового диалога. Выбор правок остаётся
+// у ответвлений и старых диалогов без привязки.
 func (s *Service) startTree(ctx context.Context, x history.Session, action, token string, files []string) (TreeView, error) {
 	src, err := s.source(ctx, x)
 	if err != nil {
@@ -148,20 +166,36 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 		return v, nil
 	}
 	v.Root = ""
-	if st == gitx.StateEmpty {
+	fresh := action == "auto" && x.ParentID == ""
+	if st == gitx.StateEmpty && !fresh {
 		v.State = "empty"
 		v.Reason = "create the first commit and check again"
 		return v, nil
 	}
 	// Показ выбора только читает источник; замок нужен, когда копия создаётся.
 	if action == "create" || action == "auto" {
-		unlock, err := s.lockPaths(ctx, src)
+		// Ограничиваем только ожидание источника, а не операции Git под замком.
+		wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+		unlock, err := s.copyLock(wait, src)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if action == "auto" && !fresh {
+				// Для ответвления оставляем выбор правок родителя.
+				v.State = "choose"
+				return v, nil
+			}
+			return v, errors.New("source folder is busy, try creating the chat copy again")
+		}
 		if err != nil {
 			return v, err
 		}
 		defer unlock()
 	}
-	info, err := gitx.InspectCheckout(ctx, src)
+	inspect := gitx.InspectCheckout
+	if fresh {
+		inspect = gitx.InspectRegistration
+	}
+	info, err := inspect(ctx, src)
 	if err != nil {
 		return v, err
 	}
@@ -171,6 +205,22 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 	var selected treeDelta
 	var sourceTree string
 	switch {
+	case fresh:
+		base, err := newChatBase(ctx, src)
+		if err != nil {
+			return v, err
+		}
+		// Подпапка проекта может существовать только в текущей ветке.
+		if dir := strings.TrimSuffix(info.Prefix, "/"); dir != "" {
+			kind, err := gitOut(ctx, src, nil, "cat-file", "-t", base.SHA+":"+dir)
+			if err != nil {
+				return v, fmt.Errorf("check project folder %s on %s: %w", dir, base.Name, err)
+			}
+			if strings.TrimSpace(string(kind)) != "tree" {
+				return v, fmt.Errorf("check project folder %s on %s: not a directory", dir, base.Name)
+			}
+		}
+		v.Base, v.SourceBranch = base.SHA, base.Name
 	case action == "summary":
 		v.Token = headToken
 		return v, nil
@@ -204,7 +254,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 		}
 	}
 	if selected.Tree == "" {
-		base, err := gitOut(ctx, src, nil, "rev-parse", info.Head+"^{tree}")
+		base, err := gitOut(ctx, src, nil, "rev-parse", v.Base+"^{tree}")
 		if err != nil {
 			return v, err
 		}
@@ -222,7 +272,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 	if !filepath.IsLocal(x.ID) || strings.ContainsAny(x.ID, "/\\.") {
 		return v, errors.New("invalid chat identifier")
 	}
-	t, err := s.opts.Store.ReserveTree(ctx, history.Tree{SourceGitDir: info.GitDir, ID: x.ID, Path: path, Source: src, Root: filepath.Join(path, info.Prefix), Common: info.Common, Branch: "fibe/session-" + x.ID, Base: info.Head, Baseline: selected.Tree})
+	t, err := s.opts.Store.ReserveTree(ctx, history.Tree{SourceGitDir: info.GitDir, ID: x.ID, Path: path, Source: src, Root: filepath.Join(path, info.Prefix), Common: info.Common, Branch: "fibe/session-" + x.ID, Base: v.Base, BaseBranch: v.SourceBranch, Baseline: selected.Tree})
 	if err != nil {
 		return v, err
 	}
@@ -237,7 +287,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 	if err = applyTreePatch(ctx, t.Root, selected); err != nil {
 		return viewOf(t), err
 	}
-	if action == "auto" {
+	if action == "auto" && !fresh {
 		sourceTree = selected.Tree
 	}
 	if sourceTree != "" {
@@ -249,7 +299,7 @@ func (s *Service) startTree(ctx context.Context, x history.Session, action, toke
 			return viewOf(t), errors.New("source changed during worktree preparation")
 		}
 	}
-	now, err := gitx.InspectCheckout(ctx, src)
+	now, err := inspect(ctx, src)
 	if err != nil {
 		return viewOf(t), err
 	}

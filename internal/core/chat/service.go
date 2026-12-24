@@ -48,6 +48,7 @@ var errStopped = errors.New("stopped by the user")
 type Options struct {
 	WorktreeRoot   string // хранилище постоянных копий приложения
 	Store          *history.Store
+	BuildOnly      bool                                      // в приложении и старые, и новые диалоги работают в Build
 	Config         func(repo string) (*config.Config, error) // читается перед каждым ходом
 	Client         *native.StreamClient
 	MaxSteps       int                             // 0 — 200 ответов модели на ход
@@ -279,6 +280,11 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if _, err := opts.Store.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("chat service: %w", err)
 	}
+	if opts.BuildOnly {
+		if err := opts.Store.ReplaceSessionMode(ctx, ModePlan, ModeBuild); err != nil {
+			return nil, fmt.Errorf("start chats in build mode: %w", err)
+		}
+	}
 	base, stop := context.WithCancelCause(context.Background())
 	if opts.WorktreeRoot != "" {
 		configFor := opts.Config
@@ -444,7 +450,7 @@ func (s *Service) Create(ctx context.Context, repo string) (history.Session, err
 		model = m.Orchestrator
 	}
 	mode := ModeBuild
-	if app.NewChatMode == ModePlan {
+	if !s.opts.BuildOnly && app.NewChatMode == ModePlan {
 		mode = ModePlan
 	}
 	created, err := s.opts.Store.CreateSession(ctx, history.Session{Repo: key, Model: model, Mode: mode, Slider: slider,
@@ -598,6 +604,9 @@ func (s *Service) modelChanged(ctx context.Context, id string) error {
 func (s *Service) SetMode(ctx context.Context, id, mode string) error {
 	if mode != ModeBuild && mode != ModePlan {
 		return fmt.Errorf("set chat mode: unknown mode %q", mode)
+	}
+	if s.opts.BuildOnly && mode == ModePlan {
+		return errors.New("set chat mode: only build is available")
 	}
 	return s.update(ctx, id, func(x *history.Session) { x.Mode = mode })
 }
@@ -895,7 +904,7 @@ func (s *Service) Stop(ctx context.Context, id string) error {
 	return s.finish(d, history.TurnStopped, errStopped.Error())
 }
 
-// ActiveSessions возвращает отсортированные id диалогов с ходом или сжатием.
+// ActiveSessions возвращает отсортированные id занятых диалогов для обзора рабочих копий.
 func (s *Service) ActiveSessions() []string {
 	// Снимок под s.mu; d.mu берут после её снятия, чтобы не инвертировать порядок.
 	s.mu.Lock()
@@ -906,9 +915,13 @@ func (s *Service) ActiveSessions() []string {
 	s.mu.Unlock()
 	out := []string{}
 	for _, d := range dialogs {
-		d.mu.Lock()
-		busy := d.busy()
-		d.mu.Unlock()
+		// При смене ветки обзор уже держит замок папки, которого может ждать
+		// диалог. До следующей проверки считаем такой диалог занятым.
+		busy := true
+		if d.mu.TryLock() {
+			busy = d.busy()
+			d.mu.Unlock()
+		}
 		if busy {
 			out = append(out, d.id)
 		}

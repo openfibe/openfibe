@@ -27,7 +27,7 @@ with a working change. Your main code is not touched until you say so.
 | The AI edits the tests | Your existing tests are locked. A version that touches them is thrown out at once. |
 | No test for the task | First a test is written that fails now. The task is solved when that test turns green. |
 | Paying for every attempt | The code is written by a free local model. A paid model is called only a few times per task, under a hard cap, or not at all. |
-| One answer that may be wrong | Up to three versions are written in parallel, each with its own approach. The best working one wins. |
+| One answer that may be wrong | Up to eight local agents work independently on the same task. The best working solution wins. |
 | Mess in your project | Each version works in its own copy. The result is a branch `fibe/<name>` that you review and merge yourself. Nothing is merged or pushed for you. |
 
 ## How it looks

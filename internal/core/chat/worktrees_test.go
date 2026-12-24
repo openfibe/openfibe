@@ -219,9 +219,9 @@ func TestWorktreeRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e, _, _ := wtEnv(t, chtNewStand(t, chtSteps()), nil)
+	id := e.create() // старый диалог без привязки к копии
 	git := swmGit(e)
 	e.write("imp.txt", "import me")
-	id := e.create()
 	v := viewTree(e, id, "status", "")
 	v = viewTree(e, id, "create", v.Token, "imp.txt")
 	if v.State != "ready" || wtRead(t, filepath.Join(v.Root, "imp.txt")) != "import me" {
@@ -283,10 +283,10 @@ func TestWorktreeRecovery(t *testing.T) {
 	// Готовую копию подменили другим репозиторием: ход не идёт и в источник не уходит.
 	other := e.create()
 	w := viewTree(e, other, "status", "")
-	if w.State != "choose" {
+	if w.State != "ready" {
 		t.Fatal(w)
 	}
-	w = viewTree(e, other, "create", w.Token)
+	wtGone(t, filepath.Join(w.Root, "imp.txt"))
 	e.must(os.Rename(w.Root, w.Root+".moved"))
 	e.must(os.MkdirAll(w.Root, 0o755))
 	wtGit(e, w.Root)("init", "-q")

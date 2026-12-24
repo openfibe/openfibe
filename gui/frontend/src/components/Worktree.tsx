@@ -276,7 +276,10 @@ export function WorktreeBar({ view }: { view: SessionView }) {
   const conflict = transfer?.Reason ?? "";
   return (
     <div className="worktree-bar" role="status" aria-label="Chat copy">
-      <span title={tree.Root}>
+      <span title={`${tree.Root} on ${tree.Branch}`}>
+        {tree.SourceBranch && tree.Base && (
+          <>Base <code title={tree.Base}>{tree.SourceBranch} @ {tree.Base.slice(0, 8)}</code> · </>
+        )}
         Chat copy: {tree.Root} on {tree.Branch}
       </span>
       {tree.Reason && <p className="warning">{tree.Reason}</p>}

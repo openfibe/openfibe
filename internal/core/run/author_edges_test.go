@@ -101,7 +101,7 @@ func TestAuthorUnstartedAndStarted(t *testing.T) {
 }
 
 func TestSelectAfterCorrection(t *testing.T) {
-	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOFLAGS", "-trimpath=false")
 	dir := initDemoRepo(t)
 	spec := taSpec(dir, "select-corrected", SliderBalanced)
 	spec.N = 1

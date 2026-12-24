@@ -62,6 +62,15 @@ test("a rename is chosen together with its pair", () => {
   expect([...togglePath(on, "before", pairs, false)]).toEqual([]);
 });
 
+test("a ready chat shows its pinned local base without asking how to create it", async () => {
+  const worktree = vi.fn(async () => tree({ SourceBranch: "dev" }));
+  bar(worktree);
+  const status = await screen.findByRole("status", { name: "Chat copy" });
+  expect(status.textContent).toContain("Base dev @ 01234567");
+  expect(screen.queryByRole("button", { name: /Create from HEAD|Choose local changes/ })).toBeNull();
+  expect(worktree.mock.calls).toEqual([["s", "summary", "", null]]);
+});
+
 test("an old chat shows the source and creates the copy only with the chosen files", async () => {
   const worktree = vi.fn(async (_id: string, action: string, _token?: string, _paths?: string[] | null) =>
     action === "status" || action === "summary"

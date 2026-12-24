@@ -217,7 +217,7 @@ function ReqBody({ r, now, sel, toggle }: RowProps & { r: RequestRow }) {
       {r.state === "failed" && r.reason && <span className="error" title={r.reason}>{Array.from(r.reason).slice(0, 100).join("")}{Array.from(r.reason).length > 100 && "…"}</span>}
       {r.model && <span className="agent-model"> {r.model}</span>}
       {r.paid && <span className="paid"> paid</span>}
-      {r.action && <span className="agent-action"> {r.action}</span>}
+      {r.action && <span className="agent-action" title={r.action}> {r.action}</span>}
       {r.context.known && <span className="agent-context"> {r.context.label}</span>}
       <span className="agent-time"> {duration(r.started, r.ended, now)}</span>
       {r.tokens && <span className="agent-tokens"> {tokenValue(r.tokens.input)} in / {tokenValue(r.tokens.output)} out</span>}
@@ -238,7 +238,7 @@ function AgentBody({ a, now, sel, toggle }: RowProps & { a: AgentRow }) {
       <span className="agent-state"> {STATE_TEXT[a.state]}</span>
       <span className="agent-model"> {a.model || "model unknown"}</span>
       {a.paid && <span className="paid"> paid</span>}
-      {a.action && <span className="agent-action"> {a.action}</span>}
+      {a.action && <span className="agent-action" title={a.action}> {a.action}</span>}
       {/* Контекст — только у работающих: у агента роя, который о нём не сообщает, строки нет;
           закончившийся субагент показывает токены, а не контекст. */}
       {(a.context.known || (a.key.startsWith("agent:") && (a.state === "running" || a.state === "waiting" || a.state === "idle"))) && (

@@ -134,23 +134,23 @@ func Deduplicate(candidates []swarm.CandidateResult) []UniqueGroup {
 }
 
 // SelectCheap выбирает победителя в режиме --cheap без вызова судьи и БЕЗ min(diff_lines):
-// используется фиксированный приоритет ракурсов contract -> boundary -> surgical.
+// у первых трёх ракурсов свой приоритет, остальные идут в порядке назначения.
 func SelectCheap(candidates []swarm.CandidateResult) (*JudgeVerdict, error) {
 	groups := Deduplicate(candidates)
 	if len(groups) == 0 {
 		return nil, errors.New("no green candidates")
 	}
 	rank := func(l swarm.Lens) int {
-		switch l {
-		case swarm.LensContract:
-			return 0
-		case swarm.LensBoundary:
-			return 1
-		case swarm.LensSurgical:
-			return 2
-		default:
-			return 3
+		order := [...]swarm.Lens{
+			swarm.LensContract, swarm.LensBoundary, swarm.LensSurgical, swarm.LensSimplicity,
+			swarm.LensReliability, swarm.LensSecurity, swarm.LensArchitecture, swarm.LensPerformance,
 		}
+		for i, lens := range order {
+			if lens == l {
+				return i
+			}
+		}
+		return len(order)
 	}
 	best := groups[0]
 	for _, g := range groups[1:] {

@@ -69,4 +69,9 @@ export enum Lens {
     LensSurgical = "surgical",
     LensContract = "contract",
     LensBoundary = "boundary",
+    LensSimplicity = "simplicity",
+    LensReliability = "reliability",
+    LensSecurity = "security",
+    LensArchitecture = "architecture",
+    LensPerformance = "performance",
 };

@@ -1,4 +1,5 @@
 // Проекты (спека «Проекты»): открытые сразу несколько, недавние, выбор каталога.
+import { useTabDrag } from "./useTabDrag";
 import { useCallback, useEffect, useState } from "react";
 import { useBackend } from "../api/backend";
 import type { app } from "../api/models";
@@ -9,6 +10,7 @@ import { ProjectCaption } from "../workspace/ProjectCaption";
 export interface ProjectBarProps {
   open: app.Project[];
   active: string;
+  onMove?(from: number, to: number): void;
   onOpen(p: app.Project): void;
   onSelect(root: string): void;
   // onClose закрывает открытый проект (спека «Закрытие проекта»).
@@ -26,11 +28,13 @@ export function ProjectBar({
   active,
   onOpen,
   onSelect,
+  onMove,
   onClose,
   status,
   version,
 }: ProjectBarProps) {
   const backend = useBackend();
+  const drag = useTabDrag(open.map((p) => p.Root), onMove);
   const [recent, setRecent] = useState<app.Project[]>([]);
   const [error, setError] = useState("");
 
@@ -84,6 +88,7 @@ export function ProjectBar({
           <span key={p.Root} className="project">
             <button
               type="button"
+              {...drag(p.Root)}
               aria-pressed={p.Root === active}
               title={p.Root}
               onClick={() => onSelect(p.Root)}

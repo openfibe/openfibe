@@ -478,8 +478,8 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 	}
 	out = append(out,
 		"--workdir", workDir,
-		// Рабочая копия монтируется по своему же пути: пути в выводе компилятора
-		// и абсолютные пути агента совпадают с путями на машине.
+		// Монтируем копию по тому же пути для абсолютных путей в командах агента.
+		// С -trimpath пути в стеках Go могут начинаться с имени модуля.
 		"-v", dir+":"+dir+map[bool]string{true: ":ro"}[c.readOnly],
 	)
 	// Заглушки секретов поверх копии только на чтение (песочница диалога).
@@ -511,7 +511,7 @@ func (c *Container) runArgs(dir, name string, args []string, gitEntries []gitEnt
 		"-e", "GOCACHE=/gocache",
 		"-e", "GOMODCACHE=/go/pkg/mod",
 		"-e", "GOPROXY=off",
-		"-e", "GOFLAGS=-buildvcs=false",
+		"-e", "GOFLAGS=-buildvcs=false -trimpath",
 		"-e", "GOTOOLCHAIN=local",
 		// Пустые переменные прокси перекрывают подстановку клиента docker из
 		// раздела proxies его config.json (design §2).

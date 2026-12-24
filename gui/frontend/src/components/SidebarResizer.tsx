@@ -32,9 +32,24 @@ export interface SidebarResizerProps {
   onCancel(): void;
 }
 
-export function SidebarResizer({ width, max, onChange, onCancel }: SidebarResizerProps) {
-  const drag = useRef<{ x: number; w: number; id: number; moved: boolean } | null>(null);
-  const clamp = (w: number) => Math.min(Math.max(w, SIDEBAR_MIN), max);
+export function SidebarResizer({ width, ...props }: SidebarResizerProps) {
+  return <PanelResizer {...props} size={width} min={SIDEBAR_MIN} reset={SIDEBAR_DEFAULT} label="Resize sidebar" />;
+}
+
+type PanelResizerProps = Omit<SidebarResizerProps, "width"> & {
+  size: number;
+  min: number;
+  reset: number;
+  label: string;
+  horizontal?: boolean;
+  reverse?: boolean;
+};
+
+export function PanelResizer({ size, min, max, reset, label, horizontal, reverse, onChange, onCancel }: PanelResizerProps) {
+  const sign = reverse ? -1 : 1;
+  const position = (e: React.PointerEvent) => sign * (horizontal ? e.clientY : e.clientX);
+  const drag = useRef<{ x: number; w: number; id: number; buttons: number; moved: boolean } | null>(null);
+  const clamp = (w: number) => Math.min(Math.max(w, min), max);
   const at = (x: number) => clamp(drag.current!.w + x - drag.current!.x);
   const cancel = () => {
     if (!drag.current) return;
@@ -45,42 +60,42 @@ export function SidebarResizer({ width, max, onChange, onCancel }: SidebarResize
     <div
       className="sidebar-resizer"
       role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize sidebar"
-      aria-valuenow={width}
-      aria-valuemin={SIDEBAR_MIN}
+      aria-orientation={horizontal ? "horizontal" : "vertical"}
+      aria-label={label}
+      aria-valuenow={size}
+      aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || drag.current) return;
         e.preventDefault();
-        drag.current = { x: e.clientX, w: width, id: e.pointerId, moved: false };
+        drag.current = { x: position(e), w: size, id: e.pointerId, buttons: e.buttons, moved: false };
         e.currentTarget.setPointerCapture?.(e.pointerId);
       }}
       onPointerMove={(e) => {
         const d = drag.current;
         if (d?.id !== e.pointerId) return;
         // Кнопку отпустили, а pointerup потерялся — перетаскивание прервано.
-        if (e.buttons === 0) return cancel();
-        if (!d.moved && Math.abs(e.clientX - d.x) < SLOP) return;
+        if (d.buttons && !e.buttons) return cancel();
+        if (!d.moved && Math.abs(position(e) - d.x) < SLOP) return;
         d.moved = true;
-        onChange(at(e.clientX), false);
+        onChange(at(position(e)), false);
       }}
       onPointerUp={(e) => {
         const d = drag.current;
         if (d?.id !== e.pointerId) return;
-        if (!d.moved && Math.abs(e.clientX - d.x) < SLOP) return cancel();
+        if (!d.moved && Math.abs(position(e) - d.x) < SLOP) return cancel();
         drag.current = null;
-        onChange(clamp(d.w + e.clientX - d.x), true);
+        onChange(clamp(d.w + position(e) - d.x), true);
       }}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}
-      onDoubleClick={() => onChange(clamp(SIDEBAR_DEFAULT), true)}
+      onDoubleClick={() => onChange(clamp(reset), true)}
       onKeyDown={(e) => {
         const next = {
-          ArrowLeft: width - STEP,
-          ArrowRight: width + STEP,
-          Home: SIDEBAR_MIN,
+          [horizontal ? "ArrowUp" : "ArrowLeft"]: size - sign * STEP,
+          [horizontal ? "ArrowDown" : "ArrowRight"]: size + sign * STEP,
+          Home: min,
           End: max,
         }[e.key];
         if (next === undefined) return;

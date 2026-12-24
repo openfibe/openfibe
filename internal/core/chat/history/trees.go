@@ -11,7 +11,7 @@ import (
 // Tree живёт дольше переписки. Version защищает от запоздалой записи.
 type Tree struct {
 	PendingTransfer                                                      *Transfer
-	SourceGitDir                                                         string
+	SourceGitDir, BaseBranch                                             string
 	ID, Project, Source, Path, Root, Common, GitDir, Branch, Base, State string
 	Baseline, Pending                                                    string
 	Version, OldMessage, OldRun                                          int64
