@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Для терминала с ограничением времени запускайте команды отдельно:
 # scripts/check-go.sh base, затем scripts/check-go.sh 1 ... scripts/check-go.sh 8.
-# Без аргументов выполняет все проверки. Самые долгие пакеты идут частями, по 4 сразу по умолчанию.
+# Без аргументов выбирает fast с кешем результатов. Для свежего прогона используйте all. Самые долгие пакеты идут частями, по 4 сразу по умолчанию.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # /usr/bin/git на macOS — заглушка Xcode: каждый запуск git через неё вдвое дороже,
@@ -14,7 +14,7 @@ core=./internal/core
 # fast разрешает кеш Go только для локальной разработки.
 # bench печатает 20 самых долгих верхнеуровневых тестов.
 worker_logs=
-mode=${1-all}
+mode=${1-fast}
 jobs=${CHECK_GO_JOBS:-4}
 if ! [[ $jobs =~ ^[1-9][0-9]?$ ]]; then
     echo "invalid CHECK_GO_JOBS (expected 1-99)" >&2
@@ -58,7 +58,7 @@ case "$mode" in
     fast) flags=(-timeout=10m) ;;
     bench) flags+=(-v) ;;
     all|base|[1-8]|part) ;;
-    *) echo "usage: $0 [fast|bench|base|1-8|all]" >&2; exit 2 ;;
+    *) echo "usage: $0 [fast|all|bench|base|1-8] (default: fast)" >&2; exit 2 ;;
 esac
 
 if [[ -n ${worker_logs:-} ]]; then
